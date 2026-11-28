@@ -1321,7 +1321,7 @@ const WINDOW_TOOLS: [&str; 9] = [
 fn run_in_own_view(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResult, String> {
     if WINDOW_TOOLS.contains(&name) {
         return Err(format!(
-            "{name} would take over the user's window, and Mallet Options > AI agents keeps agents in their own view; ask the user to turn off \"Agents work in their own view\" if this is needed"
+            "{name} would take over the user's window, and Mallet Options > Automation keeps connected programs in their own view; ask the user to turn off \"Connected programs work in their own view\" if this is needed"
         ));
     }
     match name {
@@ -1352,7 +1352,7 @@ fn run_in_own_view(editor: &mut Editor, name: &str, args: &Value) -> Result<Tool
             Ok(ToolResult::json(&tabs_json(editor)))
         }
         "set_settings" if changes_agent_settings(args) => Err(
-            "the AI agents settings are the user's to change in Mallet Options while agents work in their own view"
+            "the Automation settings are the user's to change in Mallet Options while connected programs work in their own view"
                 .to_owned(),
         ),
         _ => editor.with_agent_view(|editor| run_checked(editor, name, args)),

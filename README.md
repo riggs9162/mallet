@@ -678,7 +678,7 @@ as you change it:
   thumbnails stay in memory.
 - **Interface**: the size of menus, panels and text, vertical sync, and whether your
   Discord profile shows the map you are editing (Rich Presence, on by default).
-- **Keyboard** and **AI agents**: the key bindings, and whether the MCP server runs and on
+- **Keyboard** and **Automation**: the key bindings, and whether the MCP server runs and on
   which port.
 
 Settings are saved in `%APPDATA%\Mallet\config.json` on Windows and
@@ -698,14 +698,14 @@ Options and the rest), and their sizes, are remembered between runs in
 
 While Mallet runs, a local automation interface (an MCP server) on
 `http://127.0.0.1:7414/mcp` lets other programs on your computer inspect and edit the open
-map, compile it and take screenshots. Mallet Options > AI agents changes the port or turns
+map, compile it and take screenshots. Mallet Options > Automation changes the port or turns
 it off. The included `.mcp.json` registers it for MCP clients, and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists its tools.
 
 A connected program works in its own view by default: its own tab, camera, 2D views, grid,
 selection and tools. Its changes show in your viewports straight away and undo with Ctrl+Z,
-while your camera, selection and tab stay where you left them. Turn off "Agents work in
-their own view" in the same panel to let it drive the window itself, for example to test
+while your camera, selection and tab stay where you left them. Turn off "Connected programs
+work in their own view" in the same panel to let it drive the window itself, for example to test
 tools with `send_input`.
 
 [skills/mallet-mapping](skills/mallet-mapping/SKILL.md) holds staged mapping guidelines for

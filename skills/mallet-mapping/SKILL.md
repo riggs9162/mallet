@@ -126,7 +126,7 @@ Read the one for the stage in hand; do not load them all.
 ## When Mallet is not available
 
 If no `mcp__mallet__*` tool is present, Mallet is not running or its MCP server is off
-(Mallet Options > AI agents; default `http://127.0.0.1:7414/mcp`). Say so. The stages,
+(Mallet Options > Automation; default `http://127.0.0.1:7414/mcp`). Say so. The stages,
 metrics and standards here still apply to planning and to reviewing screenshots or a
 `.vmf` the user shares, but do not hand-write or patch `.vmf` text as a substitute for the
 editor unless the user asks for that.

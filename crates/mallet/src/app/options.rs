@@ -81,7 +81,7 @@ impl Section {
             Section::TextureBrowser => (icon::IMAGES, "Texture browser"),
             Section::Interface => (icon::APP_WINDOW, "Interface"),
             Section::Keyboard => (icon::KEYBOARD, "Keyboard"),
-            Section::Agents => (icon::ROBOT, "AI agents"),
+            Section::Agents => (icon::PLUGS_CONNECTED, "Automation"),
         };
         format!("{glyph}  {name}")
     }
@@ -1729,8 +1729,8 @@ fn keyboard_section(ui: &mut egui::Ui, keymap: &KeyMap) {
 fn agents_section(ui: &mut egui::Ui, editor: &mut Editor, mcp_url: Option<&str>, dirty: &mut bool) {
     heading(
         ui,
-        "AI agents",
-        "Mallet runs an MCP server so agents such as Claude Code can inspect and edit maps, compile them and take screenshots.",
+        "Automation",
+        "Mallet runs a local MCP server so other programs on this computer can inspect and edit maps, compile them and take screenshots.",
     );
     match mcp_url {
         Some(url) => {
@@ -1770,10 +1770,10 @@ fn agents_section(ui: &mut egui::Ui, editor: &mut Editor, mcp_url: Option<&str>,
     );
     ui.add_space(6.0);
     *dirty |= ui
-        .checkbox(&mut agents.own_view, "Agents work in their own view")
+        .checkbox(&mut agents.own_view, "Connected programs work in their own view")
         .on_hover_text(
-            "Agents get their own tab, camera, views, grid, selection and tools, and cannot click, type or open \
-             windows, so you can keep looking around while they edit. Their edits to the map still show at once.",
+            "Connected programs get their own tab, camera, views, grid, selection and tools, and cannot click, type \
+             or open windows, so you can keep looking around while they edit. Their edits to the map still show at once.",
         )
         .changed();
     let url = mcp_url

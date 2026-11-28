@@ -1,6 +1,6 @@
 //! The view an MCP agent works in, apart from the window.
 //!
-//! While Mallet Options > AI agents > "Agents work in their own view" is on, MCP tool
+//! While Mallet Options > Automation > "Connected programs work in their own view" is on, MCP tool
 //! calls run against an [`AgentView`]: a tab, camera, 2D views, viewport layout, grid,
 //! selection, tool and clipboard that belong to the agent. The maps themselves are
 //! shared, so the agent's edits show in the window straight away, but the window's

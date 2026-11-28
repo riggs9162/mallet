@@ -903,8 +903,8 @@ browser stops it. `Editor::new_soundscape` is the soundscape `entity_tool_keys` 
 ## MCP server
 
 The editor starts an MCP server at `http://127.0.0.1:7414/mcp` (Streamable HTTP transport,
-JSON responses). Mallet Options > AI agents chooses another port or turns it off;
-`MALLET_MCP_PORT` overrides the port, and `0` or `off` disables it. The status bar shows the address while it runs.
+JSON responses). Mallet Options > Automation chooses another port or turns it off;
+`MALLET_MCP_PORT` overrides the port, and `0` or `off` disables it. Mallet Options > Automation and the About window show the address while it runs.
 
 Security:
 
