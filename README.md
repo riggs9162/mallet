@@ -63,7 +63,9 @@ have stay as entity boxes; `get_status` lists why they failed.
 As in the game, a prop past its fade distance (`fademaxdist`) is not drawn, and a distant
 prop is drawn with the simpler level of detail its model carries for that size on screen,
 switching at the model's own `$lod` distances. Both keep big maps quick; turn either off in
-Options > Viewports to see every prop at full detail.
+Options > Viewports to see every prop at full detail. Blended displacement ground is uploaded to the
+graphics card once rather than every frame, and flying the 3D camera no longer redraws the
+2D views, so a large outdoor map stays smooth to fly through.
 
 Without a path it starts with a new, empty map, like Hammer. You can also open a map with
 File > Open or by dropping a `.vmf` or `.mallet` file onto the window.

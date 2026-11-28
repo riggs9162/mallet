@@ -351,6 +351,9 @@ struct TranslucentFace {
     /// What the face belongs to, so a selected brush's cached copy can be left out while
     /// its tinted copy is drawn.
     owner: Option<Owner>,
+    /// Where [`StaticFaces::translucent_buffer`] holds this face's vertices, for the map's
+    /// own faces, which are uploaded once instead of copied into every frame's buffer.
+    uploaded: Option<Range<u32>>,
 }
 
 impl TranslucentFace {
@@ -366,6 +369,7 @@ impl TranslucentFace {
             key,
             vertices,
             owner,
+            uploaded: None,
         }
     }
 }
@@ -376,6 +380,10 @@ struct StaticFaces {
     generation: u64,
     opaque: FaceMesh,
     translucent: Vec<TranslucentFace>,
+    /// Every face of [`Self::translucent`] in one vertex buffer, each at its
+    /// [`TranslucentFace::uploaded`] range. A map's blended displacements put hundreds of
+    /// thousands of vertices here, far too many to copy into a new buffer every frame.
+    translucent_buffer: Option<wgpu::Buffer>,
     /// Each chunk's triangles, kept so a retexture can rebuild just its chunks.
     cells: HashMap<[i32; 3], CellFaces>,
 }
@@ -501,6 +509,9 @@ enum SortedItem<'a> {
 enum TranslucentDraw {
     /// A run of faces that share a texture, as a range of [`Translucent::faces`].
     Faces(String, Range<u32>),
+    /// A run of the map's own faces that share a texture, as a range of
+    /// [`StaticFaces::translucent_buffer`].
+    Uploaded(String, Range<u32>),
     /// The see-through meshes of one prop: its model, and its place in the frame's
     /// instance buffer.
     Prop(String, u32),
@@ -1613,15 +1624,23 @@ impl Renderer3D {
         let mut draws: Vec<TranslucentDraw> = Vec::new();
         for (_, item) in visible {
             match item {
-                SortedItem::Face(face) => {
-                    let start = vertices.len() as u32;
-                    vertices.extend_from_slice(&face.vertices);
-                    let end = vertices.len() as u32;
-                    match draws.last_mut() {
-                        Some(TranslucentDraw::Faces(key, range)) if *key == face.key => range.end = end,
-                        _ => draws.push(TranslucentDraw::Faces(face.key.clone(), start..end)),
+                SortedItem::Face(face) => match &face.uploaded {
+                    Some(at) => match draws.last_mut() {
+                        Some(TranslucentDraw::Uploaded(key, range)) if *key == face.key && range.end == at.start => {
+                            range.end = at.end;
+                        }
+                        _ => draws.push(TranslucentDraw::Uploaded(face.key.clone(), at.clone())),
+                    },
+                    None => {
+                        let start = vertices.len() as u32;
+                        vertices.extend_from_slice(&face.vertices);
+                        let end = vertices.len() as u32;
+                        match draws.last_mut() {
+                            Some(TranslucentDraw::Faces(key, range)) if *key == face.key => range.end = end,
+                            _ => draws.push(TranslucentDraw::Faces(face.key.clone(), start..end)),
+                        }
                     }
-                }
+                },
                 SortedItem::Prop(prop) => draws.push(TranslucentDraw::Prop(prop.model.clone(), prop.instance)),
             }
         }
@@ -1648,20 +1667,35 @@ impl Renderer3D {
         hidden: &dyn Fn(&str) -> bool,
         stats: &mut RenderStats,
     ) {
-        let mut drawing_props = None;
+        // What the pass draws from now: faces of this frame's buffer, the map's uploaded
+        // faces, or props.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Source {
+            Frame,
+            Uploaded,
+            Props,
+        }
+        let uploaded = self.faces.as_ref().and_then(|faces| faces.translucent_buffer.as_ref());
+        let mut drawing = None;
         for draw in &translucent.draws {
             match draw {
-                TranslucentDraw::Faces(key, range) => {
-                    let Some(buffer) = &translucent.faces else {
+                TranslucentDraw::Faces(key, range) | TranslucentDraw::Uploaded(key, range) => {
+                    let (source, buffer) = match draw {
+                        TranslucentDraw::Faces(..) => (Source::Frame, translucent.faces.as_ref()),
+                        _ => (Source::Uploaded, uploaded),
+                    };
+                    let Some(buffer) = buffer else {
                         continue;
                     };
                     if hidden(key) {
                         continue;
                     }
-                    if drawing_props != Some(false) {
-                        pass.set_pipeline(face_pipeline);
+                    if drawing != Some(source) {
+                        if drawing.is_none_or(|drawing| drawing == Source::Props) {
+                            pass.set_pipeline(face_pipeline);
+                        }
                         pass.set_vertex_buffer(0, buffer.slice(..));
-                        drawing_props = Some(false);
+                        drawing = Some(source);
                     }
                     stats.triangles_drawn += range.len() / 3;
                     pass.set_bind_group(1, &self.texture_for(key).bind_group, &[]);
@@ -1671,10 +1705,10 @@ impl Renderer3D {
                     let (Some(instances), Some(Some(model))) = (instances, self.gpu_models.get(key)) else {
                         continue;
                     };
-                    if drawing_props != Some(true) {
+                    if drawing != Some(Source::Props) {
                         pass.set_pipeline(prop_pipeline);
                         pass.set_vertex_buffer(1, instances.slice(..));
-                        drawing_props = Some(true);
+                        drawing = Some(Source::Props);
                     }
                     pass.set_vertex_buffer(0, model.vertices.slice(..));
                     pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -1977,7 +2011,13 @@ impl Renderer3D {
             ] {
                 value.to_bits().hash(hasher);
             }
-            format!("{overlay:?}").hash(hasher);
+            // The 3D camera's view pyramid is painted over this image afterwards, so the
+            // image does not depend on it: flying the camera must not redraw every 2D view.
+            let drawn = Overlay {
+                view_camera: None,
+                ..overlay.clone()
+            };
+            format!("{drawn:?}").hash(hasher);
             wires.map(|wires| (wires.still_key, wires.moving_key)).hash(hasher);
         });
         self.reused[slot] = !recreated && self.signatures[slot] == Some(signature);
@@ -2418,14 +2458,16 @@ impl Renderer3D {
         }
         let cells = self.cell_faces(scene.meshes.iter(), None, 0.0, true);
         let opaque = self.upload_cells(&cells);
-        let translucent = cells
+        let mut translucent: Vec<TranslucentFace> = cells
             .values()
             .flat_map(|cell| cell.translucent.iter().cloned())
             .collect();
+        let translucent_buffer = self.upload_translucent(&mut translucent);
         self.faces = Some(StaticFaces {
             generation: scene.geometry_generation,
             opaque,
             translucent,
+            translucent_buffer,
             cells,
         });
     }
@@ -2463,6 +2505,37 @@ impl Renderer3D {
             .values()
             .flat_map(|cell| cell.translucent.iter().cloned())
             .collect();
+        faces.translucent_buffer = self.upload_translucent(&mut faces.translucent);
+    }
+
+    /// Puts the vertices of `faces` into one vertex buffer and records where each face's
+    /// went, so a frame draws them from there without copying them.
+    fn upload_translucent(&self, faces: &mut [TranslucentFace]) -> Option<wgpu::Buffer> {
+        const VERTEX_SIZE: usize = std::mem::size_of::<FaceVertex>();
+        let count: usize = faces.iter().map(|face| face.vertices.len()).sum();
+        if count == 0 {
+            return None;
+        }
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mallet translucent map faces"),
+            size: (count * VERTEX_SIZE) as u64,
+            usage: wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: true,
+        });
+        {
+            let mut mapped = buffer.slice(..).get_mapped_range_mut();
+            let mut written = 0usize;
+            for face in faces.iter_mut() {
+                let bytes: &[u8] = bytemuck::cast_slice(&face.vertices);
+                let start = written * VERTEX_SIZE;
+                mapped[start..start + bytes.len()].copy_from_slice(bytes);
+                let end = written + face.vertices.len();
+                face.uploaded = Some(written as u32..end as u32);
+                written = end;
+            }
+        }
+        buffer.unmap();
+        Some(buffer)
     }
 
     /// Brings the cached map faces up to the textures swapped in since they were built:

@@ -39,6 +39,8 @@ use crate::view3d::Camera3D;
 
 mod agent;
 mod autosave;
+#[cfg(test)]
+mod bench;
 mod brush_entities;
 mod cameras;
 mod carve;

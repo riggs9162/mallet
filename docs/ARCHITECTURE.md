@@ -694,6 +694,15 @@ changes, never for selection changes or camera moves:
 - Materials carry their alpha mode from the VMT: `$alphatest` faces are cut out in the
   shader at `$alphatestreference`, and `$translucent` faces (or `$alpha` below 1) are kept
   out of the chunks, sorted back to front each frame and blended without writing depth.
+  The map's own translucent faces, blend layers included, are uploaded once into
+  `StaticFaces::translucent_buffer` whenever the faces are built, each remembering its range
+  (`TranslucentFace::uploaded`); a frame sorts them and draws those ranges
+  (`TranslucentDraw::Uploaded`). Only faces made for the frame, the selection's tinted copy
+  and sprites, are copied into a per-frame buffer. A city of blended displacements has
+  hundreds of thousands of layer vertices, and copying them every frame cost over 20 ms.
+- A 2D view's image is kept while nothing it draws changes. Its signature hashes the
+  overlay without `view_camera`, the 3D camera's pyramid, which is painted over the image
+  afterwards, so flying the 3D camera does not redraw every 2D view and its prop wireframes.
 - Props are instanced: each model is uploaded once, and every frame the props whose
   bounds pass frustum culling are written into one instance buffer of model matrices,
   grouped by model. Opaque meshes draw after the brushes, blended ones after the sorted
