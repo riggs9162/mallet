@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mallet: a Hammer-style level editor for Source engine maps</title>
-  <meta name="description" content="Mallet is a free, Hammer-style level editor for Source engine VMF maps, written in Rust. Four viewports, Hammer++ tools and keys, a lighting preview, a compile window and an MCP server for AI agents. For Windows and Linux.">
+  <meta name="description" content="Mallet is a free, Hammer-style level editor for Source engine VMF maps, written in Rust. Four viewports, Hammer++ tools and keys, a lighting preview and a compile window. For Windows and Linux.">
   <meta name="theme-color" content="#0e0e0e">
   <link rel="canonical" href="https://riggs9162.github.io/mallet/">
   <link rel="icon" href="assets/mallet.svg" type="image/svg+xml">
@@ -14,7 +14,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Mallet">
   <meta property="og:title" content="Mallet: a Hammer-style level editor for Source engine maps">
-  <meta property="og:description" content="Hammer's four viewports and Hammer++'s tools, a lighting preview, a compile window and an MCP server for AI agents. Free, for Windows and Linux.">
+  <meta property="og:description" content="Hammer's four viewports and Hammer++'s tools, a lighting preview and a compile window. Free, for Windows and Linux.">
   <meta property="og:url" content="https://riggs9162.github.io/mallet/">
   <meta property="og:image" content="https://riggs9162.github.io/mallet/assets/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -40,7 +40,6 @@
         <ul class="nav-links">
           <li><a href="#features">Features</a></li>
           <li><a href="#lighting">Lighting</a></li>
-          <li><a href="#agents">AI agents</a></li>
           <li><a href="#roadmap">Roadmap</a></li>
           <li><a href="https://github.com/riggs9162/mallet">GitHub</a></li>
         </ul>
@@ -65,8 +64,8 @@
 
         <p class="lede">
           Hammer's four viewports and Hammer++'s tools and keys, in a fast editor written in Rust.
-          Mallet opens and saves VMF files without losing anything, lights your map the way VRAD will,
-          compiles it, and lets AI agents help.
+          Mallet opens and saves VMF files without losing anything, lights your map the way VRAD will
+          and compiles it.
         </p>
 
         <div class="cta">
@@ -201,34 +200,6 @@
             <dd><span class="stat-big">4&times;</span> <span class="stat-small">faster than the VMF</span></dd>
           </div>
         </dl>
-      </div>
-    </section>
-
-    <section class="section section-alt" id="agents">
-      <div class="wrap split">
-        <div>
-          <p class="eyebrow">AI agents</p>
-          <h2>An editor that agents can use too</h2>
-          <p>
-            While Mallet runs, its built-in MCP server lets AI agents inspect and edit the map, compile it
-            and take screenshots. The screenshots on this page were taken that way.
-          </p>
-          <p>
-            Agents work in their own view: their own tab, camera, grid and selection. Their edits show in
-            your viewports straight away, while your camera stays where you left it.
-          </p>
-        </div>
-        <div class="code-block selectable">
-          <div class="code-title">.mcp.json</div>
-<pre><code>{
-  "mcpServers": {
-    "mallet": {
-      "type": "http",
-      "url": "http://127.0.0.1:7414/mcp"
-    }
-  }
-}</code></pre>
-        </div>
       </div>
     </section>
 
