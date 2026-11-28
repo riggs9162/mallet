@@ -727,6 +727,16 @@ p {
   font-size: 14px;
 }
 
+/* Community */
+.discord-widget {
+  display: block;
+  width: 100%;
+  max-width: 350px;
+  height: 500px;
+  border: 1px solid var(--line);
+  justify-self: center;
+}
+
 /* Downloads */
 .downloads {
   margin-top: 40px;
