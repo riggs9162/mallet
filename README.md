@@ -480,7 +480,9 @@ or folders, each with a count; the bar below has Hammer's filter, keywords, "onl
 textures", Mark, Replace, Open Source and the Opaque, Translucent, Selfillum, EnvMask and
 error filters. The "per row" slider sets how many textures fit across, and they resize with
 the window. Thumbnails load in the background while you scroll. Mounted games can be
-turned off one by one in Edit > Mallet Options > Game.
+turned off one by one in Edit > Mallet Options > Game. An addon installed into the game's
+`addons` folder while Mallet runs is mounted within a few seconds, so a freshly ported or
+downloaded addon's models and materials show without a restart.
 
 ## Displacements
 

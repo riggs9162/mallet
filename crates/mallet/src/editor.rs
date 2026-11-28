@@ -1998,6 +1998,17 @@ impl Editor {
     /// Mounts a game folder, the one holding `gameinfo.txt`, so materials show their
     /// textures. Returns how many search paths were mounted.
     pub fn set_game_dir(&mut self, game_dir: &Path) -> Result<usize, String> {
+        let mounts = self.mount_game(game_dir)?;
+        let fgd = default_fgd(game_dir);
+        self.game_data = fgd.and_then(|fgd| GameData::load(&[fgd]).ok()).map(Arc::new);
+        self.reload_texture_lights();
+        self.rebuild_scene();
+        self.message = format!("Using game content from {} ({mounts} search paths)", game_dir.display());
+        Ok(mounts)
+    }
+
+    /// Builds the game's file system and drops everything loaded from the one before.
+    fn mount_game(&mut self, game_dir: &Path) -> Result<usize, String> {
         let skipped = self.config.unmounted_games.clone();
         let filesystem = GameFs::with_mounts(game_dir, &|name| {
             !skipped.iter().any(|skip| skip.eq_ignore_ascii_case(name))
@@ -2010,15 +2021,38 @@ impl Editor {
         self.models.clear();
         self.decal_sizes.clear();
         self.model_errors.clear();
+        self.material_list = None;
+        self.model_list = None;
         if let Some(gpu) = &mut self.gpu {
             gpu.clear_textures();
         }
-        let fgd = default_fgd(game_dir);
-        self.game_data = fgd.and_then(|fgd| GameData::load(&[fgd]).ok()).map(Arc::new);
+        Ok(mounts)
+    }
+
+    /// Mounts addons installed while Mallet runs, such as a freshly ported map's content,
+    /// so their models and materials show without a restart. The entity classes stay as
+    /// they are. Returns the names of the new folders, empty when there were none.
+    pub fn take_added_content(&mut self) -> Vec<String> {
+        let Some(watch) = &self.content_watch else {
+            return Vec::new();
+        };
+        let added = watch.take_added();
+        let Some(game_dir) = self.game_dir().map(Path::to_owned).filter(|_| !added.is_empty()) else {
+            return Vec::new();
+        };
+        let names: Vec<String> = added
+            .iter()
+            .filter_map(|folder| folder.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        if let Err(error) = self.mount_game(&game_dir) {
+            self.message = format!("Could not mount the new content: {error}");
+            return Vec::new();
+        }
         self.reload_texture_lights();
         self.rebuild_scene();
-        self.message = format!("Using game content from {} ({mounts} search paths)", game_dir.display());
-        Ok(mounts)
+        self.message = format!("Mounted new content: {}", names.join(", "));
+        names
     }
 
     /// Takes in the game files saved since the last call: the materials that use them are

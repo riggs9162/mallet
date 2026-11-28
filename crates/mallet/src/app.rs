@@ -2291,7 +2291,8 @@ const SOUND_UPDATE_INTERVAL: Duration = Duration::from_millis(40);
 impl MalletApp {
     /// Handles input and draws the window for one frame.
     /// Drops the window's own pictures of materials whose files were saved again, and
-    /// looks for such files again about every second while a game is mounted.
+    /// looks for such files again about every second while a game is mounted. Addons
+    /// installed meanwhile are mounted, which drops every picture.
     fn take_content_changes(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         if editor.instances.watching() {
             ctx.request_repaint_after(crate::content_watch::POLL_INTERVAL);
@@ -2301,6 +2302,10 @@ impl MalletApp {
             return;
         }
         ctx.request_repaint_after(crate::content_watch::POLL_INTERVAL);
+        if !editor.take_added_content().is_empty() {
+            self.texture_previews.clear();
+            return;
+        }
         let changed = editor.take_content_changes();
         if changed.is_empty() {
             return;

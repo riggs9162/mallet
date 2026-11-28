@@ -116,12 +116,21 @@ pub struct Source {
     pub path: PathBuf,
 }
 
+/// A `X/*` search path: the folder whose subfolders were each mounted, and the names of
+/// the ones that were there, lower case.
+#[derive(Debug)]
+struct Wildcard {
+    parent: PathBuf,
+    names: Vec<String>,
+}
+
 /// Game files from every search path, looked up in priority order.
 #[derive(Debug)]
 pub struct GameFs {
     game_dir: PathBuf,
     mounts: Vec<Mount>,
     sources: Vec<Source>,
+    wildcards: Vec<Wildcard>,
     /// Every loose file read so far, so [`GameFs::changed_files`] can tell when one is
     /// saved again while Mallet runs.
     watched: Mutex<HashMap<PathBuf, Watched>>,
@@ -183,6 +192,7 @@ impl GameFs {
             game_dir: game_dir.to_owned(),
             mounts: Vec::new(),
             sources: Vec::new(),
+            wildcards: Vec::new(),
             watched: Mutex::default(),
         };
         for value in search_paths(&items) {
@@ -411,6 +421,26 @@ impl GameFs {
         changed
     }
 
+    /// Folders that appeared in a `X/*` search path since the game was mounted, such as an
+    /// addon installed into `garrysmod/addons` while Mallet runs. Mounting the game again
+    /// takes them in.
+    pub fn added_folders(&self) -> Vec<PathBuf> {
+        let mut added = Vec::new();
+        for wildcard in &self.wildcards {
+            let Ok(children) = fs::read_dir(&wildcard.parent) else {
+                continue;
+            };
+            added.extend(
+                children
+                    .filter_map(Result::ok)
+                    .map(|child| child.path())
+                    .filter(|child| child.is_dir() && !wildcard.names.contains(&folder_name(child))),
+            );
+        }
+        added.sort();
+        added
+    }
+
     fn mount_search_path(&mut self, value: &str, game_dir: &Path, base_dir: &Path) {
         let expanded = value
             .replace("|gameinfo_path|", &format!("{}/", game_dir.display()))
@@ -433,6 +463,10 @@ impl GameFs {
                 .filter(|child| child.is_dir())
                 .collect();
             folders.sort();
+            self.wildcards.push(Wildcard {
+                parent: PathBuf::from(parent),
+                names: folders.iter().map(|folder| folder_name(folder)).collect(),
+            });
             let addons = Path::new(parent)
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case("addons"));
@@ -518,6 +552,13 @@ impl GameFs {
         }
         self.mounts.push(Mount { place, source });
     }
+}
+
+/// A folder's own name in lower case, for comparing folders listed at different times.
+fn folder_name(folder: &Path) -> String {
+    folder
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().to_ascii_lowercase())
 }
 
 /// A game file opened with [`GameFs::open`], read a part at a time. A texture file holds
