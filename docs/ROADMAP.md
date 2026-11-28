@@ -181,6 +181,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] 3D Shaded Textured, 3D Filled Polygons and Draw Materials Opaque modes. Hammer
 - [x] Toggle editor objects: tool textures (Ctrl+Shift+F2) and editor models and sprites (Alt+O) in the textured view. H++
 - [ ] Show nodraw faces, collision model wireframe and detail sprites toggles. Hammer
+- [x] Props past their fade distance hidden, and distant props drawn with their models' lower levels of detail, as the game does. Mallet
 - [ ] Model fade preview with start and end fade distances. Hammer
 - [ ] 2D skybox and 3D skybox in the textured view, toggled from the toolbar. H++
 - [ ] Fog preview in the textured view, with View > Set Fog Preview choosing the controller. H++

@@ -60,6 +60,11 @@ Prop entities with a `model` key show their model in the 3D view, textured with 
 default skin and placed by `origin`, `angles` and `modelscale`. Models the game does not
 have stay as entity boxes; `get_status` lists why they failed.
 
+As in the game, a prop past its fade distance (`fademaxdist`) is not drawn, and a distant
+prop is drawn with the simpler level of detail its model carries for that size on screen,
+switching at the model's own `$lod` distances. Both keep big maps quick; turn either off in
+Options > Viewports to see every prop at full detail.
+
 Without a path it starts with a new, empty map, like Hammer. You can also open a map with
 File > Open or by dropping a `.vmf` or `.mallet` file onto the window.
 
@@ -649,7 +654,8 @@ as you change it:
   builds.
 - **Compiling**: how compiles run, the folder `.mallet` maps compile in and how much
   compiler output the compile window keeps.
-- **Viewports**: draw distance (5000 units at first), field of view, the 3D camera's preview in the 2D views
+- **Viewports**: draw distance (5000 units at first), field of view, hiding props past their
+  fade distance, lower levels of detail for distant props, the 3D camera's preview in the 2D views
   and how far it reaches, camera speed, crouch speed and acceleration,
   how far the mouse wheel moves the camera, mouselook sensitivity, drawing the plane a
   move drag slides along (for debugging),

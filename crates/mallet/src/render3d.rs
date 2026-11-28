@@ -116,6 +116,10 @@ pub struct ViewFilter {
     pub sky_textures: bool,
     /// The 3D skybox behind the sky faces, drawn from the sky_camera and scaled up.
     pub skybox_3d: bool,
+    /// Hide props past their fade distance.
+    pub prop_fades: bool,
+    /// Draw props with their models' lower levels of detail as they get small on screen.
+    pub model_lods: bool,
 }
 
 /// One corner of a brush face on the GPU. The textured view shades it by its normal, as
@@ -230,6 +234,10 @@ struct GpuModel {
     /// Index ranges sharing one material, by material key.
     meshes: Vec<(String, Range<u32>)>,
     triangles: usize,
+    /// The model's lower levels of detail, from the most detailed down: when each one
+    /// takes over (see [`lod_level`]) and its key among the uploaded models. Empty for the
+    /// levels themselves.
+    lods: Vec<(f32, String)>,
 }
 
 #[repr(C)]
@@ -1246,6 +1254,7 @@ impl Renderer3D {
             }
         }
         let mut stats = RenderStats::default();
+        let detail = PropDetail::new(filter, camera, size[0]);
         let skybox = if textured && filter.skybox_3d {
             self.skybox_view(scene, camera, aspect)
         } else {
@@ -1253,13 +1262,13 @@ impl Renderer3D {
         };
         let skybox_drawn = skybox.as_ref().map(|view| {
             let (instances, see_through) =
-                self.model_instances(scene, overlay, &view.planes, false, Some(&view.bounds), &mut stats);
+                self.model_instances(scene, overlay, &view.planes, false, Some(&view.bounds), &detail.from(view.eye), &mut stats);
             let faces = self.skybox.as_ref().map_or(&[][..], |faces| &faces.translucent[..]);
             let translucent = self.sorted_translucent(faces.iter(), &see_through, view.eye, &view.planes);
             (instances, translucent)
         });
         let (instances, see_through_props) = if textured {
-            self.model_instances(scene, overlay, &planes, helpers, None, &mut stats)
+            self.model_instances(scene, overlay, &planes, helpers, None, &detail, &mut stats)
         } else {
             (None, Vec::new())
         };
@@ -1682,45 +1691,68 @@ impl Renderer3D {
         }
     }
 
-    /// Uploads every model the scene places that is not on the GPU yet.
+    /// Uploads every model the scene places that is not on the GPU yet, with each of its
+    /// lower levels of detail as a model of its own under [`lod_key`], sharing the
+    /// vertices.
     fn upload_models(&mut self, scene: &Scene, models: &ModelCache) {
         for instance in scene.meshes.iter().filter_map(|mesh| mesh.model.as_ref()) {
             if self.gpu_models.contains_key(&instance.key) {
                 continue;
             }
-            let uploaded = models.get(&instance.key).and_then(Option::as_ref).map(|model| {
-                let vertices: Vec<ModelGpuVertex> = model
-                    .vertices
-                    .iter()
-                    .map(|vertex| ModelGpuVertex {
-                        position: vertex.position,
-                        normal: vertex.normal,
-                        uv: vertex.uv,
-                    })
-                    .collect();
-                let mut indices = Vec::new();
-                let mut meshes = Vec::new();
-                for mesh in &model.meshes {
-                    let start = indices.len() as u32;
-                    indices.extend_from_slice(&mesh.indices);
-                    meshes.push((material_key(&mesh.material), start..indices.len() as u32));
-                }
-                GpuModel {
-                    vertices: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("mallet model vertices"),
-                        contents: bytemuck::cast_slice(&vertices),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-                    indices: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("mallet model indices"),
-                        contents: bytemuck::cast_slice(&indices),
-                        usage: wgpu::BufferUsages::INDEX,
-                    }),
-                    meshes,
-                    triangles: model.triangle_count(),
-                }
+            let Some(model) = models.get(&instance.key).and_then(Option::as_ref) else {
+                self.gpu_models.insert(instance.key.clone(), None);
+                continue;
+            };
+            let vertices: Vec<ModelGpuVertex> = model
+                .vertices
+                .iter()
+                .map(|vertex| ModelGpuVertex {
+                    position: vertex.position,
+                    normal: vertex.normal,
+                    uv: vertex.uv,
+                })
+                .collect();
+            let vertices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mallet model vertices"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
             });
-            self.gpu_models.insert(instance.key.clone(), uploaded);
+            let mut lods = Vec::with_capacity(model.lods.len());
+            for (level, lod) in model.lods.iter().enumerate() {
+                let key = lod_key(&instance.key, level + 1);
+                let uploaded = self.gpu_model(vertices.clone(), &lod.meshes, Vec::new());
+                self.gpu_models.insert(key.clone(), Some(uploaded));
+                lods.push((lod.switch_point, key));
+            }
+            let uploaded = self.gpu_model(vertices, &model.meshes, lods);
+            self.gpu_models.insert(instance.key.clone(), Some(uploaded));
+        }
+    }
+
+    /// One level of detail of a model on the GPU: its meshes' triangles over `vertices`.
+    fn gpu_model(
+        &self,
+        vertices: wgpu::Buffer,
+        model_meshes: &[mallet_content::model::ModelMesh],
+        lods: Vec<(f32, String)>,
+    ) -> GpuModel {
+        let mut indices = Vec::new();
+        let mut meshes = Vec::new();
+        for mesh in model_meshes {
+            let start = indices.len() as u32;
+            indices.extend_from_slice(&mesh.indices);
+            meshes.push((material_key(&mesh.material), start..indices.len() as u32));
+        }
+        GpuModel {
+            vertices,
+            indices: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mallet model indices"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+            meshes,
+            triangles: indices.len() / 3,
+            lods,
         }
     }
 
@@ -1729,6 +1761,10 @@ impl Renderer3D {
     /// models of point entities are left out unless `helpers` is set. Returns the buffer
     /// with each model's range of instances in it, and the props in it that have
     /// see-through meshes, to be sorted with the see-through faces.
+    ///
+    /// `detail` leaves out props past their fade distance and picks each prop's level of
+    /// detail by how far it is from the eye.
+    #[allow(clippy::too_many_arguments)]
     fn model_instances(
         &self,
         scene: &Scene,
@@ -1736,6 +1772,7 @@ impl Renderer3D {
         planes: &[Vec4; 6],
         helpers: bool,
         within: Option<&mallet_vmf::geometry::Bounds>,
+        detail: &PropDetail,
         stats: &mut RenderStats,
     ) -> (Option<Batches>, Vec<PropInView>) {
         let mut by_model: HashMap<&str, Vec<(ModelInstanceData, Vec3)>> = HashMap::new();
@@ -1746,14 +1783,18 @@ impl Renderer3D {
             if within.is_some_and(|bounds| !skybox3d::contains(bounds, mesh.bounds.center())) {
                 continue;
             }
-            if self.gpu_models.get(&instance.key).is_none_or(Option::is_none) {
+            let Some(Some(model)) = self.gpu_models.get(&instance.key) else {
                 continue;
-            }
+            };
             stats.models += 1;
             // A clone drag leaves the original where it is, so draw it there as well.
             let original = mesh.selected && overlay.transform.is_some() && overlay.cloning;
-            if original && box_visible(planes, mesh.bounds.min.as_vec3(), mesh.bounds.max.as_vec3()) {
-                by_model.entry(instance.key.as_str()).or_default().push((
+            let origin = instance.transform.w_axis.truncate().as_vec3();
+            let original_key = (original && box_visible(planes, mesh.bounds.min.as_vec3(), mesh.bounds.max.as_vec3()))
+                .then(|| detail.key(&instance.key, model, instance.fade_max, origin))
+                .flatten();
+            if let Some(key) = original_key {
+                by_model.entry(key).or_default().push((
                     ModelInstanceData {
                         transform: instance.transform.as_mat4().to_cols_array(),
                         tint: [1.0, 1.0, 1.0, 0.0],
@@ -1766,10 +1807,14 @@ impl Renderer3D {
             if !box_visible(planes, bounds.min.as_vec3(), bounds.max.as_vec3()) {
                 continue;
             }
-            stats.models_drawn += 1;
             let transform = remap.map_or(instance.transform, |remap| remap.matrix() * instance.transform);
+            let origin = transform.w_axis.truncate().as_vec3();
+            let Some(key) = detail.key(&instance.key, model, instance.fade_max, origin) else {
+                continue;
+            };
+            stats.models_drawn += 1;
             let [red, green, blue] = if mesh.instanced { INSTANCE_TINT } else { [1.0; 3] };
-            by_model.entry(instance.key.as_str()).or_default().push((
+            by_model.entry(key).or_default().push((
                 ModelInstanceData {
                     transform: transform.as_mat4().to_cols_array(),
                     tint: [red, green, blue, 0.0],
@@ -2091,7 +2136,10 @@ impl Renderer3D {
         };
         let model_materials = meshes.iter().copied()
             .filter_map(|mesh| models.get(&mesh.model.as_ref()?.key)?.as_ref())
-            .flat_map(|model| model.meshes.iter().map(|mesh| mesh.material.as_str()));
+            .flat_map(|model| {
+                let lods = model.lods.iter().flat_map(|lod| &lod.meshes);
+                model.meshes.iter().chain(lods).map(|mesh| mesh.material.as_str())
+            });
         let blends: Vec<String> = meshes.iter().copied()
             .flat_map(|mesh| &mesh.faces)
             .filter(|face| face.displacement.is_some())
@@ -3378,6 +3426,78 @@ fn view_uniform(matrix: Mat4, eye: Option<Vec3>) -> [f32; VIEW_UNIFORM_LEN] {
 /// The combined view and projection matrix for the camera, with the camera's horizontal
 /// field of view. Nothing beyond the camera's draw distance is drawn, and the frustum's
 /// far plane makes culling skip it too.
+/// The key a model's level of detail `level` is uploaded under; level 0 is the model's
+/// own key.
+fn lod_key(key: &str, level: usize) -> String {
+    format!("{key}#lod{level}")
+}
+
+/// Which of a model's levels of detail the game draws at LOD `metric`: the last whose
+/// switch point the metric has reached, with 0 the full detail. `switches` holds the
+/// switch points of the lower levels, from the most detailed down.
+fn lod_level(switches: &[f32], metric: f32) -> usize {
+    switches.iter().take_while(|switch| **switch <= metric).count()
+}
+
+/// Whether a prop with fade distance `fade_max` is past it at `distance`, so the game
+/// does not draw it. A fade distance of zero or less never hides a prop.
+fn faded(fade_max: f32, distance: f32) -> bool {
+    fade_max > 0.0 && distance > fade_max
+}
+
+/// How the 3D view thins out props by distance, as the game does: hiding them past their
+/// fade distance and drawing their lower levels of detail as they get small on screen.
+#[derive(Clone, Copy, Debug)]
+struct PropDetail {
+    /// Where distances are measured from.
+    eye: Vec3,
+    /// Whether props past their fade distance are left out.
+    fades: bool,
+    /// The game's LOD metric per unit of distance, zero to always draw full detail. The
+    /// metric is 100 divided by the height in pixels of a sphere half a unit across at
+    /// the prop's origin, which is `200 * distance * tan(vertical fov / 2) / height`, or
+    /// with the horizontal field of view, `200 * distance * tan(fov / 2) / width`.
+    lod_per_unit: f32,
+}
+
+impl PropDetail {
+    /// How the camera's view thins out props, for a view `width` pixels wide.
+    fn new(filter: ViewFilter, camera: &Camera3D, width: u32) -> Self {
+        let half = (camera.fov.clamp(1.0, 179.0).to_radians() * 0.5).tan() as f32;
+        Self {
+            eye: camera.position.as_vec3(),
+            fades: filter.prop_fades,
+            lod_per_unit: if filter.model_lods {
+                200.0 * half / width.max(1) as f32
+            } else {
+                0.0
+            },
+        }
+    }
+
+    /// The same, measured from `eye`, such as where the camera stands in the 3D skybox.
+    fn from(self, eye: Vec3) -> Self {
+        Self { eye, ..self }
+    }
+
+    /// The key of the model to draw for a prop of `model`, uploaded under `key`, with its
+    /// origin at `origin` and fade distance `fade_max`; `None` when it has faded out.
+    fn key<'a>(&self, key: &'a str, model: &'a GpuModel, fade_max: f32, origin: Vec3) -> Option<&'a str> {
+        let distance = origin.distance(self.eye);
+        if self.fades && faded(fade_max, distance) {
+            return None;
+        }
+        if self.lod_per_unit <= 0.0 || model.lods.is_empty() {
+            return Some(key);
+        }
+        let switches: Vec<f32> = model.lods.iter().map(|(switch, _)| *switch).collect();
+        match lod_level(&switches, distance * self.lod_per_unit) {
+            0 => Some(key),
+            level => Some(model.lods[level - 1].1.as_str()),
+        }
+    }
+}
+
 fn view_projection(camera: &Camera3D, aspect: f32) -> Mat4 {
     camera.view_projection(f64::from(aspect)).as_mat4()
 }
@@ -3490,7 +3610,33 @@ fn pipeline(
 
 #[cfg(test)]
 mod tests {
-    use super::line_spans;
+    use super::{faded, line_spans, lod_key, lod_level};
+
+    #[test]
+    fn lod_level_keeps_full_detail_up_close() {
+        assert_eq!(lod_level(&[10.0, 20.0, 40.0], 5.0), 0);
+        assert_eq!(lod_level(&[], 500.0), 0);
+    }
+
+    #[test]
+    fn lod_level_takes_the_last_switch_point_reached() {
+        assert_eq!(lod_level(&[10.0, 20.0, 40.0], 10.0), 1);
+        assert_eq!(lod_level(&[10.0, 20.0, 40.0], 39.0), 2);
+        assert_eq!(lod_level(&[10.0, 20.0, 40.0], 400.0), 3);
+    }
+
+    #[test]
+    fn lod_keys_name_the_level() {
+        assert_eq!(lod_key("models/props/bench.mdl", 2), "models/props/bench.mdl#lod2");
+    }
+
+    #[test]
+    fn props_fade_only_past_a_positive_distance() {
+        assert!(!faded(0.0, 100_000.0));
+        assert!(!faded(-1.0, 100_000.0));
+        assert!(!faded(2048.0, 2048.0));
+        assert!(faded(2048.0, 2049.0));
+    }
 
     #[test]
     fn line_spans_stay_in_one_buffer_when_they_fit() {

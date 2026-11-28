@@ -932,6 +932,12 @@ pub struct ViewOptions {
     /// Draw the 3D skybox behind the map's sky faces in the 3D views, around the
     /// sky_camera and scaled up as the game shows it.
     pub skybox_3d: bool,
+    /// Hide props in the 3D views past their fade distance (`fademaxdist`), as the game
+    /// does.
+    pub prop_fades: bool,
+    /// Draw props with the simpler level-of-detail meshes their models carry as they get
+    /// smaller on screen, at the distances the game switches them.
+    pub model_lods: bool,
     /// Draw editor-only helpers in the 3D views: point entity boxes, editor sprites and
     /// the editor models some classes show.
     pub helpers: bool,
@@ -985,6 +991,8 @@ impl Default for ViewOptions {
             nodraw: true,
             sky_textures: true,
             skybox_3d: true,
+            prop_fades: true,
+            model_lods: true,
             draw_distance: crate::view3d::DEFAULT_DRAW_DISTANCE,
             fov: crate::view3d::DEFAULT_FOV,
             camera_preview: true,

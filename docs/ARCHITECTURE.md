@@ -336,8 +336,11 @@ them, which takes a quarter to an eighth of the memory of decoded pixels; other 
 are decoded, and a texture stored without small sizes is scaled down to fit. Materials
 that cannot be found render as Hammer's pink and black checkers.
 
-`load_model` reads a studio model's `.mdl`, `.dx90.vtx` and `.vvd` through `vmdl` and keeps
-the first level of detail with skin 0. Each mesh's material is resolved against the
+`load_model` reads a studio model's `.mdl`, `.dx90.vtx` and `.vvd` through `vmdl` with
+skin 0: the first level of detail as `meshes`, and each lower one in `lods` with its switch
+point. `vmdl` builds only the first level, so `lower_lod_strips` walks the `.vtx` itself for
+the others; every level indexes the same vertices. Shadow levels (negative switch points)
+are left out. Each mesh's material is resolved against the
 model's `$cdmaterials` folders in order, as the engine does. The parser panics on some
 features it lacks (animations in separate blocks), so a panic counts as a failed load.
 The editor loads every model a map uses in parallel when the map opens and keeps them in
@@ -698,6 +701,15 @@ changes, never for selection changes or camera moves:
   resize drag multiplies its transform into their matrices. In the scene a prop is an
   entity whose box is its model's rotated bounds, so picking, selection and the 2D views
   treat it like any other entity.
+- Each lower level of detail of a model is uploaded as a model of its own, keyed
+  `<model>#lod<n>`, with its own indices over a clone of the full model's vertex buffer.
+  While the instance buffer is built, `PropDetail` drops props past their `fademaxdist`
+  and swaps in the level the game would draw: its LOD metric is 100 over the pixel height
+  of a one-unit sphere at the prop's origin, `200 * distance * tan(fov / 2) / width` with
+  the horizontal field of view, and the last level whose switch point it has reached wins.
+  The 3D skybox measures from where the camera stands in it. Every draw path finds the
+  level by its key, so none of them needed changing; shadows and the selection glow keep
+  the full model.
 - The 2D views share one set of every brush edge in world space; each view only sets an
   orthographic matrix, so panning and zooming cost almost nothing. Lines (edges, prop
   wireframes, outlines) are kept in as many vertex buffers as it takes to stay under the

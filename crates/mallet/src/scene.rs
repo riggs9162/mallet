@@ -752,6 +752,9 @@ pub struct ModelInstance {
     /// An editor model from the FGD class, such as an AI node's cube, rather than the
     /// entity's own model.
     pub helper: bool,
+    /// The prop's `fademaxdist`: past this distance from the camera the game no longer
+    /// draws it. Zero when it never fades.
+    pub fade_max: f32,
 }
 
 /// The geometry of one brush or point entity.
@@ -2186,6 +2189,7 @@ fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache)
             transform,
             casts_shadows: own_model && !shadows_off,
             helper: !own_model,
+            fade_max: if own_model { fade_distance(entity) } else { 0.0 },
         }),
         sprite: None,
         text: None,
@@ -2640,6 +2644,16 @@ fn box_faces(bounds: &Bounds) -> Vec<SceneFace> {
         .collect()
 }
 
+/// A prop's `fademaxdist`, the distance past which the game stops drawing it; zero when
+/// the key is missing, unreadable or not above zero, as the game then never fades it.
+pub fn fade_distance(entity: &Entity) -> f32 {
+    entity
+        .get("fademaxdist")
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|distance| distance.is_finite() && *distance > 0.0)
+        .unwrap_or(0.0)
+}
+
 /// Model space to world for a prop: `origin`, then `angles` (pitch, yaw, roll in degrees,
 /// applied roll first, then pitch, then yaw, like the engine), then `modelscale`.
 pub fn entity_transform(origin: DVec3, entity: &Entity) -> DMat4 {
@@ -2701,6 +2715,18 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn fade_distance_reads_only_positive_distances() {
+        let mut entity = Entity::default();
+        assert_eq!(fade_distance(&entity), 0.0);
+        entity.set("fademaxdist", " 1500 ");
+        assert_eq!(fade_distance(&entity), 1500.0);
+        entity.set("fademaxdist", "-1");
+        assert_eq!(fade_distance(&entity), 0.0);
+        entity.set("fademaxdist", "far");
+        assert_eq!(fade_distance(&entity), 0.0);
+    }
+
     fn box_mesh(owner: Owner, min: DVec3, max: DVec3) -> WireMesh {
         let bounds = Bounds { min, max };
         WireMesh {
@@ -2741,6 +2767,7 @@ mod tests {
                 material: "fence".to_owned(),
                 indices: vec![0, 1, 2],
             }],
+            lods: Vec::new(),
             min: [-32.0, -32.0, 0.0],
             max: [32.0, 32.0, 64.0],
         };
@@ -2755,6 +2782,7 @@ mod tests {
             transform,
             casts_shadows: true,
             helper: false,
+            fade_max: 0.0,
         });
         let models = ModelCache::from([("fence.mdl".to_owned(), Some(Arc::new(model)))]);
         (prop, models)

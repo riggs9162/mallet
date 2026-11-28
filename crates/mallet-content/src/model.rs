@@ -24,11 +24,27 @@ pub struct ModelMesh {
     pub indices: Vec<u32>,
 }
 
-/// A model's highest-detail geometry with its default skin.
+/// One of a model's lower levels of detail: fewer triangles over the same vertices, which
+/// the game swaps in once the model is small enough on screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelLod {
+    /// When the game switches to this level: the `$lod` value it was compiled with, which
+    /// it compares with 100 divided by the height in pixels of a sphere of half a unit's
+    /// radius at the model's origin.
+    pub switch_point: f32,
+    pub meshes: Vec<ModelMesh>,
+}
+
+/// A model's geometry with its default skin: the highest detail, and the lower levels of
+/// detail it was compiled with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     pub vertices: Vec<ModelVertex>,
+    /// The highest level of detail.
     pub meshes: Vec<ModelMesh>,
+    /// The lower levels of detail, in order, each switched in further away than the one
+    /// before; empty for a model compiled with one level. They index [`Model::vertices`].
+    pub lods: Vec<ModelLod>,
     /// Smallest corner of the model's box: the hull the model was compiled with, as
     /// Hammer and the game use, or the geometry's bounds when it has none.
     pub min: [f32; 3],
@@ -311,6 +327,7 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
             .collect(),
         vertices: 0,
     };
+    let lower_lods = lower_lod_strips(&mdl, &vtx);
     let model = vmdl::Model::from_parts(mdl, vtx, vvd);
     details.skins = model.skin_tables().count().max(1);
     let (hull_min, hull_max) = model.bounding_box();
@@ -340,36 +357,59 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
         .skin_tables()
         .nth(variant.skin)
         .or_else(|| model.skin_tables().next());
-    let mut meshes = Vec::new();
-    for (number, mesh) in model.meshes().enumerate() {
+    // One mesh of a level of detail: `number` counts meshes across the whole model, as
+    // the body groups own them; `None` when its body group choice is not shown or it has
+    // no whole triangle.
+    let mesh_of = |number: usize, material_index: i32, strip: &mut dyn Iterator<Item = usize>| {
         let hidden = shown.as_ref().is_some_and(|shown| {
             mesh_owners
                 .get(number)
                 .is_some_and(|(group, choice)| shown.get(*group) != Some(choice))
         });
         if hidden {
-            continue;
+            return None;
         }
-        let index = mesh.material_index();
         let texture = skin
             .as_ref()
-            .and_then(|skin| skin.texture(index))
-            .or_else(|| model.textures().get(index as usize).map(|info| info.name.as_str()))
+            .and_then(|skin| skin.texture(material_index))
+            .or_else(|| {
+                model
+                    .textures()
+                    .get(material_index as usize)
+                    .map(|info| info.name.as_str())
+            })
             .unwrap_or_default();
-        let indices: Vec<u32> = mesh
-            .vertex_strip_indices()
-            .flatten()
+        let indices: Vec<u32> = strip
             .filter(|index| *index < vertices.len())
             .map(|index| index as u32)
             .collect();
-        if indices.len() < 3 {
-            continue;
-        }
-        meshes.push(ModelMesh {
+        (indices.len() >= 3).then(|| ModelMesh {
             material: resolve_material(filesystem, &directories, texture),
             indices,
-        });
-    }
+        })
+    };
+    let meshes: Vec<ModelMesh> = model
+        .meshes()
+        .enumerate()
+        .filter_map(|(number, mesh)| {
+            mesh_of(
+                number,
+                mesh.material_index(),
+                &mut mesh.vertex_strip_indices().flatten(),
+            )
+        })
+        .collect();
+    let lods: Vec<ModelLod> = lower_lods
+        .into_iter()
+        .map(|(switch_point, strips)| ModelLod {
+            switch_point,
+            meshes: strips
+                .into_iter()
+                .filter_map(|(number, material, indices)| mesh_of(number, material, &mut indices.into_iter()))
+                .collect(),
+        })
+        .filter(|lod| !lod.meshes.is_empty())
+        .collect();
 
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
@@ -394,11 +434,71 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
         Model {
             vertices,
             meshes,
+            lods,
             min,
             max,
         },
         details,
     ))
+}
+
+/// The triangles of every level of detail below the highest, read from the `.vtx` the way
+/// the parser reads the highest one: for each level, its switch point and, for each of
+/// its meshes, the mesh's number across the whole model, its material index and its
+/// triangle list as indices into the model's vertices. A shadow level (switch point
+/// below zero) is left out, as the game does not draw it.
+///
+/// Every level indexes the same vertices: the `.vvd`'s vertices for the highest level
+/// are all of them, and a lower level's strips name vertices of their mesh as the
+/// highest level's do.
+#[allow(clippy::type_complexity)]
+fn lower_lod_strips(mdl: &Mdl, vtx: &Vtx) -> Vec<(f32, Vec<(usize, i32, Vec<usize>)>)> {
+    let levels = vtx
+        .body_parts
+        .iter()
+        .flat_map(|part| part.models.iter())
+        .map(|model| model.lods.len())
+        .max()
+        .unwrap_or(0);
+    (1..levels)
+        .filter_map(|level| {
+            let mut switch_point = None;
+            let mut meshes = Vec::new();
+            let mut number = 0;
+            let parts = mdl.body_parts.iter().zip(&vtx.body_parts);
+            for (mdl_part, vtx_part) in parts {
+                for (mdl_model, vtx_model) in mdl_part.models.iter().zip(&vtx_part.models) {
+                    // A sub-model with fewer levels draws its lowest one from there on.
+                    let lod = vtx_model.lods.get(level).or_else(|| vtx_model.lods.last());
+                    if let Some(lod) = vtx_model.lods.get(level) {
+                        switch_point =
+                            Some(switch_point.map_or(lod.switch_point, |point: f32| point.max(lod.switch_point)));
+                    }
+                    let model_offset = mdl_model.vertex_offset as usize;
+                    for (index, mdl_mesh) in mdl_model.meshes.iter().enumerate() {
+                        let strip = lod.and_then(|lod| lod.meshes.get(index)).map(|vtx_mesh| {
+                            let offset = mdl_mesh.vertex_offset as usize + model_offset;
+                            vtx_mesh
+                                .strip_groups
+                                .iter()
+                                .flat_map(|group| {
+                                    group.strips.iter().flat_map(move |strip| {
+                                        strip.indices().filter_map(move |index| {
+                                            let vertex = group.vertices.get(*group.indices.get(index)? as usize)?;
+                                            Some(vertex.original_mesh_vertex_id as usize + offset)
+                                        })
+                                    })
+                                })
+                                .collect::<Vec<usize>>()
+                        });
+                        meshes.push((number, mdl_mesh.material, strip.unwrap_or_default()));
+                        number += 1;
+                    }
+                }
+            }
+            switch_point.filter(|point| *point >= 0.0).map(|point| (point, meshes))
+        })
+        .collect()
 }
 
 /// The `prop_data` section of a model's keyvalues, which lies at their top or inside

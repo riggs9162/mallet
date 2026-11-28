@@ -585,6 +585,20 @@ fn viewports_section(ui: &mut egui::Ui, editor: &mut Editor, dirty: &mut bool) {
                 .add(egui::Slider::new(&mut view.fov, 50.0..=120.0).integer().suffix("°"))
                 .changed();
             ui.end_row();
+            ui.label("Prop fades").on_hover_text(
+                "Hide props past their fade distance (fademaxdist) in the 3D view, as the game does.",
+            );
+            *dirty |= ui
+                .checkbox(&mut view.prop_fades, "Hide props past their fade distance")
+                .changed();
+            ui.end_row();
+            ui.label("Model detail").on_hover_text(
+                "Draw props with their models' simpler levels of detail as they get small on screen, at the distances the game switches them.",
+            );
+            *dirty |= ui
+                .checkbox(&mut view.model_lods, "Use lower levels of detail for distant props")
+                .changed();
+            ui.end_row();
             camera_preview_rows(ui, view, dirty);
             ui.label("Camera speed");
             *dirty |= ui

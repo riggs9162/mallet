@@ -2329,6 +2329,8 @@ impl Editor {
             nodraw: self.config.view.nodraw,
             sky_textures: self.config.view.sky_textures,
             skybox_3d: self.config.view.skybox_3d,
+            prop_fades: self.config.view.prop_fades,
+            model_lods: self.config.view.model_lods,
         }
     }
 
