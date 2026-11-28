@@ -16,9 +16,8 @@ Hammer's texture tool with a texture browser that loads every mounted game's mat
 Hammer's displacements with painting, sewing and blended textures, a
 model browser with thumbnails and a preview you can turn, and
 a Hammer++-style 3D Lighting Preview that lights the map with every Source light entity, and a
-sound preview that plays the map's soundscapes and ambient sounds as the game would. A
-built-in MCP server lets AI agents inspect and edit maps, compile them and take
-screenshots. It is a work in progress: see the [roadmap](docs/ROADMAP.md) for what comes next.
+sound preview that plays the map's soundscapes and ambient sounds as the game would.
+It is a work in progress: see the [roadmap](docs/ROADMAP.md) for what comes next.
 
 ## Running
 
@@ -695,32 +694,19 @@ Options and the rest), and their sizes, are remembered between runs in
 `%APPDATA%\Mallet\data` on Windows or `~/.local/share/mallet` on Linux. Set
 `MALLET_PROFILE` to keep a separate layout, as test copies do.
 
-## AI agents
+## Automation
 
-While Mallet runs, its MCP server listens on `http://127.0.0.1:7414/mcp`; Mallet Options >
-AI agents can change the port or turn it off. The included
-`.mcp.json` registers it for clients such as Claude Code. See
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the tool list and design notes.
+While Mallet runs, a local automation interface (an MCP server) on
+`http://127.0.0.1:7414/mcp` lets other programs on your computer inspect and edit the open
+map, compile it and take screenshots. Mallet Options > AI agents changes the port or turns
+it off. The included `.mcp.json` registers it for MCP clients, and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists its tools.
 
-Agents work in their own view by default, so you can keep looking around while one edits.
-An agent has its own tab, camera, 2D views, grid, selection and tools; its changes to the
-map show in your viewports straight away, but your camera, selection and tab stay where you
-left them. A pink camera marker in your viewports shows where it is looking while it
-works on the map you have open. It cannot click or type into the window or open panels there. Turn off "Agents
-work in their own view" in Mallet Options > AI agents to let agents drive the window
-itself, for example to test tools with `send_input`.
+A connected program works in its own view by default: its own tab, camera, 2D views, grid,
+selection and tools. Its changes show in your viewports straight away and undo with Ctrl+Z,
+while your camera, selection and tab stay where you left them. Turn off "Agents work in
+their own view" in the same panel to let it drive the window itself, for example to test
+tools with `send_input`.
 
-Agents can look before they choose, as you do in the browsers: they get a picture of
-material or model thumbnails to pick from, the size and prop classes of a model, and what
-a soundscape plays, read straight from the game's scripts. They can also find and change
-objects in bulk, by class, material or place, trace lines to find floors and walls, read a
-map again after a generator has rewritten its file, and paste another map file in. An
-agent may send many steps as one batch, and everything a batch changes undoes with a
-single Ctrl+Z.
-
-[skills/mallet-mapping](skills/mallet-mapping/SKILL.md) is a skill that teaches an agent to
-build maps the way experienced mappers do: in stages with a quality gate each, from a
-dev-texture blockout through gameplay, architecture, lighting, detail and optimisation to
-a release build, with the measurements, lighting and visibility rules each stage needs.
-Copy or link the folder into your agent's skills folder (`~/.claude/skills` for Claude
-Code) to use it.
+[skills/mallet-mapping](skills/mallet-mapping/SKILL.md) holds staged mapping guidelines for
+clients that read skill files.
