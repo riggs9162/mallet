@@ -698,8 +698,11 @@ changes, never for selection changes or camera moves:
   resize drag multiplies its transform into their matrices. In the scene a prop is an
   entity whose box is its model's rotated bounds, so picking, selection and the 2D views
   treat it like any other entity.
-- The 2D views share one buffer of every brush edge in world space; each view only sets an
-  orthographic matrix, so panning and zooming cost almost nothing.
+- The 2D views share one set of every brush edge in world space; each view only sets an
+  orthographic matrix, so panning and zooming cost almost nothing. Lines (edges, prop
+  wireframes, outlines) are kept in as many vertex buffers as it takes to stay under the
+  device's largest buffer, so a map with many instances and props never asks for one
+  buffer bigger than the graphics card allows.
 - Each slot remembers a fingerprint of what its image was drawn from (camera or view,
   scene generations, overlay, size, texture uploads). When nothing changed, the image is
   shown again without drawing.

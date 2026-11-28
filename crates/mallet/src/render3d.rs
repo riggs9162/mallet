@@ -505,10 +505,90 @@ struct Translucent {
     draws: Vec<TranslucentDraw>,
 }
 
-/// Lines in one vertex buffer.
+/// Lines in vertex buffers. A map with many instances or props can have more line
+/// vertices than the device allows in one buffer, so they are spread over as many
+/// buffers as it takes: each holds `per_part` vertices (the last one may hold fewer),
+/// and `count` of them, counted across all the buffers, are in use.
 struct LineMesh {
-    buffer: wgpu::Buffer,
+    parts: Vec<wgpu::Buffer>,
+    per_part: u32,
     count: u32,
+}
+
+impl LineMesh {
+    /// Empty vertex buffers with room for `capacity` line vertices, none of them larger
+    /// than the device allows.
+    fn with_capacity(device: &wgpu::Device, label: &str, capacity: u32) -> Self {
+        let per_part = line_vertices_per_buffer(device);
+        let capacity = capacity.max(2);
+        let parts = (0..capacity.div_ceil(per_part))
+            .map(|part| {
+                let vertices = (capacity - part * per_part).min(per_part);
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: u64::from(vertices) * LINE_VERTEX_SIZE,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            })
+            .collect();
+        Self {
+            parts,
+            per_part,
+            count: 0,
+        }
+    }
+
+    /// Writes `vertices` from vertex `start` on, splitting them where they cross from
+    /// one buffer into the next.
+    fn write(&self, queue: &wgpu::Queue, start: u32, vertices: &[LineVertex]) {
+        for (part, offset, range) in line_spans(start, vertices.len(), self.per_part) {
+            queue.write_buffer(
+                &self.parts[part],
+                u64::from(offset) * LINE_VERTEX_SIZE,
+                bytemuck::cast_slice(&vertices[range]),
+            );
+        }
+    }
+
+    /// Draws the vertices in use, one buffer after another, with whatever pipeline and
+    /// bind groups the pass has set.
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let mut left = self.count;
+        for part in &self.parts {
+            if left == 0 {
+                break;
+            }
+            let vertices = left.min(self.per_part);
+            pass.set_vertex_buffer(0, part.slice(..u64::from(vertices) * LINE_VERTEX_SIZE));
+            pass.draw(0..vertices, 0..1);
+            left -= vertices;
+        }
+    }
+}
+
+/// Where `len` vertices written from vertex `start` land when each buffer holds
+/// `per_part`: for each buffer touched, its index, the first vertex written in it, and
+/// the range of the written vertices that goes there.
+fn line_spans(start: u32, len: usize, per_part: u32) -> Vec<(usize, u32, Range<usize>)> {
+    let mut spans = Vec::new();
+    let mut at = start;
+    let mut done = 0;
+    while done < len {
+        let offset = at % per_part;
+        let take = ((per_part - offset) as usize).min(len - done);
+        spans.push(((at / per_part) as usize, offset, done..done + take));
+        at += take as u32;
+        done += take;
+    }
+    spans
+}
+
+/// How many line vertices fit in one vertex buffer on this device, kept even so that the
+/// two ends of a line are never split between buffers.
+fn line_vertices_per_buffer(device: &wgpu::Device) -> u32 {
+    let most = device.limits().max_buffer_size / LINE_VERTEX_SIZE;
+    (most.min(u64::from(u32::MAX)) as u32 & !1).max(2)
 }
 
 /// Lines kept with the key of what they were built from; `None` inside when there were
@@ -1378,8 +1458,7 @@ impl Renderer3D {
                 (CameraStyle::Wireframe, _) => {
                     if let Some(edges) = self.static_edges() {
                         pass.set_pipeline(&self.line_pipeline);
-                        pass.set_vertex_buffer(0, edges.buffer.slice(..));
-                        pass.draw(0..edges.count, 0..1);
+                        edges.draw(&mut pass);
                     }
                 }
                 (_, None) => {}
@@ -1493,8 +1572,7 @@ impl Renderer3D {
     fn draw_lines(&self, pass: &mut wgpu::RenderPass<'_>, lines: Option<&LineMesh>) {
         if let Some(lines) = lines {
             pass.set_pipeline(&self.line_pipeline);
-            pass.set_vertex_buffer(0, lines.buffer.slice(..));
-            pass.draw(0..lines.count, 0..1);
+            lines.draw(pass);
         }
     }
 
@@ -1800,16 +1878,12 @@ impl Renderer3D {
         }
         let count = vertices.len() as u32;
         let capacity = count + count / SPARE_EDGE_SHARE + SPARE_EDGES;
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mallet edges"),
-            size: u64::from(capacity) * LINE_VERTEX_SIZE,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        self.queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&vertices));
+        let mut mesh = LineMesh::with_capacity(&self.device, "mallet edges", capacity);
+        mesh.write(&self.queue, 0, &vertices);
+        mesh.count = count;
         self.edges = Some(EdgeCache {
             generation,
-            mesh: LineMesh { buffer, count },
+            mesh,
             capacity,
             slots,
         });
@@ -1934,10 +2008,8 @@ impl Renderer3D {
                 selection,
                 tools.as_ref(),
             ];
-            for lines in layers.into_iter().flatten()
-            {
-                pass.set_vertex_buffer(0, lines.buffer.slice(..));
-                pass.draw(0..lines.count, 0..1);
+            for lines in layers.into_iter().flatten() {
+                lines.draw(&mut pass);
             }
         }
         self.queue.submit([encoder.finish()]);
@@ -2666,15 +2738,11 @@ impl Renderer3D {
         if vertices.is_empty() {
             return None;
         }
-        let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mallet lines"),
-            contents: bytemuck::cast_slice(vertices),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
-        Some(LineMesh {
-            buffer,
-            count: vertices.len() as u32,
-        })
+        let count = vertices.len() as u32;
+        let mut mesh = LineMesh::with_capacity(&self.device, "mallet lines", count);
+        mesh.write(&self.queue, 0, vertices);
+        mesh.count = count;
+        Some(mesh)
     }
 }
 
@@ -2730,13 +2798,6 @@ fn rewrite_edges(queue: &wgpu::Queue, edges: &mut EdgeCache, scene: &Scene) -> b
         return false;
     }
     edges.slots.resize(scene.meshes.len(), (0, 0));
-    let write = |start: u32, vertices: &[LineVertex]| {
-        queue.write_buffer(
-            &edges.mesh.buffer,
-            u64::from(start) * LINE_VERTEX_SIZE,
-            bytemuck::cast_slice(vertices),
-        );
-    };
     for at in changed {
         let Some(mesh) = scene.meshes.get(at) else {
             return false;
@@ -2747,14 +2808,15 @@ fn rewrite_edges(queue: &wgpu::Queue, edges: &mut EdgeCache, scene: &Scene) -> b
         let count = vertices.len() as u32;
         if count <= room {
             vertices.resize(room as usize, bytemuck::Zeroable::zeroed());
-            write(start, &vertices);
+            edges.mesh.write(queue, start, &vertices);
             continue;
         }
         if edges.mesh.count + count > edges.capacity {
             return false;
         }
-        write(start, &vec![bytemuck::Zeroable::zeroed(); room as usize]);
-        write(edges.mesh.count, &vertices);
+        let blank = vec![bytemuck::Zeroable::zeroed(); room as usize];
+        edges.mesh.write(queue, start, &blank);
+        edges.mesh.write(queue, edges.mesh.count, &vertices);
         edges.slots[at] = (edges.mesh.count, count);
         edges.mesh.count += count;
     }
@@ -3424,4 +3486,32 @@ fn pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line_spans;
+
+    #[test]
+    fn line_spans_stay_in_one_buffer_when_they_fit() {
+        assert_eq!(line_spans(4, 6, 100), vec![(0, 4, 0..6)]);
+    }
+
+    #[test]
+    fn line_spans_split_where_a_buffer_ends() {
+        assert_eq!(line_spans(96, 10, 100), vec![(0, 96, 0..4), (1, 0, 4..10)]);
+    }
+
+    #[test]
+    fn line_spans_cross_several_buffers() {
+        assert_eq!(
+            line_spans(150, 260, 100),
+            vec![(1, 50, 0..50), (2, 0, 50..150), (3, 0, 150..250), (4, 0, 250..260)]
+        );
+    }
+
+    #[test]
+    fn line_spans_of_nothing_write_nothing() {
+        assert!(line_spans(7, 0, 100).is_empty());
+    }
 }
