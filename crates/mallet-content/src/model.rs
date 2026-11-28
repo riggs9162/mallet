@@ -281,6 +281,49 @@ pub fn load_model_variant(
         .unwrap_or_else(|_| Err(format!("{path} uses features the model parser does not support")))
 }
 
+/// Where the model's own name sits in an `.mdl` header: after the id, version and checksum.
+const HEADER_NAME: std::ops::Range<usize> = 12..76;
+/// Where the header keeps its body part count and the offset of the first body part.
+const BODY_PARTS_OFFSET: usize = 232;
+/// The size of one body part record and of one model record inside it, whose first 64
+/// bytes are the model's name.
+const BODY_PART_SIZE: usize = 16;
+const SUBMODEL_SIZE: usize = 148;
+const NAME_SIZE: usize = 64;
+
+/// Puts a terminating zero in each fixed 64-byte name that has none: the header's own
+/// name and every body part model's. Studiomdl fills the whole field when a name is 64
+/// characters or longer, and the engine copies it with a length limit, but the parser
+/// refuses a name with no zero. Ported models named after long source meshes hit this.
+fn terminate_names(mut data: Vec<u8>) -> Vec<u8> {
+    fn terminate(data: &mut [u8], start: usize) {
+        if let Some(name) = data.get_mut(start..start + NAME_SIZE) {
+            if !name.contains(&0) {
+                name[NAME_SIZE - 1] = 0;
+            }
+        }
+    }
+    let int = |data: &[u8], at: usize| {
+        data.get(at..at + 4)
+            .map_or(0, |bytes| i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    };
+    terminate(&mut data, HEADER_NAME.start);
+    let parts = int(&data, BODY_PARTS_OFFSET).clamp(0, 256) as usize;
+    let first = int(&data, BODY_PARTS_OFFSET + 4).max(0) as usize;
+    for part in 0..parts {
+        let record = first + part * BODY_PART_SIZE;
+        let models = int(&data, record + 4).clamp(0, 1024) as usize;
+        let offset = int(&data, record + 12);
+        let Some(models_at) = record.checked_add_signed(offset as isize) else {
+            continue;
+        };
+        for model in 0..models {
+            terminate(&mut data, models_at + model * SUBMODEL_SIZE);
+        }
+    }
+    data
+}
+
 fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<(Model, ModelDetails), String> {
     let path = normalize(path);
     let base = path.strip_suffix(".mdl").unwrap_or(&path);
@@ -289,7 +332,7 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
             .read(&format!("{base}{suffix}"))
             .ok_or_else(|| format!("{base}{suffix} not found"))
     };
-    let mdl = Mdl::read(&read(".mdl")?).map_err(|error| error.to_string())?;
+    let mdl = Mdl::read(&terminate_names(read(".mdl")?)).map_err(|error| error.to_string())?;
     let vtx_data = read(".dx90.vtx").or_else(|_| read(".vtx"))?;
     let vtx = Vtx::read(&vtx_data).map_err(|error| error.to_string())?;
     let vvd = Vvd::read(&read(".vvd")?).map_err(|error| error.to_string())?;

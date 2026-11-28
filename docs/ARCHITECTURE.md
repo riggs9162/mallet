@@ -342,7 +342,9 @@ that cannot be found render as Hammer's pink and black checkers.
 
 `load_model` reads a studio model's `.mdl`, `.dx90.vtx` and `.vvd` through `vmdl` with
 skin 0: the first level of detail as `meshes`, and each lower one in `lods` with its switch
-point. `vmdl` builds only the first level, so `lower_lod_strips` walks the `.vtx` itself for
+point. `vmdl` refuses a fixed 64-byte name with no terminating zero, which studiomdl writes
+for names of 64 characters or more and the engine accepts, so `terminate_names` puts a
+zero at the end of the header's name and each body part model's before parsing. `vmdl` builds only the first level, so `lower_lod_strips` walks the `.vtx` itself for
 the others; every level indexes the same vertices. Shadow levels (negative switch points)
 are left out. Each mesh's material is resolved against the
 model's `$cdmaterials` folders in order, as the engine does. The parser panics on some
