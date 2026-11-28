@@ -720,6 +720,12 @@ changes, never for selection changes or camera moves:
   (`TranslucentDraw::Uploaded`). Only faces made for the frame, the selection's tinted copy
   and sprites, are copied into a per-frame buffer. A city of blended displacements has
   hundreds of thousands of layer vertices, and copying them every frame cost over 20 ms.
+- The device is asked for the card's own largest buffer (`max_buffer_size`) instead of
+  wgpu's 256 MB default, and the face uploads never exceed whatever the device allows:
+  `upload_cells` gives each chunk that would overflow the shared buffer a buffer of its
+  own (`Chunk::own`), and `upload_translucent` leaves the faces past the limit to the
+  per-frame copy. A district of a hundred displacement tiles came to 309 MB of opaque
+  faces and used to stop Mallet with a wgpu validation panic.
 - A 2D view's image is kept while nothing it draws changes. Its signature hashes the
   overlay without `view_camera`, the 3D camera's pyramid, which is painted over the image
   afterwards, so flying the 3D camera does not redraw every 2D view and its prop wireframes.

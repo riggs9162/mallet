@@ -67,7 +67,9 @@ prop is drawn with the simpler level of detail its model carries for that size o
 switching at the model's own `$lod` distances. Both keep big maps quick; turn either off in
 Options > Viewports to see every prop at full detail. Blended displacement ground is uploaded to the
 graphics card once rather than every frame, and flying the 3D camera no longer redraws the
-2D views, so a large outdoor map stays smooth to fly through.
+2D views, so a large outdoor map stays smooth to fly through. Maps with more geometry than
+one graphics buffer holds are spread over several, so a whole district of displacements
+opens instead of stopping Mallet.
 
 Without a path it starts with a new, empty map, like Hammer. You can also open a map with
 File > Open or by dropping a `.vmf` or `.mallet` file onto the window.

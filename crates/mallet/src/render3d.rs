@@ -94,6 +94,10 @@ pub fn wgpu_setup() -> eframe::egui_wgpu::WgpuSetup {
         device_descriptor: Arc::new(move |adapter| {
             let mut descriptor = describe(adapter);
             descriptor.required_features |= adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
+            // wgpu asks for 256 MB buffers at most unless told otherwise; a big map's faces
+            // need more, and the card usually allows far more.
+            descriptor.required_limits.max_buffer_size =
+                descriptor.required_limits.max_buffer_size.max(adapter.limits().max_buffer_size);
             descriptor
         }),
         ..defaults
@@ -2512,7 +2516,16 @@ impl Renderer3D {
     /// went, so a frame draws them from there without copying them.
     fn upload_translucent(&self, faces: &mut [TranslucentFace]) -> Option<wgpu::Buffer> {
         const VERTEX_SIZE: usize = std::mem::size_of::<FaceVertex>();
-        let count: usize = faces.iter().map(|face| face.vertices.len()).sum();
+        let most = (self.device.limits().max_buffer_size / VERTEX_SIZE as u64) as usize;
+        // Faces past the largest buffer the device allows stay out of it; a frame copies
+        // those into its own buffer as it does a selection's.
+        let mut count = 0usize;
+        for face in faces.iter_mut() {
+            face.uploaded = None;
+            if count + face.vertices.len() <= most {
+                count += face.vertices.len();
+            }
+        }
         if count == 0 {
             return None;
         }
@@ -2526,6 +2539,9 @@ impl Renderer3D {
             let mut mapped = buffer.slice(..).get_mapped_range_mut();
             let mut written = 0usize;
             for face in faces.iter_mut() {
+                if written + face.vertices.len() > count {
+                    continue;
+                }
                 let bytes: &[u8] = bytemuck::cast_slice(&face.vertices);
                 let start = written * VERTEX_SIZE;
                 mapped[start..start + bytes.len()].copy_from_slice(bytes);
@@ -2810,14 +2826,49 @@ impl Renderer3D {
 
     /// Puts every chunk's triangles into one vertex buffer, batched by texture. They are
     /// written straight into the buffer, so a large map's faces are not copied once more
-    /// in memory on the way.
+    /// in memory on the way. Chunks that would take the buffer past the largest the device
+    /// allows get a buffer of their own instead.
     fn upload_cells(&self, cells: &HashMap<[i32; 3], CellFaces>) -> FaceMesh {
         const VERTEX_SIZE: usize = std::mem::size_of::<FaceVertex>();
-        let count: usize = cells
-            .values()
-            .flat_map(|cell| cell.by_texture.values())
-            .map(Vec::len)
-            .sum();
+        let most = (self.device.limits().max_buffer_size / VERTEX_SIZE as u64) as usize;
+        let size = |cell: &CellFaces| cell.by_texture.values().map(Vec::len).sum::<usize>();
+        let mut shared = Vec::with_capacity(cells.len());
+        let mut apart = Vec::new();
+        let mut count = 0;
+        for (at, cell) in cells {
+            let n = size(cell);
+            if count + n <= most {
+                count += n;
+                shared.push((at, cell));
+            } else if n <= most {
+                apart.push((at, cell));
+            }
+            // a chunk larger than any buffer the device allows cannot be drawn at all
+        }
+        // Writes a cell's batches into `mapped` from vertex `written` on and makes its chunk.
+        let write = |mapped: &mut [u8], at: &[i32; 3], cell: &CellFaces, mut written: usize| {
+            let mut keys: Vec<&String> = cell.by_texture.keys().collect();
+            keys.sort();
+            let mut batches = Vec::with_capacity(keys.len());
+            let first = written;
+            for key in keys {
+                let bytes: &[u8] = bytemuck::cast_slice(&cell.by_texture[key]);
+                let start = written * VERTEX_SIZE;
+                mapped[start..start + bytes.len()].copy_from_slice(bytes);
+                let end = written + bytes.len() / VERTEX_SIZE;
+                batches.push((key.clone(), written as u32..end as u32));
+                written = end;
+            }
+            let chunk = Chunk {
+                cell: *at,
+                min: cell.min,
+                max: cell.max,
+                batches,
+                triangles: (written - first) / 3,
+                own: None,
+            };
+            (chunk, written)
+        };
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mallet faces"),
             size: (count.max(1) * VERTEX_SIZE) as u64,
@@ -2828,30 +2879,25 @@ impl Renderer3D {
         {
             let mut mapped = buffer.slice(..).get_mapped_range_mut();
             let mut written = 0;
-            for (at, cell) in cells {
-                let mut keys: Vec<&String> = cell.by_texture.keys().collect();
-                keys.sort();
-                let mut batches = Vec::with_capacity(keys.len());
-                let first = written;
-                for key in keys {
-                    let bytes: &[u8] = bytemuck::cast_slice(&cell.by_texture[key]);
-                    let start = written * VERTEX_SIZE;
-                    mapped[start..start + bytes.len()].copy_from_slice(bytes);
-                    let end = written + bytes.len() / VERTEX_SIZE;
-                    batches.push((key.clone(), written as u32..end as u32));
-                    written = end;
-                }
-                built.push(Chunk {
-                    cell: *at,
-                    min: cell.min,
-                    max: cell.max,
-                    batches,
-                    triangles: (written - first) / 3,
-                    own: None,
-                });
+            for (at, cell) in shared {
+                let (chunk, end) = write(&mut mapped, at, cell, written);
+                built.push(chunk);
+                written = end;
             }
         }
         buffer.unmap();
+        for (at, cell) in apart {
+            let own = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("mallet faces (chunk)"),
+                size: (size(cell).max(1) * VERTEX_SIZE) as u64,
+                usage: wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: true,
+            });
+            let (mut chunk, _) = write(&mut own.slice(..).get_mapped_range_mut(), at, cell, 0);
+            own.unmap();
+            chunk.own = Some(own);
+            built.push(chunk);
+        }
         FaceMesh { buffer, chunks: built }
     }
 
