@@ -105,20 +105,32 @@ async function fetchReleases() {
 }
 
 /**
- * How many times the Windows and Linux programs were downloaded across all releases.
- * Checksum files and GitHub's own source code archives are not counted.
+ * How many times the given asset was downloaded, or 0 when the release does not have it.
+ * @param {object[]} assets
+ * @param {string} name
+ * @returns {number}
+ */
+function downloadsOf(assets, name) {
+  return assets.find((asset) => asset.name === name)?.download_count ?? 0;
+}
+
+/**
+ * How many times people downloaded the Windows and Linux programs across all releases.
+ * Bots fetch every file of a release once, checksums included, and almost nobody downloads a
+ * checksum on its own, so each program's checksum downloads are taken off its count.
+ * GitHub's own source code archives are never counted.
  * @param {object[]} releases
  * @returns {{windows: number, linux: number, total: number}}
  */
 function countDownloads(releases) {
   const counts = { windows: 0, linux: 0, total: 0 };
   for (const release of releases) {
-    for (const asset of release.assets || []) {
-      for (const [os, ending] of Object.entries(PROGRAM_ASSETS)) {
-        if (asset.name.endsWith(ending)) {
-          counts[os] += asset.download_count;
-          counts.total += asset.download_count;
-        }
+    const assets = release.assets || [];
+    for (const [os, ending] of Object.entries(PROGRAM_ASSETS)) {
+      for (const asset of assets.filter((candidate) => candidate.name.endsWith(ending))) {
+        const people = Math.max(0, asset.download_count - downloadsOf(assets, `${asset.name}.sha256`));
+        counts[os] += people;
+        counts.total += people;
       }
     }
   }
@@ -126,7 +138,7 @@ function countDownloads(releases) {
 }
 
 /**
- * Writes the download counts into the download cards and the download section's summary.
+ * Writes the download counts into the download cards, the hero and the download section.
  * @param {{windows: number, linux: number, total: number}} counts
  * @param {number} releaseCount
  */
@@ -138,8 +150,7 @@ function showDownloadCounts(counts, releaseCount) {
       label.hidden = false;
     }
   }
-  const total = document.querySelector("[data-download-total]");
-  if (total) {
+  for (const total of document.querySelectorAll("[data-download-total]")) {
     total.textContent = `Downloaded ${formatCount(counts.total)} times across ${formatCount(releaseCount)} releases.`;
     total.hidden = false;
   }
