@@ -8,7 +8,8 @@ is judged by the Copilot CLI, which picks one bump for it:
   version instead, as SemVer allows for 0.y.z releases.
 * minor: a new backward-compatible feature.
 * patch: a backward-compatible fix or polish.
-* none: nothing a mapper or an AI agent can notice, such as CI, documentation or agent notes.
+* none: nothing a mapper or an AI agent can notice, such as CI, documentation, the website or agent notes.
+  A commit that changes none of the app's own files is none without asking Copilot.
 
 The release takes the largest verdict among its commits, so a batch of work becomes one version step. A run whose
 commits are all none releases nothing. Without a reachable Copilot, each commit is guessed from its subject.
@@ -34,8 +35,15 @@ BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 SEMVER_TAG = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 VERSION_LINE = re.compile(r'^version = "(\d+)\.(\d+)\.(\d+)"(\r?)$', re.MULTILINE)
 BUMPS = ("none", "patch", "minor", "major")
-NON_APP_PREFIXES = (".github/", ".claude/", "docs/", "tools/versioning/")
-NON_APP_FILES = ("AGENTS.md", "CLAUDE.md", "README.md", ".gitignore", ".gitattributes", "rustfmt.toml")
+# The files that make up the shipped app. Keep in step with the push paths in .github/workflows/release.yml.
+APP_PREFIXES = ("crates/",)
+APP_FILES = (
+    "Cargo.toml",
+    "Cargo.lock",
+    "branding/mallet.ico",
+    "branding/mallet-64.png",
+    "branding/mallet-256.png",
+)
 COPILOT_COMMAND = shlex.split(os.environ.get("COPILOT_COMMAND", "copilot"))
 DEFAULT_MODEL = "auto"
 # Copilot receives the prompt as one command-line argument, and Windows caps a command line at 32,767 characters.
@@ -207,9 +215,9 @@ def collect_commits(tag: str) -> list[Commit]:
     return commits
 
 
-def is_non_app_file(path: str) -> bool:
-    """True for files a mapper or agent never sees: CI, agent tooling, documentation and version tooling."""
-    return path.startswith(NON_APP_PREFIXES) or path.split("/")[-1] in NON_APP_FILES
+def is_app_file(path: str) -> bool:
+    """True for files built into the app; the website, documentation, skills, CI and tooling are not."""
+    return path.startswith(APP_PREFIXES) or path in APP_FILES
 
 
 def judge_locally(commit: Commit) -> bool:
@@ -218,8 +226,8 @@ def judge_locally(commit: Commit) -> bool:
         commit.bump, commit.reason, commit.source = "none", "Marked [skip]: agent or tooling change.", "rule"
         return True
 
-    if commit.files and all(is_non_app_file(path) for path in commit.files):
-        commit.bump, commit.reason, commit.source = "none", "Touches only CI, tooling or documentation files.", "rule"
+    if not any(is_app_file(path) for path in commit.files):
+        commit.bump, commit.reason, commit.source = "none", "Changes none of the app's own files.", "rule"
         return True
 
     return False

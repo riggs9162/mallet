@@ -1,10 +1,13 @@
-# Releases Mallet on every push to main. It can also be run by hand from the Actions tab.
+# Releases Mallet when a push to main changes the app itself: the crates, the workspace's Cargo.toml and
+# Cargo.lock, or the icons the build embeds. Pushes that only change the website, documentation, skills or
+# tooling release nothing. It can also be run by hand from the Actions tab.
 #
 # Pushes made with the workflow's own token never start workflows, so the release commit and tag do not
 # trigger another run.
 #
 # The judge (tools/versioning/judge_version.py) reads every commit since the newest vMAJOR.MINOR.PATCH tag and asks
-# the Copilot CLI for one bump per commit. The largest bump becomes the new SemVer version. The job then commits the
+# the Copilot CLI for one bump per commit. Commits that leave the app's files alone count as none without asking.
+# The largest bump becomes the new SemVer version. The job then commits the
 # version to Cargo.toml and Cargo.lock, tags it, pushes, builds the Windows executable and publishes a GitHub release.
 # A second job then builds the Linux program from the new tag and adds it to that release.
 #
@@ -25,6 +28,14 @@ on:
   push:
     branches:
       - main
+    # Keep in step with APP_PREFIXES and APP_FILES in tools/versioning/judge_version.py.
+    paths:
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - branding/mallet.ico
+      - branding/mallet-64.png
+      - branding/mallet-256.png
   workflow_dispatch:
     inputs:
       bump:
