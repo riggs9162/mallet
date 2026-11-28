@@ -1,7 +1,7 @@
 /**
  * Mallet's website: the grid coordinate readout, the lighting comparison, download links
- * for the latest release, download counts across every release and roadmap progress read
- * from docs/ROADMAP.md.
+ * for the latest release, download counts across every release, the Discord server card and
+ * roadmap progress read from docs/ROADMAP.md.
  */
 
 const REPO = "riggs9162/mallet";
@@ -17,6 +17,9 @@ const MAX_RELEASE_PAGES = 10;
 const PROGRAM_ASSETS = { windows: "windows-x64.exe", linux: "linux-x64.tar.gz" };
 const ROADMAP_URL = `https://raw.githubusercontent.com/${REPO}/main/docs/ROADMAP.md`;
 const ROADMAP_PAGE = `https://github.com/${REPO}/blob/main/docs/ROADMAP.md`;
+
+/** Most Discord members the community card lists before summing up the rest. */
+const DISCORD_MEMBERS_SHOWN = 6;
 
 /** World units per grid cell in the hero, matching Mallet's default grid of 16. */
 const UNITS_PER_CELL = 16;
@@ -302,7 +305,124 @@ async function loadRoadmap(list) {
   }
 }
 
+/**
+ * An element with a class and, optionally, its text.
+ * @param {string} tag
+ * @param {string} className
+ * @param {string} [text]
+ * @returns {HTMLElement}
+ */
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
+}
+
+/**
+ * Whether a link from Discord's widget data is https and on one of the given hosts, so
+ * nothing else ends up in the page.
+ * @param {unknown} url
+ * @param {string[]} hosts
+ * @returns {boolean}
+ */
+function isSafeUrl(url, hosts) {
+  if (typeof url !== "string") {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && hosts.includes(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One online member of the Discord server, with their avatar and status.
+ * @param {{username: string, status: string, avatar_url: string}} member
+ * @returns {HTMLElement}
+ */
+function discordMember(member) {
+  const item = element("li", "discord-member");
+  const avatar = element("span", "discord-avatar");
+  avatar.dataset.status = String(member.status);
+  if (isSafeUrl(member.avatar_url, ["cdn.discordapp.com"])) {
+    const image = document.createElement("img");
+    image.src = member.avatar_url;
+    image.alt = "";
+    image.width = 28;
+    image.height = 28;
+    image.loading = "lazy";
+    image.referrerPolicy = "no-referrer";
+    avatar.append(image);
+  }
+  item.append(avatar, element("span", "discord-member-name", String(member.username)));
+  return item;
+}
+
+/**
+ * The community card: the server's name, who is online and a join button, drawn in the
+ * site's own style.
+ * @param {{name: string, instant_invite: string, presence_count: number, members: object[]}} widget
+ * @returns {HTMLElement}
+ */
+function discordCard(widget) {
+  const card = element("div", "discord-card selectable");
+  const title = element("div", "discord-title");
+  const online = Number(widget.presence_count) || 0;
+  title.append(element("span", "", "discord"), element("span", "discord-online", `${formatCount(online)} online`));
+
+  const body = element("div", "discord-body");
+  body.append(element("h3", "discord-name", widget.name));
+
+  const members = Array.isArray(widget.members) ? widget.members : [];
+  if (members.length) {
+    const list = element("ul", "discord-members");
+    list.append(...members.slice(0, DISCORD_MEMBERS_SHOWN).map(discordMember));
+    body.append(list);
+    const rest = members.length - DISCORD_MEMBERS_SHOWN;
+    if (rest > 0) {
+      body.append(element("p", "discord-more", `and ${formatCount(rest)} more`));
+    }
+  }
+
+  const join = element("a", "button", "Join the server");
+  join.href = widget.instant_invite;
+  join.target = "_blank";
+  join.rel = "noopener";
+  body.append(join);
+
+  card.append(title, body);
+  return card;
+}
+
+/**
+ * Swaps Discord's own widget for the community card. Discord's widget stays when its data
+ * cannot be read or the server has no invite link.
+ * @param {HTMLElement} container
+ */
+async function loadDiscord(container) {
+  let widget;
+  try {
+    const response = await fetch(`https://discord.com/api/guilds/${container.dataset.discord}/widget.json`);
+    if (!response.ok) {
+      return;
+    }
+    widget = await response.json();
+  } catch {
+    return;
+  }
+  if (typeof widget?.name !== "string" || !isSafeUrl(widget.instant_invite, ["discord.com", "discord.gg"])) {
+    return;
+  }
+  container.replaceChildren(discordCard(widget));
+}
+
 document.querySelectorAll("[data-coords]").forEach(setUpCoordinates);
 document.querySelectorAll("[data-compare]").forEach(setUpComparison);
 loadRelease();
 document.querySelectorAll("[data-roadmap]").forEach(loadRoadmap);
+document.querySelectorAll("[data-discord]").forEach(loadDiscord);
