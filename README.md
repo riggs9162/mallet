@@ -692,7 +692,9 @@ as you change it:
   which port.
 
 Settings are saved in `%APPDATA%\Mallet\config.json` on Windows and
-`~/.config/Mallet/config.json` on Linux (`$XDG_CONFIG_HOME` is honoured).
+`~/.config/Mallet/config.json` on Linux (`$XDG_CONFIG_HOME` is honoured). If that file
+ever cannot be read, Mallet starts with default settings and keeps the old file as
+`config.unreadable.json` beside it, so nothing is lost.
 
 If an error ever closes Mallet, it writes what went wrong to `%APPDATA%\Mallet\crash.log`
 on Windows or `~/.config/Mallet/crash.log` on Linux. Attach that file when you report the

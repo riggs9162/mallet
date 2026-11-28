@@ -671,7 +671,9 @@ editor draws the line as an ownerless scene mesh, which every view shows but not
 select. Cancelling kills the running program and skips the rest.
 
 `Config` is one serde struct with defaults for every field, so older `config.json` files
-load. Tool paths left empty are found next to the game (`bin/win64` first) or, for
+load. Saves write `config.json.partial` and rename it over the file, so a save cut
+short leaves the old settings whole; a file that still fails to parse is copied to
+`config.unreadable.json` before the defaults replace it. Tool paths left empty are found next to the game (`bin/win64` first) or, for
 SourceCubemap, on `PATH` and in the usual install folders.
 
 ## Drawing

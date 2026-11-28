@@ -1042,11 +1042,20 @@ impl Config {
     }
 
     /// Loads settings from a file, or defaults when it is missing or unreadable.
+    ///
+    /// A file that is there but cannot be read as settings is copied aside as
+    /// `config.unreadable.json` first, so the defaults saved over it later do not lose it.
     pub fn load_from(path: &Path) -> Self {
-        fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        let Ok(text) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        match serde_json::from_str(&text) {
+            Ok(config) => config,
+            Err(_) => {
+                let _ = fs::copy(path, path.with_file_name("config.unreadable.json"));
+                Self::default()
+            }
+        }
     }
 
     /// Writes the settings, creating the folder if needed.
@@ -1055,12 +1064,16 @@ impl Config {
         self.save_to(&path)
     }
 
+    /// Writes the settings to a file beside `path`, then moves it into place, so a write
+    /// cut short, such as when Mallet is closed mid-save, never leaves half a file.
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
         let text = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
-        fs::write(path, text).map_err(|error| error.to_string())
+        let partial = path.with_extension("json.partial");
+        fs::write(&partial, text).map_err(|error| error.to_string())?;
+        fs::rename(&partial, path).map_err(|error| error.to_string())
     }
 }
 
