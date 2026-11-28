@@ -1049,9 +1049,6 @@ impl MalletApp {
                             editor.scene.solid_count, editor.scene.entity_count
                         ));
                     }
-                    if let Some(url) = &self.mcp_url {
-                        ui.label(format!("MCP: {url}"));
-                    }
                     compile_status(ui, editor);
                 });
             });

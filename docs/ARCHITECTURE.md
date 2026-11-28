@@ -913,7 +913,7 @@ Security:
   attacks from web pages.
 - There is no authentication, so any program on this machine can use it while Mallet runs.
 
-Agents' own view: while Mallet Options > AI agents > "Agents work in their own view" is on
+Agents' own view: while Mallet Options > Automation > "Connected programs work in their own view" is on
 (the default), `tools::run` runs each call through `Editor::with_agent_view`
 (`editor/agent.rs`). It swaps an `AgentView` into the editor for the call: the agent's
 tab, camera, 2D views, viewport layout, grid, selection, face selection, overlay, tool,
