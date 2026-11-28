@@ -11,6 +11,7 @@ pub mod filesystem;
 pub mod material;
 pub mod model;
 pub mod physics;
+pub mod pose;
 pub mod sound;
 pub mod vpk;
 pub mod vtf;

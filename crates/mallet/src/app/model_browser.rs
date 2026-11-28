@@ -41,7 +41,11 @@ const PREVIEW_TEXTURE_SIDE: u32 = 512;
 /// Largest side of the preview picture, in pixels.
 const MAX_PREVIEW_SIDE: f32 = 1024.0;
 /// The body groups a thumbnail shows: the first choice of each, as a new prop has.
-const THUMBNAIL_VARIANT: ModelVariant = ModelVariant { skin: 0, body: Some(0) };
+const THUMBNAIL_VARIANT: ModelVariant = ModelVariant {
+    skin: 0,
+    body: Some(0),
+    sequence: None,
+};
 
 /// A finished thumbnail: the picture, with what decides which prop classes take its
 /// model, or why it could not be drawn.
@@ -160,25 +164,26 @@ impl PreviewWorker {
                     .as_ref()
                     .is_some_and(|(path, variant, _)| *path == request.path && *variant == request.variant);
                 if fresh {
-                    let model =
-                        guarded(|| LoadedModel::load(&loader, &request.path, request.variant, PREVIEW_TEXTURE_SIDE))
-                            .map(|model| {
-                                let mut materials: Vec<(String, bool)> = model
-                                    .paints
-                                    .iter()
-                                    .map(|paint| (paint.material.clone(), paint.missing))
-                                    .collect();
-                                materials.sort();
-                                materials.dedup();
-                                let info = Arc::new(PreviewInfo {
-                                    details: model.details.clone(),
-                                    triangles: model.model.triangle_count(),
-                                    size: model.size(),
-                                    materials,
-                                });
-                                (model, info)
-                            });
-                    loaded = Some((request.path.clone(), request.variant, model));
+                    let model = guarded(|| {
+                        LoadedModel::load(&loader, &request.path, request.variant.clone(), PREVIEW_TEXTURE_SIDE)
+                    })
+                    .map(|model| {
+                        let mut materials: Vec<(String, bool)> = model
+                            .paints
+                            .iter()
+                            .map(|paint| (paint.material.clone(), paint.missing))
+                            .collect();
+                        materials.sort();
+                        materials.dedup();
+                        let info = Arc::new(PreviewInfo {
+                            details: model.details.clone(),
+                            triangles: model.model.triangle_count(),
+                            size: model.size(),
+                            materials,
+                        });
+                        (model, info)
+                    });
+                    loaded = Some((request.path.clone(), request.variant.clone(), model));
                 }
                 let Some((_, _, model)) = &loaded else { continue };
                 let result = match model {
@@ -265,6 +270,7 @@ impl Preview {
         ModelVariant {
             skin: self.skin,
             body: Some(body),
+            sequence: None,
         }
     }
 

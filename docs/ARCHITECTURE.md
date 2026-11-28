@@ -348,7 +348,19 @@ zero at the end of the header's name and each body part model's before parsing. 
 the others; every level indexes the same vertices. Shadow levels (negative switch points)
 are left out. Each mesh's material is resolved against the
 model's `$cdmaterials` folders in order, as the engine does. The parser panics on some
-features it lacks (animations in separate blocks), so a panic counts as a failed load.
+features it lacks, so a panic counts as a failed load; a model whose animations live in an
+`.ani` file is read again with its local animations left out of the header.
+
+A model that is not a static prop is drawn in the first frame of the sequence it starts on
+(`ModelVariant::sequence`, from `DefaultAnim`, else sequence 0). `pose.rs` reads that
+frame straight from the `.mdl` bytes (and the `.ani` block it points at) the way the
+engine's bone setup does: raw 48/64-bit quaternions and half-float positions, compressed
+animation value streams scaled by each bone's `rotscale`/`posscale` and added to its base
+pose, sections, the sequence's bone weights and delta flags. It chains the bones to model
+space and multiplies each by its `poseToBone`; `skin` then moves every `.vvd` vertex by its
+weighted bones. When no pose can be read, the older root-bone turn is used. Delta
+sequences, blends beyond the first animation, bone controllers and procedural bones are
+not applied. `ModelDetails::posed_by` names the sequence used.
 The editor loads every model a map uses in parallel when the map opens and keeps them in
 a cache shared by all tabs, with the error for each model that failed.
 
@@ -449,7 +461,7 @@ worker threads paint thumbnails newest request first, and one preview thread kee
 selected model loaded and redraws it for the newest camera angle only, at a lower quality
 while it is being dragged. `load_model_variant` loads a model with a chosen skin and body
 groups and returns `ModelDetails` (skins, body groups, static prop flag, prop data,
-sequences) for the preview; `load_model` still loads the first skin with every body group
+sequences, the sequence it is posed in) for the preview; `load_model` still loads the first skin with every body group
 for the 3D views.
 
 ## Clipping
@@ -1060,7 +1072,7 @@ Tools:
 | `preview_materials`, `describe_material` | A picture of material thumbnails to choose from, and everything about one material: size, alpha, sky, nodraw or tool, surface property, texture light, source and VMT |
 | `show_texture_browser` | Open the texture browser with a search |
 | `list_models` | The game's models, filtered, or the ones the map's entities use with counts |
-| `preview_models`, `describe_model` | A picture of models to choose from, and everything about one model: its box around the origin, the prop classes it works as, skins, body groups and materials, with pictures from four sides |
+| `preview_models`, `describe_model` | A picture of models to choose from, and everything about one model: its box around the origin, the prop classes it works as, skins, body groups, the sequence it is posed in (`sequence` picks another) and materials, with pictures from four sides |
 | `show_model_browser` | Open the model browser with a search |
 | `send_input` | Key presses, clicks and drags fed into the window as if a user made them, in a viewport or anywhere in the window (`window`, in screenshot pixels); refused while agents work in their own view |
 

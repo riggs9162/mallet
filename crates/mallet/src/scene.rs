@@ -695,25 +695,33 @@ pub fn model_key(path: &str) -> String {
 }
 
 /// The look of its model an entity shows, as the game shows it: the skin family its
-/// `skin` key picks, and the body groups its `body` (or `SetBodyGroup`) key packs, which
-/// is the first choice of every group when it has none.
+/// `skin` key picks, the body groups its `body` (or `SetBodyGroup`) key packs, which
+/// is the first choice of every group when it has none, and the pose of the sequence its
+/// `DefaultAnim` key names, which is the first sequence's when it has none.
 pub fn entity_variant(entity: &Entity) -> ModelVariant {
     let number = |key: &str| entity.get(key).and_then(|value| value.trim().parse::<u32>().ok());
     ModelVariant {
         skin: number("skin").unwrap_or(0) as usize,
         body: Some(number("body").or_else(|| number("SetBodyGroup")).unwrap_or(0)),
+        sequence: entity
+            .get("DefaultAnim")
+            .map(|name| name.trim().to_ascii_lowercase())
+            .filter(|name| !name.is_empty() && !name.contains('#')),
     }
 }
 
 /// The cache key for a model in one look: the path's [`model_key`], followed by
-/// `#skin=N` and `#body=N` when they are not the default.
-pub fn variant_key(path: &str, variant: ModelVariant) -> String {
+/// `#skin=N`, `#body=N` and `#anim=NAME` when they are not the default.
+pub fn variant_key(path: &str, variant: &ModelVariant) -> String {
     let mut key = model_key(path);
     if variant.skin != 0 {
         key.push_str(&format!("#skin={}", variant.skin));
     }
     if let Some(body) = variant.body.filter(|body| *body != 0) {
         key.push_str(&format!("#body={body}"));
+    }
+    if let Some(sequence) = &variant.sequence {
+        key.push_str(&format!("#anim={sequence}"));
     }
     key
 }
@@ -722,11 +730,16 @@ pub fn variant_key(path: &str, variant: ModelVariant) -> String {
 pub fn split_variant_key(key: &str) -> (&str, ModelVariant) {
     let mut parts = key.split('#');
     let path = parts.next().unwrap_or_default();
-    let mut variant = ModelVariant { skin: 0, body: Some(0) };
+    let mut variant = ModelVariant {
+        skin: 0,
+        body: Some(0),
+        sequence: None,
+    };
     for part in parts {
         match part.split_once('=') {
             Some(("skin", value)) => variant.skin = value.parse().unwrap_or(0),
             Some(("body", value)) => variant.body = Some(value.parse().unwrap_or(0)),
+            Some(("anim", value)) => variant.sequence = Some(value.to_owned()),
             _ => {}
         }
     }
@@ -735,7 +748,7 @@ pub fn split_variant_key(key: &str) -> (&str, ModelVariant) {
 
 /// The cache key of the model an entity shows, in the look it shows it in.
 pub fn entity_model_key(entity: &Entity, class: Option<&EntityClass>) -> Option<String> {
-    entity_model(entity, class).map(|path| variant_key(path, entity_variant(entity)))
+    entity_model(entity, class).map(|path| variant_key(path, &entity_variant(entity)))
 }
 
 /// A prop entity's model placed in the world.
@@ -1759,6 +1772,7 @@ impl Scene {
     /// distance`. A box is out only when it lies wholly behind one plane, which is how a
     /// rectangle dragged in the 3D view selects through its frustum.
     pub fn owners_in_volume(&self, planes: &[(DVec3, f64)], solids: bool) -> BTreeSet<Owner> {
+
         self.meshes
             .iter()
             .filter(|mesh| !mesh.decal && !mesh.geometry_bounds.is_empty())
@@ -1772,7 +1786,6 @@ impl Scene {
             .filter_map(|mesh| picked(mesh, solids))
             .collect()
     }
-
 }
 
 #[cfg(test)]

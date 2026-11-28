@@ -33,7 +33,11 @@ const SAMPLES: u32 = 2;
 const MAX_SEQUENCES: usize = 40;
 /// The look thumbnails show: the first skin, and the first choice of every body group,
 /// as an entity without `skin` and `body` keys shows.
-const DEFAULT_VARIANT: ModelVariant = ModelVariant { skin: 0, body: Some(0) };
+const DEFAULT_VARIANT: ModelVariant = ModelVariant {
+    skin: 0,
+    body: Some(0),
+    sequence: None,
+};
 /// The classes that take a model the game would remove from the class they stand in for.
 const OVERRIDE_CLASSES: [&str; 2] = ["prop_dynamic_override", "prop_physics_override"];
 
@@ -75,6 +79,7 @@ pub fn definitions() -> Vec<Value> {
                 "model": { "type": "string", "description": "The model, such as models/props_c17/oildrum001.mdl." },
                 "skin": { "type": "integer", "minimum": 0, "description": "The skin to show, as an entity's skin key numbers them; default 0." },
                 "body": { "type": "integer", "minimum": 0, "description": "The body groups to show, as an entity's body key packs them; default 0." },
+                "sequence": { "type": "string", "description": "Pose the model in the first frame of this sequence, by name or activity, as a dynamic prop's DefaultAnim key names it; default the first sequence, as the game plays." },
                 "yaw": { "type": "number", "description": "Draw one picture from this many degrees around the model; 0 faces its front." },
                 "pitch": { "type": "number", "description": "Draw one picture from this many degrees above the horizon." },
                 "size": { "type": "integer", "minimum": 32, "maximum": 512, "description": "Side of each picture in pixels; default 256." },
@@ -321,6 +326,9 @@ pub fn describe(editor: &mut Editor, args: &Value) -> Result<Job, String> {
     let variant = ModelVariant {
         skin: whole_number(args, "skin")?.unwrap_or(0) as usize,
         body: Some(whole_number(args, "body")?.unwrap_or(0) as u32),
+        sequence: optional_string(args, "sequence")?
+            .map(|name| name.trim().to_ascii_lowercase())
+            .filter(|name| !name.is_empty()),
     };
     let orbit = orbit_arg(args)?;
     let entities = editor
@@ -329,7 +337,7 @@ pub fn describe(editor: &mut Editor, args: &Value) -> Result<Job, String> {
         .find(|(used, _)| *used == path)
         .map_or(0, |(_, entities)| entities);
     Ok(Box::new(move |_| {
-        let shown = Shown::load(&loader, &path, variant, DETAIL_TEXTURE);
+        let shown = Shown::load(&loader, &path, variant.clone(), DETAIL_TEXTURE);
         let model = match &shown.loaded {
             Ok(model) => model,
             Err(error) => {
@@ -338,7 +346,7 @@ pub fn describe(editor: &mut Editor, args: &Value) -> Result<Job, String> {
                 ))
             }
         };
-        let summary = description(&loader, &shown, model, variant, entities);
+        let summary = description(&loader, &shown, model, &variant, entities);
         let mut content = vec![Content::Text(crate::mcp::json_text(&summary))];
         if with_picture {
             let draw = |orbit: Orbit| guarded(|| Ok(render(model, orbit, side, side, SAMPLES)));
@@ -371,7 +379,7 @@ fn description(
     loader: &MaterialLoader,
     shown: &Shown,
     model: &LoadedModel,
-    variant: ModelVariant,
+    variant: &ModelVariant,
     entities: usize,
 ) -> Value {
     let details = &model.details;
@@ -433,6 +441,7 @@ fn description(
         "bones": details.bones,
         "sequence_count": details.sequences.len(),
         "sequences": details.sequences.iter().take(MAX_SEQUENCES).collect::<Vec<_>>(),
+        "posed_by": details.posed_by,
         "triangles": model.model.triangle_count(),
         "vertices": details.vertices,
         "materials": materials

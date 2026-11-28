@@ -57,8 +57,10 @@ disk; fetch `base.fgd`, `halflife2.fgd` and `garrysmod.fgd` from the Facepunch/g
 repository into the `garrysmod` folder, or list them in Mallet Options.
 
 Prop entities with a `model` key show their model in the 3D view, textured with the
-default skin and placed by `origin`, `angles` and `modelscale`. Models the game does not
-have stay as entity boxes; `get_status` lists why they failed.
+default skin and placed by `origin`, `angles` and `modelscale`. An animated model is drawn
+in the pose the game shows: the first frame of the sequence a dynamic prop's `DefaultAnim`
+names, or of its first sequence, so a gate modelled open but idling closed stands closed.
+Models the game does not have stay as entity boxes; `get_status` lists why they failed.
 
 As in the game, a prop past its fade distance (`fademaxdist`) is not drawn, and a distant
 prop is drawn with the simpler level of detail its model carries for that size on screen,

@@ -194,7 +194,7 @@ impl Editor {
             PropShape::Mesh => {
                 let model = self
                     .models
-                    .get(&variant_key(path, entity_variant(entity)))
+                    .get(&variant_key(path, &entity_variant(entity)))
                     .cloned()
                     .flatten()
                     .ok_or_else(|| format!("{path} is not loaded"))?;

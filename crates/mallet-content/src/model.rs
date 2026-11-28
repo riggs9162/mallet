@@ -3,6 +3,7 @@
 use mallet_kv::{Block, Item};
 use vmdl::{Mdl, Vtx, Vvd};
 
+use crate::pose;
 use crate::vpk::normalize;
 use crate::GameFs;
 
@@ -60,7 +61,7 @@ impl Model {
 }
 
 /// Which look of a model to load.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct ModelVariant {
     /// The skin family, as an entity's `skin` key numbers them. One the model lacks
     /// loads the first.
@@ -68,6 +69,10 @@ pub struct ModelVariant {
     /// The body groups to show, as an entity's `body` key packs them. `None` loads the
     /// sub-models of every group at once.
     pub body: Option<u32>,
+    /// The sequence whose first frame poses the model, by its name or activity, as a
+    /// dynamic prop's `DefaultAnim` names it. `None`, or a name the model lacks, poses it
+    /// in its first sequence, as the game does.
+    pub sequence: Option<String>,
 }
 
 /// One body group of a model: a part that can be swapped between sub-models.
@@ -179,6 +184,9 @@ pub struct ModelDetails {
     pub bones: usize,
     /// The names of the model's animation sequences.
     pub sequences: Vec<String>,
+    /// The sequence whose first frame the model is drawn in, as the game draws it; `None`
+    /// when it is drawn as stored, as a static prop is.
+    pub posed_by: Option<String>,
     pub vertices: usize,
 }
 
@@ -332,7 +340,8 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
             .read(&format!("{base}{suffix}"))
             .ok_or_else(|| format!("{base}{suffix} not found"))
     };
-    let mdl = Mdl::read(&terminate_names(read(".mdl")?)).map_err(|error| error.to_string())?;
+    let mdl_data = terminate_names(read(".mdl")?);
+    let mdl = parse_mdl(&mdl_data)?;
     let vtx_data = read(".dx90.vtx").or_else(|_| read(".vtx"))?;
     let vtx = Vtx::read(&vtx_data).map_err(|error| error.to_string())?;
     let vvd = Vvd::read(&read(".vvd")?).map_err(|error| error.to_string())?;
@@ -368,6 +377,7 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
             .iter()
             .map(|sequence| sequence.label.clone())
             .collect(),
+        posed_by: None,
         vertices: 0,
     };
     let lower_lods = lower_lod_strips(&mdl, &vtx);
@@ -375,21 +385,37 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
     details.skins = model.skin_tables().count().max(1);
     let (hull_min, hull_max) = model.bounding_box();
 
-    let (basis, animated) = root_basis(&model);
-    let offset = if animated && !details.static_prop {
-        root_offset(&model)
-    } else {
-        [0.0; 3]
+    let animation_file = |name: &str| filesystem.read(&normalize(name));
+    let pose = (!details.static_prop)
+        .then(|| pose::first_frame_pose(&mdl_data, variant.sequence.as_deref(), &animation_file))
+        .flatten();
+    let vertices: Vec<ModelVertex> = match pose {
+        Some(pose) => {
+            details.posed_by = Some(pose.sequence);
+            model
+                .vertices()
+                .iter()
+                .map(|vertex| skin(&pose.matrices, vertex))
+                .collect()
+        }
+        None => {
+            let (basis, animated) = root_basis(&model);
+            let offset = if animated && !details.static_prop {
+                root_offset(&model)
+            } else {
+                [0.0; 3]
+            };
+            model
+                .vertices()
+                .iter()
+                .map(|vertex| ModelVertex {
+                    position: add(turn(&basis, vertex.position), offset),
+                    normal: turn(&basis, vertex.normal),
+                    uv: vertex.texture_coordinates,
+                })
+                .collect()
+        }
     };
-    let vertices: Vec<ModelVertex> = model
-        .vertices()
-        .iter()
-        .map(|vertex| ModelVertex {
-            position: add(turn(&basis, vertex.position), offset),
-            normal: turn(&basis, vertex.normal),
-            uv: vertex.texture_coordinates,
-        })
-        .collect();
 
     let directories: Vec<String> = model
         .texture_directories()
@@ -581,6 +607,54 @@ fn prop_data(key_values: &str) -> Option<PropData> {
             .filter(|base| !base.is_empty()),
         allow_static: set("allowstatic"),
     })
+}
+
+/// Reads a model's `.mdl`. The parser stops on animations kept in an `.ani` file, so a
+/// model it cannot read whole is read again without its local animations, which the pose
+/// is read from separately.
+fn parse_mdl(data: &[u8]) -> Result<Mdl, String> {
+    let parsed = std::panic::catch_unwind(|| Mdl::read(data));
+    match parsed {
+        Ok(result) => result,
+        Err(_) => Mdl::read(&pose::without_local_animations(data)),
+    }
+    .map_err(|error| error.to_string())
+}
+
+/// Moves a vertex from the model's reference pose by the bones it is weighted to, as the
+/// game skins it.
+fn skin(pose: &[pose::Matrix], vertex: &vmdl::vvd::Vertex) -> ModelVertex {
+    let weights: Vec<(usize, f32)> = vertex
+        .bone_weights
+        .weights()
+        .filter(|weight| weight.weight > 0.0 && (weight.bone_id as usize) < pose.len())
+        .map(|weight| (weight.bone_id as usize, weight.weight))
+        .collect();
+    let total: f32 = weights.iter().map(|(_, weight)| weight).sum();
+    let stored_position = [vertex.position.x, vertex.position.y, vertex.position.z];
+    let stored_normal = [vertex.normal.x, vertex.normal.y, vertex.normal.z];
+    let (mut position, mut normal) = ([0.0_f32; 3], [0.0_f32; 3]);
+    if total <= 0.0 {
+        (position, normal) = (stored_position, stored_normal);
+    }
+    for (bone, weight) in &weights {
+        let share = weight / total;
+        let moved = pose::transform_point(&pose[*bone], stored_position);
+        let turned = pose::transform_direction(&pose[*bone], stored_normal);
+        for axis in 0..3 {
+            position[axis] += moved[axis] * share;
+            normal[axis] += turned[axis] * share;
+        }
+    }
+    let length = normal.iter().map(|value| value * value).sum::<f32>().sqrt();
+    if length > 0.0 {
+        normal = normal.map(|value| value / length);
+    }
+    ModelVertex {
+        position,
+        normal,
+        uv: vertex.texture_coordinates,
+    }
 }
 
 /// Where the stored X, Y and Z axes of a model's vertices point in the model's own space.
