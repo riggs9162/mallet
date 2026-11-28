@@ -236,6 +236,7 @@
         <p class="eyebrow">Download</p>
         <h2>Get Mallet</h2>
         <p class="section-lede" data-release-summary>Each release has a Windows program and a Linux build.</p>
+        <p class="meta download-total" data-download-total hidden></p>
 
         <div class="downloads">
           <div class="card download selectable" data-os="windows">
@@ -243,12 +244,14 @@
             <p>One program, nothing to install. 64-bit Windows.</p>
             <a class="button" href="https://github.com/riggs9162/mallet/releases/latest" data-asset="windows-x64.exe">Download for Windows</a>
             <p class="small"><a href="https://github.com/riggs9162/mallet/releases/latest" data-asset="windows-x64.exe.sha256">SHA-256 checksum</a></p>
+            <p class="small download-count" data-download-count="windows" hidden></p>
           </div>
           <div class="card download selectable" data-os="linux">
             <h3>Linux</h3>
             <p>x86-64, glibc 2.35 or later, X11 or Wayland. Needs a Vulkan driver.</p>
             <a class="button" href="https://github.com/riggs9162/mallet/releases/latest" data-asset="linux-x64.tar.gz">Download for Linux</a>
             <p class="small"><a href="https://github.com/riggs9162/mallet/releases/latest" data-asset="linux-x64.tar.gz.sha256">SHA-256 checksum</a></p>
+            <p class="small download-count" data-download-count="linux" hidden></p>
           </div>
           <div class="card download selectable">
             <h3>From source</h3>

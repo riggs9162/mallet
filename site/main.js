@@ -1,10 +1,20 @@
 /**
  * Mallet's website: the grid coordinate readout, the lighting comparison, download links
- * for the latest release and roadmap progress read from docs/ROADMAP.md.
+ * for the latest release, download counts across every release and roadmap progress read
+ * from docs/ROADMAP.md.
  */
 
 const REPO = "riggs9162/mallet";
-const RELEASES_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+const RELEASES_URL = `https://api.github.com/repos/${REPO}/releases`;
+
+/** Releases asked for per request, the most GitHub returns at once. */
+const RELEASES_PER_PAGE = 100;
+
+/** Pages of releases read at most, so a broken response cannot loop forever. */
+const MAX_RELEASE_PAGES = 10;
+
+/** File name endings of the programs people download, leaving out checksums and source archives. */
+const PROGRAM_ASSETS = { windows: "windows-x64.exe", linux: "linux-x64.tar.gz" };
 const ROADMAP_URL = `https://raw.githubusercontent.com/${REPO}/main/docs/ROADMAP.md`;
 const ROADMAP_PAGE = `https://github.com/${REPO}/blob/main/docs/ROADMAP.md`;
 
@@ -59,7 +69,85 @@ function megabytes(bytes) {
 }
 
 /**
- * Points the download buttons at the latest release's files and says which version it is.
+ * A count written out with the visitor's digit grouping.
+ * @param {number} count
+ * @returns {string}
+ */
+function formatCount(count) {
+  return count.toLocaleString();
+}
+
+/**
+ * Every published release, newest first, or null when GitHub cannot be reached.
+ * @returns {Promise<object[] | null>}
+ */
+async function fetchReleases() {
+  const releases = [];
+  for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
+    let batch;
+    try {
+      const response = await fetch(`${RELEASES_URL}?per_page=${RELEASES_PER_PAGE}&page=${page}`, {
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      if (!response.ok) {
+        return releases.length ? releases : null;
+      }
+      batch = await response.json();
+    } catch {
+      return releases.length ? releases : null;
+    }
+    releases.push(...batch.filter((release) => !release.draft));
+    if (batch.length < RELEASES_PER_PAGE) {
+      break;
+    }
+  }
+  return releases;
+}
+
+/**
+ * How many times the Windows and Linux programs were downloaded across all releases.
+ * Checksum files and GitHub's own source code archives are not counted.
+ * @param {object[]} releases
+ * @returns {{windows: number, linux: number, total: number}}
+ */
+function countDownloads(releases) {
+  const counts = { windows: 0, linux: 0, total: 0 };
+  for (const release of releases) {
+    for (const asset of release.assets || []) {
+      for (const [os, ending] of Object.entries(PROGRAM_ASSETS)) {
+        if (asset.name.endsWith(ending)) {
+          counts[os] += asset.download_count;
+          counts.total += asset.download_count;
+        }
+      }
+    }
+  }
+  return counts;
+}
+
+/**
+ * Writes the download counts into the download cards and the download section's summary.
+ * @param {{windows: number, linux: number, total: number}} counts
+ * @param {number} releaseCount
+ */
+function showDownloadCounts(counts, releaseCount) {
+  for (const os of Object.keys(PROGRAM_ASSETS)) {
+    const label = document.querySelector(`[data-download-count="${os}"]`);
+    if (label) {
+      label.textContent = `Downloaded ${formatCount(counts[os])} times`;
+      label.hidden = false;
+    }
+  }
+  const total = document.querySelector("[data-download-total]");
+  if (total) {
+    total.textContent = `Downloaded ${formatCount(counts.total)} times across ${formatCount(releaseCount)} releases.`;
+    total.hidden = false;
+  }
+}
+
+/**
+ * Points the download buttons at the latest release's files, says which version it is and
+ * shows how often Mallet was downloaded over all releases.
  * The buttons already lead to the releases page, so a failed request changes nothing.
  */
 async function loadRelease() {
@@ -71,14 +159,14 @@ async function loadRelease() {
     primary.textContent = linux ? "Download for Linux" : "Download for Windows";
   }
 
-  let release;
-  try {
-    const response = await fetch(RELEASES_URL, { headers: { Accept: "application/vnd.github+json" } });
-    if (!response.ok) {
-      return;
-    }
-    release = await response.json();
-  } catch {
+  const releases = await fetchReleases();
+  if (!releases) {
+    return;
+  }
+  showDownloadCounts(countDownloads(releases), releases.length);
+
+  const release = releases.find((candidate) => !candidate.prerelease);
+  if (!release) {
     return;
   }
 
@@ -94,7 +182,7 @@ async function loadRelease() {
     }
   }
 
-  const main = assets.find((asset) => asset.name.endsWith(linux ? "linux-x64.tar.gz" : "windows-x64.exe"));
+  const main = assets.find((asset) => asset.name.endsWith(PROGRAM_ASSETS[linux ? "linux" : "windows"]));
   if (primary && main) {
     primary.href = main.browser_download_url;
   }

@@ -795,6 +795,16 @@ p {
   color: var(--text-muted);
 }
 
+.download-count {
+  color: var(--text-muted);
+  font-family: var(--mono);
+}
+
+.download-total {
+  margin-top: 8px;
+  font-family: var(--mono);
+}
+
 .getting-started {
   margin-top: 48px;
   max-width: 760px;
