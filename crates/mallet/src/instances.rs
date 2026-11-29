@@ -5,9 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
+use mallet_content::parallel_map;
 use mallet_vmf::instance::{self, Placement, MAX_DEPTH};
 use mallet_vmf::{Entity, TopLevel, Vmf};
 
@@ -83,20 +84,31 @@ impl InstanceLibrary {
     /// Places every instance of `vmf`, the map saved at `map`, reading the maps they
     /// name. An instance whose map cannot be found or read keeps only its own marker and
     /// gets a problem.
+    ///
+    /// The instances are placed on several threads at once, as carrying every brush of a
+    /// city's instances into the map is most of the time a large map takes to open; the
+    /// maps read are shared, so each file is still read once.
     pub fn place_all(&mut self, vmf: &Vmf, map: Option<&Path>) -> Placed {
         let top = map.and_then(Path::parent).map(Path::to_path_buf);
-        let mut placed = Placed::default();
-        for entity in vmf.entities().filter(|entity| instance::is_instance(entity)) {
-            let Some(id) = entity.id() else {
-                continue;
-            };
+        let folders: Vec<PathBuf> = top.iter().cloned().collect();
+        let entities: Vec<(u32, &Entity)> = vmf
+            .entities()
+            .filter(|entity| instance::is_instance(entity))
+            .filter_map(|entity| Some((entity.id()?, entity)))
+            .collect();
+        let library = Mutex::new(std::mem::take(self));
+        let gathered = parallel_map(&entities, |(_, entity)| {
             let mut gathered = Gathered {
                 parts: Vec::new(),
                 files: Vec::new(),
                 problems: Vec::new(),
             };
-            let folders: Vec<PathBuf> = top.iter().cloned().collect();
-            self.place_one(entity, &folders, top.as_deref(), &mut Vec::new(), &mut gathered);
+            Self::place_one(&library, entity, &folders, top.as_deref(), &mut Vec::new(), &mut gathered);
+            gathered
+        });
+        *self = library.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let mut placed = Placed::default();
+        for ((id, _), gathered) in entities.into_iter().zip(gathered) {
             placed.problems.extend(
                 gathered
                     .problems
@@ -115,10 +127,11 @@ impl InstanceLibrary {
     }
 
     /// Places one instance, already in the open map's space, and the instances inside
-    /// it. `folders` are where its `file` is looked for first; `chain` holds the files
-    /// of the instances it sits in, so one that places itself is caught.
+    /// it, with `library` locked only while its file is found and read. `folders` are
+    /// where its `file` is looked for first; `chain` holds the files of the instances it
+    /// sits in, so one that places itself is caught.
     fn place_one(
-        &mut self,
+        library: &Mutex<Self>,
         entity: &Entity,
         folders: &[PathBuf],
         top: Option<&Path>,
@@ -137,7 +150,8 @@ impl InstanceLibrary {
             ));
             return;
         }
-        let Some(path) = self.find(file, folders, top) else {
+        let lock = || library.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(path) = lock().find(file, folders, top) else {
             let place = match top {
                 Some(folder) => format!("beside {}", folder.display()),
                 None => "because the map has not been saved".to_owned(),
@@ -152,7 +166,8 @@ impl InstanceLibrary {
             ));
             return;
         }
-        let contents = match self.read(&path) {
+        let read = lock().read(&path);
+        let contents = match read {
             Ok(contents) => contents,
             Err(error) => {
                 gathered
@@ -178,7 +193,7 @@ impl InstanceLibrary {
         inner_folders.extend(top.map(Path::to_path_buf));
         chain.push(path);
         for entity in &nested {
-            self.place_one(entity, &inner_folders, top, chain, gathered);
+            Self::place_one(library, entity, &inner_folders, top, chain, gathered);
         }
         chain.pop();
     }
