@@ -1098,7 +1098,13 @@ pub fn app_folder() -> String {
 }
 
 /// Mallet's folder holding settings, presets and compile logs.
+///
+/// Tests get a folder of their own in the temporary folder, so a test that opens a map
+/// or changes a setting never writes over the settings of the Mallet you use.
 pub fn data_dir() -> Option<PathBuf> {
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join(format!("mallet-test-settings-{}", std::process::id())));
+    }
     platform_data_dir().map(|dir| dir.join(app_folder()))
 }
 
