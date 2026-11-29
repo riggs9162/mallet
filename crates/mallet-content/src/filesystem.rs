@@ -131,9 +131,39 @@ pub struct GameFs {
     mounts: Vec<Mount>,
     sources: Vec<Source>,
     wildcards: Vec<Wildcard>,
+    /// Every mounted folder's root as given and as the file system resolves it, so a
+    /// folder reached by two paths is mounted once without asking the disk again for
+    /// every folder mounted before it.
+    roots: Vec<Root>,
     /// Every loose file read so far, so [`GameFs::changed_files`] can tell when one is
     /// saved again while Mallet runs.
     watched: Mutex<HashMap<PathBuf, Watched>>,
+}
+
+/// A mounted folder's root, as given and as the file system resolves it; `None` when it
+/// could not be resolved.
+#[derive(Debug)]
+struct Root {
+    given: PathBuf,
+    resolved: Option<PathBuf>,
+}
+
+impl Root {
+    fn new(given: &Path) -> Self {
+        Self {
+            given: given.to_owned(),
+            resolved: fs::canonicalize(given).ok(),
+        }
+    }
+
+    /// Whether both roots are the same folder: the same resolved path when both could
+    /// be resolved, or else the same path as given.
+    fn same_folder(&self, other: &Self) -> bool {
+        match (&self.resolved, &other.resolved) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.given == other.given,
+        }
+    }
 }
 
 /// When a loose file was last seen written, and how large it was then; `None` when it
@@ -193,6 +223,7 @@ impl GameFs {
             mounts: Vec::new(),
             sources: Vec::new(),
             wildcards: Vec::new(),
+            roots: Vec::new(),
             watched: Mutex::default(),
         };
         for value in search_paths(&items) {
@@ -543,12 +574,11 @@ impl GameFs {
 
     fn add(&mut self, place: Place, source: usize) {
         if let Place::Folder(new) = &place {
-            let duplicate = self.mounts.iter().any(
-                |existing| matches!(&existing.place, Place::Folder(folder) if same_folder(&folder.root, &new.root)),
-            );
-            if duplicate {
+            let root = Root::new(&new.root);
+            if self.roots.iter().any(|existing| existing.same_folder(&root)) {
                 return;
             }
+            self.roots.push(root);
         }
         self.mounts.push(Mount { place, source });
     }
@@ -608,13 +638,6 @@ pub fn mounted_games(game_dir: &Path) -> Vec<(String, PathBuf)> {
         .flat_map(Block::pairs)
         .map(|pair| (pair.key.clone(), PathBuf::from(pair.value.trim())))
         .collect()
-}
-
-fn same_folder(a: &Path, b: &Path) -> bool {
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
 }
 
 /// The values of `game` search paths (`game`, `game+mod` and so on), in file order.
@@ -686,3 +709,4 @@ mod tests {
         }
     }
 }
+
