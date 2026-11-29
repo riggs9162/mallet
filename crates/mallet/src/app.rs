@@ -360,7 +360,15 @@ impl MalletApp {
     /// The server listens on the port set in Mallet Options (7414 unless changed), or on
     /// `MALLET_MCP_PORT` when set; a value of `0` or `off` disables it, as does turning it
     /// off in Mallet Options.
-    pub fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>, editor: Arc<Mutex<Editor>>) -> Self {
+    ///
+    /// The first map opens once `content`, the game content mounted while the window
+    /// was being made, has finished loading.
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        path: Option<PathBuf>,
+        editor: Arc<Mutex<Editor>>,
+        content: thread::JoinHandle<()>,
+    ) -> Self {
         // Always dark, like Hammer++, whatever Windows uses or a saved layout says.
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         let mut app = Self {
@@ -426,8 +434,8 @@ impl MalletApp {
         egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
         cc.egui_ctx.set_fonts(fonts);
         app.start_mcp(&cc.egui_ctx);
+        let _ = content.join();
         let mut editor = editor::lock(&app.editor);
-        load_game_content(&mut editor);
         open_or_new(&mut editor, path);
         editor.begin_session();
         drop(editor);
@@ -2729,6 +2737,16 @@ fn wait_for_input(shared: &Mutex<Editor>, ctx: &egui::Context) -> Result<(), Str
     }
     editor::lock(shared).input_queue.clear();
     Err("the window did not handle the input in time; it may be minimized".to_owned())
+}
+
+/// Mounts the game content and reads the entity classes on a thread of their own, so
+/// they load while the window and its graphics device are being made instead of after.
+/// [`MalletApp::new`] waits for the returned thread before it opens the first map.
+pub fn load_game_content_in_background(editor: Arc<Mutex<Editor>>) -> thread::JoinHandle<()> {
+    thread::Builder::new()
+        .name("mallet game content".to_owned())
+        .spawn(move || load_game_content(&mut editor::lock(&editor)))
+        .expect("the game content thread starts")
 }
 
 /// Mounts the configured game folder, or finds an installed Source game the first time

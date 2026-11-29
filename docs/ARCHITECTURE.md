@@ -329,6 +329,13 @@ kept as folders sorted by path, each with its files sorted by name and all names
 string, which takes half the memory of a table of whole paths and finds a file with two
 binary searches.
 
+A folder reached by two paths, such as a mounted game listed twice, is mounted once. Each
+folder's root is resolved on disk once when it is mounted and compared with the roots kept
+so far; resolving every pair again took over a third of a second for a hundred folders.
+Mallet mounts the game content on a thread of its own as it starts, while the window and
+its graphics device are made, and `MalletApp::new` waits for that thread before it opens
+the first map, so the content no longer adds to the time before the window shows.
+
 `Materials` turns a material name into the texture
 Hammer shows: `%tooltexture` first, then `$basetexture`, following `patch` materials. It
 caches what each material is and how large its texture is, read from the texture file's

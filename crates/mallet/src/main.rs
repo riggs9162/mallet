@@ -107,12 +107,13 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let editor = Arc::new(Mutex::new(editor::Editor::default()));
+    let content = app::load_game_content_in_background(Arc::clone(&editor));
     let shared = Arc::clone(&editor);
     let run = move || {
         eframe::run_native(
             &app_id,
             options,
-            Box::new(move |cc| Ok(Box::new(app::MalletApp::new(cc, path, shared)))),
+            Box::new(move |cc| Ok(Box::new(app::MalletApp::new(cc, path, shared, content)))),
         )
     };
     match panic::catch_unwind(AssertUnwindSafe(run)) {
