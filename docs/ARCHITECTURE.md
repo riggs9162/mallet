@@ -336,6 +336,11 @@ Mallet mounts the game content on a thread of its own as it starts, while the wi
 its graphics device are made, and `MalletApp::new` waits for that thread before it opens
 the first map, so the content no longer adds to the time before the window shows.
 
+A map's instances are placed on several threads at once (`InstanceLibrary::place_all`):
+carrying every brush of a city's instance maps into the map was most of the time such a
+map took to open. The maps read are shared under a lock taken only to find and read a
+file, so each instance map is still read once.
+
 `Materials` turns a material name into the texture
 Hammer shows: `%tooltexture` first, then `$basetexture`, following `patch` materials. It
 caches what each material is and how large its texture is, read from the texture file's
@@ -736,12 +741,14 @@ changes, never for selection changes or camera moves:
 - A 2D view's image is kept while nothing it draws changes. Its signature hashes the
   overlay without `view_camera`, the 3D camera's pyramid, which is painted over the image
   afterwards, so flying the 3D camera does not redraw every 2D view and its prop wireframes.
-- The 2D views' prop model wireframes (`ModelWires`) are built once for every model and
-  kept until the map or the loaded models change, not when the selection does: a city map
-  has around 15 million model edges, and rebuilding and uploading them on every click froze
-  Mallet for one to two seconds. While a drag hides the selection, each view draws the
-  uploaded lines in ranges that skip the selected models' stretches, and only the dragged
-  models' moved copies are built.
+- The 2D views' prop model wireframes (`ModelWires`) are instanced like the 3D props:
+  each model's own edges are made and uploaded once, and every prop is one matrix in a
+  placement buffer, drawn by `vs_model_line` with one draw per model. A city map's props
+  come to some 15 million edges; copying them all into world space took over half a
+  second, uploading them took four to nine seconds the first time a 2D view drew after
+  opening the map, and both happened again on every click. The placements change only
+  with the map and the loaded models, and with the selection only while a drag hides it,
+  when the dragged props move to a list of their own placed where the drag puts them.
 - Props are instanced: each model is uploaded once, and every frame the props whose
   bounds pass frustum culling are written into one instance buffer of model matrices,
   grouped by model. Opaque meshes draw after the brushes, blended ones after the sorted
