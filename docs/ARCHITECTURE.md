@@ -729,6 +729,12 @@ changes, never for selection changes or camera moves:
 - A 2D view's image is kept while nothing it draws changes. Its signature hashes the
   overlay without `view_camera`, the 3D camera's pyramid, which is painted over the image
   afterwards, so flying the 3D camera does not redraw every 2D view and its prop wireframes.
+- The 2D views' prop model wireframes (`ModelWires`) are built once for every model and
+  kept until the map or the loaded models change, not when the selection does: a city map
+  has around 15 million model edges, and rebuilding and uploading them on every click froze
+  Mallet for one to two seconds. While a drag hides the selection, each view draws the
+  uploaded lines in ranges that skip the selected models' stretches, and only the dragged
+  models' moved copies are built.
 - Props are instanced: each model is uploaded once, and every frame the props whose
   bounds pass frustum culling are written into one instance buffer of model matrices,
   grouped by model. Opaque meshes draw after the brushes, blended ones after the sorted
