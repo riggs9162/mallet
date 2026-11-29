@@ -223,6 +223,26 @@ fn vs_line(input: LineIn) -> LineOut {
     return out;
 }
 
+struct ModelLineIn {
+    @location(0) position: vec3<f32>,
+    @location(3) column0: vec4<f32>,
+    @location(4) column1: vec4<f32>,
+    @location(5) column2: vec4<f32>,
+    @location(6) column3: vec4<f32>,
+    @location(7) tint: vec4<f32>,
+};
+
+// Prop model wireframes in the 2D views: one shared set of edges per model, placed by a
+// per-instance matrix.
+@vertex
+fn vs_model_line(input: ModelLineIn) -> LineOut {
+    let model = mat4x4<f32>(input.column0, input.column1, input.column2, input.column3);
+    var out: LineOut;
+    out.clip = uniforms.view_proj * (model * vec4<f32>(input.position, 1.0));
+    out.color = input.tint;
+    return out;
+}
+
 @fragment
 fn fs_line(input: LineOut) -> @location(0) vec4<f32> {
     return input.color;

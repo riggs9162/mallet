@@ -39,7 +39,7 @@ use crate::scene::{
     box_edges, entity_marker_edges, model_origin_edges, ModelCache, Overlay, Owner, Remap, Scene, SceneFace, WireMesh,
     AGENT_CAMERA_COLOR, MODEL_ORIGIN_COLOR, MODEL_ORIGIN_LENGTH,
 };
-use crate::scene::{ModelWires, MODEL_WIRE_COLOR};
+use crate::scene::{ModelWires, WireGroups, MODEL_WIRE_COLOR};
 use crate::style::{self as view_style, ViewStyle};
 use crate::view2d::View2D;
 use crate::view3d::Camera3D;
@@ -185,6 +185,7 @@ const DECAL_LIFT: f64 = 0.0625;
 const FACE_ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![0 => Float32x3, 5 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32, 4 => Float32x2, 7 => Float32x4, 6 => Uint32];
 const MODEL_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
+const MODEL_LINE_ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
 const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 5] =
     wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4];
 
@@ -588,18 +589,6 @@ impl LineMesh {
             left -= vertices;
         }
     }
-
-    /// Draws only the vertices in `ranges`, in order and within the vertices in use,
-    /// splitting each where it crosses from one buffer into the next.
-    fn draw_ranges(&self, pass: &mut wgpu::RenderPass<'_>, ranges: &[Range<u32>]) {
-        for range in ranges {
-            let len = range.end.min(self.count).saturating_sub(range.start) as usize;
-            for (part, offset, span) in line_spans(range.start, len, self.per_part) {
-                pass.set_vertex_buffer(0, self.parts[part].slice(..));
-                pass.draw(offset..offset + span.len() as u32, 0..1);
-            }
-        }
-    }
 }
 
 /// Where `len` vertices written from vertex `start` land when each buffer holds
@@ -626,9 +615,41 @@ fn line_vertices_per_buffer(device: &wgpu::Device) -> u32 {
     (most.min(u64::from(u32::MAX)) as u32 & !1).max(2)
 }
 
-/// Lines kept with the key of what they were built from; `None` inside when there were
-/// none to draw.
-type KeyedLines = Option<(u64, Option<LineMesh>)>;
+/// One model's own edges on the GPU, two line vertices per edge, with the address of the
+/// model they were made from.
+struct ModelWireEdges {
+    address: usize,
+    vertices: wgpu::Buffer,
+    count: u32,
+}
+
+/// Prop model wireframes ready to draw: one placement per prop, and for each model the
+/// range of placements that draw its edges.
+struct WireBatch {
+    instances: wgpu::Buffer,
+    draws: Vec<(String, Range<u32>)>,
+}
+
+/// Wireframes kept with the [`ModelWires`] key they were built from; `None` inside when
+/// there were none to draw.
+type KeyedWires = Option<(u64, Option<WireBatch>)>;
+
+/// The vertex buffer layouts of prop model wireframes: model-space line vertices, then
+/// one placement per prop.
+fn model_line_buffer_layouts() -> [wgpu::VertexBufferLayout<'static>; 2] {
+    [
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<[f32; 3]>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &MODEL_LINE_ATTRIBUTES,
+        },
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ModelInstanceData>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE_ATTRIBUTES,
+        },
+    ]
+}
 
 /// An image a viewport is drawn into, with its own camera matrix.
 struct Target {
@@ -734,10 +755,14 @@ pub struct Renderer3D {
     selection_edges: Option<(u64, Option<LineMesh>)>,
     /// The selection's outline in the 3D view, drawn in the 3D selection colours.
     selection_edges_3d: Option<(u64, Option<LineMesh>)>,
-    /// The 2D views' prop model wireframes: every model's where it stands, and the
-    /// dragged ones' where the drag puts them, each keyed by the [`ModelWires`] key it
-    /// was built from.
-    model_wires: (KeyedLines, KeyedLines),
+    /// Draws prop model wireframes: each model's edges once per placement.
+    model_line_pipeline: wgpu::RenderPipeline,
+    /// Every prop model's own edges uploaded for the 2D views, by model key.
+    model_wire_edges: HashMap<String, ModelWireEdges>,
+    /// The 2D views' prop model wireframes: the models where they stand, and the dragged
+    /// ones where the drag puts them, each keyed by the [`ModelWires`] key it was built
+    /// from.
+    model_wires: (KeyedWires, KeyedWires),
     /// The pipelines of the glow around selected props.
     glow: glow::GlowPipelines,
     /// Each viewport slot's mask for the glow, made when a prop is first selected there.
@@ -882,6 +907,16 @@ impl Renderer3D {
         let translucent_pipeline = faces(Depth::Translucent);
         let line_pipeline = lines(Depth::Ignore);
         let flat_line_pipeline = lines(Depth::None);
+        let model_line_pipeline = pipeline(
+            device,
+            &line_layout,
+            &shader,
+            ("vs_model_line", "fs_line"),
+            &model_line_buffer_layouts(),
+            wgpu::PrimitiveTopology::LineList,
+            Depth::None,
+            false,
+        );
         let sprite_pipelines = sprites::SpritePipelines::new(device, &face_layout, &shader, gamma_view);
         let sky = sky::SkyBackground::new(device, queue, &uniform_layout);
         let glow = glow::GlowPipelines::new(device, &face_layout, &shader);
@@ -916,6 +951,8 @@ impl Renderer3D {
             gpu_models: HashMap::new(),
             line_pipeline,
             flat_line_pipeline,
+            model_line_pipeline,
+            model_wire_edges: HashMap::new(),
             uniform_layout,
             texture_layout,
             sampler,
@@ -1561,17 +1598,70 @@ impl Renderer3D {
         self.selection_edges_3d = Some((key, self.line_mesh(&vertices)));
     }
 
-    /// Keeps [`Self::model_wires`] matching `wires`.
+    /// Keeps [`Self::model_wires`] matching `wires`, uploading the edges of any model
+    /// not uploaded yet or loaded again since.
     fn update_model_wires(&mut self, wires: &ModelWires) {
         if self.model_wires.0.as_ref().is_none_or(|(built, _)| *built != wires.still_key) {
-            let mut vertices = Vec::new();
-            push_edges(&mut vertices, &wires.still, None, MODEL_WIRE_COLOR);
-            self.model_wires.0 = Some((wires.still_key, self.line_mesh(&vertices)));
+            let batch = self.wire_batch(wires, &wires.still);
+            self.model_wires.0 = Some((wires.still_key, batch));
         }
         if self.model_wires.1.as_ref().is_none_or(|(built, _)| *built != wires.moving_key) {
-            let mut vertices = Vec::new();
-            push_edges(&mut vertices, &wires.moving, None, MODEL_WIRE_COLOR);
-            self.model_wires.1 = Some((wires.moving_key, self.line_mesh(&vertices)));
+            let batch = self.wire_batch(wires, &wires.moving);
+            self.model_wires.1 = Some((wires.moving_key, batch));
+        }
+    }
+
+    /// Uploads one placement for every prop in `groups`, and the edges of each model
+    /// among them that is not uploaded yet; `None` when there is nothing to draw.
+    fn wire_batch(&mut self, wires: &ModelWires, groups: &WireGroups) -> Option<WireBatch> {
+        let tint = egui::Rgba::from(MODEL_WIRE_COLOR).to_array();
+        let mut instances = Vec::new();
+        let mut draws = Vec::new();
+        for (key, transforms) in groups {
+            let Some((address, edges)) = wires.edges(key) else {
+                continue;
+            };
+            if self.model_wire_edges.get(key).is_none_or(|uploaded| uploaded.address != address) {
+                let points: Vec<[f32; 3]> = edges
+                    .iter()
+                    .flat_map(|edge| edge.map(|point| point.as_vec3().to_array()))
+                    .collect();
+                let vertices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mallet model wires"),
+                    contents: bytemuck::cast_slice(&points),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                let count = points.len() as u32;
+                self.model_wire_edges
+                    .insert(key.clone(), ModelWireEdges { address, vertices, count });
+            }
+            let start = instances.len() as u32;
+            instances.extend(transforms.iter().map(|transform| ModelInstanceData {
+                transform: transform.as_mat4().to_cols_array(),
+                tint,
+            }));
+            draws.push((key.clone(), start..instances.len() as u32));
+        }
+        if instances.is_empty() {
+            return None;
+        }
+        let instances = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mallet model wire placements"),
+            contents: bytemuck::cast_slice(&instances),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        Some(WireBatch { instances, draws })
+    }
+
+    /// Draws each model of `batch` once for every placement of it.
+    fn draw_wires(&self, pass: &mut wgpu::RenderPass<'_>, batch: &WireBatch) {
+        pass.set_vertex_buffer(1, batch.instances.slice(..));
+        for (key, placements) in &batch.draws {
+            let Some(edges) = self.model_wire_edges.get(key) else {
+                continue;
+            };
+            pass.set_vertex_buffer(0, edges.vertices.slice(..));
+            pass.draw(0..edges.count, placements.clone());
         }
     }
 
@@ -2035,9 +2125,7 @@ impl Renderer3D {
                 ..overlay.clone()
             };
             format!("{drawn:?}").hash(hasher);
-            wires
-                .map(|wires| (wires.still_key, wires.hidden_key, wires.moving_key))
-                .hash(hasher);
+            wires.map(|wires| (wires.still_key, wires.moving_key)).hash(hasher);
         });
         self.reused[slot] = !recreated && self.signatures[slot] == Some(signature);
         if self.reused[slot] {
@@ -2084,16 +2172,13 @@ impl Renderer3D {
         let over = self.line_mesh(&over);
         let tools = self.line_mesh(&tools);
         let selection = self.selection_edges.as_ref().and_then(|(_, mesh)| mesh.as_ref());
-        let (still_wires, moving_wires) = match wires {
-            Some(_) => (cached_lines(&self.model_wires.0), cached_lines(&self.model_wires.1)),
-            None => (None, None),
+        let batches: Vec<&WireBatch> = match wires {
+            Some(_) => [&self.model_wires.0, &self.model_wires.1]
+                .into_iter()
+                .filter_map(|cache| cache.as_ref().and_then(|(_, batch)| batch.as_ref()))
+                .collect(),
+            None => Vec::new(),
         };
-        let still_ranges: Vec<Range<u32>> = wires
-            .map(|wires| wires.still_ranges())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|range| range.start as u32 * 2..range.end as u32 * 2)
-            .collect();
 
         let target = self.targets[slot].as_ref().expect("target was just created");
         let matrix = orthographic(view, points);
@@ -2112,11 +2197,14 @@ impl Renderer3D {
             for lines in [under.as_ref(), self.static_edges()].into_iter().flatten() {
                 lines.draw(&mut pass);
             }
-            if let Some(lines) = still_wires {
-                lines.draw_ranges(&mut pass, &still_ranges);
+            if !batches.is_empty() {
+                pass.set_pipeline(&self.model_line_pipeline);
+                for batch in batches {
+                    self.draw_wires(&mut pass, batch);
+                }
+                pass.set_pipeline(&self.flat_line_pipeline);
             }
-            let above = [moving_wires, over.as_ref(), selection, tools.as_ref()];
-            for lines in above.into_iter().flatten() {
+            for lines in [over.as_ref(), selection, tools.as_ref()].into_iter().flatten() {
                 lines.draw(&mut pass);
             }
         }
@@ -3026,11 +3114,6 @@ fn signature(feed: impl FnOnce(&mut DefaultHasher)) -> u64 {
     let mut hasher = DefaultHasher::new();
     feed(&mut hasher);
     hasher.finish()
-}
-
-/// The lines kept in a cache of lines keyed by what they were built from, if any.
-fn cached_lines(cache: &KeyedLines) -> Option<&LineMesh> {
-    cache.as_ref().and_then(|(_, mesh)| mesh.as_ref())
 }
 
 /// Adds line-list vertices for edges, optionally remapped, in one colour.
