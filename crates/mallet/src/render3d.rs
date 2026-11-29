@@ -588,6 +588,18 @@ impl LineMesh {
             left -= vertices;
         }
     }
+
+    /// Draws only the vertices in `ranges`, in order and within the vertices in use,
+    /// splitting each where it crosses from one buffer into the next.
+    fn draw_ranges(&self, pass: &mut wgpu::RenderPass<'_>, ranges: &[Range<u32>]) {
+        for range in ranges {
+            let len = range.end.min(self.count).saturating_sub(range.start) as usize;
+            for (part, offset, span) in line_spans(range.start, len, self.per_part) {
+                pass.set_vertex_buffer(0, self.parts[part].slice(..));
+                pass.draw(offset..offset + span.len() as u32, 0..1);
+            }
+        }
+    }
 }
 
 /// Where `len` vertices written from vertex `start` land when each buffer holds
@@ -722,8 +734,9 @@ pub struct Renderer3D {
     selection_edges: Option<(u64, Option<LineMesh>)>,
     /// The selection's outline in the 3D view, drawn in the 3D selection colours.
     selection_edges_3d: Option<(u64, Option<LineMesh>)>,
-    /// The 2D views' prop model wireframes: the unselected models' and the selected
-    /// ones', each keyed by the [`ModelWires`] key it was built from.
+    /// The 2D views' prop model wireframes: every model's where it stands, and the
+    /// dragged ones' where the drag puts them, each keyed by the [`ModelWires`] key it
+    /// was built from.
     model_wires: (KeyedLines, KeyedLines),
     /// The pipelines of the glow around selected props.
     glow: glow::GlowPipelines,
@@ -2022,7 +2035,9 @@ impl Renderer3D {
                 ..overlay.clone()
             };
             format!("{drawn:?}").hash(hasher);
-            wires.map(|wires| (wires.still_key, wires.moving_key)).hash(hasher);
+            wires
+                .map(|wires| (wires.still_key, wires.hidden_key, wires.moving_key))
+                .hash(hasher);
         });
         self.reused[slot] = !recreated && self.signatures[slot] == Some(signature);
         if self.reused[slot] {
@@ -2073,6 +2088,12 @@ impl Renderer3D {
             Some(_) => (cached_lines(&self.model_wires.0), cached_lines(&self.model_wires.1)),
             None => (None, None),
         };
+        let still_ranges: Vec<Range<u32>> = wires
+            .map(|wires| wires.still_ranges())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|range| range.start as u32 * 2..range.end as u32 * 2)
+            .collect();
 
         let target = self.targets[slot].as_ref().expect("target was just created");
         let matrix = orthographic(view, points);
@@ -2088,16 +2109,14 @@ impl Renderer3D {
             let mut pass = begin_pass(&mut encoder, target, &look);
             pass.set_pipeline(&self.flat_line_pipeline);
             pass.set_bind_group(0, &target.uniform_group, &[]);
-            let layers = [
-                under.as_ref(),
-                self.static_edges(),
-                still_wires,
-                moving_wires,
-                over.as_ref(),
-                selection,
-                tools.as_ref(),
-            ];
-            for lines in layers.into_iter().flatten() {
+            for lines in [under.as_ref(), self.static_edges()].into_iter().flatten() {
+                lines.draw(&mut pass);
+            }
+            if let Some(lines) = still_wires {
+                lines.draw_ranges(&mut pass, &still_ranges);
+            }
+            let above = [moving_wires, over.as_ref(), selection, tools.as_ref()];
+            for lines in above.into_iter().flatten() {
                 lines.draw(&mut pass);
             }
         }

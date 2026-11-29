@@ -351,7 +351,9 @@ impl View2D {
             self.draw_edges(canvas, rect, &mesh.edges, remap.as_ref(), color);
         }
         if let Some(wires) = wires {
-            self.draw_edges(canvas, rect, &wires.still, None, MODEL_WIRE_COLOR);
+            for range in wires.still_ranges() {
+                self.draw_edges(canvas, rect, &wires.still[range], None, MODEL_WIRE_COLOR);
+            }
             self.draw_edges(canvas, rect, &wires.moving, None, MODEL_WIRE_COLOR);
         }
 

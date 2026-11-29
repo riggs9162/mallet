@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -475,22 +476,37 @@ pub fn model_wire_edges(model: &Model) -> Vec<[DVec3; 2]> {
 /// loaded again is read again.
 type LocalWires = (usize, Arc<[[DVec3; 2]]>);
 
-/// The prop model wireframes the 2D views can show, in world space, kept until the
-/// map, the selection, a drag or the loaded models change.
+/// Model lines placed in the world, with the stretch of them each mesh's model takes up
+/// by its index in the scene's meshes.
+type PlacedWires = (Vec<[DVec3; 2]>, Vec<(usize, Range<usize>)>);
+
+/// The prop model wireframes the 2D views can show, in world space.
 ///
-/// The unselected models' lines and the selected ones' are kept apart, so moving the
-/// selection only rebuilds the lines of the models being moved.
+/// Every model's lines are built once and kept until the map or the loaded models
+/// change, so changing the selection on a map full of props costs nothing. While a drag
+/// shows the selection only where it is going, the selected models' stretches of those
+/// lines are left out when drawing, and their moved copies are built on their own, so a
+/// drag only rebuilds the lines of the models being moved.
 #[derive(Default)]
 pub struct ModelWires {
     /// Each loaded model's own edges by model key.
     local: HashMap<String, LocalWires>,
     /// What [`Self::still`] was built from; changes whenever it does.
     pub still_key: u64,
-    /// The lines of every unselected model.
+    /// The lines of every model, selected or not, where it stands in the map.
     pub still: Vec<[DVec3; 2]>,
+    /// Which stretch of [`Self::still`] each model's lines take up, by its index in the
+    /// scene's meshes, in the order they were added.
+    spans: Vec<(usize, Range<usize>)>,
+    /// What [`Self::hidden`] was built from; changes whenever it does.
+    pub hidden_key: u64,
+    /// The stretches of [`Self::still`] to leave out, in order and without overlaps:
+    /// the selected models' while a drag hides the selection, and none otherwise.
+    pub hidden: Vec<Range<usize>>,
     /// What [`Self::moving`] was built from; changes whenever it does.
     pub moving_key: u64,
-    /// The lines of every selected model, where the current drag puts them.
+    /// The lines of every selected model where the current drag puts them; empty when
+    /// nothing is being dragged.
     pub moving: Vec<[DVec3; 2]>,
     /// Whether the lists have been built at least once.
     built: bool,
@@ -500,36 +516,91 @@ impl ModelWires {
     /// Rebuilds whichever lists no longer match `scene`, `models` and `overlay`.
     pub fn update(&mut self, scene: &Scene, models: &ModelCache, overlay: &Overlay) {
         let loaded = models.values().filter(|model| model.is_some()).count();
-        let mut hasher = DefaultHasher::new();
-        (scene.geometry_generation, scene.selection_generation, loaded).hash(&mut hasher);
-        let still_key = hasher.finish();
-        if let Some(remap) = &overlay.transform {
-            for value in remap.matrix.to_cols_array() {
-                value.to_bits().hash(&mut hasher);
+        let key = |value: &dyn Fn(&mut DefaultHasher)| {
+            let mut hasher = DefaultHasher::new();
+            value(&mut hasher);
+            hasher.finish()
+        };
+        let still_key = key(&|hasher| (scene.geometry_generation, loaded).hash(hasher));
+        let hiding = overlay.hides_selection();
+        let hidden_key = key(&|hasher| (still_key, scene.selection_generation, hiding).hash(hasher));
+        let moving_key = key(&|hasher| {
+            (still_key, scene.selection_generation).hash(hasher);
+            if let Some(remap) = &overlay.transform {
+                for value in remap.matrix.to_cols_array() {
+                    value.to_bits().hash(hasher);
+                }
             }
-        }
-        let moving_key = hasher.finish();
+        });
         if !self.built || still_key != self.still_key {
-            self.still = self.world_edges(scene.meshes.iter().filter(|mesh| !mesh.selected), models, overlay);
+            let meshes = scene.meshes.iter().enumerate();
+            let (still, spans) =
+                self.world_edges(meshes, models, |mesh| mesh.model.as_ref().map(|model| model.transform));
+            self.still = still;
+            self.spans = spans;
             self.still_key = still_key;
         }
+        if !self.built || hidden_key != self.hidden_key {
+            self.hidden = if hiding { self.selected_spans(scene) } else { Vec::new() };
+            self.hidden_key = hidden_key;
+        }
         if !self.built || moving_key != self.moving_key {
-            self.moving = self.world_edges(scene.meshes.iter().filter(|mesh| mesh.selected), models, overlay);
+            self.moving = if overlay.transform.is_some() {
+                let selected = scene.meshes.iter().enumerate().filter(|(_, mesh)| mesh.selected);
+                self.world_edges(selected, models, |mesh| mesh.model_transform(overlay, true))
+                    .0
+            } else {
+                Vec::new()
+            };
             self.moving_key = moving_key;
         }
         self.built = true;
     }
 
-    /// The edges of the models `meshes` show, placed in the world.
+    /// The stretches of [`Self::still`] to draw: all of it but [`Self::hidden`].
+    pub fn still_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        let mut start = 0;
+        for gap in &self.hidden {
+            if gap.start > start {
+                ranges.push(start..gap.start);
+            }
+            start = gap.end;
+        }
+        if start < self.still.len() {
+            ranges.push(start..self.still.len());
+        }
+        ranges
+    }
+
+    /// The stretches of [`Self::still`] the selected models take up, neighbours joined.
+    fn selected_spans(&self, scene: &Scene) -> Vec<Range<usize>> {
+        let mut spans: Vec<Range<usize>> = Vec::new();
+        let selected = self
+            .spans
+            .iter()
+            .filter(|(index, _)| scene.meshes.get(*index).is_some_and(|mesh| mesh.selected));
+        for (_, span) in selected {
+            match spans.last_mut() {
+                Some(last) if last.end == span.start => last.end = span.end,
+                _ => spans.push(span.clone()),
+            }
+        }
+        spans
+    }
+
+    /// The edges of the models `meshes` show, each placed by `transform`, with the
+    /// stretch of them each mesh's model takes up.
     fn world_edges<'a>(
         &mut self,
-        meshes: impl Iterator<Item = &'a WireMesh>,
+        meshes: impl Iterator<Item = (usize, &'a WireMesh)>,
         models: &ModelCache,
-        overlay: &Overlay,
-    ) -> Vec<[DVec3; 2]> {
+        transform: impl Fn(&WireMesh) -> Option<DMat4>,
+    ) -> PlacedWires {
         let mut edges = Vec::new();
-        for mesh in meshes {
-            let (Some(instance), Some(transform)) = (&mesh.model, mesh.model_transform(overlay, true)) else {
+        let mut spans = Vec::new();
+        for (index, mesh) in meshes {
+            let (Some(instance), Some(transform)) = (&mesh.model, transform(mesh)) else {
                 continue;
             };
             let Some(Some(model)) = models.get(&instance.key) else {
@@ -544,13 +615,17 @@ impl ModelWires {
                     local
                 }
             };
+            let start = edges.len();
             edges.extend(
                 local
                     .iter()
                     .map(|[a, b]| [transform.transform_point3(*a), transform.transform_point3(*b)]),
             );
+            if edges.len() > start {
+                spans.push((index, start..edges.len()));
+            }
         }
-        edges
+        (edges, spans)
     }
 }
 
