@@ -199,7 +199,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 ## Milestone 6: files, checks and safety
 
 - [x] Check for Problems (Alt+P) with Go To and Fix, and Fix All. Hammer
-- [x] The map border at ±16384 units drawn in every view, with the grid stopping there, and brushes that touch or cross it flagged by Check for Problems.
+- [x] The map border at ±16384 units drawn in every view, with the grid stopping there, and brushes that touch or cross it flagged by Check for Problems. Brushes and props hide it in the 3D view, and Options > Viewports can hide it per kind of view, draw it over everything or let the grid run past it.
 - [x] Map Information dialog: counts of solids, faces, entities and textures. Hammer
 - [x] Map Properties shortcut for worldspawn (skybox, detail material, map version). Hammer
 - [x] Autosave every few minutes into a backup folder, with a number of copies kept and a limit on the space they take. Hammer

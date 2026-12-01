@@ -777,7 +777,11 @@ changes, never for selection changes or camera moves:
   buffer bigger than the graphics card allows.
 - The map border is `mallet_vmf::geometry::MAP_LIMIT` (16384). `View2D::grid_lines` stops
   the grid there and `View2D::border_lines` outlines it, both for the GPU views and the
-  CPU canvas; the 3D view outlines the border cube with its other helper lines. Check
+  CPU canvas; the 3D view outlines the border cube with `hidden_line_pipeline`, which
+  tests depth without writing it, so brushes and props hide it. With
+  `ViewOptions::map_border_through` it goes with the other helper lines, over everything.
+  The view options reach the drawing code through `ViewStyle` (`border_2d`, `border_3d`,
+  `border_through`, `grid_stops_at_border`). Check
   for Problems reports brushes whose box reaches it (`ProblemKind::OutsideMap`): VBSP
   refuses brushes past it, and VBSP++ also those that touch it.
 - Each slot remembers a fingerprint of what its image was drawn from (camera or view,

@@ -220,7 +220,7 @@ These follow Hammer++'s default keybindings.
 | Delete / Shift+Q or Escape / Ctrl+Shift+A | Delete selection / deselect or cancel the block / select all |
 | `[` / `]`, Alt+A / Alt+S, Numpad `-` / Numpad `+` | Smaller / larger grid; on keyboards that type brackets with AltGr, AltGr+`[` and AltGr+`]` work too |
 | Shift+W | Snap to Grid on or off (Map > Snap to Grid). Hold Alt while dragging to move freely of the grid for one drag |
-| Shift+R | Show or hide the grid in the 2D views (Map > Show Grid). As in Hammer, the grid stops at the map border at ±16384 units, which every view outlines in its own colour, so you can see where the compilers stop accepting brushes |
+| Shift+R | Show or hide the grid in the 2D views (Map > Show Grid). As in Hammer, the grid stops at the map border at ±16384 units, which every view outlines in its own colour, so you can see where the compilers stop accepting brushes. In the 3D view, brushes and props in front of the border hide it. Options > Viewports can hide it in either kind of view, draw it over everything in 3D, or let the grid run past it |
 | Ctrl+E / Ctrl+R (or Ctrl+Shift+E) | Centre the 2D views / the 3D view on the selection, or on the whole map with nothing selected |
 | Shift+Z | Maximize the viewport under the mouse, or bring the four views back (View > Maximize Active View) |
 | F2 / F3 / F4 / F5 / Ctrl+F5 | Show the top, side or front 2D view, the 3D textured view or the lighting preview in the viewport under the mouse; Tab switches a 2D viewport to the next 2D view |
@@ -665,7 +665,9 @@ as you change it:
   compiler output the compile window keeps.
 - **Viewports**: draw distance (5000 units at first), field of view, hiding props past their
   fade distance, lower levels of detail for distant props, the 3D camera's preview in the 2D views
-  and how far it reaches, camera speed, crouch speed and acceleration,
+  and how far it reaches, where the map border shows (the 2D views, the 3D views, and
+  whether brushes and props in front of it hide it in 3D, which they do at first) and
+  whether the 2D grid ends at it, camera speed, crouch speed and acceleration,
   how far the mouse wheel moves the camera, mouselook sensitivity, drawing the plane a
   move drag slides along (for debugging),
   how far the wheel zooms the 2D views, how close a click must be to select a brush, the
