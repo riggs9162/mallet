@@ -1,7 +1,8 @@
 //! The sprites of env_sprite and the like, drawn the way the game draws them: the
 //! `Sprite` shader's render modes and orientations, the client's glow fading and screen
 //! size, animation frames, and blending in gamma space, all following the Source SDK's
-//! `C_SpriteRenderer` and `Sprite_DX9`.
+//! `C_SpriteRenderer` and `Sprite_DX9`. The smoke of `func_smokevolume` is drawn with
+//! them, sorted among the sprites.
 
 use std::ops::Range;
 
@@ -39,7 +40,7 @@ const NORMAL: u8 = 0;
 const TRANS_COLOR: u8 = 1;
 const TRANS_TEXTURE: u8 = 2;
 const GLOW: u8 = 3;
-const TRANS_ALPHA: u8 = 4;
+pub(super) const TRANS_ALPHA: u8 = 4;
 const TRANS_ADD: u8 = 5;
 const TRANS_ADD_FRAME_BLEND: u8 = 7;
 const TRANS_ALPHA_ADD: u8 = 8;
@@ -66,16 +67,16 @@ const FX_PULSE_FAST_WIDER: u8 = 24;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(super) struct SpriteVertex {
-    position: [f32; 3],
-    uv: [f32; 2],
+    pub position: [f32; 3],
+    pub uv: [f32; 2],
     /// What the texture is multiplied by, colour and opacity.
-    color: [f32; 4],
+    pub color: [f32; 4],
     /// rgb: the colour fog turns the sprite; a: how far it has turned.
-    fog: [f32; 4],
+    pub fog: [f32; 4],
     /// x: how it blends, as [`Blend`] numbers it; y: 1 when the texture is read in gamma
     /// space; z: the selection tint; w: the alpha-test reference, or below 0 when the
     /// texture's alpha is ignored.
-    mode: [f32; 4],
+    pub mode: [f32; 4],
 }
 
 const SPRITE_ATTRIBUTES: [wgpu::VertexAttribute; 5] =
@@ -83,7 +84,7 @@ const SPRITE_ATTRIBUTES: [wgpu::VertexAttribute; 5] =
 
 /// How a sprite's colour meets what is behind it.
 #[derive(Clone, Copy, PartialEq)]
-enum Blend {
+pub(super) enum Blend {
     /// Covers what is behind.
     Opaque,
     /// Mixed with what is behind by its opacity.
@@ -98,7 +99,7 @@ enum Blend {
 }
 
 impl Blend {
-    fn number(self) -> f32 {
+    pub(super) fn number(self) -> f32 {
         match self {
             Self::Opaque => 0.0,
             Self::Mix => 1.0,
@@ -110,7 +111,7 @@ impl Blend {
 
     /// Whether fog fades the sprite to black rather than to the fog's colour, as it does
     /// for sprites that add light.
-    fn fogs_to_black(self) -> bool {
+    pub(super) fn fogs_to_black(self) -> bool {
         matches!(self, Self::Add | Self::AlphaAdd)
     }
 }
@@ -209,16 +210,16 @@ pub(super) struct SpriteLighting {
 }
 
 /// One sprite ready to sort and draw.
-struct SpriteQuad {
+pub(super) struct SpriteQuad {
     /// For a glow, the point the camera must see for the sprite to show at all.
-    sight: Option<DVec3>,
-    center: Vec3,
-    min: Vec3,
-    max: Vec3,
-    key: String,
-    vertices: Vec<SpriteVertex>,
-    depth_test: bool,
-    gamma: bool,
+    pub sight: Option<DVec3>,
+    pub center: Vec3,
+    pub min: Vec3,
+    pub max: Vec3,
+    pub key: String,
+    pub vertices: Vec<SpriteVertex>,
+    pub depth_test: bool,
+    pub gamma: bool,
 }
 
 /// Sprites in one vertex buffer, back to front, in runs that share a texture and a
@@ -271,12 +272,12 @@ pub(super) fn load_frame(
 }
 
 /// The game's conversion of a gamma colour to linear light.
-fn to_linear(value: f32) -> f32 {
+pub(super) fn to_linear(value: f32) -> f32 {
     value.max(0.0).powf(GAMMA)
 }
 
 /// The game's conversion of linear light to a gamma colour.
-fn to_gamma(value: f32) -> f32 {
+pub(super) fn to_gamma(value: f32) -> f32 {
     value.max(0.0).powf(1.0 / GAMMA)
 }
 
@@ -398,7 +399,7 @@ fn angle_vectors(angles: DVec3) -> (DVec3, DVec3, DVec3) {
 
 /// How far the fog has turned something at `point` seen from `eye`, and the fog's colour
 /// there in linear light, as the lighting preview fogs surfaces.
-fn fog_at(fog: &Fog, eye: DVec3, point: DVec3) -> (f32, DVec3) {
+pub(super) fn fog_at(fog: &Fog, eye: DVec3, point: DVec3) -> (f32, DVec3) {
     let offset = point - eye;
     let distance = offset.length();
     let amount = ((distance - fog.start) / (fog.end - fog.start).max(1.0)).clamp(0.0, 1.0) * fog.max_density;
@@ -504,6 +505,9 @@ impl Renderer3D {
                 quads.push(quad);
             }
         }
+        let smoke = self.frame_smoke(scene, overlay, camera, planes, lighting);
+        animated |= smoke.animated;
+        quads.extend(smoke.quads);
         let eye = camera.position.as_vec3();
         quads.retain(|quad| {
             box_visible(planes, quad.min, quad.max)
@@ -727,7 +731,7 @@ fn texture_alpha(alpha: AlphaMode) -> bool {
 /// opacity `vertex`. The `Sprite` shader picks its blend by the render mode; other
 /// shaders blend as their material says and take the entity's colour only with
 /// `$vertexcolor` and `$vertexalpha`, in linear light.
-fn sprite_shading(look: SpriteLook, alpha: AlphaMode, mode: u8, vertex: [f32; 4]) -> ([f32; 4], Blend, bool) {
+pub(super) fn sprite_shading(look: SpriteLook, alpha: AlphaMode, mode: u8, vertex: [f32; 4]) -> ([f32; 4], Blend, bool) {
     if !look.sprite_shader {
         let mut tint = [1.0; 4];
         if look.vertex_color {

@@ -16,6 +16,7 @@ use mallet_vmf::edit::Touched;
 use mallet_vmf::instance;
 use mallet_vmf::light::{Beam, Glow, Light, MapLighting};
 use mallet_vmf::overlay::{self, Piece};
+use mallet_vmf::smoke::SmokeVolume;
 use mallet_vmf::sound::MapSounds;
 use mallet_vmf::{parse_vec3, Entity, Side, Solid, TexAxis, Vmf};
 
@@ -886,6 +887,8 @@ pub struct Scene {
     next_face: u32,
     /// The map's soundscape entities and ambient sounds, for the sound preview.
     pub sounds: MapSounds,
+    /// The map's `func_smokevolume` entities, which the 3D view fills with smoke.
+    pub smoke: Vec<SmokeVolume>,
     /// The lights, glows and beams the map's instances place, each owned by its
     /// instance entity, which [`Scene::lighting`] holds as well.
     instance_lighting: MapLighting,
@@ -947,6 +950,7 @@ impl Scene {
             scene.lighting = lighting.join().expect("reading the map's lights panicked");
             scene.sounds = sounds.join().expect("reading the map's sounds panicked");
         });
+        scene.smoke = SmokeVolume::read_all(vmf);
         scene
     }
 
@@ -1265,6 +1269,7 @@ impl Scene {
             });
             self.lighting = lighting;
             self.sounds = sounds;
+            self.smoke = SmokeVolume::read_all(vmf);
             self.merge_instance_lighting();
         }
         self.note_changed(step.changed, step.previous);
@@ -2011,7 +2016,7 @@ fn ray_convex(origin: DVec3, direction: DVec3, planes: &[Plane]) -> Option<f64> 
 }
 
 /// Like [`ray_convex`], also giving the index of the plane the ray enters through.
-fn ray_convex_face(origin: DVec3, direction: DVec3, planes: &[Plane]) -> Option<(f64, Option<usize>)> {
+pub(crate) fn ray_convex_face(origin: DVec3, direction: DVec3, planes: &[Plane]) -> Option<(f64, Option<usize>)> {
     if planes.is_empty() || planes.iter().all(|plane| plane.distance(origin) <= 0.0) {
         return None;
     }

@@ -14,6 +14,7 @@ mod glow;
 mod lit;
 mod sky;
 mod skybox3d;
+mod smoke;
 mod sprites;
 
 pub use lit::{LightingInput, LightingStats};
@@ -704,6 +705,10 @@ pub struct Renderer3D {
     started: Instant,
     /// Which slots drew sprites that change over time in their latest draw.
     animating: [bool; 4],
+    /// The running smoke of each `func_smokevolume`, by entity id.
+    smoke: HashMap<u32, smoke::SmokeSim>,
+    /// The time, in seconds since [`Self::started`], the smoke was last run to.
+    smoke_time: f64,
     /// Uploaded prop models by model key; `None` when the model could not be loaded.
     gpu_models: HashMap<String, Option<GpuModel>>,
     line_pipeline: wgpu::RenderPipeline,
@@ -948,6 +953,8 @@ impl Renderer3D {
             skybox: None,
             started: Instant::now(),
             animating: [false; 4],
+            smoke: HashMap::new(),
+            smoke_time: 0.0,
             gpu_models: HashMap::new(),
             line_pipeline,
             flat_line_pipeline,
@@ -1249,6 +1256,7 @@ impl Renderer3D {
                 self.textures_checked = scene.geometry_generation;
             }
             self.load_sprite_frames(scene, loader.as_ref());
+            self.update_smoke(scene, overlay, self.started.elapsed().as_secs_f64());
             self.refresh_stale_faces(scene);
             if self
                 .faces
@@ -2306,6 +2314,7 @@ impl Renderer3D {
                 meshes.iter().copied()
                     .filter_map(|mesh| Some(mesh.sprite.as_ref()?.material.as_str())),
             )
+            .chain(scene.smoke.iter().map(|volume| volume.material.as_str()).filter(|material| !material.is_empty()))
             .map(material_key)
             .filter(|key| !self.textures.contains_key(key))
             .collect();
