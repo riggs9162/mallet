@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use mallet_content::{ClassKind, MaterialLoader, PropTraits};
 use mallet_vmf::edit::Edit;
-use mallet_vmf::geometry::solid_faces;
+use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, MAP_LIMIT};
 use mallet_vmf::Entity;
 
 use crate::editor::Editor;
@@ -52,6 +52,7 @@ pub enum ProblemKind {
     UnknownClass,
     MissingParent,
     MissingInstance,
+    OutsideMap,
 }
 
 impl ProblemKind {
@@ -70,6 +71,7 @@ impl ProblemKind {
             Self::UnknownClass => "Unknown class",
             Self::MissingParent => "Missing parent",
             Self::MissingInstance => "Instance not shown",
+            Self::OutsideMap => "Brush at the map border",
         }
     }
 }
@@ -101,7 +103,8 @@ impl Problem {
             | ProblemKind::DuplicateId
             | ProblemKind::UnknownClass
             | ProblemKind::MissingParent
-            | ProblemKind::MissingInstance => false,
+            | ProblemKind::MissingInstance
+            | ProblemKind::OutsideMap => false,
         }
     }
 
@@ -166,6 +169,30 @@ impl PropModels {
     }
 }
 
+/// What is wrong with a brush whose box reaches the map border, or `None` for one well
+/// inside it. VBSP stops at a brush past the border, and VBSP++ at one that touches it.
+fn border_problem(id: u32, bounds: &Bounds) -> Option<String> {
+    if bounds.is_empty() {
+        return None;
+    }
+    let reach = bounds.min.abs().max(bounds.max.abs()).max_element();
+    if reach < MAP_LIMIT {
+        return None;
+    }
+    let how = if reach > MAP_LIMIT { "crosses" } else { "touches" };
+    Some(format!(
+        "Brush {id} {how} the map border at ±{MAP_LIMIT}: it spans {} to {}. Move it inside, or the map will not compile",
+        point(bounds.min),
+        point(bounds.max)
+    ))
+}
+
+/// A point as the problem list writes it, in whole units where they are whole.
+fn point(at: glam::DVec3) -> String {
+    let number = |value: f64| format!("{}", (value * 100.0).round() / 100.0);
+    format!("({} {} {})", number(at.x), number(at.y), number(at.z))
+}
+
 impl Editor {
     /// Checks the open map the way Hammer's Check for Problems does, and for props whose
     /// class loses their model, which Hammer leaves to the compile log and the game's
@@ -208,7 +235,16 @@ impl Editor {
                 if let Some(id) = solid.id() {
                     *solid_ids.entry(id).or_default() += 1;
                 }
-                if solid.sides().all(|side| side.dispinfo().is_none()) && solid_faces(solid).len() < 4 {
+                let faces = solid_faces(solid);
+                if let Some(detail) = border_problem(solid.id().unwrap_or(0), &faces_bounds(&faces)) {
+                    problems.push(Problem {
+                        kind: ProblemKind::OutsideMap,
+                        object: solid_owner,
+                        detail,
+                        items: Vec::new(),
+                    });
+                }
+                if solid.sides().all(|side| side.dispinfo().is_none()) && faces.len() < 4 {
                     problems.push(Problem {
                         kind: ProblemKind::InvalidSolid,
                         object: solid_owner,
