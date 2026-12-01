@@ -445,8 +445,12 @@ impl SpriteKeys {
     /// The look the game gives these keys. The `Sprite` shader turns the orientation's
     /// name into its number and defaults `$spriteorigin` to the top left corner, as its
     /// parameter's default is `[0 0 0]`; under other shaders the orientation is read as a
-    /// number, so a name counts as 0, and the origin defaults to the centre.
-    fn look(&self, sprite_shader: bool, alpha: Option<f32>) -> SpriteLook {
+    /// number, so a name counts as 0, and the origin defaults to the centre. The particle
+    /// shaders, `ParticleSphere` and `SpriteCard`, always take the vertex colour and alpha
+    /// a particle is drawn with, whatever `$vertexcolor` and `$vertexalpha` say.
+    fn look(&self, shader: Option<&str>, alpha: Option<f32>) -> SpriteLook {
+        let sprite_shader = shader == Some("sprite");
+        let particle_shader = matches!(shader, Some("particlesphere" | "spritecard"));
         let orientation = match self.orientation.as_deref() {
             None => SpriteOrientation::ParallelUpright,
             Some(name) if sprite_shader => match name {
@@ -487,8 +491,8 @@ impl SpriteKeys {
             color: self.color.unwrap_or([1.0; 3]),
             alpha: alpha.unwrap_or(1.0).clamp(0.0, 1.0),
             ignore_z: self.ignore_z.unwrap_or(false),
-            vertex_color: self.vertex_color.unwrap_or(false),
-            vertex_alpha: self.vertex_alpha.unwrap_or(false),
+            vertex_color: particle_shader || self.vertex_color.unwrap_or(false),
+            vertex_alpha: particle_shader || self.vertex_alpha.unwrap_or(false),
         }
     }
 }
@@ -693,7 +697,7 @@ impl Properties {
                 .then(|| self.self_illum_tint.unwrap_or([1.0; 3])),
             unlit,
             decal_scale: self.decal_scale.unwrap_or(1.0),
-            sprite: self.sprite.look(self.shader.as_deref() == Some("sprite"), self.alpha),
+            sprite: self.sprite.look(self.shader.as_deref(), self.alpha),
             water: self.water.then(|| Water {
                 tint: self.water_tint.unwrap_or(DEFAULT_WATER_TINT),
                 reflectivity: self
