@@ -28,7 +28,7 @@ use crate::config::Config;
 use crate::content_watch::ContentWatch;
 use crate::document::Document;
 use crate::input::InputFrame;
-use crate::instances::InstanceLibrary;
+use crate::instances::{InstanceLibrary, Placed};
 use crate::lighting::{load_texture_lights, TextureLights};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{
@@ -1078,15 +1078,28 @@ impl Editor {
         let Some(document) = self.document.take() else {
             return false;
         };
+        let instances: HashSet<u32> = touched
+            .entities
+            .iter()
+            .copied()
+            .filter(|id| self.scene.places_instance(&document.vmf, *id))
+            .collect();
+        let placed = if instances.is_empty() {
+            Placed::default()
+        } else {
+            self.instances
+                .place_some(&document.vmf, document.path.as_deref(), &instances)
+        };
         let entities = || touched.entities.iter().filter_map(|id| document.vmf.entity_by_id(*id));
-        self.ensure_models(entities());
-        self.ensure_decal_sizes(entities());
+        self.ensure_models(entities().chain(placed.entities()));
+        self.ensure_decal_sizes(entities().chain(placed.entities()));
         let patched = self.scene.patch(
             &document.vmf,
             &self.models,
             self.game_data.as_deref(),
             &self.decal_sizes,
             touched,
+            placed,
         );
         self.document = Some(document);
         if patched {

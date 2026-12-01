@@ -20,7 +20,7 @@ use mallet_vmf::smoke::SmokeVolume;
 use mallet_vmf::sound::MapSounds;
 use mallet_vmf::{parse_vec3, Entity, Side, Solid, TexAxis, Vmf};
 
-use crate::instances::{InstanceProblem, Placed};
+use crate::instances::{InstanceProblem, Placed, PlacedInstance};
 use crate::view2d::Axis2D;
 use crate::world_text::WorldText;
 
@@ -1034,50 +1034,96 @@ impl Scene {
             })
             .collect();
         for placed in &placed.instances {
-            let owner = placed.entity;
-            let marker = colors.get(&owner).copied().unwrap_or(DEFAULT_COLOR);
-            self.instance_owners.insert(owner);
-            let mut info = InstanceInfo {
-                files: placed.files.clone(),
-                ..InstanceInfo::default()
-            };
-            for part in &placed.parts {
-                let built = Scene::build(part, models, game_data, decals);
-                info.solids += built.solid_count;
-                info.entities += built.entity_count;
-                info.lights += built.lighting.lights.len();
-                for mut mesh in built.meshes.into_iter().filter(|mesh| !mesh.is_hole()) {
-                    mesh.owner = Some(Owner::Entity(owner));
-                    mesh.solid = None;
-                    mesh.instanced = true;
-                    mesh.color = instance_color(mesh.color, marker);
-                    for face in &mut mesh.faces {
-                        face.side = None;
-                        face.solid = None;
-                        face.selected = false;
-                    }
-                    mesh.first_face = Some(self.number_faces(mesh.faces.len()));
-                    self.bounds.add_bounds(&mesh.bounds);
-                    self.meshes.push(mesh);
-                }
-                let lighting = built.lighting;
-                let owned = Some(owner);
-                self.instance_lighting
-                    .lights
-                    .extend(lighting.lights.into_iter().map(|light| Light { entity: owned, ..light }));
-                self.instance_lighting
-                    .glows
-                    .extend(lighting.glows.into_iter().map(|glow| Glow { entity: owned, ..glow }));
-                self.instance_lighting
-                    .beams
-                    .extend(lighting.beams.into_iter().map(|beam| Beam { entity: owned, ..beam }));
-                if self.instance_lighting.ambient.is_none() {
-                    self.instance_lighting.ambient = lighting.ambient;
-                }
+            let marker = colors.get(&placed.entity).copied().unwrap_or(DEFAULT_COLOR);
+            let meshes = self.take_instance(placed, marker, models, game_data, decals);
+            for mut mesh in meshes {
+                mesh.first_face = Some(self.number_faces(mesh.faces.len()));
+                self.bounds.add_bounds(&mesh.bounds);
+                self.meshes.push(mesh);
             }
-            self.instance_info.insert(owner, info);
         }
         self.merge_instance_lighting();
+    }
+
+    /// Builds what one instance places, each part as a map of its own, and returns its
+    /// meshes, given to the instance entity and drawn towards its `marker` colour. Its
+    /// lights, glows and beams join [`Scene::instance_lighting`], and what it places is
+    /// noted in [`Scene::instance_info`].
+    fn take_instance(
+        &mut self,
+        placed: &PlacedInstance,
+        marker: Color32,
+        models: &ModelCache,
+        game_data: Option<&GameData>,
+        decals: &DecalSizes,
+    ) -> Vec<WireMesh> {
+        let owner = placed.entity;
+        self.instance_owners.insert(owner);
+        let mut info = InstanceInfo {
+            files: placed.files.clone(),
+            ..InstanceInfo::default()
+        };
+        let mut meshes = Vec::new();
+        for part in &placed.parts {
+            let built = Scene::build(part, models, game_data, decals);
+            info.solids += built.solid_count;
+            info.entities += built.entity_count;
+            info.lights += built.lighting.lights.len();
+            for mut mesh in built.meshes.into_iter().filter(|mesh| !mesh.is_hole()) {
+                mesh.owner = Some(Owner::Entity(owner));
+                mesh.solid = None;
+                mesh.instanced = true;
+                mesh.color = instance_color(mesh.color, marker);
+                mesh.first_face = None;
+                for face in &mut mesh.faces {
+                    face.side = None;
+                    face.solid = None;
+                    face.selected = false;
+                }
+                meshes.push(mesh);
+            }
+            let lighting = built.lighting;
+            let owned = Some(owner);
+            self.instance_lighting.lights.extend(
+                lighting
+                    .lights
+                    .into_iter()
+                    .map(|light| Light { entity: owned, ..light }),
+            );
+            self.instance_lighting
+                .glows
+                .extend(lighting.glows.into_iter().map(|glow| Glow { entity: owned, ..glow }));
+            self.instance_lighting
+                .beams
+                .extend(lighting.beams.into_iter().map(|beam| Beam { entity: owned, ..beam }));
+            if self.instance_lighting.ambient.is_none() {
+                self.instance_lighting.ambient = lighting.ambient;
+            }
+        }
+        self.instance_info.insert(owner, info);
+        meshes
+    }
+
+    /// Forgets what the instance entities `ids` placed: their lights, glows and beams,
+    /// what they place and what kept them from showing.
+    fn forget_instances(&mut self, ids: &HashSet<u32>) {
+        let kept = |entity: &Option<u32>| entity.is_none_or(|id| !ids.contains(&id));
+        self.instance_lighting.lights.retain(|light| kept(&light.entity));
+        self.instance_lighting.glows.retain(|glow| kept(&glow.entity));
+        self.instance_lighting.beams.retain(|beam| kept(&beam.entity));
+        self.instance_problems.retain(|problem| !ids.contains(&problem.entity));
+        for id in ids {
+            self.instance_owners.remove(id);
+            self.instance_info.remove(id);
+        }
+    }
+
+    /// Whether the entity `id` of `vmf` is an instance, or placed meshes in the scene as
+    /// one before an edit, so the edit places it again.
+    pub fn places_instance(&self, vmf: &Vmf, id: u32) -> bool {
+        self.instance_owners.contains(&id)
+            || self.instance_problems.iter().any(|problem| problem.entity == id)
+            || vmf.entity_by_id(id).is_some_and(instance::is_instance)
     }
 
     /// Adds the instances' lights, glows and beams to the map's, and their ambient light
@@ -1110,6 +1156,11 @@ impl Scene {
     /// is new to the scene gets its meshes after all others, and one that left the map
     /// leaves a hole where its meshes were, so every other mesh keeps its place.
     ///
+    /// Instance entities the edit touched have what they place built again from
+    /// `placed`, which holds those instances placed anew, as
+    /// [`crate::instances::InstanceLibrary::place_some`] gives them; their meshes reuse
+    /// the places of the ones they replace, so moving an instance about leaves no holes.
+    ///
     /// Returns `false` when the caller should build the whole scene instead: so much
     /// changed that building anew is as quick, or enough holes have gathered to be
     /// worth closing.
@@ -1120,13 +1171,21 @@ impl Scene {
         game_data: Option<&GameData>,
         sizes: &DecalSizes,
         touched: &Touched,
+        placed: Placed,
     ) -> bool {
         if !self.patches(touched) {
             return false;
         }
+        let instances: HashSet<u32> = touched
+            .entities
+            .iter()
+            .copied()
+            .filter(|id| self.places_instance(vmf, *id))
+            .collect();
         let mut by_solid: HashMap<u32, usize> = HashMap::new();
         let mut bodies: HashMap<u32, Vec<usize>> = HashMap::new();
         let mut pictures: HashMap<u32, usize> = HashMap::new();
+        let mut contents: Vec<usize> = Vec::new();
         let (mut holes, mut faces) = (0, 0);
         for (at, mesh) in self.meshes.iter().enumerate() {
             if mesh.is_hole() {
@@ -1135,6 +1194,9 @@ impl Scene {
             }
             faces += mesh.faces.len();
             if mesh.instanced {
+                if matches!(mesh.owner, Some(Owner::Entity(id)) if instances.contains(&id)) {
+                    contents.push(at);
+                }
                 continue;
             }
             match (mesh.owner, mesh.decal) {
@@ -1155,12 +1217,6 @@ impl Scene {
             return false;
         }
         let class_of = |entity: &Entity| game_data.and_then(|data| data.class(entity.classname()));
-        let places = |id: &u32| {
-            self.instance_owners.contains(id) || vmf.entity_by_id(*id).is_some_and(instance::is_instance)
-        };
-        if touched.entities.iter().any(places) {
-            return false;
-        }
         let mut parts: Vec<(Option<usize>, Part)> = Vec::new();
         let mut gone: Vec<usize> = Vec::new();
         let mut planned: HashSet<u32> = HashSet::new();
@@ -1226,6 +1282,9 @@ impl Scene {
         }
         for at in gone {
             self.put(Some(at), None, &mut step);
+        }
+        if !instances.is_empty() {
+            self.replace_instances(&instances, contents, placed, models, game_data, sizes, &mut step);
         }
         let mut stale: Vec<(Option<usize>, Option<&Entity>)> = Vec::new();
         for (id, at) in &pictures {
@@ -1312,6 +1371,48 @@ impl Scene {
         step.note(&mesh);
         self.bounds.add_bounds(&mesh.bounds);
         self.meshes[at] = mesh;
+    }
+
+    /// Builds again what the instance entities `ids` place, from `placed`, putting the
+    /// new meshes where the old ones at `old` were and any extra ones after all others.
+    #[allow(clippy::too_many_arguments)]
+    fn replace_instances(
+        &mut self,
+        ids: &HashSet<u32>,
+        old: Vec<usize>,
+        placed: Placed,
+        models: &ModelCache,
+        game_data: Option<&GameData>,
+        decals: &DecalSizes,
+        step: &mut PatchStep,
+    ) {
+        self.forget_instances(ids);
+        self.instance_problems.extend(placed.problems);
+        let markers: HashMap<u32, Color32> = self
+            .meshes
+            .iter()
+            .filter(|mesh| !mesh.instanced && !mesh.decal)
+            .filter_map(|mesh| match mesh.owner {
+                Some(Owner::Entity(id)) if ids.contains(&id) => Some((id, mesh.color)),
+                _ => None,
+            })
+            .collect();
+        let mut made = Vec::new();
+        for instance in placed
+            .instances
+            .iter()
+            .filter(|instance| ids.contains(&instance.entity))
+        {
+            let marker = markers.get(&instance.entity).copied().unwrap_or(DEFAULT_COLOR);
+            made.extend(self.take_instance(instance, marker, models, game_data, decals));
+        }
+        let mut old = old.into_iter();
+        for mesh in made {
+            self.put(old.next(), Some(mesh), step);
+        }
+        for at in old {
+            self.put(Some(at), None, step);
+        }
     }
 
     /// Takes the next `count` face numbers and returns the first.

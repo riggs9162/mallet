@@ -89,12 +89,25 @@ impl InstanceLibrary {
     /// city's instances into the map is most of the time a large map takes to open; the
     /// maps read are shared, so each file is still read once.
     pub fn place_all(&mut self, vmf: &Vmf, map: Option<&Path>) -> Placed {
+        self.place_where(vmf, map, |_| true)
+    }
+
+    /// Places the instances of `vmf` whose entity ids are in `ids`, as
+    /// [`InstanceLibrary::place_all`] places every one, so an edit to a few instances
+    /// reads and places only those.
+    pub fn place_some(&mut self, vmf: &Vmf, map: Option<&Path>, ids: &HashSet<u32>) -> Placed {
+        self.place_where(vmf, map, |id| ids.contains(&id))
+    }
+
+    /// Places the instances of `vmf` whose entity ids `wanted` accepts.
+    fn place_where(&mut self, vmf: &Vmf, map: Option<&Path>, wanted: impl Fn(u32) -> bool) -> Placed {
         let top = map.and_then(Path::parent).map(Path::to_path_buf);
         let folders: Vec<PathBuf> = top.iter().cloned().collect();
         let entities: Vec<(u32, &Entity)> = vmf
             .entities()
             .filter(|entity| instance::is_instance(entity))
             .filter_map(|entity| Some((entity.id()?, entity)))
+            .filter(|(id, _)| wanted(*id))
             .collect();
         let library = Mutex::new(std::mem::take(self));
         let gathered = parallel_map(&entities, |(_, entity)| {
