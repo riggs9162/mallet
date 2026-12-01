@@ -169,6 +169,12 @@ against their model's triangles, in model space through the inverse of their pla
 so a click through a gap in a fence picks the wall behind it; only when the ray hits
 nothing at all does a prop's bounding box count, so thin or hollow models can still be
 picked. The texture tool uses the same test, so props block it only where they are.
+Clicks in the textured and lighting views see only what the view draws: `Editor::with_sight`
+builds a `Sight` from the toolbar's view filter, asking the renderer
+(`Renderer3D::draws_material`) whether each material is drawn, and `Scene::pick_ray_seen`,
+`pick_ray_all` and `pick_face_seen` then count a brush only where the face the ray enters
+through is drawn, since faces are seen from the front only, and skip hidden editor models
+and props past their fade distance. The wireframe view sees everything.
 
 The 3D camera (`view3d.rs`) is a position, a pitch clamped to ±90° and an unbounded yaw.
 `Camera3D::build_view_matrix` rotates by pitch about X, then yaw about Z, applied to the
