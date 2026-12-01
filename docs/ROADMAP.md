@@ -245,4 +245,4 @@ left. See the [README](../README.md) for how each one works.
 - Hammer++'s 3D Lighting Preview, with per-luxel lighting, shadows, the 2D and 3D skybox, fog, glows and light helpers.
 - A sound preview at the 3D camera: soundscapes chosen and played by the game's rules, and the ambient generics that play from the start.
 - CompilePal-style compile window with presets, a separate thread, a Problems tab, SourceCubemap and leak lines (Load and Unload Pointfile).
-- Editable key bindings, Mallet Options for every setting, and a local automation interface (MCP).
+- Editable key bindings, Mallet Options for every setting (grouped pages of explained settings with switches, per-page reset and a search across every page), and a local automation interface (MCP).

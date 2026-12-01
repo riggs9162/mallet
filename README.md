@@ -657,7 +657,14 @@ map's name.
 ## Mallet Options
 
 Edit > Mallet Options... (or the gear on the toolbar) holds every setting, each applied
-as you change it:
+and saved as you change it. Pages are grouped by topic on the left; each page shows its
+settings in cards, with a short explanation under every setting's name, switches for
+anything that is on or off, and a Reset button that asks before putting the page back
+to its defaults. The search box above the pages finds any setting on any page by a word
+from its name or explanation, such as `fov`, `autosave` or `shadow`, and the list of
+pages shows how many settings matched on each. A red dot beside Game means no game
+folder is set yet, and Keyboard lists every shortcut as key caps, which the search finds
+by action or by key.
 
 - **Game**: the game folder, the Steam folder searched for an installed game, mounted
   games and FGD files.
