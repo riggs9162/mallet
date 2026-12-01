@@ -99,7 +99,11 @@ impl Editor {
     /// saved with the others, and the compile starts.
     pub fn run_map(&mut self) -> Result<(), String> {
         let preset = self.config.compile.run_map.preset();
-        match self.compile_presets.iter_mut().find(|existing| existing.name == RUN_MAP_PRESET) {
+        match self
+            .compile_presets
+            .iter_mut()
+            .find(|existing| existing.name == RUN_MAP_PRESET)
+        {
             Some(existing) => *existing = preset,
             None => self.compile_presets.push(preset),
         }

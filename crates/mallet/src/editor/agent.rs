@@ -20,8 +20,8 @@ use mallet_vmf::geometry::Bounds;
 
 use super::clipboard::{Clipboard, PasteCursor};
 use super::{Editor, Tool, ViewMode, DEFAULT_BLOCK};
-use crate::document::Document;
 use crate::clipper::Clipper;
+use crate::document::Document;
 use crate::faces::TextureMode;
 use crate::scene::{camera_marker_edges, Overlay, Owner};
 use crate::vertex_tool::VertexState;

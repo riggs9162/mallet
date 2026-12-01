@@ -97,8 +97,10 @@ pub fn wgpu_setup() -> eframe::egui_wgpu::WgpuSetup {
             descriptor.required_features |= adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
             // wgpu asks for 256 MB buffers at most unless told otherwise; a big map's faces
             // need more, and the card usually allows far more.
-            descriptor.required_limits.max_buffer_size =
-                descriptor.required_limits.max_buffer_size.max(adapter.limits().max_buffer_size);
+            descriptor.required_limits.max_buffer_size = descriptor
+                .required_limits
+                .max_buffer_size
+                .max(adapter.limits().max_buffer_size);
             descriptor
         }),
         ..defaults
@@ -712,6 +714,8 @@ pub struct Renderer3D {
     /// Uploaded prop models by model key; `None` when the model could not be loaded.
     gpu_models: HashMap<String, Option<GpuModel>>,
     line_pipeline: wgpu::RenderPipeline,
+    /// Draws lines that brushes and props in front of them hide, such as the map border.
+    hidden_line_pipeline: wgpu::RenderPipeline,
     flat_line_pipeline: wgpu::RenderPipeline,
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
@@ -911,6 +915,7 @@ impl Renderer3D {
         let sky_mask_pipeline = faces(Depth::Mask);
         let translucent_pipeline = faces(Depth::Translucent);
         let line_pipeline = lines(Depth::Ignore);
+        let hidden_line_pipeline = lines(Depth::Translucent);
         let flat_line_pipeline = lines(Depth::None);
         let model_line_pipeline = pipeline(
             device,
@@ -957,6 +962,7 @@ impl Renderer3D {
             smoke_time: 0.0,
             gpu_models: HashMap::new(),
             line_pipeline,
+            hidden_line_pipeline,
             flat_line_pipeline,
             model_line_pipeline,
             model_wire_edges: HashMap::new(),
@@ -1302,11 +1308,15 @@ impl Renderer3D {
             push_edges(&mut outline, &entity_marker_edges(point), None, look.tool);
         }
         push_edges(&mut outline, &overlay.agent_camera, None, AGENT_CAMERA_COLOR);
-        let border = mallet_vmf::geometry::Bounds {
-            min: DVec3::splat(-mallet_vmf::geometry::MAP_LIMIT),
-            max: DVec3::splat(mallet_vmf::geometry::MAP_LIMIT),
-        };
-        push_edges(&mut outline, &box_edges(&border), None, look.map_border);
+        let mut border = Vec::new();
+        if look.border_3d {
+            let bounds = mallet_vmf::geometry::Bounds {
+                min: DVec3::splat(-mallet_vmf::geometry::MAP_LIMIT),
+                max: DVec3::splat(mallet_vmf::geometry::MAP_LIMIT),
+            };
+            let lines = if look.border_through { &mut outline } else { &mut border };
+            push_edges(lines, &box_edges(&bounds), None, look.map_border);
+        }
         if let Some(clip) = &overlay.clip {
             for (edge, color) in clip.edges_3d() {
                 push_edges(&mut outline, &[edge], None, color);
@@ -1328,7 +1338,12 @@ impl Renderer3D {
         for transform in selected.filter_map(|mesh| mesh.model_transform(overlay, helpers)) {
             let origin = transform.w_axis.truncate().as_vec3();
             if box_visible(&planes, origin, origin) {
-                push_edges(&mut outline, &model_origin_edges(transform, MODEL_ORIGIN_LENGTH), None, MODEL_ORIGIN_COLOR);
+                push_edges(
+                    &mut outline,
+                    &model_origin_edges(transform, MODEL_ORIGIN_LENGTH),
+                    None,
+                    MODEL_ORIGIN_COLOR,
+                );
             }
         }
         let mut stats = RenderStats::default();
@@ -1339,8 +1354,15 @@ impl Renderer3D {
             None
         };
         let skybox_drawn = skybox.as_ref().map(|view| {
-            let (instances, see_through) =
-                self.model_instances(scene, overlay, &view.planes, false, Some(&view.bounds), &detail.from(view.eye), &mut stats);
+            let (instances, see_through) = self.model_instances(
+                scene,
+                overlay,
+                &view.planes,
+                false,
+                Some(&view.bounds),
+                &detail.from(view.eye),
+                &mut stats,
+            );
             let faces = self.skybox.as_ref().map_or(&[][..], |faces| &faces.translucent[..]);
             let translucent = self.sorted_translucent(faces.iter(), &see_through, view.eye, &view.planes);
             (instances, translucent)
@@ -1370,9 +1392,8 @@ impl Renderer3D {
                 let keep_originals = overlay.transform.is_some() && overlay.cloning;
                 let unselected = faces.translucent.iter().filter(|face| {
                     keep_originals
-                        || !selection.is_some_and(|selection| {
-                            face.owner.is_some_and(|owner| selection.owners.contains(&owner))
-                        })
+                        || !selection
+                            .is_some_and(|selection| face.owner.is_some_and(|owner| selection.owners.contains(&owner)))
                 });
                 let tinted_translucent = selection.map_or(&[][..], |selection| &selection.translucent);
                 self.sorted_translucent(
@@ -1419,6 +1440,7 @@ impl Renderer3D {
             None
         };
         let outline = self.line_mesh(&outline);
+        let border = self.line_mesh(&border);
         let target = self.targets[slot].as_ref().expect("target was just created");
         self.queue.write_buffer(
             &target.uniform_buffer,
@@ -1550,6 +1572,10 @@ impl Renderer3D {
                 }
                 (_, None) => {}
             }
+            if let Some(border) = &border {
+                pass.set_pipeline(&self.hidden_line_pipeline);
+                border.draw(&mut pass);
+            }
             if game_sprites.is_empty() {
                 self.draw_lines(&mut pass, selection_edges);
                 self.draw_lines(&mut pass, outline.as_ref());
@@ -1614,11 +1640,21 @@ impl Renderer3D {
     /// Keeps [`Self::model_wires`] matching `wires`, uploading the edges of any model
     /// not uploaded yet or loaded again since.
     fn update_model_wires(&mut self, wires: &ModelWires) {
-        if self.model_wires.0.as_ref().is_none_or(|(built, _)| *built != wires.still_key) {
+        if self
+            .model_wires
+            .0
+            .as_ref()
+            .is_none_or(|(built, _)| *built != wires.still_key)
+        {
             let batch = self.wire_batch(wires, &wires.still);
             self.model_wires.0 = Some((wires.still_key, batch));
         }
-        if self.model_wires.1.as_ref().is_none_or(|(built, _)| *built != wires.moving_key) {
+        if self
+            .model_wires
+            .1
+            .as_ref()
+            .is_none_or(|(built, _)| *built != wires.moving_key)
+        {
             let batch = self.wire_batch(wires, &wires.moving);
             self.model_wires.1 = Some((wires.moving_key, batch));
         }
@@ -1634,7 +1670,11 @@ impl Renderer3D {
             let Some((address, edges)) = wires.edges(key) else {
                 continue;
             };
-            if self.model_wire_edges.get(key).is_none_or(|uploaded| uploaded.address != address) {
+            if self
+                .model_wire_edges
+                .get(key)
+                .is_none_or(|uploaded| uploaded.address != address)
+            {
                 let points: Vec<[f32; 3]> = edges
                     .iter()
                     .flat_map(|edge| edge.map(|point| point.as_vec3().to_array()))
@@ -1645,8 +1685,14 @@ impl Renderer3D {
                     usage: wgpu::BufferUsages::VERTEX,
                 });
                 let count = points.len() as u32;
-                self.model_wire_edges
-                    .insert(key.clone(), ModelWireEdges { address, vertices, count });
+                self.model_wire_edges.insert(
+                    key.clone(),
+                    ModelWireEdges {
+                        address,
+                        vertices,
+                        count,
+                    },
+                );
             }
             let start = instances.len() as u32;
             instances.extend(transforms.iter().map(|transform| ModelInstanceData {
@@ -2166,7 +2212,12 @@ impl Renderer3D {
             push_edges(&mut over, &[[view.axis.lift(a), view.axis.lift(b)]], None, color);
         }
         for [a, b] in view.model_origins(local, scene, overlay) {
-            push_edges(&mut over, &[[view.axis.lift(a), view.axis.lift(b)]], None, MODEL_ORIGIN_COLOR);
+            push_edges(
+                &mut over,
+                &[[view.axis.lift(a), view.axis.lift(b)]],
+                None,
+                MODEL_ORIGIN_COLOR,
+            );
         }
         let mut tools = Vec::new();
         if let Some(block) = &overlay.block {
@@ -2298,28 +2349,42 @@ impl Renderer3D {
             Some(changed) => changed.iter().filter_map(|at| scene.meshes.get(*at)).collect(),
             None => scene.meshes.iter().collect(),
         };
-        let model_materials = meshes.iter().copied()
+        let model_materials = meshes
+            .iter()
+            .copied()
             .filter_map(|mesh| models.get(&mesh.model.as_ref()?.key)?.as_ref())
             .flat_map(|model| {
                 let lods = model.lods.iter().flat_map(|lod| &lod.meshes);
                 model.meshes.iter().chain(lods).map(|mesh| mesh.material.as_str())
             });
-        let blends: Vec<String> = meshes.iter().copied()
+        let blends: Vec<String> = meshes
+            .iter()
+            .copied()
             .flat_map(|mesh| &mesh.faces)
             .filter(|face| face.displacement.is_some())
             .filter_map(|face| face.material.as_deref())
             .flat_map(|material| BLEND_LAYERS.map(move |layer| layer_key(&material_key(material), layer)))
             .collect();
-        let wanted: HashSet<String> = meshes.iter().copied()
+        let wanted: HashSet<String> = meshes
+            .iter()
+            .copied()
             .flat_map(|mesh| &mesh.faces)
             .filter_map(|face| face.material.as_deref())
             .chain(blends.iter().map(String::as_str))
             .chain(model_materials)
             .chain(
-                meshes.iter().copied()
+                meshes
+                    .iter()
+                    .copied()
                     .filter_map(|mesh| Some(mesh.sprite.as_ref()?.material.as_str())),
             )
-            .chain(scene.smoke.iter().map(|volume| volume.material.as_str()).filter(|material| !material.is_empty()))
+            .chain(
+                scene
+                    .smoke
+                    .iter()
+                    .map(|volume| volume.material.as_str())
+                    .filter(|material| !material.is_empty()),
+            )
             .map(material_key)
             .filter(|key| !self.textures.contains_key(key))
             .collect();
@@ -3513,10 +3578,9 @@ fn triangulate(
     out: &mut Vec<FaceVertex>,
 ) {
     let color = [tint[0], tint[1], tint[2], 1.0];
-    let water = texture
-        .facts
-        .water
-        .map_or([0.0; 4], |water| [water.tint[0], water.tint[1], water.tint[2], water.reflectivity]);
+    let water = texture.facts.water.map_or([0.0; 4], |water| {
+        [water.tint[0], water.tint[1], water.tint[2], water.reflectivity]
+    });
     let normal = remap
         .map_or(face.normal, |remap| {
             remap.matrix.transform_vector3(face.normal).normalize_or(face.normal)
@@ -3791,21 +3855,23 @@ fn pipeline(
 ) -> wgpu::RenderPipeline {
     let depth_stencil = match depth {
         Depth::None => None,
-        Depth::Test | Depth::Overdraw | Depth::Ignore | Depth::Translucent | Depth::Mask => Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: matches!(depth, Depth::Test | Depth::Overdraw | Depth::Mask),
-            depth_compare: match depth {
-                Depth::Test | Depth::Translucent | Depth::Mask => wgpu::CompareFunction::Less,
-                Depth::Overdraw => wgpu::CompareFunction::LessEqual,
-                _ => wgpu::CompareFunction::Always,
-            },
-            stencil: wgpu::StencilState::default(),
-            bias: if depth == Depth::Translucent {
-                TRANSLUCENT_BIAS
-            } else {
-                wgpu::DepthBiasState::default()
-            },
-        }),
+        Depth::Test | Depth::Overdraw | Depth::Ignore | Depth::Translucent | Depth::Mask => {
+            Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: matches!(depth, Depth::Test | Depth::Overdraw | Depth::Mask),
+                depth_compare: match depth {
+                    Depth::Test | Depth::Translucent | Depth::Mask => wgpu::CompareFunction::Less,
+                    Depth::Overdraw => wgpu::CompareFunction::LessEqual,
+                    _ => wgpu::CompareFunction::Always,
+                },
+                stencil: wgpu::StencilState::default(),
+                bias: if depth == Depth::Translucent {
+                    TRANSLUCENT_BIAS
+                } else {
+                    wgpu::DepthBiasState::default()
+                },
+            })
+        }
     };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(vertex_entry),

@@ -53,7 +53,11 @@ impl MalletApp {
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label("Wall width; a negative width builds the walls outside the brush:");
-                let field = ui.add(egui::DragValue::new(&mut self.hollow.width).speed(1.0).range(-4096.0..=4096.0));
+                let field = ui.add(
+                    egui::DragValue::new(&mut self.hollow.width)
+                        .speed(1.0)
+                        .range(-4096.0..=4096.0),
+                );
                 if std::mem::take(&mut self.hollow.focus) {
                     field.request_focus();
                 }
@@ -63,7 +67,12 @@ impl MalletApp {
                     cancel = ui.button("Cancel").clicked();
                 });
             });
-        let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
+        let (enter, escape) = ctx.input(|input| {
+            (
+                input.key_pressed(egui::Key::Enter),
+                input.key_pressed(egui::Key::Escape),
+            )
+        });
         if ok || enter {
             self.hollow.open = false;
             if let Err(error) = editor.make_hollow(self.hollow.width) {
@@ -136,7 +145,12 @@ impl MalletApp {
                 });
             });
         let typing = ctx.wants_keyboard_input() || std::mem::take(&mut self.arch.opened);
-        let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
+        let (enter, escape) = ctx.input(|input| {
+            (
+                input.key_pressed(egui::Key::Enter),
+                input.key_pressed(egui::Key::Escape),
+            )
+        });
         if ok || (enter && !typing) {
             self.arch.bounds = None;
             let settings = self.arch.settings;

@@ -73,8 +73,8 @@ impl WorldText {
     /// the `worldtext()` helper. `None` when there is nothing to draw, so the entity keeps
     /// its box and can still be found and clicked.
     pub fn read(entity: &Entity, class: Option<&EntityClass>, origin: DVec3) -> Option<Self> {
-        let shows_text = entity.classname().eq_ignore_ascii_case(EDITOR_TEXT_CLASS)
-            || class.is_some_and(|class| class.world_text);
+        let shows_text =
+            entity.classname().eq_ignore_ascii_case(EDITOR_TEXT_CLASS) || class.is_some_and(|class| class.world_text);
         if !shows_text {
             return None;
         }
@@ -100,7 +100,12 @@ impl WorldText {
             .unwrap_or_default()
             .split_whitespace()
             .map(|channel| channel.parse::<f64>().ok());
-        let color = std::array::from_fn(|_| channels.next().flatten().map_or(255, |channel| channel.clamp(0.0, 255.0) as u8));
+        let color = std::array::from_fn(|_| {
+            channels
+                .next()
+                .flatten()
+                .map_or(255, |channel| channel.clamp(0.0, 255.0) as u8)
+        });
         let [pitch, yaw, roll] = entity
             .get("angles")
             .and_then(parse_vec3)
@@ -336,7 +341,10 @@ pub fn typeface_picture() -> Option<Mips> {
             if alpha <= 0.0 {
                 continue;
             }
-            let (x, y) = (left + index as u32 % layout.cell[0], top + index as u32 / layout.cell[0]);
+            let (x, y) = (
+                left + index as u32 % layout.cell[0],
+                top + index as u32 / layout.cell[0],
+            );
             let white = ((letter / alpha).powf(1.0 / 2.2) * 255.0).round() as u8;
             let at = ((y * width + x) * 4) as usize;
             data[at..at + 4].copy_from_slice(&[white, white, white, (alpha * 255.0).round() as u8]);

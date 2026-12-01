@@ -392,7 +392,10 @@ impl Editor {
         let noun = if cut == 1 { "brush" } else { "brushes" };
         self.message = match displacements {
             0 => format!("Clipped {cut} {noun}, keeping {}", keep.label()),
-            skipped => format!("Clipped {cut} {noun}, keeping {}; skipped {skipped} displacements", keep.label()),
+            skipped => format!(
+                "Clipped {cut} {noun}, keeping {}; skipped {skipped} displacements",
+                keep.label()
+            ),
         };
         Ok(cut)
     }
@@ -476,7 +479,9 @@ fn clip_targets(vmf: &Vmf, selection: &std::collections::BTreeSet<Owner>) -> Res
 }
 
 fn world_id(vmf: &Vmf) -> Result<u32, String> {
-    vmf.world().and_then(Entity::id).ok_or_else(|| "the world has no id".to_owned())
+    vmf.world()
+        .and_then(Entity::id)
+        .ok_or_else(|| "the world has no id".to_owned())
 }
 
 /// Key edits that point every entity listing cut faces in `sides`, such as overlays and
@@ -510,11 +515,20 @@ fn plane_in_box(plane: &Plane, bounds: &Bounds) -> Vec<DVec3> {
     for axis in 0..3 {
         let mut normal = DVec3::ZERO;
         normal[axis] = 1.0;
-        polygon = clip_polygon(&polygon, &Plane { normal, dist: max[axis] });
-        polygon = clip_polygon(&polygon, &Plane {
-            normal: -normal,
-            dist: -min[axis],
-        });
+        polygon = clip_polygon(
+            &polygon,
+            &Plane {
+                normal,
+                dist: max[axis],
+            },
+        );
+        polygon = clip_polygon(
+            &polygon,
+            &Plane {
+                normal: -normal,
+                dist: -min[axis],
+            },
+        );
         if polygon.len() < 3 {
             return Vec::new();
         }

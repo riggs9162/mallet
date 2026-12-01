@@ -11,8 +11,8 @@ use glam::{DMat3, DMat4, DVec2, DVec3};
 use mallet_content::model::ModelVariant;
 use mallet_content::{parallel_map, EntityClass, GameData, Model};
 use mallet_vmf::displacement::Surface;
-use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Plane};
 use mallet_vmf::edit::Touched;
+use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Plane};
 use mallet_vmf::instance;
 use mallet_vmf::light::{Beam, Glow, Light, MapLighting};
 use mallet_vmf::overlay::{self, Piece};
@@ -76,7 +76,12 @@ pub fn entity_sprite(entity: &Entity, class: Option<&EntityClass>) -> Option<Spr
 fn icon_tint(entity: &Entity) -> [u8; 3] {
     let numbers: Vec<f64> = entity
         .get("_light")
-        .map(|value| value.split_whitespace().filter_map(|number| number.parse().ok()).collect())
+        .map(|value| {
+            value
+                .split_whitespace()
+                .filter_map(|number| number.parse().ok())
+                .collect()
+        })
         .unwrap_or_default();
     match numbers.as_slice() {
         [red, green, blue, ..] => [*red, *green, *blue].map(|channel| channel.clamp(0.0, 255.0) as u8),
@@ -457,7 +462,11 @@ pub fn model_wire_edges(model: &Model) -> Vec<[DVec3; 2]> {
     let mut edges = Vec::new();
     for mesh in &model.meshes {
         for triangle in mesh.indices.as_chunks::<3>().0 {
-            for (a, b) in [(triangle[0], triangle[1]), (triangle[1], triangle[2]), (triangle[2], triangle[0])] {
+            for (a, b) in [
+                (triangle[0], triangle[1]),
+                (triangle[1], triangle[2]),
+                (triangle[2], triangle[0]),
+            ] {
                 let (Some(a), Some(b)) = (point(a), point(b)) else {
                     continue;
                 };
@@ -531,7 +540,9 @@ impl ModelWires {
         });
         if !self.built || still_key != self.still_key {
             let standing = scene.meshes.iter().filter(|mesh| !(hiding && mesh.selected));
-            self.still = self.groups(standing, models, |mesh| mesh.model.as_ref().map(|model| model.transform));
+            self.still = self.groups(standing, models, |mesh| {
+                mesh.model.as_ref().map(|model| model.transform)
+            });
             self.still_key = still_key;
         }
         if !self.built || moving_key != self.moving_key {
@@ -1062,9 +1073,12 @@ impl Scene {
                 }
                 let lighting = built.lighting;
                 let owned = Some(owner);
-                self.instance_lighting
-                    .lights
-                    .extend(lighting.lights.into_iter().map(|light| Light { entity: owned, ..light }));
+                self.instance_lighting.lights.extend(
+                    lighting
+                        .lights
+                        .into_iter()
+                        .map(|light| Light { entity: owned, ..light }),
+                );
                 self.instance_lighting
                     .glows
                     .extend(lighting.glows.into_iter().map(|glow| Glow { entity: owned, ..glow }));
@@ -1155,9 +1169,8 @@ impl Scene {
             return false;
         }
         let class_of = |entity: &Entity| game_data.and_then(|data| data.class(entity.classname()));
-        let places = |id: &u32| {
-            self.instance_owners.contains(id) || vmf.entity_by_id(*id).is_some_and(instance::is_instance)
-        };
+        let places =
+            |id: &u32| self.instance_owners.contains(id) || vmf.entity_by_id(*id).is_some_and(instance::is_instance);
         if touched.entities.iter().any(places) {
             return false;
         }
@@ -1234,9 +1247,8 @@ impl Scene {
                 if is_overlay(entity) {
                     overlay_sides(entity).any(|side| step.sides.contains(&side))
                 } else {
-                    decal_reach(entity, sizes).is_some_and(|(origin, reach)| {
-                        step.moved.iter().any(|bounds| within(bounds, origin, reach))
-                    })
+                    decal_reach(entity, sizes)
+                        .is_some_and(|(origin, reach)| step.moved.iter().any(|bounds| within(bounds, origin, reach)))
                 }
             });
             if lies_on_changed || entity.is_none() || touched.entities.contains(id) {
@@ -1405,8 +1417,12 @@ impl Scene {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(owner, _)| owner)
         };
-        let on_centre =
-            |mesh: &&WireMesh| (axis.project(mesh.geometry_bounds.center()) - point).abs().max_element() <= tolerance;
+        let on_centre = |mesh: &&WireMesh| {
+            (axis.project(mesh.geometry_bounds.center()) - point)
+                .abs()
+                .max_element()
+                <= tolerance
+        };
         let on_outline = |mesh: &&WireMesh| {
             let min = axis.project(mesh.bounds.min) - DVec2::splat(tolerance);
             let max = axis.project(mesh.bounds.max) + DVec2::splat(tolerance);
@@ -1470,7 +1486,13 @@ impl Scene {
     /// once, for stepping through objects stacked behind one another. Props count where
     /// the ray meets their triangles; only when nothing at all is hit do their boxes
     /// count, as in [`Scene::pick_ray`].
-    pub fn pick_ray_all(&self, origin: DVec3, direction: DVec3, models: &ModelCache, solids: bool) -> Vec<(Owner, f64)> {
+    pub fn pick_ray_all(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        models: &ModelCache,
+        solids: bool,
+    ) -> Vec<(Owner, f64)> {
         let in_order = |hits: Vec<(Owner, f64)>| {
             let mut hits = hits;
             hits.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -1822,7 +1844,6 @@ impl Scene {
     /// distance`. A box is out only when it lies wholly behind one plane, which is how a
     /// rectangle dragged in the 3D view selects through its frustum.
     pub fn owners_in_volume(&self, planes: &[(DVec3, f64)], solids: bool) -> BTreeSet<Owner> {
-
         self.meshes
             .iter()
             .filter(|mesh| !mesh.decal && !mesh.geometry_bounds.is_empty())
@@ -2055,7 +2076,11 @@ const INSTANCE_COLOR_SHARE: f32 = 0.6;
 /// instance entity's, so the contents read as one instance in the 2D views.
 fn instance_color(own: Color32, instance: Color32) -> Color32 {
     let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * INSTANCE_COLOR_SHARE).round() as u8;
-    Color32::from_rgb(mix(own.r(), instance.r()), mix(own.g(), instance.g()), mix(own.b(), instance.b()))
+    Color32::from_rgb(
+        mix(own.r(), instance.r()),
+        mix(own.g(), instance.g()),
+        mix(own.b(), instance.b()),
+    )
 }
 
 fn to_color(color: Option<[u8; 3]>) -> Color32 {
@@ -2879,6 +2904,9 @@ mod tests {
             alone.pick_ray(DVec3::new(0.0, 20.0, 40.0), along_x, &models, false),
             Some(Owner::Entity(7))
         );
-        assert_eq!(alone.pick_ray(DVec3::new(0.0, 200.0, 40.0), along_x, &models, false), None);
+        assert_eq!(
+            alone.pick_ray(DVec3::new(0.0, 200.0, 40.0), along_x, &models, false),
+            None
+        );
     }
 }

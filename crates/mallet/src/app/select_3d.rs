@@ -183,9 +183,17 @@ pub(super) enum Press3D {
         cycled: bool,
     },
     /// On empty space.
-    Empty { slot: usize, origin: Pos2, modifiers: Modifiers },
+    Empty {
+        slot: usize,
+        origin: Pos2,
+        modifiers: Modifiers,
+    },
     /// A rubber band being dragged from empty space.
-    Marquee { slot: usize, origin: Pos2, modifiers: Modifiers },
+    Marquee {
+        slot: usize,
+        origin: Pos2,
+        modifiers: Modifiers,
+    },
 }
 
 impl Press3D {
@@ -233,7 +241,13 @@ pub(super) fn marquee_volume(camera: &Camera3D, rect: Rect, a: Pos2, b: Pos2) ->
 impl MalletApp {
     /// Follows a live move being dragged in a 3D view, ending it when the left button
     /// comes up. Returns whether one is going on in this slot.
-    pub(super) fn live_move_3d(&mut self, slot: usize, rect: Rect, editor: &mut Editor, pointer: &PointerState) -> bool {
+    pub(super) fn live_move_3d(
+        &mut self,
+        slot: usize,
+        rect: Rect,
+        editor: &mut Editor,
+        pointer: &PointerState,
+    ) -> bool {
         if self.live_move.as_ref().is_none_or(|live| live.site != Site::Slot(slot)) {
             return false;
         }
@@ -262,9 +276,13 @@ impl MalletApp {
         editor: &mut Editor,
         pointer: &PointerState,
     ) {
-        let (pressed, down, now) = response
-            .ctx
-            .input(|input| (input.pointer.primary_pressed(), input.pointer.primary_down(), input.time));
+        let (pressed, down, now) = response.ctx.input(|input| {
+            (
+                input.pointer.primary_pressed(),
+                input.pointer.primary_down(),
+                input.time,
+            )
+        });
         if self.press_3d.is_none() && pressed && response.hovered() {
             self.begin_press_3d(slot, rect, editor, pointer, now);
         }
@@ -298,7 +316,8 @@ impl MalletApp {
                     self.press_3d = None;
                     if editor.selection.contains(&owner) {
                         let plane = TranslationPlane::facing(point, editor.camera.forward());
-                        self.live_move = LiveMove::begin(editor, Site::Slot(slot), plane, Constraint::Free, clone, None);
+                        self.live_move =
+                            LiveMove::begin(editor, Site::Slot(slot), plane, Constraint::Free, clone, None);
                     }
                 } else if hits.len() > 1 && now >= *next_cycle {
                     let previous = hits[*index].0;
@@ -316,7 +335,9 @@ impl MalletApp {
                     }
                     response.ctx.request_repaint_after_secs(CYCLE_SECONDS as f32);
                 } else if hits.len() > 1 {
-                    response.ctx.request_repaint_after_secs((*next_cycle - now).max(0.0) as f32);
+                    response
+                        .ctx
+                        .request_repaint_after_secs((*next_cycle - now).max(0.0) as f32);
                 }
             }
             Press3D::Empty { origin, modifiers, .. } => {
@@ -357,7 +378,11 @@ impl MalletApp {
             .pick_ray_all(start, direction, &editor.models, editor.solid_picks());
         let modifiers = pointer.modifiers;
         let Some(&(owner, distance)) = hits.first() else {
-            self.press_3d = Some(Press3D::Empty { slot, origin, modifiers });
+            self.press_3d = Some(Press3D::Empty {
+                slot,
+                origin,
+                modifiers,
+            });
             return;
         };
         let was_selected = editor.selection.contains(&owner);
@@ -381,7 +406,11 @@ impl MalletApp {
     /// over selected ones, and the normal arrow over empty space; while dragging, a
     /// grabbing hand or a crosshair for the rubber band.
     pub(super) fn select_cursor_3d(&mut self, slot: usize, rect: Rect, response: &Response, editor: &Editor) {
-        if self.live_move.as_ref().is_some_and(|live| live.site == Site::Slot(slot)) {
+        if self
+            .live_move
+            .as_ref()
+            .is_some_and(|live| live.site == Site::Slot(slot))
+        {
             response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             return;
         }
@@ -414,7 +443,14 @@ impl MalletApp {
 
     /// Draws the rubber band being dragged in a 3D view, and, when Mallet Options asks for
     /// it, the plane a move drag slides along.
-    pub(super) fn draw_select_3d(&self, painter: &egui::Painter, slot: usize, rect: Rect, editor: &Editor, pointer: &PointerState) {
+    pub(super) fn draw_select_3d(
+        &self,
+        painter: &egui::Painter,
+        slot: usize,
+        rect: Rect,
+        editor: &Editor,
+        pointer: &PointerState,
+    ) {
         if let (Some(Press3D::Marquee { slot: at, origin, .. }), Some(position)) = (&self.press_3d, pointer.position) {
             if *at == slot {
                 let band = Rect::from_two_pos(*origin, position.clamp(rect.min, rect.max));

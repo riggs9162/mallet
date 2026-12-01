@@ -15,7 +15,12 @@ pub fn clip(ctx: &Context, rect: Option<Rect>) {
         let scale = ctx.pixels_per_point();
         let min = (window.min + rect.min.to_vec2()) * scale;
         let max = (window.min + rect.max.to_vec2()) * scale;
-        Some([min.x.round() as i32, min.y.round() as i32, max.x.round() as i32, max.y.round() as i32])
+        Some([
+            min.x.round() as i32,
+            min.y.round() as i32,
+            max.x.round() as i32,
+            max.y.round() as i32,
+        ])
     });
     clip_screen(screen);
 }

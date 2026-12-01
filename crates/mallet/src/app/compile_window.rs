@@ -779,9 +779,7 @@ fn step_editor(
         let shown: Vec<&OptionSpec> = specs
             .iter()
             .filter(|spec| {
-                show_all
-                    || step.option(spec.flag).is_some()
-                    || build.is_none_or(|build| build.supports(spec.build))
+                show_all || step.option(spec.flag).is_some() || build.is_none_or(|build| build.supports(spec.build))
             })
             .filter(|spec| {
                 needle.is_empty()

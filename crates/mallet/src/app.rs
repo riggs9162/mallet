@@ -1,18 +1,18 @@
 //! Top-level editor window: menus, Hammer's four-viewport layout and the status bar. The
 //! toolbar, map tabs, tool palette and side panel are in `chrome`.
 
+mod brush_tools;
 mod camera_tool;
 mod chrome;
 mod compile_window;
 mod context_menu;
-mod brush_tools;
 mod decal_tools;
 mod displacement_tool;
 mod entity_report;
 mod entity_tools;
 pub(crate) use compile_window::count;
-mod map_dialogs;
 mod asset_browser;
+mod map_dialogs;
 mod model_browser;
 mod new_objects;
 mod options;
@@ -57,12 +57,12 @@ use crate::netgraph::{NetGraph, NetGraphExtra};
 use crate::presence::{Presence, Status};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D};
 use crate::scene::Remap;
-use crate::translation_plane::{Constraint, TranslationPlane};
-use select_3d::{LiveMove, Press3D, Site};
 use crate::transform::{self, HandleMode};
+use crate::translation_plane::{Constraint, TranslationPlane};
 use crate::view2d::{Axis2D, Handle, View2D};
 use crate::view3d::Camera3D;
 use crate::{mcp, tools};
+use select_3d::{LiveMove, Press3D, Site};
 
 /// How close, in pixels, a press has to be to a clip point to drag it.
 const CLIP_POINT_REACH_PIXELS: f32 = 8.0;
@@ -185,7 +185,11 @@ enum Drag {
     Pivot { view: usize },
     /// Drawing a selection rectangle, which selects what it touches when let go: `mode`
     /// comes from the modifiers held at the press, so Ctrl toggles and Shift adds.
-    Marquee { view: usize, start: DVec2, mode: SelectMode },
+    Marquee {
+        view: usize,
+        start: DVec2,
+        mode: SelectMode,
+    },
     /// Drawing a new block, from a grid-snapped corner.
     NewBlock { view: usize, start: DVec2 },
     /// Moving the pending block.
@@ -634,19 +638,53 @@ impl MalletApp {
                 });
                 ui.menu_button("Map", |ui| {
                     let keymap = &self.keymap;
-                    menu_toggle(ui, keymap, "Snap to Grid", editor.snap_to_grid, Action::ToggleSnapToGrid, &mut chosen);
+                    menu_toggle(
+                        ui,
+                        keymap,
+                        "Snap to Grid",
+                        editor.snap_to_grid,
+                        Action::ToggleSnapToGrid,
+                        &mut chosen,
+                    );
                     let half = editor.config.transform.half_grid_snap;
-                    menu_toggle(ui, keymap, "Snap to Half Grid", half, Action::ToggleHalfGridSnap, &mut chosen);
-                    menu_toggle(ui, keymap, "Show Grid", editor.show_grid, Action::ToggleShowGrid, &mut chosen);
+                    menu_toggle(
+                        ui,
+                        keymap,
+                        "Snap to Half Grid",
+                        half,
+                        Action::ToggleHalfGridSnap,
+                        &mut chosen,
+                    );
+                    menu_toggle(
+                        ui,
+                        keymap,
+                        "Show Grid",
+                        editor.show_grid,
+                        Action::ToggleShowGrid,
+                        &mut chosen,
+                    );
                     let wires = editor.config.view.model_wireframes;
-                    menu_toggle(ui, keymap, "Model Wireframes in 2D", wires, Action::ToggleModelWireframes, &mut chosen);
+                    menu_toggle(
+                        ui,
+                        keymap,
+                        "Model Wireframes in 2D",
+                        wires,
+                        Action::ToggleModelWireframes,
+                        &mut chosen,
+                    );
                     ui.menu_button("Grid Settings", |ui| {
                         menu_item(ui, keymap, "Smaller Grid", Action::GridSmaller, &mut chosen);
                         menu_item(ui, keymap, "Larger Grid", Action::GridLarger, &mut chosen);
                     });
                     ui.separator();
                     menu_item(ui, keymap, "Entity Report...", Action::EntityReport, &mut chosen);
-                    menu_item(ui, keymap, "Check for Problems...", Action::CheckForProblems, &mut chosen);
+                    menu_item(
+                        ui,
+                        keymap,
+                        "Check for Problems...",
+                        Action::CheckForProblems,
+                        &mut chosen,
+                    );
                     menu_item(ui, keymap, "Show Information...", Action::MapInformation, &mut chosen);
                     menu_item(ui, keymap, "Map Properties...", Action::MapProperties, &mut chosen);
                     ui.separator();
@@ -672,14 +710,38 @@ impl MalletApp {
                         menu_item(ui, keymap, "3D Lighting Preview", Action::ViewLighting, &mut chosen);
                     });
                     ui.separator();
-                    menu_item(ui, keymap, "Center Views on Selection", Action::CenterViews2D, &mut chosen);
-                    menu_item(ui, keymap, "Center 3D Views on Selection", Action::CenterView3D, &mut chosen);
+                    menu_item(
+                        ui,
+                        keymap,
+                        "Center Views on Selection",
+                        Action::CenterViews2D,
+                        &mut chosen,
+                    );
+                    menu_item(
+                        ui,
+                        keymap,
+                        "Center 3D Views on Selection",
+                        Action::CenterView3D,
+                        &mut chosen,
+                    );
                     menu_item(ui, keymap, "Go to Coordinates...", Action::GoToCoordinates, &mut chosen);
                     menu_item(ui, keymap, "Go to Brush Number...", Action::GoToBrush, &mut chosen);
                     ui.separator();
                     menu_item(ui, keymap, "QuickHide Objects", Action::HideSelection, &mut chosen);
-                    menu_item(ui, keymap, "QuickHide Unselected Objects", Action::HideUnselected, &mut chosen);
-                    menu_item(ui, keymap, "Unhide QuickHide Objects", Action::ShowAllHidden, &mut chosen);
+                    menu_item(
+                        ui,
+                        keymap,
+                        "QuickHide Unselected Objects",
+                        Action::HideUnselected,
+                        &mut chosen,
+                    );
+                    menu_item(
+                        ui,
+                        keymap,
+                        "Unhide QuickHide Objects",
+                        Action::ShowAllHidden,
+                        &mut chosen,
+                    );
                     menu_item(
                         ui,
                         keymap,
@@ -688,14 +750,34 @@ impl MalletApp {
                         &mut chosen,
                     );
                     ui.separator();
-                    menu_item(ui, keymap, "Move Selection to VisGroup...", Action::MoveToVisGroup, &mut chosen);
+                    menu_item(
+                        ui,
+                        keymap,
+                        "Move Selection to VisGroup...",
+                        Action::MoveToVisGroup,
+                        &mut chosen,
+                    );
                     menu_item(ui, keymap, "Show All VisGroups", Action::ShowAllVisGroups, &mut chosen);
                     menu_item(ui, keymap, "Edit VisGroups...", Action::EditVisGroups, &mut chosen);
                     ui.separator();
                     let tools = editor.config.view.tool_textures;
-                    menu_toggle(ui, keymap, "Tool Textures", tools, Action::ToggleToolTextures, &mut chosen);
+                    menu_toggle(
+                        ui,
+                        keymap,
+                        "Tool Textures",
+                        tools,
+                        Action::ToggleToolTextures,
+                        &mut chosen,
+                    );
                     let helpers = editor.config.view.helpers;
-                    menu_toggle(ui, keymap, "Editor Helpers", helpers, Action::ToggleHelpers, &mut chosen);
+                    menu_toggle(
+                        ui,
+                        keymap,
+                        "Editor Helpers",
+                        helpers,
+                        Action::ToggleHelpers,
+                        &mut chosen,
+                    );
                     let nodraw = editor.config.view.nodraw;
                     menu_toggle(ui, keymap, "Nodraw", nodraw, Action::ToggleNodraw, &mut chosen);
                     let sky = editor.config.view.sky_textures;
@@ -1245,7 +1327,9 @@ impl MalletApp {
             match editor.tool {
                 Tool::Select if selecting || !looking => {}
                 Tool::Select => {
-                    let hit = editor.scene.pick_ray(origin, direction, &editor.models, editor.solid_picks());
+                    let hit = editor
+                        .scene
+                        .pick_ray(origin, direction, &editor.models, editor.solid_picks());
                     pick(editor, hit, pointer.modifiers);
                 }
                 Tool::Entity => match editor.scene.surface_hit(origin, direction) {
@@ -1274,7 +1358,10 @@ impl MalletApp {
                 }
                 Tool::Clip => editor.cycle_clip_keep(),
                 Tool::Vertex => {
-                    if let Some(owner) = editor.scene.pick_ray(origin, direction, &editor.models, editor.solid_picks()) {
+                    if let Some(owner) = editor
+                        .scene
+                        .pick_ray(origin, direction, &editor.models, editor.solid_picks())
+                    {
                         pick(editor, Some(owner), pointer.modifiers);
                     }
                 }
@@ -1290,7 +1377,9 @@ impl MalletApp {
             let hit = match (response.secondary_clicked(), pointer.position) {
                 (true, Some(position)) => {
                     let (origin, direction) = editor.camera.build_ray(rect, position);
-                    editor.scene.pick_ray(origin, direction, &editor.models, editor.solid_picks())
+                    editor
+                        .scene
+                        .pick_ray(origin, direction, &editor.models, editor.solid_picks())
                 }
                 _ => None,
             };
@@ -1620,7 +1709,9 @@ impl MalletApp {
         let (plane, constraint) = match part {
             GizmoPart::Axis(axis) => TranslationPlane::along_axis(gizmo.center, axis, forward),
             GizmoPart::Plane(axis) => (TranslationPlane::across_axis(gizmo.center, axis), Constraint::Free),
-            GizmoPart::Center | GizmoPart::Ring(_) => (TranslationPlane::facing(gizmo.center, forward), Constraint::Free),
+            GizmoPart::Center | GizmoPart::Ring(_) => {
+                (TranslationPlane::facing(gizmo.center, forward), Constraint::Free)
+            }
         };
         let (start, direction) = editor.camera.build_ray(rect, origin);
         let Some(plane) = plane.anchored(start, direction) else {
@@ -1708,7 +1799,12 @@ impl MalletApp {
                 let hit = match (response.secondary_clicked(), pointer.position) {
                     (true, Some(position)) => {
                         let tolerance = pick_tolerance(editor) / view.scale;
-                        editor.scene.pick_2d(view.axis, view.to_world(rect, position), tolerance, editor.solid_picks())
+                        editor.scene.pick_2d(
+                            view.axis,
+                            view.to_world(rect, position),
+                            tolerance,
+                            editor.solid_picks(),
+                        )
                     }
                     _ => None,
                 };
@@ -1730,7 +1826,15 @@ impl MalletApp {
             }
             None => {
                 let wires = editor.refresh_model_wires(&overlay).then_some(&editor.model_wires);
-                view.draw(canvas, rect, &editor.scene, editor.shown_grid(), response.hovered(), &overlay, wires);
+                view.draw(
+                    canvas,
+                    rect,
+                    &editor.scene,
+                    editor.shown_grid(),
+                    response.hovered(),
+                    &overlay,
+                    wires,
+                );
             }
         }
         camera_tool::draw_cameras(&painter, &view, rect, editor);
@@ -1804,7 +1908,14 @@ impl MalletApp {
     /// resizing from a handle, moving from inside the box, or starting a new marquee or block.
     /// With the selection tool, Ctrl always starts a marquee that toggles what it touches,
     /// even over the selected objects or their handles.
-    fn begin_drag(index: usize, view: &View2D, rect: Rect, origin: Pos2, editor: &Editor, modifiers: Modifiers) -> Drag {
+    fn begin_drag(
+        index: usize,
+        view: &View2D,
+        rect: Rect,
+        origin: Pos2,
+        editor: &Editor,
+        modifiers: Modifiers,
+    ) -> Drag {
         let start = view.to_world(rect, origin);
         let select = select_3d::select_mode(modifiers);
         if modifiers.ctrl && editor.tool == Tool::Select {
@@ -2017,9 +2128,12 @@ impl MalletApp {
             if response.clicked_by(PointerButton::Primary) {
                 if let Some(position) = pointer.position {
                     let tolerance = pick_tolerance(editor) / view.scale;
-                    let hit = editor
-                        .scene
-                        .pick_2d(view.axis, view.to_world(rect, position), tolerance, editor.solid_picks());
+                    let hit = editor.scene.pick_2d(
+                        view.axis,
+                        view.to_world(rect, position),
+                        tolerance,
+                        editor.solid_picks(),
+                    );
                     editor.texture_click_2d(hit, pointer.modifiers);
                 }
             }
@@ -3172,7 +3286,10 @@ fn run(action: Action, editor: &mut Editor) {
             let shown = !editor.config.view.tool_textures;
             editor.config.view.tool_textures = shown;
             editor.save_config();
-            editor.message = format!("Tool textures in the 3D views {}", if shown { "shown" } else { "hidden" });
+            editor.message = format!(
+                "Tool textures in the 3D views {}",
+                if shown { "shown" } else { "hidden" }
+            );
         }
         Action::ToggleNodraw => {
             let shown = !editor.config.view.nodraw;
@@ -3190,13 +3307,19 @@ fn run(action: Action, editor: &mut Editor) {
             let shown = !editor.config.view.sky_textures;
             editor.config.view.sky_textures = shown;
             editor.save_config();
-            editor.message = format!("Sky textures in the 3D views {}", if shown { "shown" } else { "hidden" });
+            editor.message = format!(
+                "Sky textures in the 3D views {}",
+                if shown { "shown" } else { "hidden" }
+            );
         }
         Action::ToggleHelpers => {
             let shown = !editor.config.view.helpers;
             editor.config.view.helpers = shown;
             editor.save_config();
-            editor.message = format!("Editor helpers in the 3D views {}", if shown { "shown" } else { "hidden" });
+            editor.message = format!(
+                "Editor helpers in the 3D views {}",
+                if shown { "shown" } else { "hidden" }
+            );
         }
         Action::ToggleDisplacementEdgeCollapse => {
             let shown = !editor.config.view.collapsed_vertices;
@@ -3305,7 +3428,11 @@ fn run(action: Action, editor: &mut Editor) {
                 Tool::Clip => editor.apply_clip().map(|_| ()),
                 Tool::Select
                 | Tool::Texture
-                | Tool::Vertex | Tool::Overlay | Tool::Decal | Tool::Camera | Tool::Magnify => Ok(()),
+                | Tool::Vertex
+                | Tool::Overlay
+                | Tool::Decal
+                | Tool::Camera
+                | Tool::Magnify => Ok(()),
             };
             if let Err(error) = result {
                 editor.message = error;

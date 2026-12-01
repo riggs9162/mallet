@@ -1376,8 +1376,7 @@ impl LitState {
     /// How many texture loads of the preview are still running, a luxel layout being made
     /// included.
     pub(super) fn loading(&self) -> usize {
-        usize::from(self.cookie_loading.is_some())
-            + usize::from(self.luxel_loading.is_some())
+        usize::from(self.cookie_loading.is_some()) + usize::from(self.luxel_loading.is_some())
     }
 
     /// Whether lights are still waiting for their small shadow maps, or luxels are being

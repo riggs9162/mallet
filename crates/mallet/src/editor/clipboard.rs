@@ -942,7 +942,10 @@ mod tests {
             direction: DVec3::NEG_Z,
         });
         let at = editor.paste_point();
-        assert!(matches!(at, PasteAt::Surface { normal, .. } if normal == DVec3::Z), "{at:?}");
+        assert!(
+            matches!(at, PasteAt::Surface { normal, .. } if normal == DVec3::Z),
+            "{at:?}"
+        );
         editor.paste_cursor = Some(PasteCursor::Ray {
             origin: DVec3::new(32.0, 32.0, 512.0),
             direction: DVec3::Z,

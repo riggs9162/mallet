@@ -326,9 +326,8 @@ pub(super) fn selection_json(editor: &Editor) -> Value {
         if runs.len() <= MAX_LISTED_IDS {
             selection[ranges] = Value::Array(runs);
         } else {
-            selection["ids_left_out"] = json!(
-                "Too many ids to list; page through them with list_entities or list_solids and selected_only."
-            );
+            selection["ids_left_out"] =
+                json!("Too many ids to list; page through them with list_entities or list_solids and selected_only.");
         }
     }
     selection

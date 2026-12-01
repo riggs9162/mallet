@@ -1813,8 +1813,10 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 };
                 let key = optional_string(args, "key")?.unwrap_or("sides");
                 let lists = editor.pick_side(&entities, key, hit.side, mode)?;
-                let lists: serde_json::Map<String, Value> =
-                    lists.into_iter().map(|(id, sides)| (id.to_string(), json!(sides))).collect();
+                let lists: serde_json::Map<String, Value> = lists
+                    .into_iter()
+                    .map(|(id, sides)| (id.to_string(), json!(sides)))
+                    .collect();
                 result["key"] = json!(key);
                 result["lists"] = Value::Object(lists);
             }
@@ -1888,8 +1890,12 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 "Replaced the material on {count} faces. Undo with the undo tool."
             )))
         }
-        "create_displacement" | "destroy_displacement" | "get_displacement" | "paint_displacement"
-        | "sculpt_displacement" | "edit_displacements" => displacement_tool(editor, name, args),
+        "create_displacement"
+        | "destroy_displacement"
+        | "get_displacement"
+        | "paint_displacement"
+        | "sculpt_displacement"
+        | "edit_displacements" => displacement_tool(editor, name, args),
         "show_texture_browser" => {
             editor.texture_browser_open = args.get("open").and_then(Value::as_bool).unwrap_or(true);
             editor.texture_browser_filter = optional_string(args, "filter")?.map(str::to_owned);
@@ -2129,7 +2135,10 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
         }
         "carve" => {
             editor.carve()?;
-            Ok(ToolResult::text(format!("{}. Undo with the undo tool or Ctrl+Z.", editor.message)))
+            Ok(ToolResult::text(format!(
+                "{}. Undo with the undo tool or Ctrl+Z.",
+                editor.message
+            )))
         }
         "make_hollow" => {
             let thickness = optional_number(args, "thickness")?.unwrap_or(crate::editor::DEFAULT_HOLLOW_WIDTH);
@@ -2261,7 +2270,10 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                     .ok_or_else(|| format!("unknown shape \"{name}\"; use block, wedge, cylinder, spike or sphere"))?,
                 None => mallet_vmf::primitive::Shape::Block,
             };
-            let faces = args.get("faces").and_then(Value::as_u64).map(|faces| faces.clamp(3, 100) as u32);
+            let faces = args
+                .get("faces")
+                .and_then(Value::as_u64)
+                .map(|faces| faces.clamp(3, 100) as u32);
             let side_materials = side_materials_arg(args)?;
             let previous = optional_string(args, "material")?
                 .map(|material| std::mem::replace(&mut editor.material, material.to_owned()));
@@ -4082,7 +4094,10 @@ mod tests {
         assert_eq!(json_of(&run(&mut editor, "get_status", &json!({})))["tool"], "texture");
         let selected = json_of(&run(&mut editor, "select", &json!({ "solids": [solid] })));
         assert_eq!(selected["solid_count"], 1, "the brush is selected, not its faces");
-        assert_eq!(json_of(&run(&mut editor, "get_status", &json!({})))["tool"], "selection");
+        assert_eq!(
+            json_of(&run(&mut editor, "get_status", &json!({})))["tool"],
+            "selection"
+        );
     }
 
     #[test]
@@ -4094,7 +4109,9 @@ mod tests {
             "material": "tools/toolsnodraw",
             "side_materials": { "top": "concrete/floor", "sides": "brick/wall", "north": "glass/window" }
         });
-        let solid = json_of(&run(&mut editor, "create_block", &args))["solid"].as_u64().unwrap() as u32;
+        let solid = json_of(&run(&mut editor, "create_block", &args))["solid"]
+            .as_u64()
+            .unwrap() as u32;
         let faces = editor.brush_faces(&[solid]);
         let of = |way: DVec3| {
             let face = faces.iter().find(|face| face.normal().dot(way) > 0.9).unwrap();
@@ -4106,13 +4123,20 @@ mod tests {
         assert_eq!(of(DVec3::NEG_Y), "brick/wall");
         assert_eq!(of(DVec3::X), "brick/wall");
         assert_eq!(of(DVec3::NEG_X), "brick/wall");
-        assert_eq!(editor.material, crate::editor::DEFAULT_MATERIAL, "the current material is left alone");
+        assert_eq!(
+            editor.material,
+            crate::editor::DEFAULT_MATERIAL,
+            "the current material is left alone"
+        );
         assert!(editor.step_history(false).unwrap());
         assert_eq!(editor.scene.solid_count, 0, "the brush and its materials undo together");
 
         let wrong = json!({ "min": [0, 0, 0], "max": [8, 8, 8], "side_materials": { "upward": "a" } });
         assert!(error_of(&run(&mut editor, "create_block", &wrong)).contains("is not a way a face can face"));
-        assert_eq!(editor.scene.solid_count, 0, "nothing is made when the arguments are wrong");
+        assert_eq!(
+            editor.scene.solid_count, 0,
+            "nothing is made when the arguments are wrong"
+        );
     }
 
     #[test]
@@ -4129,7 +4153,10 @@ mod tests {
         let [all_width, _] = size(&mut editor, json!({}));
         let [small_width, _] = size(&mut editor, json!({ "scale": 0.25 }));
         assert_eq!(small_width, part(all_width, 0.25));
-        assert!(small_width < width, "all four viewports at a quarter are smaller than one at full size");
+        assert!(
+            small_width < width,
+            "all four viewports at a quarter are smaller than one at full size"
+        );
         let wrong = run(&mut editor, "screenshot", &json!({ "scale": 3 }));
         assert!(error_of(&wrong).contains("from 0.1 to 1"));
     }
@@ -4152,7 +4179,10 @@ mod tests {
 
         editor.camera.position = DVec3::new(1.0, 2.0, 3.0);
         let status = json_of(&run(&mut editor, "reload_map", &json!({})));
-        assert_eq!((status["solids"].as_u64(), status["entities"].as_u64()), (Some(2), Some(1)));
+        assert_eq!(
+            (status["solids"].as_u64(), status["entities"].as_u64()),
+            (Some(2), Some(1))
+        );
         assert_eq!(status["can_undo"], false, "the undo history starts over");
         assert_eq!(editor.camera.position, DVec3::new(1.0, 2.0, 3.0), "the camera stays");
 
@@ -4174,12 +4204,18 @@ mod tests {
         block(&mut piece, 0.0);
         block(&mut piece, 64.0);
         piece.select_all();
-        piece.selection_to_new_visgroup("Walls", MoveOptions::default()).unwrap();
+        piece
+            .selection_to_new_visgroup("Walls", MoveOptions::default())
+            .unwrap();
         let hidden = block(&mut piece, 128.0);
         piece.select([Owner::Solid(hidden)], SelectMode::Replace);
-        piece.selection_to_new_visgroup("Props", MoveOptions::default()).unwrap();
+        piece
+            .selection_to_new_visgroup("Props", MoveOptions::default())
+            .unwrap();
         piece.hide_selection().unwrap();
-        piece.create_entity("info_target", DVec3::new(16.0, 16.0, 64.0), &[]).unwrap();
+        piece
+            .create_entity("info_target", DVec3::new(16.0, 16.0, 64.0), &[])
+            .unwrap();
         file.write(&mut piece);
 
         let mut editor = editor();
@@ -4191,14 +4227,22 @@ mod tests {
         let args = json!({ "path": file.path(), "offset": [0, 256, 0] });
         let inserted = json_of(&run(&mut editor, "insert_map", &args));
         assert_eq!(inserted["inserted"], 4);
-        assert_eq!(inserted["solids"].as_array().unwrap().len(), 3, "the hidden brush comes in shown");
+        assert_eq!(
+            inserted["solids"].as_array().unwrap().len(),
+            3,
+            "the hidden brush comes in shown"
+        );
         assert_eq!(inserted["bounds"]["min"], json!([0, 256, 0]));
         assert_eq!((editor.scene.solid_count, editor.scene.entity_count), (4, 1));
 
         let vmf = &editor.document.as_ref().unwrap().vmf;
         let groups = visgroup::groups(vmf);
         let names: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
-        assert_eq!(names, ["walls", "Props"], "a group of the same name is joined, another is added");
+        assert_eq!(
+            names,
+            ["walls", "Props"],
+            "a group of the same name is joined, another is added"
+        );
         let members = |id: u32| {
             visgroup::objects(vmf)
                 .iter()

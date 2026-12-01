@@ -493,12 +493,7 @@ fn compiling_section(ui: &mut egui::Ui, editor: &mut Editor, dirty: &mut bool) {
         "Show the leak line when the map leaks",
         "Draws VBSP's pointfile in the views and moves the 3D camera to the leak.",
     );
-    check(
-        ui,
-        &mut options.keep_logs,
-        "Keep a log of every compile",
-        LOGS_NOTE,
-    );
+    check(ui, &mut options.keep_logs, "Keep a log of every compile", LOGS_NOTE);
     ui.add_space(8.0);
     egui::Grid::new("compile_options")
         .num_columns(2)
@@ -600,6 +595,7 @@ fn viewports_section(ui: &mut egui::Ui, editor: &mut Editor, dirty: &mut bool) {
                 .changed();
             ui.end_row();
             camera_preview_rows(ui, view, dirty);
+            map_border_rows(ui, view, dirty);
             ui.label("Camera speed");
             *dirty |= ui
                 .add(
@@ -1078,6 +1074,35 @@ fn camera_preview_rows(ui: &mut egui::Ui, view: &mut config::ViewOptions, dirty:
     ui.end_row();
 }
 
+/// Rows for where the map border at ±16384 units shows, for a two-column grid.
+fn map_border_rows(ui: &mut egui::Ui, view: &mut config::ViewOptions, dirty: &mut bool) {
+    ui.label("Map border")
+        .on_hover_text("The edge of the space a map can use, at ±16384 units. Brushes that reach it do not compile.");
+    *dirty |= ui
+        .checkbox(&mut view.map_border_2d, "Show it in the 2D views")
+        .changed();
+    ui.end_row();
+    ui.label("");
+    *dirty |= ui
+        .checkbox(&mut view.map_border_3d, "Show it in the 3D views")
+        .changed();
+    ui.end_row();
+    ui.label("");
+    *dirty |= ui
+        .add_enabled(
+            view.map_border_3d,
+            egui::Checkbox::new(&mut view.map_border_through, "Draw it over brushes and props in 3D"),
+        )
+        .on_hover_text("Off, brushes and props in front of the border hide it, as they hide anything behind them.")
+        .changed();
+    ui.end_row();
+    ui.label("Grid at the border");
+    *dirty |= ui
+        .checkbox(&mut view.grid_stops_at_border, "End the 2D grid at the map border")
+        .changed();
+    ui.end_row();
+}
+
 /// The camera settings used most, for the camera button of a 3D viewport: field of view,
 /// draw distance and the camera's preview in the 2D views. `more` is set when
 /// "All viewport settings" is clicked. Returns whether a setting changed.
@@ -1396,7 +1421,9 @@ fn interface_section(ui: &mut egui::Ui, editor: &mut Editor, dirty: &mut bool) {
     let discord = &mut editor.config.discord;
     *dirty |= ui
         .checkbox(&mut discord.enabled, "Show Mallet on your Discord profile")
-        .on_hover_text("Rich Presence shows the map being edited and how long Mallet has been open, while Discord runs.")
+        .on_hover_text(
+            "Rich Presence shows the map being edited and how long Mallet has been open, while Discord runs.",
+        )
         .changed();
     ui.add_enabled_ui(discord.enabled, |ui| {
         *dirty |= ui
@@ -1453,7 +1480,9 @@ fn sound_section(ui: &mut egui::Ui, editor: &mut Editor, dirty: &mut bool) {
     ui.horizontal(|ui| {
         ui.label("Volume");
         let mut percent = sound.volume * 100.0;
-        let slider = egui::Slider::new(&mut percent, 0.0..=100.0).suffix(" %").fixed_decimals(0);
+        let slider = egui::Slider::new(&mut percent, 0.0..=100.0)
+            .suffix(" %")
+            .fixed_decimals(0);
         if ui.add(slider).changed() {
             sound.volume = percent / 100.0;
             *dirty = true;

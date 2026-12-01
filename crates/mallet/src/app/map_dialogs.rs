@@ -46,7 +46,9 @@ impl MalletApp {
     }
 
     fn go_to_brush_window(&mut self, ctx: &egui::Context, editor: &mut Editor) {
-        let Some(text) = &mut self.map_dialogs.brush else { return };
+        let Some(text) = &mut self.map_dialogs.brush else {
+            return;
+        };
         let mut ok = false;
         let mut cancel = false;
         let focus = std::mem::take(&mut self.map_dialogs.focus);
@@ -83,7 +85,9 @@ impl MalletApp {
     }
 
     fn go_to_point_window(&mut self, ctx: &egui::Context, editor: &mut Editor) {
-        let Some(point) = &mut self.map_dialogs.point else { return };
+        let Some(point) = &mut self.map_dialogs.point else {
+            return;
+        };
         let mut ok = false;
         let mut cancel = false;
         let focus = std::mem::take(&mut self.map_dialogs.focus);
@@ -128,19 +132,22 @@ impl MalletApp {
             .resizable(true)
             .default_width(320.0)
             .show(ctx, |ui| {
-                egui::Grid::new("map_information").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-                    for (label, count) in [
-                        ("Solids", info.solids),
-                        ("Faces", info.faces),
-                        ("Point entities", info.point_entities),
-                        ("Solid entities", info.solid_entities),
-                        ("Unique textures", info.unique_textures),
-                    ] {
-                        ui.label(label);
-                        ui.label(count.to_string());
-                        ui.end_row();
-                    }
-                });
+                egui::Grid::new("map_information")
+                    .num_columns(2)
+                    .spacing([24.0, 4.0])
+                    .show(ui, |ui| {
+                        for (label, count) in [
+                            ("Solids", info.solids),
+                            ("Faces", info.faces),
+                            ("Point entities", info.point_entities),
+                            ("Solid entities", info.solid_entities),
+                            ("Unique textures", info.unique_textures),
+                        ] {
+                            ui.label(label);
+                            ui.label(count.to_string());
+                            ui.end_row();
+                        }
+                    });
                 ui.separator();
                 ui.label(RichText::new("Textures used").strong());
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {

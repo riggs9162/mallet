@@ -94,7 +94,10 @@ impl MalletApp {
         let start = pointer.press_origin.filter(|origin| {
             self.drag.is_none()
                 && pointer.modifiers.ctrl
-                && matches!(Self::begin_drag(slot, view, rect, *origin, editor, eframe::egui::Modifiers::NONE), Drag::Marquee { .. })
+                && matches!(
+                    Self::begin_drag(slot, view, rect, *origin, editor, eframe::egui::Modifiers::NONE),
+                    Drag::Marquee { .. }
+                )
                 && pick(editor, *origin).is_some()
         });
         let frame = StrokeFrame {
@@ -138,13 +141,16 @@ impl MalletApp {
             held,
             ctrl: pointer.modifiers.ctrl,
             start: cursor.filter(|point| {
-                free && editor.tool == Tool::Select && held && pointer.modifiers.ctrl && (looking || {
-                    let (origin, direction) = editor.camera.build_ray(rect, *point);
-                    editor
-                        .scene
-                        .pick_ray(origin, direction, &editor.models, editor.solid_picks())
-                        .is_some()
-                })
+                free && editor.tool == Tool::Select
+                    && held
+                    && pointer.modifiers.ctrl
+                    && (looking || {
+                        let (origin, direction) = editor.camera.build_ray(rect, *point);
+                        editor
+                            .scene
+                            .pick_ray(origin, direction, &editor.models, editor.solid_picks())
+                            .is_some()
+                    })
             }),
             cursor,
             sampling: SAMPLING_3D,
@@ -245,7 +251,13 @@ mod tests {
     #[test]
     fn a_still_cursor_picks_once_and_a_long_swipe_is_capped() {
         assert_eq!(path(Pos2::new(5.0, 5.0), Pos2::new(5.0, 5.0), SAMPLING_3D).count(), 1);
-        assert_eq!(path(Pos2::ZERO, Pos2::new(10_000.0, 0.0), SAMPLING_2D).count(), SAMPLING_2D.most);
-        assert_eq!(path(Pos2::ZERO, Pos2::new(10_000.0, 0.0), SAMPLING_3D).count(), SAMPLING_3D.most);
+        assert_eq!(
+            path(Pos2::ZERO, Pos2::new(10_000.0, 0.0), SAMPLING_2D).count(),
+            SAMPLING_2D.most
+        );
+        assert_eq!(
+            path(Pos2::ZERO, Pos2::new(10_000.0, 0.0), SAMPLING_3D).count(),
+            SAMPLING_3D.most
+        );
     }
 }

@@ -731,7 +731,12 @@ fn texture_alpha(alpha: AlphaMode) -> bool {
 /// opacity `vertex`. The `Sprite` shader picks its blend by the render mode; other
 /// shaders blend as their material says and take the entity's colour only with
 /// `$vertexcolor` and `$vertexalpha`, in linear light.
-pub(super) fn sprite_shading(look: SpriteLook, alpha: AlphaMode, mode: u8, vertex: [f32; 4]) -> ([f32; 4], Blend, bool) {
+pub(super) fn sprite_shading(
+    look: SpriteLook,
+    alpha: AlphaMode,
+    mode: u8,
+    vertex: [f32; 4],
+) -> ([f32; 4], Blend, bool) {
     if !look.sprite_shader {
         let mut tint = [1.0; 4];
         if look.vertex_color {

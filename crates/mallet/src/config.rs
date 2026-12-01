@@ -981,6 +981,15 @@ pub struct ViewOptions {
     pub pick_tolerance: f64,
     /// For debugging: draw the plane a move drag slides the selection along in the 3D view.
     pub debug_drag_plane: bool,
+    /// Draw the map border at ±16384 units in the 2D views.
+    pub map_border_2d: bool,
+    /// Draw the map border at ±16384 units in the 3D views.
+    pub map_border_3d: bool,
+    /// Draw the 3D views' map border over brushes and props instead of hiding it behind
+    /// them.
+    pub map_border_through: bool,
+    /// End the 2D views' grid at the map border, as Hammer does.
+    pub grid_stops_at_border: bool,
 }
 
 impl Default for ViewOptions {
@@ -1014,6 +1023,10 @@ impl Default for ViewOptions {
             grid_major: 1024.0,
             pick_tolerance: 4.0,
             debug_drag_plane: false,
+            map_border_2d: true,
+            map_border_3d: true,
+            map_border_through: false,
+            grid_stops_at_border: true,
         }
     }
 }

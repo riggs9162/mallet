@@ -211,9 +211,11 @@ impl Editor {
             .filter(|name| !name.is_empty())
             .map(str::to_ascii_lowercase)
             .collect();
-        let starts = vmf
-            .entities()
-            .any(|entity| PLAYER_STARTS.iter().any(|class| entity.classname().eq_ignore_ascii_case(class)));
+        let starts = vmf.entities().any(|entity| {
+            PLAYER_STARTS
+                .iter()
+                .any(|class| entity.classname().eq_ignore_ascii_case(class))
+        });
         if !starts {
             problems.push(Problem {
                 kind: ProblemKind::NoPlayerStart,
@@ -261,7 +263,11 @@ impl Editor {
                     problems.push(Problem {
                         kind: ProblemKind::BadLightmapScale,
                         object: solid_owner,
-                        detail: format!("{} faces of brush {} have a lightmap scale of 0", bad_scales.len(), solid.id().unwrap_or(0)),
+                        detail: format!(
+                            "{} faces of brush {} have a lightmap scale of 0",
+                            bad_scales.len(),
+                            solid.id().unwrap_or(0)
+                        ),
                         items: bad_scales,
                     });
                 }
@@ -314,12 +320,17 @@ impl Editor {
             return;
         }
         let class = self.entity_class(classname);
-        let compiler_class = COMPILER_CLASSES.iter().any(|known| known.eq_ignore_ascii_case(classname.trim()));
+        let compiler_class = COMPILER_CLASSES
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(classname.trim()));
         if class.is_none() && self.game_data.is_some() && !compiler_class {
             problems.push(Problem {
                 kind: ProblemKind::UnknownClass,
                 object: owner,
-                detail: format!("{classname} {} is not a class the game data knows", entity.id().unwrap_or(0)),
+                detail: format!(
+                    "{classname} {} is not a class the game data knows",
+                    entity.id().unwrap_or(0)
+                ),
                 items: Vec::new(),
             });
         }
@@ -369,7 +380,11 @@ impl Editor {
             });
         }
         let Some(class) = class else { return };
-        for property in class.properties.iter().filter(|property| property.kind == "target_destination") {
+        for property in class
+            .properties
+            .iter()
+            .filter(|property| property.kind == "target_destination")
+        {
             if let Some(target) = entity.get(&property.name).filter(|target| !exists(target)) {
                 problems.push(Problem {
                     kind: ProblemKind::MissingTarget,
@@ -398,7 +413,11 @@ impl Editor {
             problems.push(Problem {
                 kind: ProblemKind::UnusedKeys,
                 object: owner,
-                detail: format!("{classname} {} has keys its class does not use: {}", entity.id().unwrap_or(0), unused.join(", ")),
+                detail: format!(
+                    "{classname} {} has keys its class does not use: {}",
+                    entity.id().unwrap_or(0),
+                    unused.join(", ")
+                ),
                 items: unused,
             });
         }
@@ -481,7 +500,9 @@ impl Editor {
         }
         if !scales.is_empty() {
             let sides = scales.into_iter().collect();
-            self.edit_sides(&sides, None, |side, _| side.lightmap_scale = Some(DEFAULT_LIGHTMAP_SCALE))?;
+            self.edit_sides(&sides, None, |side, _| {
+                side.lightmap_scale = Some(DEFAULT_LIGHTMAP_SCALE)
+            })?;
         }
         self.message = format!("Fixed {fixed} problems");
         Ok(fixed)
@@ -693,7 +714,13 @@ mod tests {
     fn an_empty_map_needs_a_player_start_and_missing_targets_are_found() {
         let mut editor = Editor::default();
         editor.new_map();
-        let kinds = |editor: &Editor| editor.check_for_problems().iter().map(|problem| problem.kind).collect::<Vec<_>>();
+        let kinds = |editor: &Editor| {
+            editor
+                .check_for_problems()
+                .iter()
+                .map(|problem| problem.kind)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(kinds(&editor), [ProblemKind::NoPlayerStart]);
         let keys = [("target".to_owned(), "nowhere".to_owned())];
         editor.create_entity("info_player_start", DVec3::ZERO, &[]).unwrap();

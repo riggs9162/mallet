@@ -234,16 +234,18 @@ impl Camera3D {
     /// The view matrix: the rotation from the Euler angles, then the translation by the
     /// negated camera position.
     pub fn build_view_matrix(&self) -> DMat4 {
-        CAMERA_TO_VIEW
-            * DMat4::from_mat3(self.orientation().transpose())
-            * DMat4::from_translation(-self.position)
+        CAMERA_TO_VIEW * DMat4::from_mat3(self.orientation().transpose()) * DMat4::from_translation(-self.position)
     }
 
     /// The perspective projection for a view `aspect` (width over height) wide, with the
     /// camera's horizontal field of view, the near plane at [`NEAR`] and the far plane at
     /// the draw distance.
     pub fn build_projection_matrix(&self, aspect: f64) -> DMat4 {
-        let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { DEFAULT_ASPECT };
+        let aspect = if aspect.is_finite() && aspect > 0.0 {
+            aspect
+        } else {
+            DEFAULT_ASPECT
+        };
         let horizontal = self.fov.clamp(1.0, 179.0).to_radians();
         let vertical = 2.0 * ((horizontal * 0.5).tan() / aspect).atan();
         DMat4::perspective_rh(vertical, aspect, NEAR, self.far.max(NEAR * 2.0))
@@ -267,9 +269,15 @@ impl Camera3D {
         let aspect = rect_aspect(rect);
         let x = f64::from((pos.x - rect.left()) / rect.width().max(1.0)) * 2.0 - 1.0;
         let y = 1.0 - f64::from((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
-        let near = self.inverse_view_projection(aspect).project_point3(DVec3::new(x, y, 0.0));
+        let near = self
+            .inverse_view_projection(aspect)
+            .project_point3(DVec3::new(x, y, 0.0));
         let direction = (near - self.position).normalize_or_zero();
-        let direction = if direction == DVec3::ZERO { self.forward() } else { direction };
+        let direction = if direction == DVec3::ZERO {
+            self.forward()
+        } else {
+            direction
+        };
         (self.position, direction)
     }
 
@@ -620,7 +628,10 @@ mod tests {
         let before = camera.position;
         camera.pan_by(vec2(8.0, 0.0));
         let moved = camera.position - before;
-        assert!((moved.dot(camera.right()) + 8.0 * PAN_UNITS_PER_POINT).abs() < 1e-9, "{moved:?}");
+        assert!(
+            (moved.dot(camera.right()) + 8.0 * PAN_UNITS_PER_POINT).abs() < 1e-9,
+            "{moved:?}"
+        );
         assert!(moved.z.abs() < 1e-9, "a sideways drag keeps the height: {moved:?}");
     }
 

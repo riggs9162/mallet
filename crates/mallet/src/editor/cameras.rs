@@ -20,7 +20,9 @@ impl Editor {
             .unwrap_or_default();
         let distance = active
             .and_then(|index| list.get(index))
-            .map_or(MIN_LOOK_DISTANCE, |saved| saved.position.distance(saved.look).max(MIN_LOOK_DISTANCE));
+            .map_or(MIN_LOOK_DISTANCE, |saved| {
+                saved.position.distance(saved.look).max(MIN_LOOK_DISTANCE)
+            });
         let live = SavedCamera {
             position: self.camera.position,
             look: self.camera.position + self.camera.forward() * distance,
@@ -70,7 +72,11 @@ impl Editor {
     pub fn step_camera(&mut self, forward: bool) {
         let (list, active) = self.camera_list();
         let count = list.len();
-        let next = if forward { (active + 1) % count } else { (active + count - 1) % count };
+        let next = if forward {
+            (active + 1) % count
+        } else {
+            (active + count - 1) % count
+        };
         self.activate_camera(next);
     }
 

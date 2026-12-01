@@ -139,7 +139,9 @@ impl MalletApp {
             .filter(|id| editor.selection.contains(&Owner::Entity(*id)))
             .collect();
         let generation = editor.scene.selection_generation;
-        let scroll_to = (generation != report.seen_selection).then(|| picked.first().copied()).flatten();
+        let scroll_to = (generation != report.seen_selection)
+            .then(|| picked.first().copied())
+            .flatten();
         let mut open = true;
         let mut click = None;
         let mut go_to = false;
@@ -157,23 +159,42 @@ impl MalletApp {
             .resizable(true)
             .collapsible(false)
             .show(ctx, |ui| {
-                egui::Grid::new("entity_report_filters").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-                    ui.label("Class");
-                    ui.add(egui::TextEdit::singleline(&mut report.class).hint_text("such as light or func_*").desired_width(220.0));
-                    ui.end_row();
-                    ui.label("Name");
-                    let name = ui.add(egui::TextEdit::singleline(&mut report.name).hint_text("targetname").desired_width(220.0));
-                    if std::mem::take(&mut report.focus_name) {
-                        name.request_focus();
-                    }
-                    ui.end_row();
-                    ui.label("Keyvalue");
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut report.key).hint_text("key").desired_width(104.0));
-                        ui.add(egui::TextEdit::singleline(&mut report.value).hint_text("value").desired_width(104.0));
+                egui::Grid::new("entity_report_filters")
+                    .num_columns(2)
+                    .spacing([8.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label("Class");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut report.class)
+                                .hint_text("such as light or func_*")
+                                .desired_width(220.0),
+                        );
+                        ui.end_row();
+                        ui.label("Name");
+                        let name = ui.add(
+                            egui::TextEdit::singleline(&mut report.name)
+                                .hint_text("targetname")
+                                .desired_width(220.0),
+                        );
+                        if std::mem::take(&mut report.focus_name) {
+                            name.request_focus();
+                        }
+                        ui.end_row();
+                        ui.label("Keyvalue");
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut report.key)
+                                    .hint_text("key")
+                                    .desired_width(104.0),
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut report.value)
+                                    .hint_text("value")
+                                    .desired_width(104.0),
+                            );
+                        });
+                        ui.end_row();
                     });
-                    ui.end_row();
-                });
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(count_text(rows.len(), picked.len())).small().weak());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -185,31 +206,37 @@ impl MalletApp {
                 let links_height = if links.is_some() { LINKS_HEIGHT } else { 0.0 };
                 egui::ScrollArea::vertical()
                     .id_salt("entity_report_list")
-                    .max_height(ui.available_height() - 36.0 - links_height).auto_shrink([false, false]).show(ui, |ui| {
-                    egui::Grid::new("entity_report_rows").num_columns(3).striped(true).spacing([16.0, 2.0]).show(ui, |ui| {
-                        for row in rows.iter().take(MAX_ROWS) {
-                            let response = ui.selectable_label(picked.contains(&row.id), &row.class);
-                            ui.label(&row.name);
-                            problem_badge(ui, &row.problems);
-                            ui.end_row();
-                            if scroll_to == Some(row.id) {
-                                response.scroll_to_me(Some(egui::Align::Center));
-                            }
-                            if response.clicked() {
-                                let modifiers = click_modifiers(ui);
-                                click = Some(match (modifiers.shift, modifiers.command) {
-                                    (true, add) => RowClick::Range(row.id, add),
-                                    (false, true) => RowClick::Toggle(row.id),
-                                    (false, false) => RowClick::Only(row.id),
-                                });
-                            }
-                            if response.double_clicked() {
-                                click = Some(RowClick::Only(row.id));
-                                go_to = true;
-                            }
-                        }
+                    .max_height(ui.available_height() - 36.0 - links_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Grid::new("entity_report_rows")
+                            .num_columns(3)
+                            .striped(true)
+                            .spacing([16.0, 2.0])
+                            .show(ui, |ui| {
+                                for row in rows.iter().take(MAX_ROWS) {
+                                    let response = ui.selectable_label(picked.contains(&row.id), &row.class);
+                                    ui.label(&row.name);
+                                    problem_badge(ui, &row.problems);
+                                    ui.end_row();
+                                    if scroll_to == Some(row.id) {
+                                        response.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                    if response.clicked() {
+                                        let modifiers = click_modifiers(ui);
+                                        click = Some(match (modifiers.shift, modifiers.command) {
+                                            (true, add) => RowClick::Range(row.id, add),
+                                            (false, true) => RowClick::Toggle(row.id),
+                                            (false, false) => RowClick::Only(row.id),
+                                        });
+                                    }
+                                    if response.double_clicked() {
+                                        click = Some(RowClick::Only(row.id));
+                                        go_to = true;
+                                    }
+                                }
+                            });
                     });
-                });
                 if let Some(links) = &links {
                     ui.separator();
                     jump = links_view(ui, links);
@@ -273,7 +300,10 @@ impl EntityReport {
     /// and filters it again when it, the problems or a filter changed since the last
     /// filtering.
     fn refresh(&mut self, editor: &Editor) {
-        let changes = editor.document.as_ref().map_or(0, |document| document.history.changes());
+        let changes = editor
+            .document
+            .as_ref()
+            .map_or(0, |document| document.history.changes());
         let geometry = editor.scene.geometry_generation;
         let problem_key = ProblemKey {
             changes,
@@ -281,7 +311,11 @@ impl EntityReport {
             game_data: editor.game_data.as_ref().map(|data| Arc::as_ptr(data) as usize),
             materials: editor.materials.is_some(),
         };
-        if self.problems.as_ref().is_none_or(|problems| problems.key != problem_key) {
+        if self
+            .problems
+            .as_ref()
+            .is_none_or(|problems| problems.key != problem_key)
+        {
             self.problems = Some(ProblemCache {
                 key: problem_key,
                 by_entity: entity_problems(editor),
@@ -291,7 +325,12 @@ impl EntityReport {
         let key = CacheKey {
             changes,
             geometry,
-            filters: [self.class.clone(), self.name.clone(), self.key.clone(), self.value.clone()],
+            filters: [
+                self.class.clone(),
+                self.name.clone(),
+                self.key.clone(),
+                self.value.clone(),
+            ],
             problems_only: self.problems_only,
         };
         if self.cache.as_ref().is_some_and(|cache| cache.key == key) {
@@ -324,11 +363,17 @@ impl EntityReport {
                 let end = position(id);
                 let start = self.anchor.and_then(position).or(end);
                 let range: Vec<u32> = match (start, end) {
-                    (Some(start), Some(end)) => rows[start.min(end)..=start.max(end)].iter().map(|row| row.id).collect(),
+                    (Some(start), Some(end)) => {
+                        rows[start.min(end)..=start.max(end)].iter().map(|row| row.id).collect()
+                    }
                     _ => vec![id],
                 };
                 if add {
-                    picked.iter().copied().chain(range.into_iter().filter(|id| !picked.contains(id))).collect()
+                    picked
+                        .iter()
+                        .copied()
+                        .chain(range.into_iter().filter(|id| !picked.contains(id)))
+                        .collect()
                 } else {
                     range
                 }
@@ -512,7 +557,10 @@ fn link_button(ui: &mut egui::Ui, link: &Link) -> Option<Vec<u32>> {
         1 => "Go to this entity".to_owned(),
         count => format!("Go to these {count} entities"),
     };
-    ui.link(&link.label).on_hover_text(hover).clicked().then(|| link.others.clone())
+    ui.link(&link.label)
+        .on_hover_text(hover)
+        .clicked()
+        .then(|| link.others.clone())
 }
 
 /// The line under the filters: how many entities match, how many are listed when the

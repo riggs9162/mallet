@@ -103,7 +103,14 @@ impl InstanceLibrary {
                 files: Vec::new(),
                 problems: Vec::new(),
             };
-            Self::place_one(&library, entity, &folders, top.as_deref(), &mut Vec::new(), &mut gathered);
+            Self::place_one(
+                &library,
+                entity,
+                &folders,
+                top.as_deref(),
+                &mut Vec::new(),
+                &mut gathered,
+            );
             gathered
         });
         *self = library.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -420,7 +427,16 @@ entity
         kit.save(None).unwrap();
         editor.instances.checked = None;
         assert!(editor.take_instance_changes(), "a saved instance map is read again");
-        assert_eq!(editor.scene.lighting.lights.iter().filter(|light| light.entity == Some(id)).count(), 2);
+        assert_eq!(
+            editor
+                .scene
+                .lighting
+                .lights
+                .iter()
+                .filter(|light| light.entity == Some(id))
+                .count(),
+            2
+        );
 
         editor.set_key_on(&[id], "file", "instances/kit/gone.vmf").unwrap();
         assert!(editor.scene.meshes.iter().all(|mesh| !mesh.instanced));

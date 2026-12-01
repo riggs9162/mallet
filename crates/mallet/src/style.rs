@@ -38,6 +38,14 @@ pub struct ViewStyle {
     pub grid_highlight_every: u32,
     /// Units between major grid lines; 0 for none.
     pub grid_major_every: u32,
+    /// Whether the 2D views draw the map border.
+    pub border_2d: bool,
+    /// Whether the 3D views draw the map border.
+    pub border_3d: bool,
+    /// Whether the 3D views draw the map border over brushes and props.
+    pub border_through: bool,
+    /// Whether the 2D views' grid ends at the map border.
+    pub grid_stops_at_border: bool,
 }
 
 impl ViewStyle {
@@ -59,6 +67,10 @@ impl ViewStyle {
         grid_min_pixels: 4,
         grid_highlight_every: 64,
         grid_major_every: 1024,
+        border_2d: true,
+        border_3d: true,
+        border_through: false,
+        grid_stops_at_border: true,
     };
 
     /// The style the settings describe, with spacings kept in a usable range.
@@ -93,6 +105,10 @@ impl ViewStyle {
             grid_min_pixels: min_pixels,
             grid_highlight_every: spacing(view.grid_highlight),
             grid_major_every: spacing(view.grid_major),
+            border_2d: view.map_border_2d,
+            border_3d: view.map_border_3d,
+            border_through: view.map_border_through,
+            grid_stops_at_border: view.grid_stops_at_border,
         }
     }
 

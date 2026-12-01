@@ -85,7 +85,9 @@ impl MalletApp {
             match drag {
                 VertexPointer::Move2D { start, anchor, .. } => {
                     let corner = view.axis.project(anchor);
-                    let offset = view.axis.lift(snap(corner + world - start, editor.snap_step()) - corner);
+                    let offset = view
+                        .axis
+                        .lift(snap(corner + world - start, editor.snap_step()) - corner);
                     editor.drag_vertices(offset);
                 }
                 VertexPointer::Marquee { start, .. } => editor.overlay.marquee = Some((view.axis, start, world)),
@@ -129,10 +131,12 @@ impl MalletApp {
             return;
         }
         let tolerance = pick_tolerance(editor) / view.scale;
-        match editor
-            .scene
-            .pick_2d(view.axis, view.to_world(rect, position), tolerance, editor.solid_picks())
-        {
+        match editor.scene.pick_2d(
+            view.axis,
+            view.to_world(rect, position),
+            tolerance,
+            editor.solid_picks(),
+        ) {
             Some(owner) if !editor.selection.contains(&owner) || pointer.modifiers.ctrl => {
                 pick(editor, Some(owner), pointer.modifiers)
             }

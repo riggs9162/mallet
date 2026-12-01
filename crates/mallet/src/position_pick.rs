@@ -215,7 +215,10 @@ mod tests {
             .unwrap();
         assert!(first.created);
         assert_eq!(first.name, format!("soundscape{soundscape}_position0"));
-        assert_eq!(editor.entity(soundscape).unwrap().get("position0"), Some(first.name.as_str()));
+        assert_eq!(
+            editor.entity(soundscape).unwrap().get("position0"),
+            Some(first.name.as_str())
+        );
         let target = editor.entity(first.entity).unwrap();
         assert_eq!(target.classname(), "info_target");
         assert_eq!(target.get("origin"), Some("64 0 16"));
@@ -236,7 +239,9 @@ mod tests {
         assert_eq!(editor.entity(soundscape).unwrap().get("position1"), None);
 
         assert!(editor.place_position(&ids, "radius", DVec3::ZERO).is_err());
-        assert!(editor.place_position(&[first.entity], "position0", DVec3::ZERO).is_err());
+        assert!(editor
+            .place_position(&[first.entity], "position0", DVec3::ZERO)
+            .is_err());
     }
 
     #[test]

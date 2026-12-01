@@ -360,7 +360,10 @@ impl View2D {
             canvas.lines(&[[self.to_screen(rect, a), self.to_screen(rect, b)]], color);
         }
         for [a, b] in self.model_origins(rect, scene, overlay) {
-            canvas.lines(&[[self.to_screen(rect, a), self.to_screen(rect, b)]], MODEL_ORIGIN_COLOR);
+            canvas.lines(
+                &[[self.to_screen(rect, a), self.to_screen(rect, b)]],
+                MODEL_ORIGIN_COLOR,
+            );
         }
         if let Some(block) = &overlay.block {
             self.draw_edges(canvas, rect, &box_edges(block), None, style.tool);
@@ -621,7 +624,11 @@ impl View2D {
         while spacing * self.scale < f64::from(style.grid_min_pixels) {
             spacing *= 2.0;
         }
-        let border = DVec2::splat(MAP_LIMIT);
+        let border = DVec2::splat(if style.grid_stops_at_border {
+            MAP_LIMIT
+        } else {
+            f64::INFINITY
+        });
         let min = self.to_world(rect, rect.left_bottom()).max(-border);
         let max = self.to_world(rect, rect.right_top()).min(border);
         if min.x >= max.x || min.y >= max.y {
@@ -649,9 +656,13 @@ impl View2D {
     }
 
     /// The four sides of the map border at ±16384 units, in 2D world coordinates, in the
-    /// style's border colour. They show whatever the grid does.
+    /// style's border colour, or none when the border is turned off in Mallet Options.
     pub fn border_lines(&self) -> Vec<([DVec2; 2], Color32)> {
-        let color = style::current().map_border;
+        let style = style::current();
+        if !style.border_2d {
+            return Vec::new();
+        }
+        let color = style.map_border;
         let corners = [
             DVec2::new(-MAP_LIMIT, -MAP_LIMIT),
             DVec2::new(MAP_LIMIT, -MAP_LIMIT),

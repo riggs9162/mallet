@@ -581,7 +581,9 @@ fn copy(from: &Path, to: &Path) -> Result<Option<String>, String> {
         return Err(format!("{} does not exist; did VBSP run?", from.display()));
     }
     if same_file(from, to) {
-        return Ok(Some("BSP is already in the game's maps folder; nothing to copy".to_owned()));
+        return Ok(Some(
+            "BSP is already in the game's maps folder; nothing to copy".to_owned(),
+        ));
     }
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder).map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
