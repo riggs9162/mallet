@@ -1245,7 +1245,7 @@ impl MalletApp {
             match editor.tool {
                 Tool::Select if selecting || !looking => {}
                 Tool::Select => {
-                    let hit = editor.scene.pick_ray(origin, direction, &editor.models, editor.solid_picks());
+                    let hit = editor.pick_ray_in(slot, origin, direction);
                     pick(editor, hit, pointer.modifiers);
                 }
                 Tool::Entity => match editor.scene.surface_hit(origin, direction) {
@@ -1260,7 +1260,7 @@ impl MalletApp {
                     None => editor.message = "Click on a brush face to place the entity".to_owned(),
                 },
                 Tool::Texture => {
-                    let hit = editor.scene.pick_face(origin, direction, &editor.models);
+                    let hit = editor.pick_face_in(slot, origin, direction);
                     let whole = !looking && response.double_clicked_by(PointerButton::Primary);
                     editor.texture_click(hit, pointer.modifiers, whole);
                 }
@@ -1274,7 +1274,7 @@ impl MalletApp {
                 }
                 Tool::Clip => editor.cycle_clip_keep(),
                 Tool::Vertex => {
-                    if let Some(owner) = editor.scene.pick_ray(origin, direction, &editor.models, editor.solid_picks()) {
+                    if let Some(owner) = editor.pick_ray_in(slot, origin, direction) {
                         pick(editor, Some(owner), pointer.modifiers);
                     }
                 }
@@ -1290,7 +1290,7 @@ impl MalletApp {
             let hit = match (response.secondary_clicked(), pointer.position) {
                 (true, Some(position)) => {
                     let (origin, direction) = editor.camera.build_ray(rect, position);
-                    editor.scene.pick_ray(origin, direction, &editor.models, editor.solid_picks())
+                    editor.pick_ray_in(slot, origin, direction)
                 }
                 _ => None,
             };
@@ -1304,7 +1304,7 @@ impl MalletApp {
             };
             if let (true, Some(aim)) = (applied, aim) {
                 let (origin, direction) = editor.camera.build_ray(rect, aim);
-                let hit = editor.scene.pick_face(origin, direction, &editor.models);
+                let hit = editor.pick_face_in(slot, origin, direction);
                 editor.texture_apply_click(hit, crate::faces::ApplyHow::from_modifiers(pointer.modifiers));
             }
         }

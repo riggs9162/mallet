@@ -358,9 +358,7 @@ impl MalletApp {
     fn begin_press_3d(&mut self, slot: usize, rect: Rect, editor: &mut Editor, pointer: &PointerState, now: f64) {
         let origin = press_origin(pointer, rect);
         let (start, direction) = editor.camera.build_ray(rect, origin);
-        let hits = editor
-            .scene
-            .pick_ray_all(start, direction, &editor.models, editor.solid_picks());
+        let hits = editor.pick_ray_all_in(slot, start, direction);
         let modifiers = pointer.modifiers;
         let Some(&(owner, distance)) = hits.first() else {
             self.press_3d = Some(Press3D::Empty { slot, origin, modifiers });
@@ -403,9 +401,7 @@ impl MalletApp {
             Some((at, owner)) if at == key => owner,
             _ => {
                 let (origin, direction) = editor.camera.build_ray(rect, position);
-                let owner = editor
-                    .scene
-                    .pick_ray(origin, direction, &editor.models, editor.solid_picks());
+                let owner = editor.pick_ray_in(slot, origin, direction);
                 self.hover_pick = Some((key, owner));
                 owner
             }

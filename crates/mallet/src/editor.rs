@@ -32,7 +32,8 @@ use crate::instances::{InstanceLibrary, Placed};
 use crate::lighting::{load_texture_lights, TextureLights};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{
-    decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, ModelCache, ModelWires, Overlay, Owner, Scene,
+    decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, FaceHit, ModelCache, ModelWires, Overlay,
+    Owner, Scene, Sight,
 };
 use crate::view2d::{Axis2D, View2D};
 use crate::view3d::Camera3D;
@@ -2367,6 +2368,46 @@ impl Editor {
         let local = Rect::from_min_size(Pos2::ZERO, points);
         self.views[view].draw_overlay(&mut canvas, local, &overlay, false);
         Some(canvas)
+    }
+
+    /// Runs `pick` with what the 3D view in `slot` draws, so a click there picks only what
+    /// can be seen. The wireframe view, and any view before the renderer is ready, sees
+    /// everything.
+    fn with_sight<T>(&self, slot: usize, pick: impl FnOnce(&Sight) -> T) -> T {
+        let shaded = self
+            .layout
+            .get(slot)
+            .and_then(|mode| mode.camera_style())
+            .is_some_and(|style| style != CameraStyle::Wireframe);
+        let Some(gpu) = self.gpu.as_ref().filter(|_| shaded) else {
+            return pick(&Sight::EVERYTHING);
+        };
+        let filter = self.view_filter();
+        let draws = |material: Option<&str>| gpu.draws_material(material, filter);
+        pick(&Sight {
+            draws: &draws,
+            helpers: filter.helpers,
+            fade_eye: filter.prop_fades.then_some(self.camera.position),
+        })
+    }
+
+    /// The object a ray from the 3D view in `slot` picks, among what that view draws.
+    pub fn pick_ray_in(&self, slot: usize, origin: DVec3, direction: DVec3) -> Option<Owner> {
+        let solids = self.solid_picks();
+        self.with_sight(slot, |sight| self.scene.pick_ray_seen(origin, direction, &self.models, solids, sight))
+    }
+
+    /// Every object a ray from the 3D view in `slot` hits among what that view draws,
+    /// nearest first, as [`Scene::pick_ray_all`] gives them.
+    pub fn pick_ray_all_in(&self, slot: usize, origin: DVec3, direction: DVec3) -> Vec<(Owner, f64)> {
+        let solids = self.solid_picks();
+        self.with_sight(slot, |sight| self.scene.pick_ray_all(origin, direction, &self.models, solids, sight))
+    }
+
+    /// The brush face a ray from the 3D view in `slot` hits first among what that view
+    /// draws, for the texture tool.
+    pub fn pick_face_in(&self, slot: usize, origin: DVec3, direction: DVec3) -> Option<FaceHit> {
+        self.with_sight(slot, |sight| self.scene.pick_face_seen(origin, direction, &self.models, sight))
     }
 
     /// What the 3D views draw besides the map as the game shows it, from the toolbar's

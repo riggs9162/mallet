@@ -2023,6 +2023,12 @@ impl Renderer3D {
         (Some((buffer, ranges)), see_through)
     }
 
+    /// Whether the 3D views draw faces of `material` under `filter`; `None` asks about
+    /// point entity boxes.
+    pub fn draws_material(&self, material: Option<&str>, filter: ViewFilter) -> bool {
+        !self.hides(&material.map_or_else(|| WHITE_KEY.to_owned(), material_key), filter)
+    }
+
     /// Draws every visible prop's opaque meshes. Their see-through ones are drawn later,
     /// sorted with the see-through faces.
     /// Whether faces of material `key` are left out of the 3D views: entity boxes while

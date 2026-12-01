@@ -140,9 +140,7 @@ impl MalletApp {
             start: cursor.filter(|point| {
                 free && editor.tool == Tool::Select && held && pointer.modifiers.ctrl && (looking || {
                     let (origin, direction) = editor.camera.build_ray(rect, *point);
-                    editor
-                        .scene
-                        .pick_ray(origin, direction, &editor.models, editor.solid_picks())
+                    editor.pick_ray_in(slot, origin, direction)
                         .is_some()
                 })
             }),
@@ -151,9 +149,7 @@ impl MalletApp {
         };
         self.paint_select(slot, editor, frame, |editor, point| {
             let (origin, direction) = editor.camera.build_ray(rect, point);
-            editor
-                .scene
-                .pick_ray(origin, direction, &editor.models, editor.solid_picks())
+            editor.pick_ray_in(slot, origin, direction)
         })
     }
 

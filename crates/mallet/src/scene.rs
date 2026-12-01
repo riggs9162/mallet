@@ -1527,17 +1527,32 @@ impl Scene {
     /// behind it. Only when the ray hits nothing at all is a prop picked by its bounding
     /// box, so thin or hollow models can still be clicked.
     /// With `solids`, a brush of an entity picks its own solid rather than the entity.
+    #[cfg(test)]
     pub fn pick_ray(&self, origin: DVec3, direction: DVec3, models: &ModelCache, solids: bool) -> Option<Owner> {
-        self.pick_ray_through(origin, direction, models, solids, false)
+        self.pick_ray_seen(origin, direction, models, solids, &Sight::EVERYTHING)
+    }
+
+    /// [`Scene::pick_ray`] that sees only what `sight` says the 3D view draws, so a click
+    /// goes through hidden tool faces, helpers and faded props to what shows behind them.
+    pub fn pick_ray_seen(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        models: &ModelCache,
+        solids: bool,
+        sight: &Sight,
+    ) -> Option<Owner> {
+        self.pick_ray_through(origin, direction, models, solids, false, sight)
     }
 
     /// [`Scene::pick_ray`] that also picks overlays and decals by their pictures, as the
     /// Overlay and Decal tools do to select one already placed.
     pub fn pick_ray_pictures(&self, origin: DVec3, direction: DVec3, models: &ModelCache) -> Option<Owner> {
-        self.pick_ray_through(origin, direction, models, false, true)
+        self.pick_ray_through(origin, direction, models, false, true, &Sight::EVERYTHING)
     }
 
-    /// The nearest mesh a ray picks; overlay and decal pictures only when `pictures` is set.
+    /// The nearest mesh a ray picks among those `sight` sees; overlay and decal pictures
+    /// only when `pictures` is set.
     fn pick_ray_through(
         &self,
         origin: DVec3,
@@ -1545,6 +1560,7 @@ impl Scene {
         models: &ModelCache,
         solids: bool,
         pictures: bool,
+        sight: &Sight,
     ) -> Option<Owner> {
         let nearest = |hits: &mut dyn Iterator<Item = (Owner, f64)>| {
             hits.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(owner, _)| owner)
@@ -1554,14 +1570,14 @@ impl Scene {
                 .meshes
                 .iter()
                 .filter(|mesh| pictures || !mesh.decal)
-                .filter_map(|mesh| Some((picked(mesh, solids)?, mesh_hit(mesh, origin, direction, models)?))),
+                .filter_map(|mesh| Some((picked(mesh, solids)?, seen_hit(mesh, origin, direction, models, sight)?))),
         )
         .or_else(|| {
             nearest(
                 &mut self
                     .meshes
                     .iter()
-                    .filter(|mesh| mesh.model.is_some())
+                    .filter(|mesh| mesh.model.is_some() && sight.sees_model(mesh))
                     .filter_map(|mesh| Some((picked(mesh, solids)?, ray_box(origin, direction, &mesh.bounds)?))),
             )
         })
@@ -1570,8 +1586,15 @@ impl Scene {
     /// Every owner a ray hits with how far along the ray it is, nearest first and each
     /// once, for stepping through objects stacked behind one another. Props count where
     /// the ray meets their triangles; only when nothing at all is hit do their boxes
-    /// count, as in [`Scene::pick_ray`].
-    pub fn pick_ray_all(&self, origin: DVec3, direction: DVec3, models: &ModelCache, solids: bool) -> Vec<(Owner, f64)> {
+    /// count, as in [`Scene::pick_ray`]. Only what `sight` sees is hit.
+    pub fn pick_ray_all(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        models: &ModelCache,
+        solids: bool,
+        sight: &Sight,
+    ) -> Vec<(Owner, f64)> {
         let in_order = |hits: Vec<(Owner, f64)>| {
             let mut hits = hits;
             hits.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -1584,7 +1607,7 @@ impl Scene {
             self.meshes
                 .iter()
                 .filter(|mesh| !mesh.decal)
-                .filter_map(|mesh| Some((picked(mesh, solids)?, mesh_hit(mesh, origin, direction, models)?)))
+                .filter_map(|mesh| Some((picked(mesh, solids)?, seen_hit(mesh, origin, direction, models, sight)?)))
                 .collect(),
         );
         if !hits.is_empty() {
@@ -1593,7 +1616,7 @@ impl Scene {
         in_order(
             self.meshes
                 .iter()
-                .filter(|mesh| mesh.model.is_some())
+                .filter(|mesh| mesh.model.is_some() && sight.sees_model(mesh))
                 .filter_map(|mesh| Some((picked(mesh, solids)?, ray_box(origin, direction, &mesh.bounds)?)))
                 .collect(),
         )
@@ -1690,19 +1713,22 @@ impl Scene {
     /// The brush face a ray hits first, for the texture tool. Point entities and props
     /// block the ray but are not faces; a prop blocks it only where its model is.
     pub fn pick_face(&self, origin: DVec3, direction: DVec3, models: &ModelCache) -> Option<FaceHit> {
+        self.pick_face_seen(origin, direction, models, &Sight::EVERYTHING)
+    }
+
+    /// [`Scene::pick_face`] that sees only what `sight` says the 3D view draws, so a click
+    /// goes through hidden tool faces, helpers and faded props to the face behind them.
+    pub fn pick_face_seen(&self, origin: DVec3, direction: DVec3, models: &ModelCache, sight: &Sight) -> Option<FaceHit> {
         let (mesh, distance, plane) = self
             .meshes
             .iter()
             .filter(|mesh| mesh.owner.is_some() && !mesh.decal)
             .filter_map(|mesh| {
                 if mesh.model.is_some() {
-                    return Some((mesh, mesh_hit(mesh, origin, direction, models)?, None));
+                    return Some((mesh, seen_hit(mesh, origin, direction, models, sight)?, None));
                 }
-                if let Some((distance, face)) = displacement_hit(mesh, origin, direction) {
-                    return Some((mesh, distance, Some(face)));
-                }
-                let (distance, plane) = ray_convex_face(origin, direction, &mesh.planes)?;
-                Some((mesh, distance, plane))
+                let (distance, face) = seen_face_hit(mesh, origin, direction, sight)?;
+                Some((mesh, distance, face))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))?;
         let face = mesh.faces.get(plane?)?;
@@ -2015,6 +2041,80 @@ fn mesh_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, models: &ModelCach
             .map(|(distance, _)| distance)
             .or_else(|| ray_convex(origin, direction, &mesh.planes)),
     }
+}
+
+/// What a 3D view draws, so clicks there pick only what can be seen and pass through
+/// what is hidden to whatever shows behind it.
+pub struct Sight<'a> {
+    /// Whether faces of a material are drawn; `None` asks about a point entity's box.
+    pub draws: &'a dyn Fn(Option<&str>) -> bool,
+    /// Whether the editor models some point entity classes show are drawn.
+    pub helpers: bool,
+    /// Where the camera is, when props past their fade distance are left out.
+    pub fade_eye: Option<DVec3>,
+}
+
+impl Sight<'_> {
+    /// Sees everything in the map, as the wireframe view and the tools do.
+    pub const EVERYTHING: Sight<'static> = Sight {
+        draws: &draws_everything,
+        helpers: true,
+        fade_eye: None,
+    };
+
+    /// Whether the prop or editor model a mesh shows is drawn.
+    fn sees_model(&self, mesh: &WireMesh) -> bool {
+        let Some(instance) = &mesh.model else {
+            return true;
+        };
+        if instance.helper && !self.helpers {
+            return false;
+        }
+        self.fade_eye.is_none_or(|eye| {
+            let distance = instance.transform.w_axis.truncate().distance(eye);
+            instance.fade_max <= 0.0 || distance <= f64::from(instance.fade_max)
+        })
+    }
+
+    /// Whether a face is drawn.
+    fn sees_face(&self, face: &SceneFace) -> bool {
+        (self.draws)(face.material.as_deref())
+    }
+}
+
+fn draws_everything(_: Option<&str>) -> bool {
+    true
+}
+
+/// How far along a ray it meets a mesh where the mesh is drawn, as [`mesh_hit`] does
+/// for everything: a prop must be shown, and a brush is hit only where the face the ray
+/// enters through is drawn, since faces are seen from the front only.
+fn seen_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, models: &ModelCache, sight: &Sight) -> Option<f64> {
+    if !sight.sees_model(mesh) {
+        return None;
+    }
+    let loaded = mesh
+        .model
+        .as_ref()
+        .and_then(|instance| Some((instance, models.get(&instance.key)?.as_deref()?)));
+    match loaded {
+        Some((instance, model)) => ray_model(origin, direction, instance, model),
+        None => seen_face_hit(mesh, origin, direction, sight).map(|(distance, _)| distance),
+    }
+}
+
+/// How far along a ray it meets a brush or box where the face it enters through is
+/// drawn, and that face's index; a displacement counts where its surface is.
+fn seen_face_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, sight: &Sight) -> Option<(f64, Option<usize>)> {
+    if let Some((distance, face)) = displacement_hit(mesh, origin, direction) {
+        return sight.sees_face(&mesh.faces[face]).then_some((distance, Some(face)));
+    }
+    let (distance, plane) = ray_convex_face(origin, direction, &mesh.planes)?;
+    let seen = match plane.and_then(|plane| mesh.faces.get(plane)) {
+        Some(face) => sight.sees_face(face),
+        None => mesh.faces.is_empty() || mesh.faces.iter().any(|face| sight.sees_face(face)),
+    };
+    seen.then_some((distance, plane))
 }
 
 /// The nearest displacement surface of a mesh that a ray meets: how far along the ray,
@@ -2944,6 +3044,69 @@ mod tests {
         });
         let models = ModelCache::from([("fence.mdl".to_owned(), Some(Arc::new(model)))]);
         (prop, models)
+    }
+
+    #[test]
+    fn clicks_pass_through_what_the_view_hides() {
+        let face = |material: &str| SceneFace {
+            material: Some(material.to_owned()),
+            vertices: Vec::new(),
+            normal: DVec3::ZERO,
+            uaxis: TexAxis {
+                axis: DVec3::Y,
+                offset: 0.0,
+                scale: 0.25,
+            },
+            vaxis: TexAxis {
+                axis: DVec3::Z,
+                offset: 0.0,
+                scale: 0.25,
+            },
+            side: Some(1),
+            solid: Some(1),
+            selected: false,
+            lightmap_scale: 16.0,
+            decal: false,
+            displacement: None,
+        };
+        let mut trigger = box_mesh(
+            Owner::Entity(3),
+            DVec3::new(64.0, -64.0, 0.0),
+            DVec3::new(80.0, 64.0, 64.0),
+        );
+        trigger.faces = (0..6).map(|_| face("tools/toolstrigger")).collect();
+        let mut wall = box_mesh(
+            Owner::Solid(1),
+            DVec3::new(200.0, -64.0, 0.0),
+            DVec3::new(216.0, 64.0, 64.0),
+        );
+        wall.faces = (0..6).map(|_| face("brick/wall")).collect();
+        let scene = Scene {
+            meshes: vec![trigger, wall],
+            ..Scene::default()
+        };
+        let models = ModelCache::default();
+        let origin = DVec3::new(0.0, 0.0, 32.0);
+        let no_tools = |material: Option<&str>| material != Some("tools/toolstrigger");
+        let hidden = Sight {
+            draws: &no_tools,
+            helpers: true,
+            fade_eye: None,
+        };
+        assert_eq!(
+            scene.pick_ray_seen(origin, DVec3::X, &models, false, &Sight::EVERYTHING),
+            Some(Owner::Entity(3))
+        );
+        assert_eq!(
+            scene.pick_ray_seen(origin, DVec3::X, &models, false, &hidden),
+            Some(Owner::Solid(1))
+        );
+        let behind: Vec<Owner> = scene
+            .pick_ray_all(origin, DVec3::X, &models, false, &hidden)
+            .into_iter()
+            .map(|(owner, _)| owner)
+            .collect();
+        assert_eq!(behind, vec![Owner::Solid(1)]);
     }
 
     #[test]
