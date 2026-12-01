@@ -264,6 +264,19 @@ and its brushes and props cast and catch shadows like the map's own. Moving or t
 instance rebuilds only what that instance places, so it stays quick on maps built from
 many instances.
 
+Tools > Instance Browser lists every map an instance in this map can place: the maps beside
+it and in each `instances` folder beside it or above it, grouped by folder and named the way
+the `file` key needs them. Picking one shows it as a wireframe you can turn and zoom, with
+the 3D, Top, Front and Side buttons to look at it squarely and axes where the instance's
+origin goes, next to its size, its brushes and entities by class, the instances inside it
+and the `$variables` its `func_instance_parms` declares with their types and defaults.
+Use (or a double-click) sets it as the `file` of the selected instances, or, with none
+selected, gives it to the entity tool, which then places `func_instance`s of it. Open in a
+tab edits the instance map itself, Show in folder finds it on disk, and Other map... takes a
+map from anywhere. The VMF Filename row of an instance's Object Properties, and the entity
+tool when it places `func_instance`, have a button that opens the browser. The map has to be
+saved first, since instance names are relative to its folder.
+
 Mallet notices a saved instance map within about a second and shows it anew; Map > Reload
 Instances reads them all again at once. An instance whose map is missing or cannot be read
 shows only its marker, and Check for Problems says why.

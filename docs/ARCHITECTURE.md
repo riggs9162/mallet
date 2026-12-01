@@ -153,6 +153,15 @@ more than a third of the scene, or too many holes have gathered, `Scene::build` 
 instead, with the meshes built on every processor core. `editor::scene_update_tests`
 checks a patched scene against a built one after each kind of edit.
 
+`app/instance_browser.rs` lists the maps an instance can place. On another thread it walks
+the open map's folder and every `instances` folder beside it or above it, a few levels
+deep, and names each map it finds by the shortest path that `instance::candidate_paths`
+leads back to that same file, so the name it writes into `file` is one VBSP resolves the
+same way. A picked map is read on another thread into brush edges, point entities and the
+`parmNN` keys of its `func_instance_parms`, and drawn with the egui painter as a turnable
+wireframe. It shares the model browser's `Pick`: the selected instances' key, or
+`Editor::new_instance`, which `entity_tool_keys` gives new `func_instance` entities.
+
 ## Selection
 
 The side panel's selection mode (`PickMode`) decides what a click picks, as in Hammer.
@@ -1112,6 +1121,7 @@ Tools:
 | `list_lights` | The map's lights as the lighting preview reads them, the sky light, fog, sky, texture lights in use, the latest frame's lighting numbers and, optionally, the lighting entity catalogue |
 | `sound_preview` | What the sound preview plays: the soundscape entity in charge, every voice with its volume, distance and the gain of each speaker, the scripts read and the mix's peak level; optionally the map's sound entities, the game's soundscape names and what one soundscape plays; turns the preview on or off, listens to a soundscape by name and reloads the scripts |
 | `show_soundscape_browser` | Open the soundscape browser with a search |
+| `show_instance_browser` | Open the instance browser with a search |
 | `list_soundscapes`, `describe_soundscape` | The game's soundscapes, read straight from its scripts on every call, and what one plays line by line, with the sound files the game lacks and the positions the map's entities are missing |
 | `soundscape_at` | Which soundscape a player hears at points of the map, with the nearest soundscape entities and whether each is in range and in sight |
 | `set_camera`, `set_view_2d` | Aim the 3D camera, pan and zoom the 2D views |
