@@ -189,7 +189,7 @@ In the 3D view the Selection tool (`app/select_3d.rs`) selects on the press, wit
 still steps through them every half second. A press past the 2-pixel drag threshold on
 the selection becomes a live move; one from empty space becomes a rubber band, whose
 screen rectangle `marquee_volume` turns into the planes of the part of the view it covers
-for `Scene::owners_in_volume`. Ctrl toggles, Shift adds.
+for `Scene::owners_in_volume`, which keeps the objects whose centres lie inside. Ctrl toggles, Shift adds.
 
 Paint select (`app/paint_select.rs`) runs while Ctrl and the left button are held with the
 Selection tool. Each frame it picks at points along the path the cursor took since the last
@@ -224,8 +224,8 @@ hidden, read from the members' flags. `editor/visgroups.rs` holds the operations
 step, and `app/visgroups.rs` the side panel section, the Move Selection to VisGroup dialog and the
 Edit VisGroups window. A group's members take its colour in the 2D views, as in Hammer.
 
-A box dragged with the Selection tool in a 2D view selects what it touches when the mouse
-is let go (`Scene::owners_touching`), with the same Ctrl and Shift rules as clicks.
+A box dragged with the Selection tool in a 2D view selects the objects whose centre crosses
+lie inside it when the mouse is let go (`Scene::owners_touching`), with the same Ctrl and Shift rules as clicks.
 
 ## Map tabs
 
