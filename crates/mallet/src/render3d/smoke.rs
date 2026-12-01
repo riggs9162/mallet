@@ -427,7 +427,9 @@ impl Renderer3D {
 
     /// Brings the smoke of each `func_smokevolume` up to the map and runs it on to `now`,
     /// in seconds since the renderer started. A volume whose keys, box or nearby brushes
-    /// changed is filled anew; one whose density alone changed ramps to it.
+    /// changed is filled anew; one whose density alone changed ramps to it, or takes it
+    /// at once when its ramp speed is 0, since an edited key is a new spawn rather than
+    /// the game's `SetDensity` input, which would never get there.
     pub(super) fn update_smoke(&mut self, scene: &Scene, overlay: &Overlay, now: f64) {
         let step = (now - self.smoke_time).clamp(0.0, MAX_STEP);
         self.smoke_time = now;
@@ -457,7 +459,12 @@ impl Renderer3D {
                 .remove(&volume.entity)
                 .filter(|sim| sim.signature == signature);
             match &mut sim {
-                Some(sim) if sim.volume.same_but_density(volume) => sim.volume = volume.clone(),
+                Some(sim) if sim.volume.same_but_density(volume) => {
+                    sim.volume = volume.clone();
+                    if volume.density_ramp_speed <= 0.0 {
+                        sim.density = volume.density;
+                    }
+                }
                 _ => sim = SmokeSim::fill(volume, signature, bounds, &blockers),
             }
             if let Some(mut sim) = sim {
