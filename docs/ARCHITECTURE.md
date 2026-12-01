@@ -806,7 +806,9 @@ changes, never for selection changes or camera moves:
   the brushes near it change, and only ramps when its density alone changes (or takes
   the new density at once with a ramp speed of 0); a drag
   moves the running smoke without refilling it. Each particle becomes a camera-facing
-  quad sorted and drawn among the game sprites. The game tints the particles with the
+  quad sorted and drawn among the game sprites. Its colour and opacity reach the
+  texture as vertex colour and alpha, which `ParticleSphere` and `SpriteCard` materials
+  always take and other shaders take with `$vertexcolor` and `$vertexalpha`. The game tints the particles with the
   light at their place, which the preview does not sample, so they are drawn fully lit.
 - An `editor_text`, or an entity whose class has `worldtext()` such as point_worldtext,
   shows its `message` standing in the map (`world_text.rs`). The text is laid out as
