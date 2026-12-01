@@ -644,6 +644,28 @@ impl MalletApp {
                         self.open_soundscape_browser(editor, super::model_browser::Pick::NewEntity);
                     }
                 }
+                if editor
+                    .entity_class
+                    .trim()
+                    .eq_ignore_ascii_case(mallet_vmf::instance::INSTANCE_CLASS)
+                {
+                    let mut browse = false;
+                    ui.horizontal(|ui| {
+                        browse = ui
+                            .button(icon::PUZZLE_PIECE)
+                            .on_hover_text("Instance browser: pick the map new instances place")
+                            .clicked();
+                        ui.add(
+                            egui::TextEdit::singleline(&mut editor.new_instance)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("file (the map to place)"),
+                        )
+                        .on_hover_text("Map the entity tool gives new func_instance entities as their file");
+                    });
+                    if browse {
+                        self.open_instance_browser(editor, super::model_browser::Pick::NewEntity);
+                    }
+                }
                 ui.label(
                     RichText::new("Entity tool: click a surface in 3D, or place in 2D and press Enter")
                         .small()

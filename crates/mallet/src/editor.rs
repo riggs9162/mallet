@@ -490,6 +490,12 @@ pub struct Editor {
     pub soundscape_browser_filter: Option<String>,
     pub sky_browser_open: bool,
     pub sky_browser_filter: Option<String>,
+    /// Whether the instance browser is showing, and a filter an MCP tool asked for.
+    pub instance_browser_open: bool,
+    pub instance_browser_filter: Option<String>,
+    /// The map the entity tool gives new `func_instance` entities as their `file`; empty
+    /// to leave it blank.
+    pub new_instance: String,
     /// The soundscape the entity tool gives new soundscape entities; empty to keep the
     /// class's own default.
     pub new_soundscape: String,
@@ -608,6 +614,9 @@ impl Default for Editor {
             soundscape_browser_filter: None,
             sky_browser_open: false,
             sky_browser_filter: None,
+            instance_browser_open: false,
+            instance_browser_filter: None,
+            new_instance: String::new(),
             new_soundscape: String::new(),
             prop_model: String::new(),
             model_list: None,
@@ -1272,7 +1281,8 @@ impl Editor {
 
     /// The keys the entity tool adds to a new entity of the current class: the model
     /// picked in the model browser, when the class takes one, and the soundscape picked
-    /// in the soundscape browser, when the class plays one.
+    /// in the soundscape browser, when the class plays one, and the map picked in the
+    /// instance browser, when the class is `func_instance`.
     pub fn entity_tool_keys(&self) -> Vec<(String, String)> {
         let mut keys = Vec::new();
         let model = self.prop_model.trim();
@@ -1283,7 +1293,23 @@ impl Editor {
         if !soundscape.is_empty() && class_plays_soundscape(&self.entity_class) {
             keys.push(("soundscape".to_owned(), soundscape.to_owned()));
         }
+        let instance = self.new_instance.trim();
+        if !instance.is_empty() && self.entity_class.trim().eq_ignore_ascii_case(mallet_vmf::instance::INSTANCE_CLASS) {
+            keys.push(("file".to_owned(), instance.to_owned()));
+        }
         keys
+    }
+
+    /// The selected `func_instance` entities, whose `file` the instance browser sets.
+    pub fn instance_targets(&self) -> Vec<u32> {
+        self.selection
+            .iter()
+            .filter_map(|owner| match owner {
+                Owner::Entity(id) => Some(*id),
+                Owner::Solid(_) => None,
+            })
+            .filter(|id| self.entity(*id).is_some_and(mallet_vmf::instance::is_instance))
+            .collect()
     }
 
     /// The selected entities whose `soundscape` key names a soundscape of the game's

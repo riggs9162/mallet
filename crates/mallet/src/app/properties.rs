@@ -102,6 +102,7 @@ enum Change {
     BrowseSoundscape(String),
     /// Open the sky browser to pick the map's sky.
     BrowseSky,
+    BrowseInstance(String),
     /// Start picking faces for this side list key in the 3D view, or stop when it is
     /// being picked already.
     PickFaces(String),
@@ -146,6 +147,7 @@ impl MalletApp {
         let mut browse_model = None;
         let mut browse_soundscape = None;
         let mut browse_sky = false;
+        let mut browse_instance = None;
         egui::Window::new(title)
             .id(egui::Id::new("object_properties"))
             .open(&mut open)
@@ -203,6 +205,10 @@ impl MalletApp {
                     browse_sky = true;
                     Ok(())
                 }
+                Change::BrowseInstance(key) => {
+                    browse_instance = Some(key);
+                    Ok(())
+                }
                 Change::PickFaces(key) => {
                     if snapshot.picking.as_ref() == Some(&key) {
                         editor.stop_face_pick();
@@ -240,6 +246,13 @@ impl MalletApp {
         }
         if browse_sky {
             self.open_sky_browser(editor);
+        }
+        if let Some(key) = browse_instance {
+            let pick = super::model_browser::Pick::Keys {
+                ids: snapshot.ids.clone(),
+                key,
+            };
+            self.open_instance_browser(editor, pick);
         }
     }
 }
@@ -710,6 +723,11 @@ fn property_editor(
         .as_deref()
         .is_some_and(|classname| crate::position_pick::is_position_key(classname, &property.name));
     let names_sky = property.name.eq_ignore_ascii_case("skyname") && snapshot.classname.as_deref() == Some("worldspawn");
+    let names_instance = property.name.eq_ignore_ascii_case("file")
+        && snapshot
+            .classname
+            .as_deref()
+            .is_some_and(|classname| classname.eq_ignore_ascii_case(mallet_vmf::instance::INSTANCE_CLASS));
     match property.kind.as_str() {
         _ if names_sky => {
             ui.horizontal(|ui| {
@@ -726,6 +744,26 @@ fn property_editor(
                 {
                     state.drafts.remove(&draft_key);
                     changes.push(Change::BrowseSky);
+                }
+                response
+            })
+            .inner
+        }
+        _ if names_instance => {
+            ui.horizontal(|ui| {
+                let width = (width - 92.0).max(80.0);
+                let (response, committed) =
+                    text_field_response(ui, &mut state.drafts, draft_key.clone(), &current, &hint, width);
+                if let Some(text) = committed {
+                    changes.push(Change::SetKey(property.name.clone(), text));
+                }
+                if ui
+                    .button(format!("{} Browse...", icon::PUZZLE_PIECE))
+                    .on_hover_text("Instance browser: see the maps an instance can place and pick one")
+                    .clicked()
+                {
+                    state.drafts.remove(&draft_key);
+                    changes.push(Change::BrowseInstance(property.name.clone()));
                 }
                 response
             })

@@ -1007,6 +1007,15 @@ fn editor_definitions() -> Value {
             &[],
         ),
         tool(
+            "show_instance_browser",
+            "Open or close the instance browser, optionally searching for something. It lists the maps a \
+             func_instance can place, found where VBSP looks, with a wireframe preview, their contents and \
+             $parameters. A map picked there goes on the selected func_instance entities, or on new ones \
+             when none is selected.",
+            json!({ "open": { "type": "boolean" }, "filter": { "type": "string" } }),
+            &[],
+        ),
+        tool(
             "show_soundscape_browser",
             "Open or close the soundscape browser, optionally searching for something. A soundscape picked \
              there goes on the selected env_soundscape entities, or on new ones when none is selected.",
@@ -1305,7 +1314,7 @@ pub fn run(editor: &mut Editor, name: &str, args: &Value) -> ToolResult {
 }
 
 /// Tools that drive the window, which an agent in its own view may not use.
-const WINDOW_TOOLS: [&str; 9] = [
+const WINDOW_TOOLS: [&str; 10] = [
     "send_input",
     "show_compile",
     "show_options",
@@ -1315,6 +1324,7 @@ const WINDOW_TOOLS: [&str; 9] = [
     "show_model_browser",
     "show_soundscape_browser",
     "show_sky_browser",
+    "show_instance_browser",
 ];
 
 /// Runs a tool call in the agent's own view. Tab tools move only the agent between
@@ -1926,6 +1936,15 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 "The sky browser is open."
             } else {
                 "The sky browser is closed."
+            }))
+        }
+        "show_instance_browser" => {
+            editor.instance_browser_open = args.get("open").and_then(Value::as_bool).unwrap_or(true);
+            editor.instance_browser_filter = optional_string(args, "filter")?.map(str::to_owned);
+            Ok(ToolResult::text(if editor.instance_browser_open {
+                "The instance browser is open."
+            } else {
+                "The instance browser is closed."
             }))
         }
         "list_models" => {

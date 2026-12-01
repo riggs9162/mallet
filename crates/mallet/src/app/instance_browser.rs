@@ -1,0 +1,1125 @@
+//! The instance browser: every map an instance can place, found where VBSP looks for a
+//! `func_instance`'s `file`, with a wireframe preview to turn around, what each map holds,
+//! and the `$variables` it takes. Picking one sets the `file` of the selected instances or
+//! gives it to the entity tool, which then places `func_instance`s of it.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+use eframe::egui::{self, Color32, RichText};
+use egui_phosphor::regular as icon;
+use glam::{Vec2, Vec3};
+use mallet_vmf::geometry::{solid_faces, Bounds};
+use mallet_vmf::instance::{self, candidate_paths, INSTANCE_CLASS};
+use mallet_vmf::Vmf;
+
+use super::asset_browser::{accent, muted, thousands, warning, Search, SearchBox};
+use super::model_browser::Pick;
+use super::soundscape_browser::list_steps;
+use super::MalletApp;
+use crate::editor::{Editor, Tool};
+
+const LIST_WIDTH: f32 = 300.0;
+const ROW_HEIGHT: f32 = 20.0;
+/// How many folders deep the search for instance maps goes below each folder it starts in.
+const SCAN_DEPTH: usize = 6;
+/// The most maps the list holds, so a folder full of maps cannot stall the browser.
+const SCAN_LIMIT: usize = 20_000;
+/// The most brush edges the preview draws.
+const MAX_EDGES: usize = 200_000;
+/// How many previewed maps are kept, so stepping back to one shows it at once.
+const CACHED_PREVIEWS: usize = 6;
+/// Degrees the preview turns each second while it turns by itself.
+const SPIN_SPEED: f32 = 12.0;
+/// Folders never searched for instance maps.
+const SKIPPED_FOLDERS: [&str; 5] = [".git", ".svn", "target", "node_modules", "autosave"];
+
+/// One map the list offers.
+struct Entry {
+    /// Where the map is on disk.
+    path: PathBuf,
+    /// What an instance's `file` key says to place it, the shortest name VBSP finds it by.
+    key: String,
+    /// The folder the list groups it under, from its key, or empty for none.
+    folder: String,
+}
+
+/// The list of instance maps for one map folder.
+struct Listing {
+    /// The map the list was made for.
+    map: PathBuf,
+    entries: Vec<Entry>,
+    /// The folders searched, for the empty list's message.
+    searched: Vec<PathBuf>,
+    /// Whether the search stopped at the most maps it lists.
+    truncated: bool,
+}
+
+/// A row of the list: a folder's heading or one map, by its place in the listing.
+enum Line<'a> {
+    Folder(&'a str),
+    Map(usize),
+}
+
+/// One `$variable` a map's `func_instance_parms` declares.
+struct Parameter {
+    name: String,
+    kind: String,
+    default: String,
+}
+
+/// What a read instance map holds, ready to draw.
+struct Preview {
+    /// Brush edges in the map's own space, and whether each belongs to a brush entity.
+    edges: Vec<([Vec3; 2], bool)>,
+    /// Point entities: where each is and whether it places an instance of its own.
+    points: Vec<(Vec3, bool)>,
+    bounds: Bounds,
+    brushes: usize,
+    entities: usize,
+    /// How many entities of each class, most first.
+    classes: Vec<(String, usize)>,
+    /// The maps its own instances place.
+    nested: Vec<String>,
+    parameters: Vec<Parameter>,
+    /// Whether the map has a `func_instance_origin`, which moves where it is placed from.
+    custom_origin: bool,
+    truncated: bool,
+}
+
+/// What the browser asks for once it is drawn.
+enum Command {
+    Use(String),
+    Open(PathBuf),
+    Copy(String),
+    Reveal(PathBuf),
+    BrowseFile,
+    Rescan,
+}
+
+/// The angle and distance the preview looks from.
+#[derive(Clone, Copy)]
+struct Orbit {
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+}
+
+impl Default for Orbit {
+    fn default() -> Self {
+        Self {
+            yaw: 35.0,
+            pitch: 30.0,
+            zoom: 1.0,
+        }
+    }
+}
+
+/// What the instance browser remembers between frames.
+#[derive(Default)]
+pub(super) struct InstanceBrowserState {
+    was_open: bool,
+    pick: Pick,
+    filter: String,
+    filter_history: Vec<String>,
+    focus_search: bool,
+    listing: Option<Listing>,
+    listing_load: Option<mpsc::Receiver<Listing>>,
+    selected: Option<PathBuf>,
+    /// Previews read so far, oldest first, or why one could not be read.
+    cache: Vec<(PathBuf, Result<Preview, String>)>,
+    loading: Option<(PathBuf, mpsc::Receiver<Result<Preview, String>>)>,
+    orbit: Orbit,
+    spin: bool,
+    reveal: bool,
+    window: Option<egui::Rect>,
+}
+
+impl MalletApp {
+    /// Opens the instance browser to pick a map for `pick`, on the map it already names.
+    pub(super) fn open_instance_browser(&mut self, editor: &mut Editor, pick: Pick) {
+        editor.instance_browser_open = true;
+        let state = &mut self.instance_browser;
+        state.was_open = true;
+        state.focus_search = true;
+        state.pick = pick;
+        let folder = map_folder(editor);
+        let current = current_file(editor, &state.pick);
+        if let (Some(folder), Some(current)) = (folder, current) {
+            if let Some(path) = resolve(&current, &folder) {
+                state.selected = Some(path);
+                state.reveal = true;
+            }
+        }
+    }
+
+    pub(super) fn instance_browser_window(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        if let Some(filter) = editor.instance_browser_filter.take() {
+            self.instance_browser.filter = filter;
+        }
+        if !editor.instance_browser_open {
+            self.instance_browser.was_open = false;
+            return;
+        }
+        if !self.instance_browser.was_open {
+            let pick = if editor.instance_targets().is_empty() {
+                Pick::NewEntity
+            } else {
+                Pick::Keys {
+                    ids: editor.instance_targets(),
+                    key: "file".to_owned(),
+                }
+            };
+            self.open_instance_browser(editor, pick);
+        }
+        let folder = map_folder(editor);
+        let state = &mut self.instance_browser;
+        if let Some(map) = editor.document.as_ref().and_then(|document| document.path.as_deref()) {
+            state.list(map);
+        }
+        state.load_selected();
+        let current = current_file(editor, &state.pick)
+            .zip(folder.as_deref())
+            .and_then(|(file, folder)| resolve(&file, folder));
+        let over_window = ctx
+            .pointer_hover_pos()
+            .zip(state.window)
+            .is_some_and(|(pointer, window)| window.contains(pointer));
+        let steps = if over_window && !ctx.wants_keyboard_input() {
+            list_steps(ctx)
+        } else {
+            0
+        };
+        let title = match &state.pick {
+            Pick::NewEntity => format!("{} Instances: pick the map for new instances", icon::PUZZLE_PIECE),
+            Pick::Keys { ids, .. } if ids.len() == 1 => {
+                format!("{} Instances: pick the instance's map", icon::PUZZLE_PIECE)
+            }
+            Pick::Keys { ids, .. } => format!(
+                "{} Instances: pick the map of {} instances",
+                icon::PUZZLE_PIECE,
+                ids.len()
+            ),
+        };
+        let mut open = true;
+        let mut commands = Vec::new();
+        let shown = egui::Window::new(title)
+            .id(egui::Id::new("instance_browser"))
+            .open(&mut open)
+            .default_size([1000.0, 620.0])
+            .max_height(ctx.screen_rect().height() - 60.0)
+            .min_width(640.0)
+            .min_height(340.0)
+            .resizable(true)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                let Some(folder) = folder.as_deref() else {
+                    unsaved_state(ui, &mut commands);
+                    return;
+                };
+                egui::TopBottomPanel::bottom("instance_browser_bar")
+                    .show_inside(ui, |ui| state.bottom_bar(ui, folder, &mut commands));
+                egui::SidePanel::left("instance_browser_list")
+                    .resizable(true)
+                    .default_width(LIST_WIDTH)
+                    .width_range(200.0..=480.0)
+                    .show_inside(ui, |ui| state.list_pane(ui, current.as_deref(), steps, &mut commands));
+                egui::CentralPanel::default()
+                    .show_inside(ui, |ui| state.preview_pane(ui, current.as_deref(), &mut commands));
+            });
+        state.window = shown.map(|shown| shown.response.rect);
+        for command in commands {
+            match command {
+                Command::Use(name) => {
+                    if let Err(error) = use_instance(editor, &self.instance_browser.pick, &name) {
+                        editor.message = error;
+                    }
+                }
+                Command::Open(path) => {
+                    let _ = editor.open_in_tab(&path);
+                }
+                Command::Copy(name) => {
+                    editor.message = format!("Copied {name}");
+                    editor.system_clipboard = Some(name);
+                }
+                Command::Reveal(path) => reveal(&path),
+                Command::BrowseFile => {
+                    if let Some(name) = browse_file(folder.as_deref()) {
+                        if let Err(error) = use_instance(editor, &self.instance_browser.pick, &name) {
+                            editor.message = error;
+                        }
+                    }
+                }
+                Command::Rescan => {
+                    let state = &mut self.instance_browser;
+                    state.listing = None;
+                    state.listing_load = None;
+                    state.cache.clear();
+                    state.reveal = true;
+                }
+            }
+        }
+        if !open {
+            editor.instance_browser_open = false;
+        }
+    }
+}
+
+/// The folder of the open map, which instance names are read from; `None` until the
+/// map has been saved.
+fn map_folder(editor: &Editor) -> Option<PathBuf> {
+    editor
+        .document
+        .as_ref()
+        .and_then(|document| document.path.as_deref())
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+}
+
+/// The map `pick` names now: the first of its instances' `file` keys, or the entity tool's.
+fn current_file(editor: &Editor, pick: &Pick) -> Option<String> {
+    match pick {
+        Pick::NewEntity => Some(editor.new_instance.trim().to_owned()),
+        Pick::Keys { ids, key } => ids
+            .iter()
+            .filter_map(|id| editor.entity(*id))
+            .find_map(|entity| entity.get(key).map(|file| file.trim().to_owned())),
+    }
+    .filter(|file| !file.is_empty())
+}
+
+/// The file VBSP places for the instance name `file` in a map saved in `folder`.
+fn resolve(file: &str, folder: &Path) -> Option<PathBuf> {
+    candidate_paths(file, &[folder])
+        .into_iter()
+        .find(|path| path.is_file())
+        .map(|path| canonical(&path))
+}
+
+/// `path` with its links and `..` worked out, so one file always has one path, written
+/// the plain way rather than as a Windows `\\?\` path; `path` itself when it is not on disk.
+fn canonical(path: &Path) -> PathBuf {
+    let Ok(full) = path.canonicalize() else {
+        return path.to_path_buf();
+    };
+    let text = full.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(plain) if !plain.starts_with("UNC") => PathBuf::from(plain),
+        _ => full,
+    }
+}
+
+/// Puts a picked map where `pick` says: in the instances' `file` key, or on the entity
+/// tool, which switches to `func_instance`.
+fn use_instance(editor: &mut Editor, pick: &Pick, name: &str) -> Result<(), String> {
+    match pick {
+        Pick::Keys { ids, key } => {
+            editor.set_key_on(ids, key, name)?;
+            editor.message = match ids.len() {
+                1 => format!("The instance now places {name}"),
+                count => format!("{count} instances now place {name}"),
+            };
+        }
+        Pick::NewEntity => {
+            editor.new_instance = name.to_owned();
+            editor.entity_class = INSTANCE_CLASS.to_owned();
+            editor.set_tool(Tool::Entity);
+            editor.message = format!("The entity tool now places {INSTANCE_CLASS} of {name}");
+        }
+    }
+    Ok(())
+}
+
+/// Asks for a map anywhere on disk, and gives the name an instance in a map saved in
+/// `folder` would place it by.
+fn browse_file(folder: Option<&Path>) -> Option<String> {
+    let mut dialog = rfd::FileDialog::new().add_filter("Valve Map File", &["vmf"]);
+    if let Some(folder) = folder {
+        dialog = dialog.set_directory(folder);
+    }
+    let path = dialog.pick_file()?;
+    let path = canonical(&path);
+    Some(
+        folder
+            .and_then(|folder| key_for(&path, folder))
+            .unwrap_or_else(|| path.to_string_lossy().replace('\\', "/")),
+    )
+}
+
+/// Every folder a map saved in `folder` looks in for instances, as VBSP does: its own,
+/// and the `instances` folder beside it and beside each folder above it.
+fn search_roots(folder: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![folder.to_path_buf()];
+    for above in folder.ancestors() {
+        let instances = above.join("instances");
+        if instances.is_dir() && !roots.iter().any(|root| instances.starts_with(root)) {
+            roots.push(instances);
+        }
+    }
+    roots
+}
+
+/// The shortest name an instance in a map saved in `folder` places `path` by, or `None`
+/// when no name relative to the folders VBSP searches finds it.
+fn key_for(path: &Path, folder: &Path) -> Option<String> {
+    let target = canonical(path);
+    let mut names: Vec<String> = folder
+        .ancestors()
+        .flat_map(|above| [above.to_path_buf(), above.join("instances")])
+        .filter_map(|root| target.strip_prefix(canonical(&root)).ok().map(Path::to_path_buf))
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .collect();
+    names.sort_by_key(|name| (name.matches('/').count(), name.len()));
+    names.dedup();
+    names
+        .into_iter()
+        .find(|name| resolve(name, folder).as_deref() == Some(target.as_path()))
+}
+
+/// Looks for instance maps for the map saved at `map` below each folder VBSP searches,
+/// at most `SCAN_DEPTH` folders deep, leaving out the map itself.
+fn scan(map: &Path) -> Listing {
+    let folder = map.parent().unwrap_or(map);
+    let roots = search_roots(folder);
+    let open_map_folder = canonical(folder);
+    let mut seen = HashSet::from([canonical(map)]);
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    let mut pending: Vec<(PathBuf, usize)> = roots.iter().map(|root| (root.clone(), 0)).collect();
+    while let Some((dir, depth)) = pending.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in read.flatten() {
+            let path = item.path();
+            let Ok(kind) = item.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                let name = item.file_name().to_string_lossy().to_ascii_lowercase();
+                if depth < SCAN_DEPTH && !SKIPPED_FOLDERS.contains(&name.as_str()) && !name.starts_with('.') {
+                    pending.push((path, depth + 1));
+                }
+                continue;
+            }
+            let is_map = path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("vmf"));
+            if !is_map {
+                continue;
+            }
+            let path = canonical(&path);
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            if entries.len() >= SCAN_LIMIT {
+                truncated = true;
+                break;
+            }
+            let Some(key) = key_for(&path, &open_map_folder) else {
+                continue;
+            };
+            let folder = key
+                .rsplit_once('/')
+                .map_or_else(String::new, |(folder, _)| folder.to_owned());
+            entries.push(Entry { path, key, folder });
+        }
+        if truncated {
+            break;
+        }
+    }
+    entries.sort_by(|a, b| {
+        (a.folder.to_ascii_lowercase(), a.key.to_ascii_lowercase())
+            .cmp(&(b.folder.to_ascii_lowercase(), b.key.to_ascii_lowercase()))
+    });
+    Listing {
+        map: map.to_path_buf(),
+        entries,
+        searched: roots,
+        truncated,
+    }
+}
+
+/// Reads the map at `path` and gathers what the preview draws and lists.
+fn read_preview(path: &Path) -> Result<Preview, String> {
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let vmf = Vmf::parse(&String::from_utf8_lossy(&bytes)).map_err(|error| error.to_string())?;
+    let mut preview = Preview {
+        edges: Vec::new(),
+        points: Vec::new(),
+        bounds: Bounds::EMPTY,
+        brushes: 0,
+        entities: 0,
+        classes: Vec::new(),
+        nested: Vec::new(),
+        parameters: Vec::new(),
+        custom_origin: false,
+        truncated: false,
+    };
+    let mut classes: BTreeMap<String, usize> = BTreeMap::new();
+    for entity in vmf.all_entities() {
+        let world = entity.classname().eq_ignore_ascii_case("worldspawn");
+        if !world {
+            preview.entities += 1;
+            *classes.entry(entity.classname().to_ascii_lowercase()).or_default() += 1;
+        }
+        if instance::is_instance(entity) {
+            if let Some(file) = instance::instance_file(entity) {
+                preview.nested.push(file.to_owned());
+            }
+        }
+        let class = entity.classname();
+        if class.eq_ignore_ascii_case("func_instance_origin") {
+            preview.custom_origin = true;
+        }
+        if class.eq_ignore_ascii_case("func_instance_parms") {
+            preview.parameters.extend(parameters(entity));
+        }
+        let mut has_solids = false;
+        for solid in entity.solids() {
+            has_solids = true;
+            preview.brushes += 1;
+            for face in solid_faces(solid) {
+                for (index, start) in face.vertices.iter().enumerate() {
+                    let end = face.vertices[(index + 1) % face.vertices.len()];
+                    preview.bounds.add_point(*start);
+                    if preview.edges.len() < MAX_EDGES {
+                        preview.edges.push(([start.as_vec3(), end.as_vec3()], !world));
+                    } else {
+                        preview.truncated = true;
+                    }
+                }
+            }
+        }
+        if !has_solids && !world {
+            if let Some(origin) = entity.origin() {
+                preview.bounds.add_point(origin);
+                preview.points.push((origin.as_vec3(), instance::is_instance(entity)));
+            }
+        }
+    }
+    preview.nested.sort();
+    preview.nested.dedup();
+    let mut classes: Vec<(String, usize)> = classes.into_iter().collect();
+    classes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    preview.classes = classes;
+    preview.parameters.sort_by(|a, b| a.name.cmp(&b.name));
+    preview.parameters.dedup_by(|a, b| a.name == b.name);
+    Ok(preview)
+}
+
+/// The `$variables` a `func_instance_parms` declares in its `parmNN` keys, each written
+/// as `$name type default`.
+fn parameters(entity: &mallet_vmf::Entity) -> Vec<Parameter> {
+    entity
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            mallet_vmf::EntityItem::Key(pair) if pair.key.to_ascii_lowercase().starts_with("parm") => {
+                let mut words = pair.value.split_whitespace();
+                let name = words.next().filter(|name| name.starts_with('$'))?.to_owned();
+                let kind = words.next().unwrap_or("string").to_owned();
+                let default = words.collect::<Vec<_>>().join(" ");
+                Some(Parameter { name, kind, default })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Shows `path` in the file manager: selected in Explorer on Windows, and its folder
+/// opened elsewhere.
+fn reveal(path: &Path) {
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(format!("/select,{}", path.display()));
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path.parent().unwrap_or(path));
+        command
+    };
+    let _ = command.spawn();
+}
+
+/// What the window shows before the map is saved, when instance names have nothing to
+/// be relative to.
+fn unsaved_state(ui: &mut egui::Ui, commands: &mut Vec<Command>) {
+    ui.add_space(24.0);
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(icon::FLOPPY_DISK).size(32.0).color(muted(ui)));
+        ui.label(RichText::new("Save the map first").strong());
+        ui.label(
+            RichText::new(
+                "An instance names its map relative to the folder of the map that holds it, so the \
+                 browser lists instance maps once this map has a folder.",
+            )
+            .color(muted(ui)),
+        );
+        ui.add_space(8.0);
+        if ui.button(format!("{} Pick a map file...", icon::FOLDER_OPEN)).clicked() {
+            commands.push(Command::BrowseFile);
+        }
+    });
+}
+
+impl InstanceBrowserState {
+    /// Looks for instance maps on another thread when another map is open, and takes the
+    /// list in once it is ready.
+    fn list(&mut self, map: &Path) {
+        if let Some(receiver) = &self.listing_load {
+            match receiver.try_recv() {
+                Ok(listing) => {
+                    self.listing = Some(listing);
+                    self.listing_load = None;
+                    self.reveal = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => self.listing_load = None,
+            }
+            return;
+        }
+        if self.listing.as_ref().is_some_and(|listing| listing.map == map) {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let map = map.to_path_buf();
+        let spawned = std::thread::Builder::new()
+            .name("mallet instance list".to_owned())
+            .spawn(move || {
+                let _ = sender.send(scan(&map));
+            });
+        if spawned.is_ok() {
+            self.listing_load = Some(receiver);
+        }
+    }
+
+    fn cached(&self, path: &Path) -> Option<&Result<Preview, String>> {
+        self.cache
+            .iter()
+            .find(|(cached, _)| cached == path)
+            .map(|(_, preview)| preview)
+    }
+
+    /// Takes in the preview that finished reading, and starts reading the selected map
+    /// when it is not read yet.
+    fn load_selected(&mut self) {
+        if let Some((path, receiver)) = self.loading.take() {
+            match receiver.try_recv() {
+                Ok(preview) => {
+                    self.cache.retain(|(cached, _)| *cached != path);
+                    self.cache.push((path, preview));
+                    if self.cache.len() > CACHED_PREVIEWS {
+                        let _ = self.cache.remove(0);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.loading = Some((path, receiver));
+                    return;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        if self.cached(&path).is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let file = path.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mallet instance preview".to_owned())
+            .spawn(move || {
+                let _ = sender.send(read_preview(&file));
+            });
+        if spawned.is_ok() {
+            self.loading = Some((path, receiver));
+        }
+    }
+
+    fn filtered(&self) -> Vec<usize> {
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
+        let search = Search::parse(&self.filter);
+        listing
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| search.matches(&entry.key))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// The list of maps, grouped by folder: a click previews one, a double-click uses it,
+    /// and `steps` rows down (or up, when negative) is where the arrow keys move.
+    fn list_pane(&mut self, ui: &mut egui::Ui, current: Option<&Path>, steps: i32, commands: &mut Vec<Command>) {
+        let shown = self.filtered();
+        let Some(listing) = &self.listing else {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Looking for instance maps...").color(muted(ui)));
+            });
+            return;
+        };
+        if listing.entries.is_empty() {
+            ui.label(RichText::new("No instance maps found. Mallet looked in:").color(muted(ui)));
+            for root in &listing.searched {
+                ui.label(RichText::new(root.display().to_string()).small().color(muted(ui)));
+            }
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Put instance maps beside this map or in an instances folder beside it or above it.")
+                    .color(muted(ui)),
+            );
+            return;
+        }
+        if shown.is_empty() {
+            ui.label(RichText::new("No map matches the search.").color(muted(ui)));
+            return;
+        }
+        let position = self
+            .selected
+            .as_ref()
+            .and_then(|selected| shown.iter().position(|index| listing.entries[*index].path == *selected));
+        if steps != 0 {
+            let last = shown.len() as i64 - 1;
+            let next = position.map_or(0, |position| (position as i64 + i64::from(steps)).clamp(0, last));
+            self.selected = Some(listing.entries[shown[next as usize]].path.clone());
+            self.reveal = true;
+        }
+        let selected = self.selected.clone();
+        let mut lines: Vec<Line> = Vec::new();
+        let mut last_folder: Option<&str> = None;
+        for index in &shown {
+            let folder = listing.entries[*index].folder.as_str();
+            if last_folder != Some(folder) {
+                lines.push(Line::Folder(folder));
+                last_folder = Some(folder);
+            }
+            lines.push(Line::Map(*index));
+        }
+        let reveal_line = self.reveal.then(|| {
+            lines.iter().position(
+                |line| matches!(line, Line::Map(index) if Some(&listing.entries[*index].path) == selected.as_ref()),
+            )
+        });
+        self.reveal = false;
+        let mut clicked = None;
+        let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if let Some(Some(line)) = reveal_line {
+            let visible = ui.available_height();
+            scroll = scroll.vertical_scroll_offset((line as f32 * ROW_HEIGHT - visible / 2.0).max(0.0));
+        }
+        scroll.show_rows(ui, ROW_HEIGHT, lines.len(), |ui, range| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            for line in &lines[range] {
+                let index = match line {
+                    Line::Folder(folder) => {
+                        let name = if folder.is_empty() { "(beside the map)" } else { folder };
+                        ui.horizontal(|ui| {
+                            ui.set_height(ROW_HEIGHT);
+                            ui.label(RichText::new(format!("{} {name}", icon::FOLDER)).color(muted(ui)));
+                        });
+                        continue;
+                    }
+                    Line::Map(index) => index,
+                };
+                let entry = &listing.entries[*index];
+                let name = entry.key.rsplit('/').next().unwrap_or(&entry.key);
+                let in_use = current == Some(entry.path.as_path());
+                let mut text = RichText::new(name);
+                if in_use {
+                    text = text.color(accent(ui)).strong();
+                }
+                let response = ui
+                    .horizontal(|ui| {
+                        ui.set_height(ROW_HEIGHT);
+                        ui.add_space(14.0);
+                        let label = ui.selectable_label(selected.as_ref() == Some(&entry.path), text);
+                        if in_use {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(RichText::new("in use").small().color(muted(ui)));
+                            });
+                        }
+                        label
+                    })
+                    .inner
+                    .on_hover_text(format!("{}\n{}", entry.key, entry.path.display()));
+                if response.clicked() {
+                    clicked = Some(entry.path.clone());
+                }
+                if response.double_clicked() {
+                    commands.push(Command::Use(entry.key.clone()));
+                }
+                response.context_menu(|ui| {
+                    if ui.button(format!("{} Use", icon::CHECK)).clicked() {
+                        commands.push(Command::Use(entry.key.clone()));
+                        ui.close_menu();
+                    }
+                    if ui.button(format!("{} Open in a tab", icon::ARROW_SQUARE_OUT)).clicked() {
+                        commands.push(Command::Open(entry.path.clone()));
+                        ui.close_menu();
+                    }
+                    if ui.button(format!("{} Copy name", icon::COPY)).clicked() {
+                        commands.push(Command::Copy(entry.key.clone()));
+                        ui.close_menu();
+                    }
+                    if ui.button(format!("{} Show in folder", icon::FOLDER_OPEN)).clicked() {
+                        commands.push(Command::Reveal(entry.path.clone()));
+                        ui.close_menu();
+                    }
+                });
+            }
+        });
+        if let Some(path) = clicked {
+            self.selected = Some(path);
+        }
+    }
+
+    /// The preview of the selected map, what it holds, and the buttons to use it.
+    fn preview_pane(&mut self, ui: &mut egui::Ui, current: Option<&Path>, commands: &mut Vec<Command>) {
+        let Some(path) = self.selected.clone() else {
+            ui.centered_and_justified(|ui| {
+                ui.label(RichText::new("Pick a map on the left to see it here").color(muted(ui)));
+            });
+            return;
+        };
+        let key = self
+            .listing
+            .as_ref()
+            .and_then(|listing| listing.entries.iter().find(|entry| entry.path == path))
+            .map(|entry| entry.key.clone());
+        ui.horizontal(|ui| {
+            let name = key.clone().unwrap_or_else(|| path.display().to_string());
+            ui.label(RichText::new(&name).strong().size(15.0));
+            if current == Some(path.as_path()) {
+                ui.label(RichText::new("in use").color(accent(ui)));
+            }
+        });
+        ui.label(RichText::new(path.display().to_string()).small().color(muted(ui)));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let use_button = ui.add_enabled(key.is_some(), egui::Button::new(format!("{} Use", icon::CHECK)));
+            if use_button
+                .on_hover_text("Place this map: set it on the instances, or on the entity tool")
+                .clicked()
+            {
+                if let Some(key) = &key {
+                    commands.push(Command::Use(key.clone()));
+                }
+            }
+            if ui
+                .button(format!("{} Open in a tab", icon::ARROW_SQUARE_OUT))
+                .on_hover_text("Edit the instance map in a tab of its own")
+                .clicked()
+            {
+                commands.push(Command::Open(path.clone()));
+            }
+            if ui.button(format!("{} Show in folder", icon::FOLDER_OPEN)).clicked() {
+                commands.push(Command::Reveal(path.clone()));
+            }
+            if let Some(key) = &key {
+                if ui
+                    .button(icon::COPY)
+                    .on_hover_text("Copy the name an instance places it by")
+                    .clicked()
+                {
+                    commands.push(Command::Copy(key.clone()));
+                }
+            }
+        });
+        ui.separator();
+        let loading = self.loading.as_ref().is_some_and(|(loading, _)| *loading == path);
+        let orbit = &mut self.orbit;
+        let spin = &mut self.spin;
+        let Some(preview) = self
+            .cache
+            .iter()
+            .find(|(cached, _)| *cached == path)
+            .map(|(_, preview)| preview)
+        else {
+            if loading {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Reading the map...").color(muted(ui)));
+                });
+            }
+            return;
+        };
+        let preview = match preview {
+            Ok(preview) => preview,
+            Err(error) => {
+                ui.label(RichText::new(format!("Could not read this map: {error}")).color(warning(ui)));
+                return;
+            }
+        };
+        egui::SidePanel::right("instance_browser_details")
+            .resizable(true)
+            .default_width(240.0)
+            .width_range(180.0..=380.0)
+            .show_inside(ui, |ui| details(ui, preview));
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(false, "3D")
+                    .on_hover_text("Look at it from an angle")
+                    .clicked()
+                {
+                    *orbit = Orbit {
+                        zoom: orbit.zoom,
+                        ..Orbit::default()
+                    };
+                }
+                if ui
+                    .selectable_label(false, "Top")
+                    .on_hover_text("Look straight down")
+                    .clicked()
+                {
+                    *orbit = Orbit {
+                        yaw: 0.0,
+                        pitch: 90.0,
+                        zoom: orbit.zoom,
+                    };
+                }
+                if ui
+                    .selectable_label(false, "Front")
+                    .on_hover_text("Look along the Y axis")
+                    .clicked()
+                {
+                    *orbit = Orbit {
+                        yaw: 90.0,
+                        pitch: 0.0,
+                        zoom: orbit.zoom,
+                    };
+                }
+                if ui
+                    .selectable_label(false, "Side")
+                    .on_hover_text("Look along the X axis")
+                    .clicked()
+                {
+                    *orbit = Orbit {
+                        yaw: 0.0,
+                        pitch: 0.0,
+                        zoom: orbit.zoom,
+                    };
+                }
+                ui.toggle_value(spin, format!("{} Turn", icon::ARROWS_CLOCKWISE))
+                    .on_hover_text("Turn the preview by itself");
+            });
+            draw_preview(ui, preview, orbit, *spin);
+        });
+    }
+
+    fn bottom_bar(&mut self, ui: &mut egui::Ui, folder: &Path, commands: &mut Vec<Command>) {
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            SearchBox {
+                hint: "such as door !large",
+                help: "Every word must be in the map's name or folder. Start a word with ! to leave out maps that \
+                       have it. * stands for any text and ? for one character.",
+                width: 200.0,
+            }
+            .show(ui, &mut self.filter, &mut self.filter_history, &mut self.focus_search);
+            ui.separator();
+            let count = self.listing.as_ref().map_or(0, |listing| listing.entries.len());
+            let shown = self.filtered().len();
+            let text = if shown == count {
+                format!("{} instance maps", thousands(count))
+            } else {
+                format!("{} of {} instance maps", thousands(shown), thousands(count))
+            };
+            ui.label(RichText::new(text).color(muted(ui)));
+            if self.listing.as_ref().is_some_and(|listing| listing.truncated) {
+                ui.label(RichText::new("(list cut short)").color(warning(ui)));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button(format!("{} Rescan", icon::ARROW_CLOCKWISE))
+                    .on_hover_text("Look for instance maps again")
+                    .clicked()
+                {
+                    commands.push(Command::Rescan);
+                }
+                if ui
+                    .button(format!("{} Other map...", icon::FOLDER_OPEN))
+                    .on_hover_text(format!(
+                        "Pick a map file anywhere; its name is made relative to {} when VBSP can find it from there",
+                        folder.display()
+                    ))
+                    .clicked()
+                {
+                    commands.push(Command::BrowseFile);
+                }
+            });
+        });
+    }
+}
+
+/// What the map holds: its size, brushes and entities, the `$variables` it takes and the
+/// maps its own instances place.
+fn details(ui: &mut egui::Ui, preview: &Preview) {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ui.label(RichText::new("Contents").strong());
+        if !preview.bounds.is_empty() {
+            let size = preview.bounds.size();
+            ui.label(format!(
+                "Size {} x {} x {}",
+                size.x.round(),
+                size.y.round(),
+                size.z.round()
+            ));
+        }
+        ui.label(format!(
+            "{} brushes, {} entities",
+            thousands(preview.brushes),
+            thousands(preview.entities)
+        ));
+        if preview.custom_origin {
+            ui.label(RichText::new("Placed from its func_instance_origin").color(muted(ui)));
+        }
+        if preview.truncated {
+            ui.label(RichText::new("Too many brushes to draw them all").color(warning(ui)));
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new("Parameters").strong());
+        if preview.parameters.is_empty() {
+            ui.label(RichText::new("None: it has no func_instance_parms").color(muted(ui)));
+        } else {
+            egui::Grid::new("instance_parameters").striped(true).show(ui, |ui| {
+                for parameter in &preview.parameters {
+                    ui.label(RichText::new(&parameter.name).monospace());
+                    ui.label(RichText::new(&parameter.kind).color(muted(ui)));
+                    ui.label(&parameter.default);
+                    ui.end_row();
+                }
+            });
+            ui.label(
+                RichText::new("Set them on the instance as replace01, replace02... keys: \"$name value\"")
+                    .small()
+                    .color(muted(ui)),
+            );
+        }
+        if !preview.nested.is_empty() {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Instances inside").strong());
+            for file in &preview.nested {
+                ui.label(RichText::new(file).small());
+            }
+        }
+        if !preview.classes.is_empty() {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Entities").strong());
+            egui::Grid::new("instance_classes").show(ui, |ui| {
+                for (class, count) in &preview.classes {
+                    ui.label(RichText::new(class).small());
+                    ui.label(RichText::new(thousands(*count)).small().color(muted(ui)));
+                    ui.end_row();
+                }
+            });
+        }
+    });
+}
+
+/// Draws the map's brushes as lines and its point entities as dots, seen from `orbit`;
+/// dragging turns the view, the wheel zooms and a double-click frames it again.
+fn draw_preview(ui: &mut egui::Ui, preview: &Preview, orbit: &mut Orbit, spin: bool) {
+    let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    if response.dragged() {
+        let delta = response.drag_delta();
+        orbit.yaw -= delta.x * 0.4;
+        orbit.pitch = (orbit.pitch + delta.y * 0.4).clamp(-89.0, 89.0);
+    }
+    if response.hovered() {
+        let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+        if scroll != 0.0 {
+            orbit.zoom = (orbit.zoom * (scroll * 0.002).exp()).clamp(0.2, 20.0);
+        }
+    }
+    if response.double_clicked() {
+        orbit.zoom = 1.0;
+    }
+    if spin && !response.dragged() {
+        let dt = ui.input(|input| input.stable_dt).min(0.1);
+        orbit.yaw = (orbit.yaw + SPIN_SPEED * dt) % 360.0;
+        ui.ctx().request_repaint();
+    }
+    if preview.bounds.is_empty() {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "This map is empty",
+            egui::FontId::proportional(14.0),
+            muted(ui),
+        );
+        return;
+    }
+    let center = preview.bounds.center().as_vec3();
+    let radius = (preview.bounds.size().length() as f32 * 0.5).max(16.0);
+    let (yaw, pitch) = (orbit.yaw.to_radians(), orbit.pitch.to_radians());
+    let forward = Vec3::new(pitch.cos() * yaw.cos(), pitch.cos() * yaw.sin(), -pitch.sin());
+    let right = forward.cross(Vec3::Z).try_normalize().unwrap_or(Vec3::Y);
+    let up = right.cross(forward);
+    let scale = rect.width().min(rect.height()) * 0.45 * orbit.zoom / radius;
+    let middle = Vec2::new(rect.center().x, rect.center().y);
+    let project = |point: Vec3| -> (egui::Pos2, f32) {
+        let offset = point - center;
+        let screen = middle + Vec2::new(offset.dot(right), -offset.dot(up)) * scale;
+        (egui::pos2(screen.x, screen.y), offset.dot(forward) / radius)
+    };
+    let world = ui.visuals().text_color();
+    let brush_entity = accent(ui);
+    let mut shapes = Vec::with_capacity(preview.edges.len() + preview.points.len());
+    for ([start, end], entity) in &preview.edges {
+        let (a, depth_a) = project(*start);
+        let (b, depth_b) = project(*end);
+        let depth = ((depth_a + depth_b) * 0.5).clamp(-1.0, 1.0);
+        let alpha = 0.35 + 0.5 * (1.0 - (depth + 1.0) * 0.5);
+        let colour = if *entity { brush_entity } else { world };
+        shapes.push(egui::Shape::line_segment(
+            [a, b],
+            egui::Stroke::new(1.0_f32, colour.gamma_multiply(alpha)),
+        ));
+    }
+    for (point, nested) in &preview.points {
+        let (position, _) = project(*point);
+        let colour = if *nested {
+            Color32::from_rgb(0xd0, 0x7c, 0xf0)
+        } else {
+            Color32::from_rgb(0xf0, 0xb4, 0x40)
+        };
+        shapes.push(egui::Shape::rect_filled(
+            egui::Rect::from_center_size(position, egui::vec2(5.0, 5.0)),
+            1.0,
+            colour,
+        ));
+    }
+    let (origin, _) = project(Vec3::ZERO);
+    let axis = 16.0_f32.max(radius * 0.08);
+    for (direction, colour) in [
+        (Vec3::X, Color32::from_rgb(0xe0, 0x50, 0x50)),
+        (Vec3::Y, Color32::from_rgb(0x50, 0xc0, 0x50)),
+        (Vec3::Z, Color32::from_rgb(0x50, 0x80, 0xe0)),
+    ] {
+        let (tip, _) = project(direction * axis);
+        shapes.push(egui::Shape::line_segment(
+            [origin, tip],
+            egui::Stroke::new(2.0_f32, colour),
+        ));
+    }
+    painter.extend(shapes);
+    painter.text(
+        rect.left_bottom() + egui::vec2(8.0, -6.0),
+        egui::Align2::LEFT_BOTTOM,
+        "Drag to turn, wheel to zoom. The axes mark where the instance's origin goes.",
+        egui::FontId::proportional(11.0),
+        muted(ui),
+    );
+}

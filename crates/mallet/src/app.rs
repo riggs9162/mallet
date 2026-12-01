@@ -25,6 +25,7 @@ mod recovery;
 mod run_map;
 mod select_3d;
 mod sky_browser;
+mod instance_browser;
 mod soundscape_browser;
 mod texture_browser;
 mod texture_tool;
@@ -294,6 +295,8 @@ pub struct MalletApp {
     /// The soundscape browser's list and filters.
     soundscape_browser: soundscape_browser::SoundscapeBrowserState,
     sky_browser: sky_browser::SkyBrowserState,
+    /// The instance browser's list of instance maps and previews.
+    instance_browser: instance_browser::InstanceBrowserState,
     /// The Object Properties window's tab, drafts and other state.
     properties: properties::PropertiesState,
     /// The interface scale last applied from Mallet Options, so the window's own zoom
@@ -400,6 +403,7 @@ impl MalletApp {
             model_browser: model_browser::ModelBrowserState::default(),
             soundscape_browser: soundscape_browser::SoundscapeBrowserState::default(),
             sky_browser: sky_browser::SkyBrowserState::default(),
+            instance_browser: instance_browser::InstanceBrowserState::default(),
             options: options::OptionsState::default(),
             properties: properties::PropertiesState::default(),
             applied_scale: None,
@@ -567,6 +571,7 @@ impl MalletApp {
         let mut browse_models = false;
         let mut browse_soundscapes = false;
         let mut browse_skies = false;
+        let mut browse_instances = false;
         let mut recent = RecentChoice::None;
         let mut show_net_graph = editor.config.view.net_graph;
         let mut sound_preview = editor.config.sound.preview;
@@ -807,6 +812,17 @@ impl MalletApp {
                         browse_skies = true;
                         ui.close_menu();
                     }
+                    if ui
+                        .button("Instance Browser...")
+                        .on_hover_text(
+                            "See the maps an instance can place, turn them around, and pick one for the selected \
+                             func_instance entities or for new ones",
+                        )
+                        .clicked()
+                    {
+                        browse_instances = true;
+                        ui.close_menu();
+                    }
                     menu_item(ui, &self.keymap, "Transform...", Action::Transform, &mut chosen);
                     menu_item(
                         ui,
@@ -873,6 +889,9 @@ impl MalletApp {
         }
         if browse_skies {
             editor.sky_browser_open = true;
+        }
+        if browse_instances {
+            editor.instance_browser_open = true;
         }
         if choose_game {
             choose_game_dir(editor);
@@ -2376,6 +2395,7 @@ impl MalletApp {
         self.model_browser_window(ctx, editor);
         self.soundscape_browser_window(ctx, editor);
         self.sky_browser_window(ctx, editor);
+        self.instance_browser_window(ctx, editor);
         self.options_window(ctx, editor);
         self.about_window(ctx, editor);
         self.transform_window(ctx, editor);
