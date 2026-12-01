@@ -775,6 +775,11 @@ changes, never for selection changes or camera moves:
   wireframes, outlines) are kept in as many vertex buffers as it takes to stay under the
   device's largest buffer, so a map with many instances and props never asks for one
   buffer bigger than the graphics card allows.
+- The map border is `mallet_vmf::geometry::MAP_LIMIT` (16384). `View2D::grid_lines` stops
+  the grid there and `View2D::border_lines` outlines it, both for the GPU views and the
+  CPU canvas; the 3D view outlines the border cube with its other helper lines. Check
+  for Problems reports brushes whose box reaches it (`ProblemKind::OutsideMap`): VBSP
+  refuses brushes past it, and VBSP++ also those that touch it.
 - Each slot remembers a fingerprint of what its image was drawn from (camera or view,
   scene generations, overlay, size, texture uploads). When nothing changed, the image is
   shown again without drawing.

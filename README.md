@@ -220,14 +220,14 @@ These follow Hammer++'s default keybindings.
 | Delete / Shift+Q or Escape / Ctrl+Shift+A | Delete selection / deselect or cancel the block / select all |
 | `[` / `]`, Alt+A / Alt+S, Numpad `-` / Numpad `+` | Smaller / larger grid; on keyboards that type brackets with AltGr, AltGr+`[` and AltGr+`]` work too |
 | Shift+W | Snap to Grid on or off (Map > Snap to Grid). Hold Alt while dragging to move freely of the grid for one drag |
-| Shift+R | Show or hide the grid in the 2D views (Map > Show Grid) |
+| Shift+R | Show or hide the grid in the 2D views (Map > Show Grid). As in Hammer, the grid stops at the map border at ±16384 units, which every view outlines in its own colour, so you can see where the compilers stop accepting brushes |
 | Ctrl+E / Ctrl+R (or Ctrl+Shift+E) | Centre the 2D views / the 3D view on the selection, or on the whole map with nothing selected |
 | Shift+Z | Maximize the viewport under the mouse, or bring the four views back (View > Maximize Active View) |
 | F2 / F3 / F4 / F5 / Ctrl+F5 | Show the top, side or front 2D view, the 3D textured view or the lighting preview in the viewport under the mouse; Tab switches a 2D viewport to the next 2D view |
 | 1 to 9 and 0 over a 2D view | Preset zooms: 5 is one pixel per unit, each key below halves it and each above doubles it |
 | 1 / 2 over the 3D view | Draw less / more of the map, like Hammer's far clipping plane |
 | Ctrl+Shift+F | Find Entities: the Entity Report with its name filter ready. Map > Entity Report lists the map's entities by class, name or keyvalue (a trailing `*` matches the start), with Go to, Select All, Properties and Delete. Ctrl and Shift pick several rows, which follow the editor's selection. With one picked, it lists the entity's outputs and the outputs that fire into it, each a link to the other end. Rows with problems carry a warning, and Only with problems lists just those |
-| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, unused keyvalues, lightmap scales of 0, duplicate ids and props whose class loses their model, with Go to Error, Fix and Fix All (Map menu) |
+| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, unused keyvalues, lightmap scales of 0, duplicate ids, brushes that touch or cross the map border at ±16384 and props whose class loses their model, with Go to Error, Fix and Fix All (Map menu) |
 | Ctrl+Shift+G | Go to Brush Number: select a brush by its number and centre the views on it; View > Go to Coordinates centres them on a point |
 | Mouse wheel | Zoom a 2D view around the cursor (with Ctrl, every 2D view zooms to match), or move the 3D camera along its view, 60 units a notch |
 | Arrow keys over a 2D view with nothing to nudge | Pan the view |
@@ -681,8 +681,8 @@ as you change it:
   whether walls make sounds quieter, whether it falls silent while another window is
   active, and whether the 3D view names the soundscape.
 - **Colours**: the background, grid, axis, selection, tool, handle and texture-face
-  colours of the views, Hammer's by default, and the colour of the 3D camera in the 2D
-  views.
+  colours of the views, Hammer's by default, the colour of the 3D camera in the 2D
+  views and the colour of the map border.
 - **Editing**: the texture new brushes get, the Entity tool's class, how many recent
   textures are listed, texture lock and texture scale lock, the rotation snap step,
   arrow-key nudging and the 3D gizmo.
