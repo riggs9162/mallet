@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use mallet_kv::{Block, Item};
+use mallet_kv::{Block, Item, Pair};
 
 use crate::filesystem::GameFile;
 use crate::vpk::normalize;
@@ -1405,7 +1405,7 @@ impl MaterialLoader {
             Item::Pair(_) => None,
         })?;
         if !root.name.eq_ignore_ascii_case("patch") {
-            return Some(Properties::read(root));
+            return Some(Properties::read(&settle_conditions(root)));
         }
         let base = match root.get("include") {
             Some(include) if depth < MAX_PATCH_DEPTH => {
@@ -1417,11 +1417,77 @@ impl MaterialLoader {
             ["insert", "replace"]
                 .iter()
                 .filter_map(|name| root.blocks_named(name).next())
-                .map(Properties::read)
+                .map(|block| Properties::read(&settle_conditions(block)))
                 .fold(base, Properties::overridden_by),
         )
     }
 }
+
+/// A VMT block with its conditional keys settled as the material system settles them
+/// on a PC with a modern graphics card: a key such as `srgb?$alpha` or `!hdr?$envmaptint`
+/// stands in for `$alpha` or `$envmaptint` when its condition holds, ahead of the plain
+/// key, and is left out when it does not. Child blocks are settled too.
+///
+/// Such a card blends in sRGB and runs HDR, with the highest GPU level; games for
+/// consoles and conditions Mallet does not know count as not holding.
+fn settle_conditions(block: &Block) -> Block {
+    let overridden: Vec<String> = block
+        .pairs()
+        .filter_map(|pair| match condition(&pair.key)? {
+            (true, name) => Some(name.to_ascii_lowercase()),
+            (false, _) => None,
+        })
+        .collect();
+    let items = block
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Block(child) => Some(Item::Block(settle_conditions(child))),
+            Item::Pair(pair) => match condition(&pair.key) {
+                Some((true, name)) => Some(Item::Pair(Pair::new(name, pair.value.clone()))),
+                Some((false, _)) => None,
+                None if overridden.contains(&pair.key.to_ascii_lowercase()) => None,
+                None => Some(item.clone()),
+            },
+        })
+        .collect();
+    Block {
+        name: block.name.clone(),
+        items,
+    }
+}
+
+/// A conditional key's verdict and the key it stands in for, or `None` for a plain key.
+fn condition(key: &str) -> Option<(bool, &str)> {
+    key.split_once('?').map(|(test, name)| (condition_holds(test), name))
+}
+
+/// Whether a material key's condition, the part before its `?`, holds for the PC that
+/// [`settle_conditions`] settles materials for.
+fn condition_holds(test: &str) -> bool {
+    let test = test.trim().to_ascii_lowercase();
+    let (negated, test) = match test.strip_prefix('!') {
+        Some(rest) => (true, rest.to_owned()),
+        None => (false, test),
+    };
+    let level = |rest: &str| rest.trim().parse::<i32>().ok();
+    let holds = match test.as_str() {
+        "srgb" | "srgb_pc" | "hdr" => Some(true),
+        "ldr" | "srgb_gameconsole" | "gameconsole" | "360" | "x360" | "ps3" => Some(false),
+        _ => test
+            .strip_prefix("gpu>=")
+            .and_then(level)
+            .map(|needed| GPU_LEVEL >= needed)
+            .or_else(|| test.strip_prefix("gpu<").and_then(level).map(|limit| GPU_LEVEL < limit)),
+    };
+    match holds {
+        Some(holds) => holds != negated,
+        None => false,
+    }
+}
+
+/// The GPU level of a modern graphics card, as `gpu>=` and `gpu<` conditions test it.
+const GPU_LEVEL: i32 = 3;
 
 /// A texture named by a material key, without `materials/` or `.vtf`, or `None` when the
 /// key is missing or empty.
