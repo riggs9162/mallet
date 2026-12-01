@@ -11,7 +11,8 @@
 //! the button still steps the selection to the next object behind it along the same ray
 //! every half second; moving the mouse past the drag threshold drags the selection along a
 //! plane through the point pressed. Letting go of a press on an object that was already
-//! selected, without moving, switches the gizmo between moving and scaling. A press on
+//! selected, without moving, selects only that object when others were selected with it,
+//! and otherwise switches the gizmo between moving and scaling. A press on
 //! empty space draws a rubber band instead, and letting go selects everything whose
 //! bounds reach into the volume the band cuts out of the view.
 
@@ -290,7 +291,12 @@ impl MalletApp {
                     if double {
                         editor.properties_open = true;
                     } else if *was_selected && !*cycled && plain(*modifiers) {
-                        editor.toggle_gizmo_scale();
+                        let owner = hits[*index].0;
+                        if editor.selection.len() > 1 {
+                            editor.select_picked([owner], SelectMode::Replace);
+                        } else {
+                            editor.toggle_gizmo_scale();
+                        }
                     }
                     self.press_3d = None;
                 } else if moved {
