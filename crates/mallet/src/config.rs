@@ -783,6 +783,8 @@ pub struct ColorOptions {
     pub selection_3d: Rgb,
     /// Boxes around selected props in the 3D view.
     pub prop_box_3d: Rgb,
+    /// The map border at ±16384 units, past which nothing compiles.
+    pub map_border: Rgb,
 }
 
 impl Default for ColorOptions {
@@ -800,6 +802,7 @@ impl Default for ColorOptions {
             camera: [255, 40, 40],
             selection_3d: [255, 255, 0],
             prop_box_3d: [64, 192, 255],
+            map_border: [230, 90, 40],
         }
     }
 }

@@ -30,6 +30,8 @@ pub struct ViewStyle {
     pub selection_3d: Color32,
     /// Boxes around selected props in the 3D view.
     pub prop_box_3d: Color32,
+    /// The map border at ±16384 units, past which nothing compiles.
+    pub map_border: Color32,
     /// Grid lines closer than this many pixels are thinned out by doubling their spacing.
     pub grid_min_pixels: u32,
     /// Units between highlighted grid lines; 0 for none.
@@ -53,6 +55,7 @@ impl ViewStyle {
         camera: Color32::from_rgb(255, 40, 40),
         selection_3d: Color32::from_rgb(255, 255, 0),
         prop_box_3d: Color32::from_rgb(64, 192, 255),
+        map_border: Color32::from_rgb(230, 90, 40),
         grid_min_pixels: 4,
         grid_highlight_every: 64,
         grid_major_every: 1024,
@@ -86,6 +89,7 @@ impl ViewStyle {
             camera: color(colors.camera),
             selection_3d: color(colors.selection_3d),
             prop_box_3d: color(colors.prop_box_3d),
+            map_border: color(colors.map_border),
             grid_min_pixels: min_pixels,
             grid_highlight_every: spacing(view.grid_highlight),
             grid_major_every: spacing(view.grid_major),

@@ -1156,7 +1156,7 @@ fn colors_section(ui: &mut egui::Ui, editor: &mut Editor, dirty: &mut bool) {
         "The colours the viewports are drawn with. The defaults are Hammer's.",
     );
     let colors = &mut editor.config.colors;
-    let rows: [(&str, &mut config::Rgb); 12] = [
+    let rows: [(&str, &mut config::Rgb); 13] = [
         ("Background", &mut colors.background),
         ("Grid", &mut colors.grid),
         ("Highlighted grid lines", &mut colors.grid_highlight),
@@ -1169,6 +1169,7 @@ fn colors_section(ui: &mut egui::Ui, editor: &mut Editor, dirty: &mut bool) {
         ("3D camera in the 2D views", &mut colors.camera),
         ("Selection in the 3D view", &mut colors.selection_3d),
         ("Selected prop boxes in the 3D view", &mut colors.prop_box_3d),
+        ("Map border", &mut colors.map_border),
     ];
     egui::Grid::new("color_options")
         .num_columns(2)

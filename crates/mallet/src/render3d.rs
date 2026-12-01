@@ -1302,6 +1302,11 @@ impl Renderer3D {
             push_edges(&mut outline, &entity_marker_edges(point), None, look.tool);
         }
         push_edges(&mut outline, &overlay.agent_camera, None, AGENT_CAMERA_COLOR);
+        let border = mallet_vmf::geometry::Bounds {
+            min: DVec3::splat(-mallet_vmf::geometry::MAP_LIMIT),
+            max: DVec3::splat(mallet_vmf::geometry::MAP_LIMIT),
+        };
+        push_edges(&mut outline, &box_edges(&border), None, look.map_border);
         if let Some(clip) = &overlay.clip {
             for (edge, color) in clip.edges_3d() {
                 push_edges(&mut outline, &[edge], None, color);
@@ -2148,7 +2153,7 @@ impl Renderer3D {
 
         let local = Rect::from_min_size(Pos2::ZERO, points);
         let mut under = Vec::new();
-        for ([a, b], color) in view.grid_lines(local, grid) {
+        for ([a, b], color) in view.grid_lines(local, grid).into_iter().chain(view.border_lines()) {
             push_edges(&mut under, &[[view.axis.lift(a), view.axis.lift(b)]], None, color);
         }
         let mut over = Vec::new();

@@ -7,6 +7,11 @@ use crate::Solid;
 /// Distance within which a point counts as lying on a plane.
 pub const EPSILON: f64 = 0.01;
 
+/// How far from the origin, along each axis, a map may reach: the map border at ±16384
+/// units (`MAX_COORD_INTEGER`). VBSP refuses brushes that cross it, and VBSP++ refuses
+/// brushes that touch it as well.
+pub const MAP_LIMIT: f64 = 16_384.0;
+
 /// Half-size of the starting polygon each face is clipped from. Larger than any legal map.
 const MAX_EXTENT: f64 = 131_072.0;
 

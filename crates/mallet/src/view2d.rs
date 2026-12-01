@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, PointerButton, Pos2, Rect, Response};
 use glam::{DMat4, DVec2, DVec3};
-use mallet_vmf::geometry::Bounds;
+use mallet_vmf::geometry::{Bounds, MAP_LIMIT};
 
 use crate::canvas::Canvas;
 use crate::clipper::{ClipOverlay, CLIP_PLANE_COLOR};
@@ -602,15 +602,16 @@ impl View2D {
     }
 
     fn draw_grid(&self, canvas: &mut dyn Canvas, rect: Rect, grid: f64) {
-        for ([a, b], color) in self.grid_lines(rect, grid) {
+        for ([a, b], color) in self.grid_lines(rect, grid).into_iter().chain(self.border_lines()) {
             canvas.lines(&[[self.to_screen(rect, a), self.to_screen(rect, b)]], color);
         }
     }
 
-    /// The visible grid lines, in 2D world coordinates, with their colours. Lines closer
-    /// than the style's minimum spacing are thinned out by doubling the spacing, and
-    /// nothing is returned if even that would be too many lines, or for a grid of 0,
-    /// which is how a hidden grid is passed.
+    /// The visible grid lines, in 2D world coordinates, with their colours. As in Hammer,
+    /// the grid stops at the map border, so the empty space past it shows where nothing
+    /// can be built. Lines closer than the style's minimum spacing are thinned out by
+    /// doubling the spacing, and nothing is returned if even that would be too many
+    /// lines, or for a grid of 0, which is how a hidden grid is passed.
     pub fn grid_lines(&self, rect: Rect, grid: f64) -> Vec<([DVec2; 2], Color32)> {
         if !(grid > 0.0 && grid.is_finite()) {
             return Vec::new();
@@ -620,8 +621,12 @@ impl View2D {
         while spacing * self.scale < f64::from(style.grid_min_pixels) {
             spacing *= 2.0;
         }
-        let min = self.to_world(rect, rect.left_bottom());
-        let max = self.to_world(rect, rect.right_top());
+        let border = DVec2::splat(MAP_LIMIT);
+        let min = self.to_world(rect, rect.left_bottom()).max(-border);
+        let max = self.to_world(rect, rect.right_top()).min(border);
+        if min.x >= max.x || min.y >= max.y {
+            return Vec::new();
+        }
         if (max.x - min.x) / spacing + (max.y - min.y) / spacing > MAX_GRID_LINES {
             return Vec::new();
         }
@@ -641,6 +646,19 @@ impl View2D {
             }
         }
         lines
+    }
+
+    /// The four sides of the map border at ±16384 units, in 2D world coordinates, in the
+    /// style's border colour. They show whatever the grid does.
+    pub fn border_lines(&self) -> Vec<([DVec2; 2], Color32)> {
+        let color = style::current().map_border;
+        let corners = [
+            DVec2::new(-MAP_LIMIT, -MAP_LIMIT),
+            DVec2::new(MAP_LIMIT, -MAP_LIMIT),
+            DVec2::new(MAP_LIMIT, MAP_LIMIT),
+            DVec2::new(-MAP_LIMIT, MAP_LIMIT),
+        ];
+        (0..4).map(|i| ([corners[i], corners[(i + 1) % 4]], color)).collect()
     }
 }
 
