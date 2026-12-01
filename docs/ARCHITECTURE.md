@@ -144,7 +144,10 @@ and entities the edit changed, added, removed, hid or showed, and `Scene::patch`
 only their meshes up to the map: a changed mesh is replaced where it stands, a new one
 goes after all others, and one that left the map leaves a hole, so every other mesh keeps
 its place and its face numbers. The pictures of overlays and decals lying on or near what
-changed are cut again. Each patch is a step in `Scene::retextures`, which the renderer
+changed are cut again. A `func_instance` the edit touched is placed again on its own
+(`InstanceLibrary::place_some`), and what it places takes the places of its old meshes,
+so moving, turning or retargeting one instance no longer builds the map and every other
+instance anew. Each patch is a step in `Scene::retextures`, which the renderer
 follows to redo only the chunks, edges and textures of those meshes. When an edit touches
 more than a third of the scene, or too many holes have gathered, `Scene::build` runs
 instead, with the meshes built on every processor core. `editor::scene_update_tests`

@@ -260,7 +260,9 @@ What an instance places is drawn a little cooler and darker in the 3D views, and
 colour leaning towards the instance's in the 2D views. It cannot be edited from the map:
 clicking it selects the `func_instance`, which moves, turns and copies with all of it, and
 saving the map writes only the instance entity. Its lights shine in the lighting preview,
-and its brushes and props cast and catch shadows like the map's own.
+and its brushes and props cast and catch shadows like the map's own. Moving or turning an
+instance rebuilds only what that instance places, so it stays quick on maps built from
+many instances.
 
 Mallet notices a saved instance map within about a second and shows it anew; Map > Reload
 Instances reads them all again at once. An instance whose map is missing or cannot be read
