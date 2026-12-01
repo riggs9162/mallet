@@ -57,15 +57,14 @@ impl ThumbnailCache {
                 return None;
             }
         }
-        let [width, height, pixel_width, pixel_height] = [reader.u32()?, reader.u32()?, reader.u32()?, reader.u32()?];
+        let [width, height, pixel_width, pixel_height] =
+            [reader.u32()?, reader.u32()?, reader.u32()?, reader.u32()?];
         let pixels = pixel_width as usize * pixel_height as usize * 4;
         let encoding = *reader.take(1)?.first()?;
         let stored = reader.bytes()?;
         let rgba = match encoding {
             RAW if stored.len() == pixels => stored.to_vec(),
-            BC3 if stored.len()
-                == texpresso::Format::Bc3.compressed_size(pixel_width as usize, pixel_height as usize) =>
-            {
+            BC3 if stored.len() == texpresso::Format::Bc3.compressed_size(pixel_width as usize, pixel_height as usize) => {
                 let mut rgba = vec![0; pixels];
                 texpresso::Format::Bc3.decompress(stored, pixel_width as usize, pixel_height as usize, &mut rgba);
                 rgba

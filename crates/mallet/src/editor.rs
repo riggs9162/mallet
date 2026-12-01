@@ -32,8 +32,7 @@ use crate::instances::InstanceLibrary;
 use crate::lighting::{load_texture_lights, TextureLights};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{
-    decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, ModelCache, ModelWires, Overlay, Owner,
-    Scene,
+    decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, ModelCache, ModelWires, Overlay, Owner, Scene,
 };
 use crate::view2d::{Axis2D, View2D};
 use crate::view3d::Camera3D;
@@ -58,13 +57,13 @@ pub use agent::{AgentView, HistoryMark};
 pub use autosave::{AutosaveState, Rescued};
 pub use brush_entities::DEFAULT_SOLID_ENTITY;
 pub use displacements::{
-    displacement_count, effect_label, AxisChoice, DisplacementMode, DisplacementTool, DEFAULT_ALPHA, DEFAULT_DISTANCE,
-    DEFAULT_POWER, DEFAULT_RADIUS,
+    displacement_count, effect_label, AxisChoice, DisplacementMode, DisplacementTool, DEFAULT_ALPHA,
+    DEFAULT_DISTANCE, DEFAULT_POWER, DEFAULT_RADIUS,
 };
 pub use hollow::DEFAULT_HOLLOW_WIDTH;
 pub use primitives::DEFAULT_FACES;
-pub use sculpt::{SculptDirection, SculptSettings, SculptTool, DEFAULT_SCULPT_RADIUS};
 pub use visgroups::{GroupState, MoveOptions, UserGroupRow, VisGroupList};
+pub use sculpt::{SculptDirection, SculptSettings, SculptTool, DEFAULT_SCULPT_RADIUS};
 
 pub use clipboard::{Clipboard, PasteAt, PasteCursor, PasteOptions, PastePlacing, MAX_COPIES};
 
@@ -1911,11 +1910,7 @@ impl Editor {
         if !self.snap_to_grid || self.snap_suspended {
             return FREE_STEP;
         }
-        let grid = if self.grid.is_finite() && self.grid > 0.0 {
-            self.grid
-        } else {
-            1.0
-        };
+        let grid = if self.grid.is_finite() && self.grid > 0.0 { self.grid } else { 1.0 };
         if self.config.transform.half_grid_snap {
             grid * 0.5
         } else {
@@ -2091,9 +2086,7 @@ impl Editor {
         self.decal_sizes.retain(|key, _| {
             let key = key.strip_prefix("materials/").unwrap_or(key);
             let key = key.strip_suffix(".vmt").unwrap_or(key);
-            changed_materials
-                .binary_search_by(|changed| changed.as_str().cmp(key))
-                .is_err()
+            changed_materials.binary_search_by(|changed| changed.as_str().cmp(key)).is_err()
         });
         if self.decal_sizes.len() != decals_before {
             self.rebuild_scene();
@@ -2160,9 +2153,7 @@ impl Editor {
     pub fn toggle_gizmo_scale(&mut self) {
         let mode = match self.config.transform.gizmo_mode {
             crate::transform::GizmoMode::Move => crate::transform::GizmoMode::Scale,
-            crate::transform::GizmoMode::Scale | crate::transform::GizmoMode::Rotate => {
-                crate::transform::GizmoMode::Move
-            }
+            crate::transform::GizmoMode::Scale | crate::transform::GizmoMode::Rotate => crate::transform::GizmoMode::Move,
         };
         self.config.transform.gizmo_mode = mode;
         self.message = format!("Gizmo: {}", mode.label());
@@ -2622,10 +2613,7 @@ mod scene_update_tests {
             editor.game_data.as_deref(),
             &editor.decal_sizes,
         );
-        assert!(
-            editor.scene.outline() == fresh.outline(),
-            "the scene is out of date after {step}"
-        );
+        assert!(editor.scene.outline() == fresh.outline(), "the scene is out of date after {step}");
         assert_eq!(
             (editor.scene.solid_count, editor.scene.entity_count),
             (fresh.solid_count, fresh.entity_count),
@@ -2680,10 +2668,7 @@ mod scene_update_tests {
     #[test]
     fn brush_entities_hollows_and_hiding_update_the_scene_in_place() {
         let (mut editor, brushes, _) = editor_with_grid();
-        editor.select(
-            [Owner::Solid(brushes[1]), Owner::Solid(brushes[2])],
-            SelectMode::Replace,
-        );
+        editor.select([Owner::Solid(brushes[1]), Owner::Solid(brushes[2])], SelectMode::Replace);
         let detail = editor.tie_to_new_entity("func_detail").unwrap();
         check(&editor, "tying to an entity");
         editor.select([Owner::Entity(detail)], SelectMode::Replace);

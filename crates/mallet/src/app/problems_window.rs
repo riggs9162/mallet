@@ -29,9 +29,7 @@ impl MalletApp {
 
     /// Draws the Check for Problems dialog while it is open.
     pub(super) fn problems_window(&mut self, ctx: &egui::Context, editor: &mut Editor) {
-        let Some(problems) = &self.problems.problems else {
-            return;
-        };
+        let Some(problems) = &self.problems.problems else { return };
         let mut open = true;
         let mut go_to = false;
         let mut fix_one = false;
@@ -95,11 +93,7 @@ impl MalletApp {
         if fix_one || fix_all {
             if let Some(picked) = &picked {
                 let chosen: Vec<Problem> = if fix_all {
-                    problems
-                        .iter()
-                        .filter(|problem| problem.kind == picked.kind)
-                        .cloned()
-                        .collect()
+                    problems.iter().filter(|problem| problem.kind == picked.kind).cloned().collect()
                 } else {
                     vec![picked.clone()]
                 };

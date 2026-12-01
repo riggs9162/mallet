@@ -709,8 +709,7 @@ fn property_editor(
         .classname
         .as_deref()
         .is_some_and(|classname| crate::position_pick::is_position_key(classname, &property.name));
-    let names_sky =
-        property.name.eq_ignore_ascii_case("skyname") && snapshot.classname.as_deref() == Some("worldspawn");
+    let names_sky = property.name.eq_ignore_ascii_case("skyname") && snapshot.classname.as_deref() == Some("worldspawn");
     match property.kind.as_str() {
         _ if names_sky => {
             ui.horizontal(|ui| {
@@ -936,10 +935,7 @@ fn angle_editor(
     } else {
         current.clone()
     };
-    let numbers: Vec<f64> = source
-        .split_whitespace()
-        .filter_map(|number| number.parse().ok())
-        .collect();
+    let numbers: Vec<f64> = source.split_whitespace().filter_map(|number| number.parse().ok()).collect();
     let single = numbers.len() == 1;
     let (pitch, yaw, roll) = match numbers.as_slice() {
         [pitch, yaw, roll] => (*pitch, *yaw, *roll),
@@ -955,8 +951,7 @@ fn angle_editor(
     };
     ui.horizontal(|ui| {
         let width = (state.field_width - 64.0).max(80.0);
-        let (response, committed) =
-            text_field_response(ui, &mut state.drafts, draft_key.clone(), &current, &hint, width);
+        let (response, committed) = text_field_response(ui, &mut state.drafts, draft_key.clone(), &current, &hint, width);
         if let Some(text) = committed {
             changes.push(Change::SetKey(property.name.clone(), text));
         }
@@ -986,13 +981,7 @@ fn angle_editor(
         let vertical = pitch.abs() >= 89.5;
         if vertical {
             let marker = if pitch < 0.0 { "U" } else { "D" };
-            painter.text(
-                centre,
-                egui::Align2::CENTER_CENTER,
-                marker,
-                egui::FontId::proportional(11.0),
-                Color32::WHITE,
-            );
+            painter.text(centre, egui::Align2::CENTER_CENTER, marker, egui::FontId::proportional(11.0), Color32::WHITE);
         } else {
             let (sin, cos) = yaw.to_radians().sin_cos();
             let tip = centre + egui::vec2(cos as f32, -sin as f32) * (radius - 2.0);
@@ -1003,11 +992,7 @@ fn angle_editor(
                 let offset = pointer - centre;
                 if offset.length() > 2.0 {
                     let degrees = f64::from((-offset.y).atan2(offset.x)).to_degrees().rem_euclid(360.0);
-                    let step = if ui.input(|input| input.modifiers.shift) {
-                        1.0
-                    } else {
-                        15.0
-                    };
+                    let step = if ui.input(|input| input.modifiers.shift) { 1.0 } else { 15.0 };
                     let snapped = ((degrees / step).round() * step).rem_euclid(360.0);
                     let pitch = if vertical { 0.0 } else { pitch };
                     state.drafts.remove(&draft_key);

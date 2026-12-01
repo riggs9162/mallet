@@ -106,7 +106,8 @@ impl Editor {
         let mut groups = BTreeSet::new();
         for owner in &self.selection {
             let group = match *owner {
-                Owner::Solid(id) => vmf.world_solid(id).map(|solid| group_of(solid.editor())),
+                Owner::Solid(id) => vmf.world_solid(id)
+                    .map(|solid| group_of(solid.editor())),
                 Owner::Entity(id) => Some(group_of(find_entity(vmf, id)?.editor())),
             };
             groups.extend(group.filter(|group| !group.is_empty()));
@@ -123,9 +124,7 @@ impl Editor {
                 !vmf.all_entities().any(|entity| {
                     let world = entity.classname().eq_ignore_ascii_case("worldspawn");
                     let entity_member = !world
-                        && entity
-                            .id()
-                            .is_some_and(|id| !self.selection.contains(&Owner::Entity(id)))
+                        && entity.id().is_some_and(|id| !self.selection.contains(&Owner::Entity(id)))
                         && group_of(entity.editor()) == **group;
                     let solid_member = world
                         && entity.solids().any(|solid| {
@@ -160,10 +159,7 @@ impl Editor {
         indices.sort_unstable_by(|a, b| b.cmp(a));
         Ok(indices
             .into_iter()
-            .map(|index| Edit::RemoveBlock {
-                entity: world_id,
-                index,
-            })
+            .map(|index| Edit::RemoveBlock { entity: world_id, index })
             .collect())
     }
 }
@@ -218,10 +214,7 @@ mod tests {
         let a = editor.create_block(DVec3::ZERO, DVec3::splat(64.0)).unwrap();
         let b = editor.create_block(DVec3::splat(128.0), DVec3::splat(192.0)).unwrap();
         let light = editor.create_entity("light", DVec3::splat(32.0), &[]).unwrap();
-        editor.select(
-            [Owner::Solid(a), Owner::Solid(b), Owner::Entity(light)],
-            SelectMode::Replace,
-        );
+        editor.select([Owner::Solid(a), Owner::Solid(b), Owner::Entity(light)], SelectMode::Replace);
         editor.group_selection().unwrap();
         let vmf = &editor.document.as_ref().unwrap().vmf;
         let world = vmf.world().unwrap();
@@ -237,11 +230,7 @@ mod tests {
         editor.select([Owner::Solid(a)], SelectMode::Replace);
         editor.ungroup_selection().unwrap();
         let vmf = &editor.document.as_ref().unwrap().vmf;
-        assert!(vmf
-            .world()
-            .unwrap()
-            .solids()
-            .all(|solid| group_of(solid.editor()).is_empty()));
+        assert!(vmf.world().unwrap().solids().all(|solid| group_of(solid.editor()).is_empty()));
         assert!(group_of(find_entity(vmf, light).unwrap().editor()).is_empty());
         assert!(!vmf
             .world()

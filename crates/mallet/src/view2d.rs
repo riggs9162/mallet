@@ -360,10 +360,7 @@ impl View2D {
             canvas.lines(&[[self.to_screen(rect, a), self.to_screen(rect, b)]], color);
         }
         for [a, b] in self.model_origins(rect, scene, overlay) {
-            canvas.lines(
-                &[[self.to_screen(rect, a), self.to_screen(rect, b)]],
-                MODEL_ORIGIN_COLOR,
-            );
+            canvas.lines(&[[self.to_screen(rect, a), self.to_screen(rect, b)]], MODEL_ORIGIN_COLOR);
         }
         if let Some(block) = &overlay.block {
             self.draw_edges(canvas, rect, &box_edges(block), None, style.tool);
@@ -624,11 +621,7 @@ impl View2D {
         while spacing * self.scale < f64::from(style.grid_min_pixels) {
             spacing *= 2.0;
         }
-        let border = DVec2::splat(if style.grid_stops_at_border {
-            MAP_LIMIT
-        } else {
-            f64::INFINITY
-        });
+        let border = DVec2::splat(if style.grid_stops_at_border { MAP_LIMIT } else { f64::INFINITY });
         let min = self.to_world(rect, rect.left_bottom()).max(-border);
         let max = self.to_world(rect, rect.right_top()).min(border);
         if min.x >= max.x || min.y >= max.y {

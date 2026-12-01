@@ -7,7 +7,7 @@ use glam::{DMat4, DQuat, DVec3, Mat4, Vec3, Vec4};
 use mallet_content::Surface;
 use mallet_vmf::geometry::Bounds;
 
-use super::{box_visible, frustum_planes, lit, FaceMesh, RenderStats, Renderer3D, TranslucentFace, WHITE_KEY};
+use super::{box_visible, frustum_planes, lit, FaceMesh, Renderer3D, RenderStats, TranslucentFace, WHITE_KEY};
 use crate::scene::Scene;
 use crate::view3d::Camera3D;
 
@@ -48,9 +48,10 @@ impl Renderer3D {
         let bounds = lit::skybox_bounds(scene);
         let (opaque, translucent) = match &bounds {
             Some(room) => {
-                let inside = scene.meshes.iter().filter(|mesh| {
-                    mesh.model.is_none() && !mesh.bounds.is_empty() && contains(room, mesh.bounds.center())
-                });
+                let inside = scene
+                    .meshes
+                    .iter()
+                    .filter(|mesh| mesh.model.is_none() && !mesh.bounds.is_empty() && contains(room, mesh.bounds.center()));
                 let cells = self.cell_faces(inside, None, 0.0, true);
                 let translucent = cells
                     .values()
@@ -148,11 +149,7 @@ pub(super) fn draw_chunks<'a>(
     planes: &[Vec4; 6],
     stats: &mut RenderStats,
 ) {
-    for chunk in mesh
-        .chunks
-        .iter()
-        .filter(|chunk| box_visible(planes, chunk.min, chunk.max))
-    {
+    for chunk in mesh.chunks.iter().filter(|chunk| box_visible(planes, chunk.min, chunk.max)) {
         pass.set_vertex_buffer(0, mesh.buffer_of(chunk).slice(..));
         stats.chunks_drawn += 1;
         stats.triangles_drawn += chunk.triangles;

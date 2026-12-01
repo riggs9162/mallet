@@ -63,11 +63,7 @@ const PALETTE: [PaletteEntry; 12] = [
         "Entity tool",
         PaletteKind::Tool(Tool::Entity, Action::EntityTool),
     ),
-    (
-        icon::CUBE,
-        "Block tool",
-        PaletteKind::Tool(Tool::Block, Action::BlockTool),
-    ),
+    (icon::CUBE, "Block tool", PaletteKind::Tool(Tool::Block, Action::BlockTool)),
     (
         icon::PAINT_BRUSH,
         "Texture application",
@@ -78,16 +74,8 @@ const PALETTE: [PaletteEntry; 12] = [
         "Apply current texture to the selection",
         PaletteKind::Command(Action::ApplyCurrentTexture),
     ),
-    (
-        icon::STAMP,
-        "Apply decals",
-        PaletteKind::Tool(Tool::Decal, Action::DecalTool),
-    ),
-    (
-        icon::STACK,
-        "Overlays",
-        PaletteKind::Tool(Tool::Overlay, Action::OverlayTool),
-    ),
+    (icon::STAMP, "Apply decals", PaletteKind::Tool(Tool::Decal, Action::DecalTool)),
+    (icon::STACK, "Overlays", PaletteKind::Tool(Tool::Overlay, Action::OverlayTool)),
     (
         icon::SCISSORS,
         "Clipping tool",

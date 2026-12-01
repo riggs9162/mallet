@@ -495,25 +495,14 @@ mod tests {
     fn a_displacement_is_selected_and_moved_by_its_brush_as_in_hammer() {
         let (mut editor, solid) = raised_displacement();
         editor.select([Owner::Solid(solid)], SelectMode::Replace);
-        let mesh = editor
-            .scene
-            .meshes
-            .iter()
-            .find(|mesh| mesh.solid == Some(solid))
-            .unwrap();
+        let mesh = editor.scene.meshes.iter().find(|mesh| mesh.solid == Some(solid)).unwrap();
         assert!(mesh.bounds.max.z > 111.9, "the raised surface is drawn above the brush");
         let selected = editor.scene.selection_bounds();
-        assert_eq!(
-            (selected.min, selected.max),
-            (DVec3::ZERO, DVec3::new(128.0, 128.0, 64.0))
-        );
+        assert_eq!((selected.min, selected.max), (DVec3::ZERO, DVec3::new(128.0, 128.0, 64.0)));
         assert_eq!(editor.scene.selection_anchor(), DVec3::ZERO);
 
         editor.move_selection(DVec3::new(64.0, 0.0, 0.0)).unwrap();
         let moved = editor.scene.selection_bounds();
-        assert_eq!(
-            (moved.min, moved.max),
-            (DVec3::new(64.0, 0.0, 0.0), DVec3::new(192.0, 128.0, 64.0))
-        );
+        assert_eq!((moved.min, moved.max), (DVec3::new(64.0, 0.0, 0.0), DVec3::new(192.0, 128.0, 64.0)));
     }
 }

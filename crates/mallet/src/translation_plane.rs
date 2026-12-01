@@ -87,11 +87,7 @@ impl TranslationPlane {
     /// view direction.
     pub fn along_axis(origin: DVec3, axis: usize, view_direction: DVec3) -> (Self, Constraint) {
         let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
-        let other = if view_direction[a].abs() <= view_direction[b].abs() {
-            a
-        } else {
-            b
-        };
+        let other = if view_direction[a].abs() <= view_direction[b].abs() { a } else { b };
         (Self::spanned(origin, axis, other), Constraint::Horizontal)
     }
 
@@ -141,16 +137,8 @@ impl TranslationPlane {
     pub fn translation(&self, origin: DVec3, direction: DVec3, step: f64, constraint: Constraint) -> Option<DVec3> {
         let offset = self.intersect(origin, direction)? - self.origin;
         let along = |axis: DVec3| snap(offset.dot(axis), step);
-        let horizontal = if constraint == Constraint::Vertical {
-            0.0
-        } else {
-            along(self.horizontal)
-        };
-        let vertical = if constraint == Constraint::Horizontal {
-            0.0
-        } else {
-            along(self.vertical)
-        };
+        let horizontal = if constraint == Constraint::Vertical { 0.0 } else { along(self.horizontal) };
+        let vertical = if constraint == Constraint::Horizontal { 0.0 } else { along(self.vertical) };
         Some(self.horizontal * horizontal + self.vertical * vertical + DVec3::ZERO)
     }
 }

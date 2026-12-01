@@ -150,10 +150,7 @@ impl Editor {
 
 /// Edits that take brushes out of the world and remove the entities they came from.
 fn removals(solids: &[Solid], emptied: &[u32]) -> Vec<Edit> {
-    let from_world = solids
-        .iter()
-        .filter_map(Solid::id)
-        .map(|solid| Edit::RemoveSolid { solid });
+    let from_world = solids.iter().filter_map(Solid::id).map(|solid| Edit::RemoveSolid { solid });
     from_world
         .chain(emptied.iter().map(|entity| Edit::RemoveEntity { entity: *entity }))
         .collect()

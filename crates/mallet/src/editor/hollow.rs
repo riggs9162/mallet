@@ -72,10 +72,7 @@ impl Editor {
         self.apply_edit(&Edit::Batch(edits))?;
         self.select(made, SelectMode::Replace);
         let noun = if brushes == 1 { "brush" } else { "brushes" };
-        self.message = format!(
-            "Hollowed {brushes} {noun} into {count} walls {} units thick",
-            thickness.abs()
-        );
+        self.message = format!("Hollowed {brushes} {noun} into {count} walls {} units thick", thickness.abs());
         Ok(count)
     }
 }

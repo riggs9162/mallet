@@ -45,11 +45,7 @@ pub(super) fn entity_class_menu(ui: &mut egui::Ui, editor: &mut Editor) {
         ui.set_max_height(380.0);
         ui.set_min_width(200.0);
         let names: Vec<String> = match editor.game_data.as_deref() {
-            Some(data) => data
-                .class_names(ClassKind::Point)
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+            Some(data) => data.class_names(ClassKind::Point).into_iter().map(str::to_owned).collect(),
             None => Vec::new(),
         };
         let names = if names.is_empty() {

@@ -41,35 +41,31 @@ impl MalletApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                egui::Grid::new("run_map")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label("Run BSP:");
-                        ui.horizontal(|ui| {
-                            ui.radio_value(&mut options.bsp, RunBsp::No, "No");
-                            ui.radio_value(&mut options.bsp, RunBsp::Normal, "Normal");
-                            ui.radio_value(&mut options.bsp, RunBsp::OnlyEntities, "Only entities");
-                        });
-                        ui.end_row();
-                        ui.label("Run VIS:");
-                        ui.horizontal(|ui| {
-                            ui.radio_value(&mut options.vis, RunPass::No, "No");
-                            ui.radio_value(&mut options.vis, RunPass::Normal, "Normal");
-                            ui.radio_value(&mut options.vis, RunPass::Fast, "Fast");
-                        });
-                        ui.end_row();
-                        ui.label("Run RAD:");
-                        ui.horizontal(|ui| {
-                            ui.radio_value(&mut options.rad, RunPass::No, "No");
-                            ui.radio_value(&mut options.rad, RunPass::Normal, "Normal");
-                            ui.radio_value(&mut options.rad, RunPass::Fast, "Fast");
-                            ui.checkbox(&mut options.hdr, "HDR").on_hover_text(
-                                "Light the map for HDR as well as LDR; the lighting takes about twice as long",
-                            );
-                        });
-                        ui.end_row();
+                egui::Grid::new("run_map").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    ui.label("Run BSP:");
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut options.bsp, RunBsp::No, "No");
+                        ui.radio_value(&mut options.bsp, RunBsp::Normal, "Normal");
+                        ui.radio_value(&mut options.bsp, RunBsp::OnlyEntities, "Only entities");
                     });
+                    ui.end_row();
+                    ui.label("Run VIS:");
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut options.vis, RunPass::No, "No");
+                        ui.radio_value(&mut options.vis, RunPass::Normal, "Normal");
+                        ui.radio_value(&mut options.vis, RunPass::Fast, "Fast");
+                    });
+                    ui.end_row();
+                    ui.label("Run RAD:");
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut options.rad, RunPass::No, "No");
+                        ui.radio_value(&mut options.rad, RunPass::Normal, "Normal");
+                        ui.radio_value(&mut options.rad, RunPass::Fast, "Fast");
+                        ui.checkbox(&mut options.hdr, "HDR")
+                            .on_hover_text("Light the map for HDR as well as LDR; the lighting takes about twice as long");
+                    });
+                    ui.end_row();
+                });
                 ui.add_space(4.0);
                 ui.checkbox(&mut options.dont_run_game, "Don't run the game after compiling");
                 ui.label("Additional game parameters:");

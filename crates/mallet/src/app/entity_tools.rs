@@ -85,11 +85,7 @@ impl MalletApp {
 
 /// The side panel's row of Hammer's toEntity and toWorld buttons. Returns the action of
 /// the button clicked.
-pub(super) fn brush_entity_buttons(
-    ui: &mut egui::Ui,
-    editor: &Editor,
-    keymap: &crate::keymap::KeyMap,
-) -> Option<Action> {
+pub(super) fn brush_entity_buttons(ui: &mut egui::Ui, editor: &Editor, keymap: &crate::keymap::KeyMap) -> Option<Action> {
     let mut chosen = None;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Move selected").small());

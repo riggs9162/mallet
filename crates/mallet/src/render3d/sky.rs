@@ -138,13 +138,7 @@ impl SkyBackground {
 
     /// Starts loading `scene`'s skybox images when its sky name changed, and takes in the
     /// images that finished loading.
-    pub(super) fn update(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        scene: &Scene,
-        loader: Option<&MaterialLoader>,
-    ) {
+    pub(super) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene, loader: Option<&MaterialLoader>) {
         let name = scene.lighting.sky.name.trim().to_ascii_lowercase();
         let wanted = !name.is_empty()
             && name != "painted"

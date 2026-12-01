@@ -299,7 +299,11 @@ const VBSP_OPTIONS: &[OptionSpec] = &[
         "1.0",
         "Warns about brushes smaller than this many cubic units.",
     ),
-    option("-noweld", "No welding", "Does not join face vertices together."),
+    option(
+        "-noweld",
+        "No welding",
+        "Does not join face vertices together.",
+    ),
     option("-nocsg", "No CSG", "Does not cut overlapping brushes apart."),
     option(
         "-noshare",
@@ -331,7 +335,11 @@ const VBSP_OPTIONS: &[OptionSpec] = &[
         "Keep outer faces",
         "Keeps the faces on the outside of the map that can never be seen.",
     ),
-    option("-noprune", "No pruning", "Does not prune neighbouring solid nodes."),
+    option(
+        "-noprune",
+        "No pruning",
+        "Does not prune neighbouring solid nodes.",
+    ),
     option(
         "-nomerge",
         "No face merging",
@@ -342,13 +350,13 @@ const VBSP_OPTIONS: &[OptionSpec] = &[
         "No water merging",
         "Does not merge chopped water faces back together.",
     ),
-    option("-nosubdiv", "No subdividing", "Does not split faces up for lightmaps."),
+    option(
+        "-nosubdiv",
+        "No subdividing",
+        "Does not split faces up for lightmaps.",
+    ),
     option("-bumpall", "Bump map everything", "Makes every surface bump mapped."),
-    pp(option(
-        "-nobump",
-        "No bump maps",
-        "Turns off bump mapped lightmaps on every surface.",
-    )),
+    pp(option("-nobump", "No bump maps", "Turns off bump mapped lightmaps on every surface.")),
     option(
         "-snapaxial",
         "Snap axial planes",
@@ -404,11 +412,7 @@ const VBSP_OPTIONS: &[OptionSpec] = &[
         "Compress power 4 displacements",
         "Compresses the collision of power 4 displacements too.",
     )),
-    pp(option(
-        "-nophysics",
-        "No collision",
-        "Does not build collision for the map.",
-    )),
+    pp(option("-nophysics", "No collision", "Does not build collision for the map.")),
     pp(option("-nobevel", "No bevels", "Does not bevel brushes for collision.")),
     pp(option(
         "-nodefaultcubemap",
@@ -430,11 +434,7 @@ const VBSP_OPTIONS: &[OptionSpec] = &[
         "No culling",
         "Does not reduce brushes, brush sides, vertices or planes.",
     )),
-    pp(option(
-        "-cullall",
-        "Cull everything",
-        "Always uses every kind of culling.",
-    )),
+    pp(option("-cullall", "Cull everything", "Always uses every kind of culling.")),
     pp(option(
         "-cullbrushes",
         "Cull brushes",
@@ -461,12 +461,7 @@ const VBSP_OPTIONS: &[OptionSpec] = &[
         "Always culls vertices, even below the limit.",
     )),
     pp(warned(
-        valued(
-            "-maxbrushes",
-            "Brush limit",
-            "8192",
-            "The most brushes the map may have.",
-        ),
+        valued("-maxbrushes", "Brush limit", "8192", "The most brushes the map may have."),
         "Raising limits makes a map the game may not load.",
     )),
     pp(warned(
@@ -546,11 +541,7 @@ const VBSP_OPTIONS: &[OptionSpec] = &[
     pp(option("-l4d2", "L4D2 format", "Writes a BSP for Left 4 Dead 2.")),
     pp(option("-portal2", "Portal 2 format", "Writes a BSP for Portal 2.")),
     pp(option("-asw", "Alien Swarm format", "Writes a BSP for Alien Swarm.")),
-    pp(option(
-        "-insurgency",
-        "Insurgency format",
-        "Writes a BSP for Insurgency.",
-    )),
+    pp(option("-insurgency", "Insurgency format", "Writes a BSP for Insurgency.")),
     pp(option(
         "-simpleladders",
         "Simple ladders",
@@ -747,12 +738,7 @@ const VRAD_OPTIONS: &[OptionSpec] = &[
         "Ignore 3D skybox",
         "Does not let the 3D skybox cast shadows on the world.",
     ),
-    valued(
-        "-bounce",
-        "Light bounces",
-        "100",
-        "How many times light bounces. 0 turns bouncing off.",
-    ),
+    valued("-bounce", "Light bounces", "100", "How many times light bounces. 0 turns bouncing off."),
     valued(
         "-smooth",
         "Smoothing angle",
@@ -789,18 +775,8 @@ const VRAD_OPTIONS: &[OptionSpec] = &[
         "5",
         "How many samples to take of the light_environment. 0 to 5 is recommended.",
     )),
-    valued(
-        "-chop",
-        "Chop",
-        "4",
-        "Smallest patch size for bounced light, in luxels.",
-    ),
-    valued(
-        "-maxchop",
-        "Max chop",
-        "4",
-        "Largest patch size for bounced light, in luxels.",
-    ),
+    valued("-chop", "Chop", "4", "Smallest patch size for bounced light, in luxels."),
+    valued("-maxchop", "Max chop", "4", "Largest patch size for bounced light, in luxels."),
     pp(valued(
         "-patchlightmapsize",
         "Patch lightmap size",
@@ -1049,12 +1025,7 @@ const VRAD_OPTIONS: &[OptionSpec] = &[
         ),
         "The game may not load a map over its limits.",
     )),
-    pp(valued(
-        "-maxbrushes",
-        "Brush limit",
-        "8192",
-        "The most brushes the map may have.",
-    )),
+    pp(valued("-maxbrushes", "Brush limit", "8192", "The most brushes the map may have.")),
     pp(valued(
         "-maxbrushsides",
         "Brush side limit",
@@ -1121,7 +1092,11 @@ const VRAD_OPTIONS: &[OptionSpec] = &[
 ];
 
 const VBSPINFO_OPTIONS: &[OptionSpec] = &[
-    option("-treeinfo", "Tree information", "Prints how the BSP tree is laid out."),
+    option(
+        "-treeinfo",
+        "Tree information",
+        "Prints how the BSP tree is laid out.",
+    ),
     option(
         "-worldtexturestats",
         "World texture statistics",
