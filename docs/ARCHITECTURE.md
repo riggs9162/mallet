@@ -792,6 +792,16 @@ changes, never for selection changes or camera moves:
   materials read, tint and blend in gamma space by default (`$nosrgb`), so they are drawn
   in their own pass through a view of the image without the sRGB curve, where the
   graphics card has one; other shaders blend in linear light. Lines are drawn after them.
+- `func_smokevolume` entities are read into `Scene::smoke` (`mallet_vmf::smoke`), and
+  `render3d::smoke` runs their smoke as the Source SDK's `C_FuncSmokeVolume` does: the box
+  of the entity's brushes is filled with a grid of particles, those inside solid world
+  brushes left out and those within their radius of a wall faded, found with the same
+  six 100-unit brush traces; idle particles pair with a neighbour and glide into each
+  other's place, and all of them turn. A volume is filled anew when its keys, its box or
+  the brushes near it change, and only ramps when its density alone changes; a drag
+  moves the running smoke without refilling it. Each particle becomes a camera-facing
+  quad sorted and drawn among the game sprites. The game tints the particles with the
+  light at their place, which the preview does not sample, so they are drawn fully lit.
 - An `editor_text`, or an entity whose class has `worldtext()` such as point_worldtext,
   shows its `message` standing in the map (`world_text.rs`). The text is laid out as
   the game's `C_PointWorldText` lays it out: the first line's baseline starts at the

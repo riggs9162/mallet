@@ -189,6 +189,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] Material proxies: animated, scrolling and other proxy-driven textures. H++
 - [ ] Render effects: `rendercolor`, `renderamt`, render modes and bodygroups. H++
 - [ ] Particle systems drawn for `info_particle_system`, all or only selected ones. H++
+- [x] Smoke drawn for `func_smokevolume`, moving and fading near walls as in the game.
 - [ ] Rope preview with simulated sag for `move_rope` and `keyframe_rope`. H++
 - [ ] Selection glow around selected models. H++
 - [ ] Lightmap grid view with luxels tinted by brightness, including static prop luxels. Hammer, improved in H++

@@ -362,6 +362,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | `$selfillum` materials | Glow where their texture's alpha says |
 | `point_spotlight`, `beam_spotlight`, `env_lightglow`, `env_sun` | Beams, halos and glows, and the sun's glow in the sky |
 | `env_sprite`, `env_sprite_oriented` | Their sprite, drawn as the game draws it in both 3D views: render mode, colour, scale, orientation and animation; Glow sprites keep their size on screen, fade past 1200 units and hide behind walls. The preview also fogs them, scales them by the exposure and `HDRColorScale`, and hides named sprites that start off |
+| `func_smokevolume` | Its smoke in both 3D views, as the game's client fills the volume: a grid of particles `ParticleSpacingDistance` apart and `ParticleDrawWidth` wide, coloured between `Color1` and `Color2`, turning at `RotationSpeed` and drifting between places at `MovementSpeed`. Particles inside solid world brushes are left out and those near walls fade, and a change of `Density` ramps at `DensityRampSpeed`. The game also tints the smoke with the light around it; the preview shows it fully lit |
 | `env_fog_controller`, `env_skypaint` | Fog, and Garry's Mod's painted sky |
 
 The preview draws everything the textured view does and only adds light: sky, nodraw
