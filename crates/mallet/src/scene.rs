@@ -1899,8 +1899,9 @@ impl Scene {
             .collect()
     }
 
-    /// Every owner whose bounds touch the rectangle between two corners in a 2D view, as
-    /// a marquee selects.
+    /// Every owner whose centre cross lies inside the rectangle between two corners in a
+    /// 2D view, as a marquee selects. A brush the rectangle only crosses the edge of is
+    /// left out, so dragging over a large floor or wall does not pick it up.
     /// With `solids`, brushes of entities count as their own solids rather than entities.
     pub fn owners_touching(&self, axis: Axis2D, corner_a: DVec2, corner_b: DVec2, solids: bool) -> BTreeSet<Owner> {
         let (min, max) = (corner_a.min(corner_b), corner_a.max(corner_b));
@@ -1908,31 +1909,24 @@ impl Scene {
             .iter()
             .filter(|mesh| !mesh.decal && !mesh.geometry_bounds.is_empty())
             .filter(|mesh| {
-                let (low, high) = (
-                    axis.project(mesh.geometry_bounds.min),
-                    axis.project(mesh.geometry_bounds.max),
-                );
-                low.cmple(max).all() && high.cmpge(min).all()
+                let centre = axis.project(mesh.geometry_bounds.center());
+                centre.cmpge(min).all() && centre.cmple(max).all()
             })
             .filter_map(|mesh| picked(mesh, solids))
             .collect()
     }
 
-    /// Every owner whose bounds reach into a convex volume, given as planes whose normals
+    /// Every owner whose centre lies inside a convex volume, given as planes whose normals
     /// point inwards: `(normal, distance)` keeps the points where `normal · point >=
-    /// distance`. A box is out only when it lies wholly behind one plane, which is how a
-    /// rectangle dragged in the 3D view selects through its frustum.
+    /// distance`. This is how a rectangle dragged in the 3D view selects through its
+    /// frustum, picking only what is centred in the part of the view it covers.
     pub fn owners_in_volume(&self, planes: &[(DVec3, f64)], solids: bool) -> BTreeSet<Owner> {
-
         self.meshes
             .iter()
             .filter(|mesh| !mesh.decal && !mesh.geometry_bounds.is_empty())
             .filter(|mesh| {
-                let bounds = &mesh.geometry_bounds;
-                planes.iter().all(|(normal, distance)| {
-                    let farthest = DVec3::select(normal.cmpge(DVec3::ZERO), bounds.max, bounds.min);
-                    normal.dot(farthest) >= *distance
-                })
+                let centre = mesh.geometry_bounds.center();
+                planes.iter().all(|(normal, distance)| normal.dot(centre) >= *distance)
             })
             .filter_map(|mesh| picked(mesh, solids))
             .collect()
