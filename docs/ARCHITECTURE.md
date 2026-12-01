@@ -723,6 +723,11 @@ changes, never for selection changes or camera moves:
   bounds are outside the view frustum are skipped. Faces are one-sided, wound
   counter-clockwise from outside with back faces culled, so brushes look solid from
   outside and open from inside, as in Hammer.
+- VMT keys with a condition, such as `srgb?$alpha` or `!hdr?$envmaptint`, are settled
+  before a material is read (`settle_conditions`), as the material system settles them on
+  a PC with a modern graphics card: sRGB blending, HDR and the highest GPU level hold,
+  console and unknown conditions do not, and a key whose condition holds replaces the
+  plain one.
 - Materials carry their alpha mode from the VMT: `$alphatest` faces are cut out in the
   shader at `$alphatestreference`, and `$translucent` faces (or `$alpha` below 1) are kept
   out of the chunks, sorted back to front each frame and blended without writing depth.
@@ -798,7 +803,8 @@ changes, never for selection changes or camera moves:
   brushes left out and those within their radius of a wall faded, found with the same
   six 100-unit brush traces; idle particles pair with a neighbour and glide into each
   other's place, and all of them turn. A volume is filled anew when its keys, its box or
-  the brushes near it change, and only ramps when its density alone changes; a drag
+  the brushes near it change, and only ramps when its density alone changes (or takes
+  the new density at once with a ramp speed of 0); a drag
   moves the running smoke without refilling it. Each particle becomes a camera-facing
   quad sorted and drawn among the game sprites. The game tints the particles with the
   light at their place, which the preview does not sample, so they are drawn fully lit.
