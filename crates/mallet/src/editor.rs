@@ -439,6 +439,8 @@ pub struct Editor {
     /// Whether the Mallet Options window is showing, and a section an MCP tool asked for.
     pub options_open: bool,
     pub options_section: Option<String>,
+    /// Words for Mallet Options to search for when it next draws, set by the MCP tool.
+    pub options_search: Option<String>,
     /// Whether Help > About Mallet is showing.
     pub about_open: bool,
     /// Whether the Transform dialog is showing.
@@ -579,6 +581,7 @@ impl Default for Editor {
             compile_tab: None,
             options_open: false,
             options_section: None,
+            options_search: None,
             about_open: false,
             transform_open: false,
             clipboard: Clipboard::default(),

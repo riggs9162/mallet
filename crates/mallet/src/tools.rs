@@ -779,10 +779,11 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "show_options",
-            "Open or close Mallet Options, optionally on a section.",
+            "Open or close Mallet Options, optionally on a section, or searching every setting for words.",
             json!({
                 "open": { "type": "boolean" },
-                "section": { "type": "string", "enum": ["game", "tools", "compiling", "viewports", "lighting", "colors", "editing", "files", "texture_browser", "interface", "keyboard", "agents"] }
+                "search": { "type": "string", "description": "Words to search the settings for; shows every matching setting across all sections." },
+                "section": { "type": "string", "enum": ["game", "tools", "compiling", "viewports", "lighting", "sound", "colors", "editing", "files", "texture_browser", "interface", "keyboard", "agents"] }
             }),
             &[],
         ),
@@ -1717,6 +1718,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
         "show_options" => {
             editor.options_open = args.get("open").and_then(Value::as_bool).unwrap_or(true);
             editor.options_section = optional_string(args, "section")?.map(str::to_owned);
+            editor.options_search = optional_string(args, "search")?.map(str::to_owned);
             Ok(ToolResult::text(if editor.options_open {
                 "Mallet Options is open."
             } else {
