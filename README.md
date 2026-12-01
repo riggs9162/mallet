@@ -185,7 +185,7 @@ These follow Hammer++'s default keybindings.
 | F9 / Shift+F9 | Run Map: Hammer's normal compile dialog, or the compile window after Expert... / compile again with the preset used last |
 | Click | In 2D, click a brush's centre × or its outline to select it; in 3D, click it (or aim the crosshair at it in mouselook). Props are hit where their model is, so clicks through gaps reach what is behind; only when nothing else is hit does a prop's box count. Entities are selected whole; Ctrl+click adds or removes and Shift+click adds |
 | Hold the left button on an object (3D) | Every half second the selection steps to the next object behind it, under the cursor, so stacked objects can be reached without clicking again |
-| Click a selected object (3D) | Switch the gizmo between moving and scaling |
+| Click a selected object (3D) | Select only that object when others are selected too; otherwise switch the gizmo between moving and scaling |
 | Drag on empty space | Draw a rubber band; letting go selects everything it touches. In the 3D view that is everything whose box reaches into the part of the view the band covers. Ctrl toggles what it touches and Shift adds it |
 | Ctrl+drag | Paint select with the Selection tool: while Ctrl and the left button are held, everything the cursor passes over joins the selection, in the 2D and 3D views (in mouselook, everything the crosshair passes over). A stroke that starts on something already selected takes things off the selection instead. In a 2D view a stroke starts on an object; a Ctrl drag from empty space draws a box that adds, and one on the gizmo in 3D still drags the gizmo |
 | Drag the selection | Move it, with texture lock, in whole grid steps from where the drag started (Alt moves freely). The objects move as you drag, in every view, and the move undoes in one step. In the 3D view the drag slides along the floor or along a wall facing you, whichever the view looks at most squarely. A press only becomes a drag after the mouse moves 2 pixels. Hold Shift as the drag starts to clone: the original stays and the copy moves. Shift also clones when resizing, rotating and skewing with the handles, and with the 3D gizmo; the clone and its change undo together. Escape cancels a drag |
@@ -317,8 +317,9 @@ selection moves as you drag. In rotate mode the rings turn the selection around 
 (Shift snaps to 15°); in scale mode the cubes stretch one axis by whole grid steps while
 the opposite face stays put, and the centre cube scales evenly. Parts can be grabbed a
 few pixels outside where they are drawn. Click the gizmo's centre, or use the buttons
-under Transform in the side panel, to switch modes; clicking a selected object switches
-between moving and scaling. Hold Shift as a drag starts to clone. View > 3D Transform
+under Transform in the side panel, to switch modes; clicking the only selected object switches
+between moving and scaling, and clicking one of several selected objects selects just
+that one. Hold Shift as a drag starts to clone. View > 3D Transform
 Gizmo or the toolbar button hides it. Map > Snap to Half Grid snaps to half the grid size
 for finer moves.
 
