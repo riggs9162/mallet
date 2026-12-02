@@ -1155,6 +1155,18 @@ impl Editor {
         scene
     }
 
+    /// Builds a scene of another map on its own, saved at `path`, with its props' models,
+    /// its decals and what its own instances place, as the instance browser shows it.
+    pub fn preview_scene(&mut self, vmf: &Vmf, path: &Path) -> Scene {
+        let placed = self.instances.place_all(vmf, Some(path));
+        self.ensure_models(vmf.entities().chain(placed.entities()));
+        self.ensure_decal_sizes(vmf.entities().chain(placed.entities()));
+        let mut scene = Scene::build(vmf, &self.models, self.game_data.as_deref(), &self.decal_sizes);
+        scene.add_instances(placed, &self.models, self.game_data.as_deref(), &self.decal_sizes);
+        scene.instances_read = self.instances.generation();
+        scene
+    }
+
     /// Builds the scene again when a map an instance places has changed on disk since it
     /// was read, or a missing one has appeared. Returns whether it did.
     pub fn take_instance_changes(&mut self) -> bool {

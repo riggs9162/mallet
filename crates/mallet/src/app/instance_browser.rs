@@ -1,6 +1,6 @@
 //! The instance browser: every map an instance can place, found where VBSP looks for a
-//! `func_instance`'s `file`, with a wireframe preview to turn around, what each map holds,
-//! and the `$variables` it takes. Picking one sets the `file` of the selected instances or
+//! `func_instance`'s `file`, drawn by the 3D views' own renderer with its textures, models
+//! and lights to turn around, what each map holds, and the `$variables` it takes. Picking one sets the `file` of the selected instances or
 //! gives it to the entity tool, which then places `func_instance`s of it.
 
 use std::collections::{BTreeMap, HashSet};
@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use eframe::egui::{self, Color32, RichText};
+use eframe::egui_wgpu::RenderState;
 use egui_phosphor::regular as icon;
-use glam::{Vec2, Vec3};
+use glam::{DMat4, Vec2, Vec3};
 use mallet_vmf::geometry::{solid_faces, Bounds};
-use mallet_vmf::instance::{self, candidate_paths, INSTANCE_CLASS};
+use mallet_vmf::instance::{self, candidate_paths, FixupStyle, Placement, INSTANCE_CLASS};
 use mallet_vmf::Vmf;
 
 use super::asset_browser::{accent, muted, thousands, warning, Search, SearchBox};
@@ -19,6 +20,9 @@ use super::model_browser::Pick;
 use super::soundscape_browser::list_steps;
 use super::MalletApp;
 use crate::editor::{Editor, Tool};
+use crate::render3d::{CameraStyle, LightingInput, Renderer3D};
+use crate::scene::{Overlay, Scene};
+use crate::view3d::Camera3D;
 
 const LIST_WIDTH: f32 = 300.0;
 const ROW_HEIGHT: f32 = 20.0;
@@ -32,6 +36,9 @@ const MAX_EDGES: usize = 200_000;
 const CACHED_PREVIEWS: usize = 6;
 /// Degrees the preview turns each second while it turns by itself.
 const SPIN_SPEED: f32 = 12.0;
+/// The 3D preview's horizontal field of view, in degrees: narrow enough that a map seen
+/// whole is not stretched at its edges.
+const PREVIEW_FOV: f64 = 50.0;
 /// Folders never searched for instance maps.
 const SKIPPED_FOLDERS: [&str; 5] = [".git", ".svn", "target", "node_modules", "autosave"];
 
@@ -86,6 +93,38 @@ struct Preview {
     /// Whether the map has a `func_instance_origin`, which moves where it is placed from.
     custom_origin: bool,
     truncated: bool,
+    /// The map itself, which the 3D preview builds its scene from.
+    vmf: Option<Vmf>,
+}
+
+/// How the 3D preview draws the map, as the camera view can.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Look {
+    #[default]
+    Textured,
+    Lit,
+    Wireframe,
+}
+
+impl Look {
+    fn style(self) -> CameraStyle {
+        match self {
+            Self::Textured => CameraStyle::Textured,
+            Self::Lit => CameraStyle::Lit,
+            Self::Wireframe => CameraStyle::Wireframe,
+        }
+    }
+}
+
+/// The scene the 3D preview draws, and what it was built from.
+struct PreviewScene {
+    path: PathBuf,
+    /// The instance library's generation when it was built, so a changed instance map
+    /// builds it again.
+    generation: u64,
+    /// What each `$variable` was filled with.
+    replacements: Vec<(String, String)>,
+    scene: Scene,
 }
 
 /// What the browser asks for once it is drawn.
@@ -132,6 +171,12 @@ pub(super) struct InstanceBrowserState {
     loading: Option<(PathBuf, mpsc::Receiver<Result<Preview, String>>)>,
     orbit: Orbit,
     spin: bool,
+    look: Look,
+    /// The 3D preview's own renderer, so drawing another map never disturbs what the
+    /// viewports have cached of the open one; dropped when the window closes.
+    gpu: Option<Renderer3D>,
+    texture: Option<egui::TextureId>,
+    scene: Option<PreviewScene>,
     reveal: bool,
     window: Option<egui::Rect>,
 }
@@ -154,12 +199,19 @@ impl MalletApp {
         }
     }
 
-    pub(super) fn instance_browser_window(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+    pub(super) fn instance_browser_window(&mut self, ctx: &egui::Context, frame: &eframe::Frame, editor: &mut Editor) {
         if let Some(filter) = editor.instance_browser_filter.take() {
             self.instance_browser.filter = filter;
         }
+        let render_state = frame.wgpu_render_state();
         if !editor.instance_browser_open {
-            self.instance_browser.was_open = false;
+            let state = &mut self.instance_browser;
+            state.was_open = false;
+            state.gpu = None;
+            state.scene = None;
+            if let (Some(texture), Some(render_state)) = (state.texture.take(), render_state) {
+                render_state.renderer.write().free_texture(&texture);
+            }
             return;
         }
         if !self.instance_browser.was_open {
@@ -225,8 +277,9 @@ impl MalletApp {
                     .default_width(LIST_WIDTH)
                     .width_range(200.0..=480.0)
                     .show_inside(ui, |ui| state.list_pane(ui, current.as_deref(), steps, &mut commands));
-                egui::CentralPanel::default()
-                    .show_inside(ui, |ui| state.preview_pane(ui, current.as_deref(), &mut commands));
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    state.preview_pane(ui, current.as_deref(), &mut commands, editor, render_state)
+                });
             });
         state.window = shown.map(|shown| shown.response.rect);
         for command in commands {
@@ -256,6 +309,7 @@ impl MalletApp {
                     state.listing = None;
                     state.listing_load = None;
                     state.cache.clear();
+                    state.scene = None;
                     state.reveal = true;
                 }
             }
@@ -456,6 +510,7 @@ fn read_preview(path: &Path) -> Result<Preview, String> {
         parameters: Vec::new(),
         custom_origin: false,
         truncated: false,
+        vmf: None,
     };
     let mut classes: BTreeMap<String, usize> = BTreeMap::new();
     for entity in vmf.all_entities() {
@@ -506,6 +561,7 @@ fn read_preview(path: &Path) -> Result<Preview, String> {
     preview.classes = classes;
     preview.parameters.sort_by(|a, b| a.name.cmp(&b.name));
     preview.parameters.dedup_by(|a, b| a.name == b.name);
+    preview.vmf = Some(vmf);
     Ok(preview)
 }
 
@@ -783,7 +839,14 @@ impl InstanceBrowserState {
     }
 
     /// The preview of the selected map, what it holds, and the buttons to use it.
-    fn preview_pane(&mut self, ui: &mut egui::Ui, current: Option<&Path>, commands: &mut Vec<Command>) {
+    fn preview_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        current: Option<&Path>,
+        commands: &mut Vec<Command>,
+        editor: &mut Editor,
+        render_state: Option<&RenderState>,
+    ) {
         let Some(path) = self.selected.clone() else {
             ui.centered_and_justified(|ui| {
                 ui.label(RichText::new("Pick a map on the left to see it here").color(muted(ui)));
@@ -836,10 +899,18 @@ impl InstanceBrowserState {
         });
         ui.separator();
         let loading = self.loading.as_ref().is_some_and(|(loading, _)| *loading == path);
-        let orbit = &mut self.orbit;
-        let spin = &mut self.spin;
-        let Some(preview) = self
-            .cache
+        let Self {
+            orbit,
+            spin,
+            look,
+            gpu,
+            texture,
+            scene,
+            cache,
+            pick,
+            ..
+        } = self;
+        let Some(preview) = cache
             .iter()
             .find(|(cached, _)| *cached == path)
             .map(|(_, preview)| preview)
@@ -911,8 +982,52 @@ impl InstanceBrowserState {
                 }
                 ui.toggle_value(spin, format!("{} Turn", icon::ARROWS_CLOCKWISE))
                     .on_hover_text("Turn the preview by itself");
+                if render_state.is_some() {
+                    ui.separator();
+                    ui.selectable_value(look, Look::Textured, "Textured")
+                        .on_hover_text("Its textures and models, as the camera view draws them");
+                    ui.selectable_value(look, Look::Lit, "Lit")
+                        .on_hover_text("Lit by its own lights, as the lighting preview draws them");
+                    ui.selectable_value(look, Look::Wireframe, "Wireframe")
+                        .on_hover_text("Every brush edge");
+                }
             });
-            draw_preview(ui, preview, orbit, *spin);
+            let Some(render_state) = render_state else {
+                draw_preview(ui, preview, orbit, *spin);
+                return;
+            };
+            let generation = editor.instances.generation();
+            let in_use = current == Some(path.as_path());
+            let replacements = replacements(preview, editor, pick, in_use);
+            let stale = scene.as_ref().is_none_or(|built| {
+                built.path != path || built.generation != generation || built.replacements != replacements
+            });
+            if stale {
+                if let Some(vmf) = &preview.vmf {
+                    let placement = Placement {
+                        matrix: DMat4::IDENTITY,
+                        name: None,
+                        style: FixupStyle::None,
+                        replacements: replacements.clone(),
+                    };
+                    let placed = instance::place(vmf, &placement);
+                    *scene = Some(PreviewScene {
+                        path: path.clone(),
+                        generation,
+                        replacements,
+                        scene: editor.preview_scene(&placed, &path),
+                    });
+                }
+            }
+            let Some(built) = scene.as_ref() else {
+                return;
+            };
+            let target = GpuTarget {
+                render_state,
+                gpu,
+                texture,
+            };
+            render_preview(ui, preview, &built.scene, orbit, *spin, *look, editor, target);
         });
     }
 
@@ -1026,12 +1141,162 @@ fn details(ui: &mut egui::Ui, preview: &Preview) {
     });
 }
 
-/// Draws the map's brushes as lines and its point entities as dots, seen from `orbit`;
-/// dragging turns the view, the wheel zooms and a double-click frames it again.
-fn draw_preview(ui: &mut egui::Ui, preview: &Preview, orbit: &mut Orbit, spin: bool) {
+/// What each of the map's `$variables` stands for in the preview: the default its
+/// `func_instance_parms` gives, or, for the map the picked instance already places, that
+/// instance's own `replaceNN` value. Longest variable first, as VBSP replaces them.
+fn replacements(preview: &Preview, editor: &Editor, pick: &Pick, in_use: bool) -> Vec<(String, String)> {
+    let mut replacements: Vec<(String, String)> = preview
+        .parameters
+        .iter()
+        .filter(|parameter| !parameter.default.is_empty())
+        .map(|parameter| (parameter.name.clone(), parameter.default.clone()))
+        .collect();
+    let own = match pick {
+        Pick::Keys { ids, .. } if in_use => ids.first().and_then(|id| editor.entity(*id)).map(Placement::of),
+        _ => None,
+    };
+    for (variable, value) in own.map(|placement| placement.replacements).unwrap_or_default() {
+        replacements.retain(|(name, _)| *name != variable);
+        replacements.push((variable, value));
+    }
+    replacements.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    replacements
+}
+
+/// Where the 3D preview draws: the window's graphics card, the preview's own renderer
+/// and the egui texture that shows its picture.
+struct GpuTarget<'a> {
+    render_state: &'a RenderState,
+    gpu: &'a mut Option<Renderer3D>,
+    texture: &'a mut Option<egui::TextureId>,
+}
+
+/// Draws the map's scene with the 3D views' renderer, seen from `orbit` around its
+/// middle, with the axes where the instance's origin goes drawn over it; dragging turns
+/// the view, the wheel zooms and a double-click frames it again.
+#[allow(clippy::too_many_arguments)]
+fn render_preview(
+    ui: &mut egui::Ui,
+    preview: &Preview,
+    scene: &Scene,
+    orbit: &mut Orbit,
+    spin: bool,
+    look: Look,
+    editor: &mut Editor,
+    target: GpuTarget<'_>,
+) {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+    steer(ui, &response, orbit, spin);
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    let mut bounds = scene.bounds;
+    if bounds.is_empty() {
+        bounds = preview.bounds;
+    }
+    if bounds.is_empty() || rect.width() < 2.0 || rect.height() < 2.0 {
+        painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "This map is empty",
+            egui::FontId::proportional(14.0),
+            muted(ui),
+        );
+        return;
+    }
+    let camera = orbit_camera(&bounds, orbit, PREVIEW_FOV, rect);
+    let scale = ui.ctx().pixels_per_point();
+    let size = [
+        (rect.width() * scale).round().max(1.0) as u32,
+        (rect.height() * scale).round().max(1.0) as u32,
+    ];
+    let lighting = LightingInput {
+        options: &editor.config.lighting,
+        texture_lights: &editor.texture_lights,
+    };
+    let filter = editor.view_filter();
+    let renderer = target
+        .gpu
+        .get_or_insert_with(|| super::new_renderer(target.render_state));
+    let (view, recreated) = renderer.render(
+        0,
+        look.style(),
+        scene,
+        &Overlay::default(),
+        &camera,
+        size,
+        editor.materials.as_mut(),
+        &editor.models,
+        lighting,
+        filter,
+    );
+    let id = super::show_texture(target.render_state, target.texture, view, recreated);
+    if renderer.textures_loading() > 0 || (look == Look::Lit && renderer.lighting_pending()) {
+        ui.ctx().request_repaint();
+    }
+    let full = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+    painter.image(id, rect, full, Color32::WHITE);
+    let radius = (bounds.size().length() * 0.5).max(32.0);
+    draw_origin(&painter, &camera, rect, (radius * 0.08).max(16.0));
+    painter.text(
+        rect.left_bottom() + egui::vec2(8.0, -6.0),
+        egui::Align2::LEFT_BOTTOM,
+        "Drag to turn, wheel to zoom. The axes mark where the instance's origin goes.",
+        egui::FontId::proportional(11.0),
+        Color32::from_white_alpha(170),
+    );
+}
+
+/// A camera looking at the middle of `bounds` from `orbit`, far enough back that all of
+/// it fits in `rect` at zoom 1.
+fn orbit_camera(bounds: &Bounds, orbit: &Orbit, fov: f64, rect: egui::Rect) -> Camera3D {
+    let mut camera = Camera3D::new();
+    camera.yaw = f64::from(orbit.yaw);
+    camera.pitch = -f64::from(orbit.pitch);
+    camera.fov = fov;
+    camera.aspect = f64::from(rect.width() / rect.height());
+    let radius = (bounds.size().length() * 0.5).max(32.0);
+    let across = (fov * 0.5).to_radians();
+    let down = (across.tan() / camera.aspect).atan();
+    let distance = radius / across.min(down).sin() / f64::from(orbit.zoom);
+    camera.position = bounds.center() - camera.forward() * distance;
+    camera.far = (distance + radius * 4.0).max(4096.0);
+    camera
+}
+
+/// Draws the X, Y and Z axes at the map's origin as `camera` sees it in `rect`.
+fn draw_origin(painter: &egui::Painter, camera: &Camera3D, rect: egui::Rect, length: f64) {
+    let right = camera.right();
+    let forward = camera.forward();
+    let up = right.cross(forward);
+    let focal = f64::from(rect.width()) * 0.5 / (camera.fov * 0.5).to_radians().tan();
+    let middle = rect.center();
+    let project = |point: glam::DVec3| -> Option<egui::Pos2> {
+        let offset = point - camera.position;
+        let depth = offset.dot(forward);
+        (depth > 1.0).then(|| {
+            egui::pos2(
+                middle.x + (offset.dot(right) * focal / depth) as f32,
+                middle.y - (offset.dot(up) * focal / depth) as f32,
+            )
+        })
+    };
+    let Some(origin) = project(glam::DVec3::ZERO) else {
+        return;
+    };
+    for (direction, colour) in [
+        (glam::DVec3::X, Color32::from_rgb(0xe0, 0x50, 0x50)),
+        (glam::DVec3::Y, Color32::from_rgb(0x50, 0xc0, 0x50)),
+        (glam::DVec3::Z, Color32::from_rgb(0x50, 0x80, 0xe0)),
+    ] {
+        if let Some(tip) = project(direction * length) {
+            painter.line_segment([origin, tip], egui::Stroke::new(2.0_f32, colour));
+        }
+    }
+}
+
+/// Turns and zooms `orbit` by what the pointer did on the preview, and turns it by itself
+/// while `spin` is on.
+fn steer(ui: &egui::Ui, response: &egui::Response, orbit: &mut Orbit, spin: bool) {
     if response.dragged() {
         let delta = response.drag_delta();
         orbit.yaw -= delta.x * 0.4;
@@ -1051,6 +1316,15 @@ fn draw_preview(ui: &mut egui::Ui, preview: &Preview, orbit: &mut Orbit, spin: b
         orbit.yaw = (orbit.yaw + SPIN_SPEED * dt) % 360.0;
         ui.ctx().request_repaint();
     }
+}
+
+/// Draws the map's brushes as lines and its point entities as dots, seen from `orbit`,
+/// when there is no graphics card to draw it with the 3D views' renderer.
+fn draw_preview(ui: &mut egui::Ui, preview: &Preview, orbit: &mut Orbit, spin: bool) {
+    let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    steer(ui, &response, orbit, spin);
     if preview.bounds.is_empty() {
         painter.text(
             rect.center(),

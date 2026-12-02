@@ -2395,7 +2395,7 @@ impl MalletApp {
         self.model_browser_window(ctx, editor);
         self.soundscape_browser_window(ctx, editor);
         self.sky_browser_window(ctx, editor);
-        self.instance_browser_window(ctx, editor);
+        self.instance_browser_window(ctx, frame, editor);
         self.options_window(ctx, editor);
         self.about_window(ctx, editor);
         self.transform_window(ctx, editor);
