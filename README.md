@@ -266,9 +266,13 @@ many instances.
 
 Tools > Instance Browser lists every map an instance in this map can place: the maps beside
 it and in each `instances` folder beside it or above it, grouped by folder and named the way
-the `file` key needs them. Picking one shows it as a wireframe you can turn and zoom, with
-the 3D, Top, Front and Side buttons to look at it squarely and axes where the instance's
-origin goes, next to its size, its brushes and entities by class, the instances inside it
+the `file` key needs them. Picking one shows it in 3D the way the camera view draws a map,
+with its textures, its props' real models and the instances inside it, to turn and zoom:
+Textured, Lit (lit by its own lights, with shadows, as the lighting preview lights it) or
+Wireframe, with the 3D, Top, Front and Side buttons to look at it squarely and axes where
+the instance's origin goes. Its `$variables` are filled with their defaults, or with the
+selected instance's own `replace` keys when it already places that map. Beside the preview
+are its size, its brushes and entities by class, the instances inside it
 and the `$variables` its `func_instance_parms` declares with their types and defaults.
 Use (or a double-click) sets it as the `file` of the selected instances, or, with none
 selected, gives it to the entity tool, which then places `func_instance`s of it. Open in a

@@ -157,9 +157,13 @@ checks a patched scene against a built one after each kind of edit.
 the open map's folder and every `instances` folder beside it or above it, a few levels
 deep, and names each map it finds by the shortest path that `instance::candidate_paths`
 leads back to that same file, so the name it writes into `file` is one VBSP resolves the
-same way. A picked map is read on another thread into brush edges, point entities and the
-`parmNN` keys of its `func_instance_parms`, and drawn with the egui painter as a turnable
-wireframe. It shares the model browser's `Pick`: the selected instances' key, or
+same way. A picked map is read on another thread, with the `parmNN` keys of its
+`func_instance_parms`, then placed at the origin by `instance::place` with those defaults,
+or the picked instance's own `replaceNN` values, filled in. `Editor::preview_scene` builds
+a `Scene` of it with its models, decals and nested instances, and a second `Renderer3D`,
+owned by the browser and dropped when it closes, draws it from an orbiting `Camera3D` in
+any camera style, so the viewports' caches of the open map are never disturbed. Without
+a graphics card it falls back to a wireframe drawn with the egui painter. It shares the model browser's `Pick`: the selected instances' key, or
 `Editor::new_instance`, which `entity_tool_keys` gives new `func_instance` entities.
 
 ## Selection
