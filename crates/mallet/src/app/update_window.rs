@@ -102,6 +102,46 @@ fn display_version(release: &Release) -> String {
         .map_or_else(|| release.tag.clone(), |version| version.to_string())
 }
 
+/// One line of release notes as the Update Mallet window shows it.
+#[derive(Debug, PartialEq, Eq)]
+enum NoteLine {
+    Heading(String),
+    Text(String),
+    Gap,
+}
+
+/// Release notes made readable without a Markdown renderer: headings lose their `#`, the
+/// `<details>` wrapper GitHub folds the commit list in goes, and runs of blank lines become
+/// one gap.
+fn note_lines(notes: &str) -> Vec<NoteLine> {
+    let mut lines = Vec::new();
+    for raw in notes.lines() {
+        let line = raw.trim();
+        if matches!(line, "<details>" | "</details>") {
+            continue;
+        }
+        let line = line
+            .trim_start_matches("<summary>")
+            .trim_end_matches("</summary>")
+            .trim();
+        let next = if line.is_empty() {
+            NoteLine::Gap
+        } else if line.starts_with('#') {
+            NoteLine::Heading(line.trim_start_matches('#').trim().to_owned())
+        } else {
+            NoteLine::Text(line.to_owned())
+        };
+        let repeated_gap = next == NoteLine::Gap && matches!(lines.last(), None | Some(NoteLine::Gap));
+        if !repeated_gap {
+            lines.push(next);
+        }
+    }
+    while lines.last() == Some(&NoteLine::Gap) {
+        lines.pop();
+    }
+    lines
+}
+
 impl MalletApp {
     /// Runs the start-up check once, takes in the answers of checks and installs, and
     /// draws the Update Mallet window.
@@ -287,10 +327,21 @@ impl MalletApp {
                     });
                 ui.add_space(6.0);
                 if let Some(release) = &available {
-                    if !release.notes.trim().is_empty() {
+                    let lines = note_lines(&release.notes);
+                    if !lines.is_empty() {
                         ui.label(RichText::new("What's new").strong());
                         egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                            ui.label(release.notes.trim());
+                            for line in &lines {
+                                match line {
+                                    NoteLine::Heading(text) => {
+                                        ui.label(RichText::new(text).strong());
+                                    }
+                                    NoteLine::Text(text) => {
+                                        ui.label(text);
+                                    }
+                                    NoteLine::Gap => ui.add_space(4.0),
+                                };
+                            }
                         });
                         ui.add_space(6.0);
                     }
@@ -406,5 +457,43 @@ impl MalletApp {
         if !open || later {
             self.updates.open = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_notes_lose_their_markup() {
+        let notes = "## Additions
+- Added a thing.
+
+
+<details>
+<summary>2 commits in this release</summary>
+
+- abc Fix
+</details>
+
+";
+        let text = |line: &str| NoteLine::Text(line.to_owned());
+        assert_eq!(
+            note_lines(notes),
+            vec![
+                NoteLine::Heading("Additions".to_owned()),
+                text("- Added a thing."),
+                NoteLine::Gap,
+                text("2 commits in this release"),
+                NoteLine::Gap,
+                text("- abc Fix"),
+            ]
+        );
+        assert!(note_lines(
+            "  
+
+"
+        )
+        .is_empty());
     }
 }
