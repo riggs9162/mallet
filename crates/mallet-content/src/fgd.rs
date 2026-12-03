@@ -128,7 +128,17 @@ impl GameData {
     /// the same name, as in Hammer. Mallet's own classes ([`EDITOR_CLASSES`]) come first,
     /// so a file that has one of them replaces it.
     pub fn load(paths: &[PathBuf]) -> Result<Self, String> {
-        let mut raw = RawData::default();
+        Self::load_with_includes(paths, None)
+    }
+
+    /// Reads FGD files as [`GameData::load`] does. An `@include` is looked for beside the
+    /// file that names it and then in `include_folder`, the way Hammer also finds it in
+    /// its own `bin` folder, so a custom FGD kept elsewhere can still include `base.fgd`.
+    pub fn load_with_includes(paths: &[PathBuf], include_folder: Option<&Path>) -> Result<Self, String> {
+        let mut raw = RawData {
+            include_folder: include_folder.map(Path::to_owned),
+            ..RawData::default()
+        };
         raw.parse(EDITOR_CLASSES, None)?;
         for path in paths {
             raw.read_file(path)?;
@@ -188,6 +198,8 @@ struct RawData {
     files: Vec<PathBuf>,
     /// Canonical paths of the files read, so each is read once.
     seen: Vec<PathBuf>,
+    /// Where an `@include` is looked for when it is not beside the file that names it.
+    include_folder: Option<PathBuf>,
 }
 
 impl RawData {
@@ -202,6 +214,21 @@ impl RawData {
         let text = String::from_utf8_lossy(&bytes);
         self.parse(&text, path.parent())
             .map_err(|error| format!("{}: {error}", path.display()))
+    }
+
+    /// The file an `@include` names: beside the including file when it is there, else in
+    /// the include folder when it is there, else beside the including file so reading it
+    /// reports the missing file.
+    fn include_path(&self, folder: Option<&Path>, file: &str) -> Option<PathBuf> {
+        let beside = folder.map(|folder| folder.join(file));
+        if beside.as_deref().is_some_and(Path::is_file) {
+            return beside;
+        }
+        let fallback = self.include_folder.as_ref().map(|folder| folder.join(file));
+        if fallback.as_deref().is_some_and(Path::is_file) {
+            return fallback;
+        }
+        beside
     }
 
     fn parse(&mut self, text: &str, folder: Option<&Path>) -> Result<(), String> {
@@ -221,8 +248,8 @@ impl RawData {
             let kind = match directive.as_str() {
                 "include" => {
                     let file = parser.string()?;
-                    if let Some(folder) = folder {
-                        self.read_file(&folder.join(file))?;
+                    if let Some(path) = self.include_path(folder, &file) {
+                        self.read_file(&path)?;
                     }
                     continue;
                 }
