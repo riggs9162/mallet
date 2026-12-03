@@ -514,15 +514,16 @@ impl Camera3D {
         ))
     }
 
-    /// Labels every edge of a box with its length, centred on the edge where it shows,
-    /// as the 2D views label the selection and the Block tool's box. Edges behind the
-    /// camera, outside the view or too short on screen to fit their label get none.
+    /// Labels the edges of a box that face the camera with their lengths, centred on the
+    /// edge where it shows, as the 2D views label the selection and the Block tool's box.
+    /// An edge faces the camera when either face it borders does. Edges behind the camera,
+    /// outside the view or too short on screen to fit their label get none.
     pub fn draw_box_measurements(&self, canvas: &mut dyn Canvas, rect: Rect, bounds: &Bounds, color: Color32) {
         /// Rough width of one label character, in pixels, for centring.
         const CHAR_PIXELS: f32 = 7.0;
         /// Height of a label line, in pixels.
         const LINE_PIXELS: f32 = 14.0;
-        for [a, b] in box_edges(bounds) {
+        for [a, b] in box_edges(bounds).into_iter().filter(|edge| self.edge_faces_camera(bounds, *edge)) {
             let (Some(from), Some(to)) = (self.project(rect, a), self.project(rect, b)) else {
                 continue;
             };
@@ -535,6 +536,16 @@ impl Camera3D {
             let at = middle - egui::vec2(text_pixels / 2.0, LINE_PIXELS / 2.0);
             canvas.label(at, &text, color);
         }
+    }
+
+    /// Whether either face of a box that borders one of its edges faces the camera.
+    fn edge_faces_camera(&self, bounds: &Bounds, [a, b]: [DVec3; 2]) -> bool {
+        let middle = (a + b) * 0.5;
+        let center = bounds.center();
+        (0..3).filter(|&axis| a[axis] == b[axis]).any(|axis| {
+            let outward = if middle[axis] >= center[axis] { 1.0 } else { -1.0 };
+            (self.position[axis] - middle[axis]) * outward > 0.0
+        })
     }
 
     /// Draws every wireframe in perspective, clipping edges at the near plane. Selected
