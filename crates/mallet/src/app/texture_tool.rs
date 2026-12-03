@@ -279,17 +279,51 @@ fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usi
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let arrow = |glyph| egui::Button::new(RichText::new(glyph).size(8.0)).min_size(egui::vec2(14.0, 10.0));
-            if ui.add(arrow(icon::CARET_UP)).clicked() {
-                *value += step;
-                changed = true;
-            }
-            if ui.add(arrow(icon::CARET_DOWN)).clicked() {
-                *value -= step;
+            let up = ui.add(arrow(icon::CARET_UP));
+            let up = held_steps(ui, &up);
+            let down = ui.add(arrow(icon::CARET_DOWN));
+            let down = held_steps(ui, &down);
+            if up != down {
+                *value += step * (f64::from(up) - f64::from(down));
                 changed = true;
             }
         });
     });
     changed
+}
+
+/// Seconds a spin arrow has to be held before it starts repeating.
+const REPEAT_DELAY: f64 = 0.4;
+
+/// How many steps a spin arrow takes this frame. Pressing it takes one step at once; holding
+/// it past [`REPEAT_DELAY`] keeps stepping, starting at 8 steps a second and speeding up to
+/// 40 a second after a few seconds.
+fn held_steps(ui: &egui::Ui, response: &egui::Response) -> u32 {
+    let id = response.id.with("held_steps");
+    if !response.is_pointer_button_down_on() {
+        ui.data_mut(|data| data.remove::<(f64, u32)>(id));
+        return 0;
+    }
+    let now = ui.input(|input| input.time);
+    ui.ctx().request_repaint();
+    let Some((start, taken)) = ui.data(|data| data.get_temp::<(f64, u32)>(id)) else {
+        ui.data_mut(|data| data.insert_temp(id, (now, 1)));
+        return 1;
+    };
+    let total = 1 + repeats_after(now - start - REPEAT_DELAY);
+    ui.data_mut(|data| data.insert_temp(id, (start, total)));
+    total.saturating_sub(taken)
+}
+
+/// Repeated steps taken in `held` seconds of repeating, at a rate that climbs from 8 to 40
+/// steps a second over the first four seconds.
+fn repeats_after(held: f64) -> u32 {
+    if held <= 0.0 {
+        return 0;
+    }
+    let ramp = held.min(4.0);
+    let steps = 8.0 * ramp + 4.0 * ramp * ramp + 40.0 * (held - 4.0).max(0.0);
+    steps as u32
 }
 
 /// Whether the selected faces disagree on a value.
