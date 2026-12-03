@@ -53,6 +53,8 @@ pub enum ProblemKind {
     MissingParent,
     MissingInstance,
     OutsideMap,
+    /// The leak line shown says the map leaks.
+    Leak,
 }
 
 impl ProblemKind {
@@ -72,6 +74,7 @@ impl ProblemKind {
             Self::MissingParent => "Missing parent",
             Self::MissingInstance => "Instance not shown",
             Self::OutsideMap => "Brush at the map border",
+            Self::Leak => "Map leaks",
         }
     }
 }
@@ -104,7 +107,8 @@ impl Problem {
             | ProblemKind::UnknownClass
             | ProblemKind::MissingParent
             | ProblemKind::MissingInstance
-            | ProblemKind::OutsideMap => false,
+            | ProblemKind::OutsideMap
+            | ProblemKind::Leak => false,
         }
     }
 
@@ -270,6 +274,21 @@ impl Editor {
                 continue;
             }
             self.check_entity(entity, owner, &names, &mut models, &mut problems);
+        }
+        if let Some(leak) = self.pointfile.as_ref().filter(|_| !self.leak_stale()) {
+            let mut detail = format!("{}.", leak.summary());
+            if let Some(hole) = &leak.hole {
+                for note in &hole.notes {
+                    detail.push(' ');
+                    detail.push_str(note);
+                }
+            }
+            problems.push(Problem {
+                kind: ProblemKind::Leak,
+                object: leak.source.as_ref().map(|source| Owner::Entity(source.entity)),
+                detail,
+                items: Vec::new(),
+            });
         }
         for problem in &self.scene.instance_problems {
             problems.push(Problem {
