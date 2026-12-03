@@ -1220,7 +1220,8 @@ impl ToolKind {
     /// Every existing program that could be this tool, best first: the game's 64-bit
     /// tools, its 32-bit ones and the Hammer++ builds, or for SourceCubemap and the game,
     /// the usual install places. On Linux these are the game's own Linux tools, the
-    /// Tools++ builds in its folders or on `PATH`, and the game's start script; Windows
+    /// Tools++ builds in its folders or on `PATH`, and the game's start script, then its
+    /// Windows build, which the compile starts through Steam and Proton; other Windows
     /// programs are left out, as they cannot be started there.
     pub fn candidates(self, game_dir: Option<&Path>) -> Vec<PathBuf> {
         let root = game_dir.and_then(Path::parent);
@@ -1276,7 +1277,12 @@ impl ToolKind {
                     }
                 }
                 #[cfg(not(windows))]
-                add(root.join("hl2.sh"));
+                {
+                    add(root.join("hl2.sh"));
+                    for name in ["bin/win64/gmod.exe", "gmod.exe", "hl2.exe", "hl2_win64.exe"] {
+                        add(root.join(name));
+                    }
+                }
             }
             _ => {
                 let Some(root) = root else { return found };
