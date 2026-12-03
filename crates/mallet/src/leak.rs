@@ -49,8 +49,6 @@ const UNSEALING_TOOLS: &[&str] = &[
     "toolsorigin",
     "toolsfog",
     "toolsblock_los",
-    "toolsblocklight",
-    "toolsblockbullets",
     "toolsskyfog",
     "toolsinvisibleladder",
     "toolscontrolclip",
