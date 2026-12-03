@@ -403,12 +403,17 @@ a cache shared by all tabs, with the error for each model that failed.
 
 ## Entity classes
 
-`GameData` reads FGD files, following `@include`, and merges each class with its base
+`GameData` reads FGD files, following `@include` (beside the including file, then in the
+folder `GameData::load_with_includes` is given, which the editor sets to the game's `bin`
+folder as Hammer finds includes in its own), and merges each class with its base
 classes: keyvalues with types, defaults, help and choices, spawnflags, inputs and outputs,
 and the `size()`, `color()`, `studio()`, `iconsprite()`, `sprite()` and `worldtext()` helpers. Base classes have their
 own namespace, since `base.fgd` has both a `Light` base class and a `light` point class.
 Mallet reads the FGD in the game's `bin` folder named after the game folder (such as
-`garrysmod.fgd`) unless Tools > Game Data Files picks others. The scene uses a class's
+`garrysmod.fgd`) unless `Config::fgds` lists others. Adding files in Options or Tools >
+Add Game Data Files (`Editor::add_fgds`) seeds that list with the default FGD, so added
+classes join the game's; `Editor::fgd_error` keeps the last read failure for Options to
+show. The scene uses a class's
 size and colour for point entities and shows its `studio()` model, such as the player
 figure of `info_player_start`. New entities start with their class's defaults.
 

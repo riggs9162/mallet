@@ -685,7 +685,12 @@ folder is set yet, and Keyboard lists every shortcut as key caps, which the sear
 by action or by key.
 
 - **Game**: the game folder, the Steam folder searched for an installed game, mounted
-  games and FGD files.
+  games and FGD files. Add FGD files... reads your own FGDs after the game's, so their
+  classes join the game's ones and a class of the same name replaces the game's, as in
+  Hammer's Game Data files list. Each added file has a remove button, and Use only the
+  game's own FGD goes back to the default. An `@include` is looked for beside the FGD and
+  then in the game's `bin` folder, so a custom FGD kept anywhere can include `base.fgd`.
+  When a file cannot be read, the card says why.
 - **Compile tools**: VBSP, VVIS, VRAD, VBSPInfo, BSPZip, SourceCubemap and the game, each
   found automatically, with a menu of every copy found, including 64-bit and Hammer++
   builds.
