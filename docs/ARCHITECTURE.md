@@ -1183,6 +1183,12 @@ through `Editor::apply_edit` so it stays undoable. A tool that reads or draws mu
 game's content is a content tool instead: name it in `CONTENT_TOOLS` and have it return a
 `Job`.
 
+## Updates
+
+`update.rs` checks GitHub for a newer release, downloads and verifies it, and swaps it in for
+the running program. `app/update_window.rs` draws the update notice in the menu bar and the
+Update Mallet window.
+
 ## Roadmap
 
 [ROADMAP.md](ROADMAP.md) lists the Hammer and Hammer++ features still to come, grouped

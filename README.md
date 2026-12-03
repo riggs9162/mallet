@@ -17,6 +17,7 @@ Hammer's displacements with painting, sewing and blended textures, a
 model browser with thumbnails and a preview you can turn, and
 a Hammer++-style 3D Lighting Preview that lights the map with every Source light entity, and a
 sound preview that plays the map's soundscapes and ambient sounds as the game would.
+Mallet also checks for newer releases and can install one in place.
 It is a work in progress: see the [roadmap](docs/ROADMAP.md) for what comes next.
 
 ## Running
@@ -73,6 +74,32 @@ opens instead of stopping Mallet.
 
 Without a path it starts with a new, empty map, like Hammer. You can also open a map with
 File > Open or by dropping a `.vmf` or `.mallet` file onto the window.
+
+## Updates
+
+Mallet checks the releases at github.com/riggs9162/mallet when it starts, at most once every
+six hours. A debug build made for development never checks by itself. To turn the check off,
+go to Edit > Mallet Options > Interface and switch off "Check for updates when Mallet starts"
+in the Updates card.
+
+When a newer release exists, the menu bar shows an "Update available" button with its
+version. It opens the Update Mallet window, with the installed and new versions, the release
+notes and the buttons Install and Restart, Release Page, Skip This Version and Later.
+
+Install and Restart downloads the release's Windows program (or the Linux `.tar.gz`) into the
+folder Mallet runs from, checks it against the release's published SHA-256 checksum and swaps
+it in for the running program. On Windows the old program is renamed to `mallet.exe.old` and
+deleted the next time Mallet starts. Mallet then closes the normal way, so it still asks about
+maps with unsaved changes. Cancel keeps it open, and the new version starts next time instead.
+When it does close, the new version starts with the map that was in front reopened.
+
+If Mallet's folder cannot be written to, or the checksum does not match, nothing is replaced,
+and the window offers the release page to download it by hand. If a release's Linux download
+is not uploaded yet (it is built a few minutes after the Windows one), the window says so and
+asks you to try again shortly.
+
+Help > Check for Updates... checks at once and opens the same window, even for a skipped
+version. Help > About Mallet shows whether this is the newest version.
 
 ## The .mallet format
 
@@ -727,8 +754,9 @@ by action or by key.
   Windows file types.
 - **Texture browser**: scrolling, thumbnail size, loading threads and how many
   thumbnails stay in memory.
-- **Interface**: the size of menus, panels and text, vertical sync, and whether your
-  Discord profile shows the map you are editing (Rich Presence, on by default).
+- **Interface**: the size of menus, panels and text, vertical sync, whether your
+  Discord profile shows the map you are editing (Rich Presence, on by default), and
+  whether Mallet checks for a newer release when it starts (see [Updates](#updates)).
 - **Keyboard** and **Automation**: the key bindings, and whether the MCP server runs and on
   which port.
 
