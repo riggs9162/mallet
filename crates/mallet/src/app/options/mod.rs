@@ -217,6 +217,10 @@ pub(super) enum Command {
     ChooseGame(PathBuf),
     DetectGame,
     ChooseFgds(Vec<PathBuf>),
+    /// Read these FGD files after the ones already read.
+    AddFgds(Vec<PathBuf>),
+    /// Stop reading the FGD file at this place in the list.
+    RemoveFgd(usize),
     /// Mount the game folder again, after the mounted games changed.
     Remount,
 }
@@ -279,6 +283,8 @@ impl MalletApp {
                     None => Err("No known Source game was found in the Steam libraries".to_owned()),
                 },
                 Command::ChooseFgds(paths) => editor.choose_fgds(paths).map(|_| ()),
+                Command::AddFgds(paths) => editor.add_fgds(paths).map(|_| ()),
+                Command::RemoveFgd(index) => editor.remove_fgd(index).map(|_| ()),
                 Command::Remount => match editor.game_dir().map(PathBuf::from) {
                     Some(folder) => {
                         let fgds = editor.config.fgds.clone();

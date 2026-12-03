@@ -707,7 +707,7 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "set_fgds",
-            "Read entity classes from these FGD files instead of the game's default FGD, and remember the choice.",
+            "Read entity classes from exactly these FGD files, in order, in place of the game's default FGD, and              remember the choice. To add to the game's classes, list its default FGD first (get_settings shows the              current list). An empty list goes back to the default. @include looks beside the file, then in the              game's bin folder.",
             json!({ "paths": { "type": "array", "items": { "type": "string" } } }),
             &["paths"],
         ),

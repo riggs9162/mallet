@@ -754,7 +754,7 @@ impl MalletApp {
                         choose_game = true;
                         ui.close_menu();
                     }
-                    if ui.button("Game Data Files (FGD)...").clicked() {
+                    if ui.button("Add Game Data Files (FGD)...").clicked() {
                         choose_fgds = true;
                         ui.close_menu();
                     }
@@ -2793,10 +2793,11 @@ fn load_game_content(editor: &mut Editor) {
     }
 }
 
-/// Asks for the FGD files to read entity classes from, reads them and remembers them.
+/// Asks for FGD files to read entity classes from as well as the ones already read, reads
+/// them and remembers them.
 fn choose_fgd_files(editor: &mut Editor) {
     let mut dialog = rfd::FileDialog::new()
-        .set_title("Choose the game's FGD files")
+        .set_title("Add FGD files")
         .add_filter("Forge Game Data", &["fgd"]);
     if let Some(bin) = editor
         .game_dir()
@@ -2808,8 +2809,8 @@ fn choose_fgd_files(editor: &mut Editor) {
     let Some(paths) = dialog.pick_files() else {
         return;
     };
-    if let Err(error) = editor.choose_fgds(paths) {
-        editor.message = error;
+    if let Err(error) = editor.add_fgds(paths) {
+        editor.message = format!("Could not read the FGD files: {error}");
     }
 }
 

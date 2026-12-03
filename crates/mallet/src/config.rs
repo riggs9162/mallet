@@ -70,7 +70,8 @@ pub struct Config {
     /// Steam's install folder, searched with its libraries for a game to use; `None` for
     /// the usual place.
     pub steam_dir: Option<PathBuf>,
-    /// FGD files chosen instead of the game's default one; empty to use the default.
+    /// FGD files to read, in order, in place of the game's default one; empty to use the
+    /// default. Adding files in Options puts the default first, so they add to its classes.
     pub fgds: Vec<PathBuf>,
     /// Games listed in Garry's Mod's `cfg/mount.cfg` that Mallet leaves unmounted.
     pub unmounted_games: Vec<String>,

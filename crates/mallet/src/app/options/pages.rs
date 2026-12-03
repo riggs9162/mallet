@@ -141,26 +141,58 @@ pub(super) fn game(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, comm
     }
 
     form.card(ui, "Entity classes", |ui, form| {
-        form.block(ui, "entity classes fgd forge game data files", |ui| {
-            match editor.game_data.as_deref() {
-                Some(data) => {
-                    ui.label(format!("{} classes loaded from:", data.len()));
-                    for file in &data.files {
-                        ui.add(
-                            egui::Label::new(RichText::new(file.display().to_string()).size(12.0).monospace().color(muted(ui)))
-                                .truncate(),
-                        );
+        form.note(
+            ui,
+            "Entities read their classes from these FGD files, in order; a later file's class replaces one of the              same name. Added files join the game's own FGD, as in Hammer's Game Data files list.",
+        );
+        form.block(ui, "entity classes fgd forge game data files add remove", |ui| {
+            let custom = !editor.config.fgds.is_empty();
+            let list = editor.fgd_list();
+            if list.is_empty() {
+                ui.label(RichText::new("No FGD is chosen and the game has none, so entities show plain keys.").color(WARNING));
+            }
+            for (index, path) in list.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    if custom {
+                        if ui
+                            .small_button(icon::X)
+                            .on_hover_text("Stop reading this FGD file")
+                            .clicked()
+                        {
+                            commands.push(Command::RemoveFgd(index));
+                        }
+                    } else {
+                        ui.label(RichText::new("Game's own").color(muted(ui)));
                     }
+                    ui.add(egui::Label::new(RichText::new(path.display().to_string()).size(12.0).monospace()).truncate());
+                });
+            }
+            if let Some(data) = editor.game_data.as_deref() {
+                let included: Vec<&PathBuf> = data
+                    .files
+                    .iter()
+                    .filter(|file| !list.iter().any(|chosen| chosen == *file))
+                    .collect();
+                let text = match included.len() {
+                    0 => format!("{} classes loaded.", data.len()),
+                    1 => format!("{} classes loaded, with 1 more file read through @include.", data.len()),
+                    count => format!("{} classes loaded, with {count} more files read through @include.", data.len()),
+                };
+                let label = ui.label(RichText::new(text).color(muted(ui)));
+                if !included.is_empty() {
+                    let names: Vec<String> = included.iter().map(|file| file.display().to_string()).collect();
+                    label.on_hover_text(names.join("
+"));
                 }
-                None => {
-                    ui.label(RichText::new("No FGD is loaded, so entities show plain keys.").color(WARNING));
-                }
+            }
+            if let Some(error) = &editor.fgd_error {
+                ui.add(egui::Label::new(RichText::new(format!("Could not read the FGD files: {error}")).color(ERROR)).wrap());
             }
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button(format!("{} Choose FGD files...", icon::FILE_PLUS)).clicked() {
+                if ui.button(format!("{} Add FGD files...", icon::FILE_PLUS)).clicked() {
                     let mut dialog = rfd::FileDialog::new()
-                        .set_title("Choose the game's FGD files")
+                        .set_title("Add FGD files")
                         .add_filter("Forge Game Data", &["fgd"]);
                     if let Some(bin) = editor
                         .game_dir()
@@ -170,14 +202,13 @@ pub(super) fn game(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, comm
                         dialog = dialog.set_directory(bin);
                     }
                     if let Some(paths) = dialog.pick_files() {
-                        commands.push(Command::ChooseFgds(paths));
+                        commands.push(Command::AddFgds(paths));
                     }
                 }
-                let custom = !editor.config.fgds.is_empty();
                 if ui
                     .add_enabled(
                         custom,
-                        egui::Button::new(format!("{} Use the game's own FGD", icon::ARROW_COUNTER_CLOCKWISE)),
+                        egui::Button::new(format!("{} Use only the game's own FGD", icon::ARROW_COUNTER_CLOCKWISE)),
                     )
                     .clicked()
                 {

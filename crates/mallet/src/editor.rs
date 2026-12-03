@@ -417,6 +417,9 @@ pub struct Editor {
     pub decal_sizes: DecalSizes,
     /// Entity classes from the game's FGD files, when they could be read.
     pub game_data: Option<Arc<GameData>>,
+    /// Why the chosen FGD files could not be read the last time they were tried, shown in
+    /// Options until a read works.
+    pub fgd_error: Option<String>,
     /// A screenshot of the whole window asked for by the MCP `screenshot` tool.
     pub window_shot: WindowShot,
     /// Whether the Object Properties window is showing.
@@ -578,6 +581,7 @@ impl Default for Editor {
             decal_sizes: DecalSizes::new(),
             model_errors: HashMap::new(),
             game_data: None,
+            fgd_error: None,
             properties_open: false,
             properties_tab: None,
             config: Config::default(),
@@ -2056,6 +2060,7 @@ impl Editor {
         let mounts = self.mount_game(game_dir)?;
         let fgd = default_fgd(game_dir);
         self.game_data = fgd.and_then(|fgd| GameData::load(&[fgd]).ok()).map(Arc::new);
+        self.fgd_error = None;
         self.reload_texture_lights();
         self.rebuild_scene();
         self.message = format!("Using game content from {} ({mounts} search paths)", game_dir.display());
@@ -2177,6 +2182,7 @@ impl Editor {
         let count = if paths.is_empty() {
             let fgd = self.game_dir().and_then(default_fgd);
             self.game_data = fgd.and_then(|fgd| GameData::load(&[fgd]).ok()).map(Arc::new);
+            self.fgd_error = None;
             self.rebuild_scene();
             self.game_data.as_ref().map_or(0, |data| data.len())
         } else {
@@ -2185,6 +2191,47 @@ impl Editor {
         self.config.fgds = paths;
         self.save_config();
         Ok(count)
+    }
+
+    /// The FGD files entity classes are read from, in order: the chosen ones, or the
+    /// game's default FGD when none are chosen.
+    pub fn fgd_list(&self) -> Vec<PathBuf> {
+        if self.config.fgds.is_empty() {
+            self.game_dir().and_then(default_fgd).into_iter().collect()
+        } else {
+            self.config.fgds.clone()
+        }
+    }
+
+    /// Adds FGD files after the ones already read, so their classes join the game's
+    /// rather than replace them, and remembers the list. Files already in it are skipped.
+    pub fn add_fgds(&mut self, paths: Vec<PathBuf>) -> Result<usize, String> {
+        let mut list = self.fgd_list();
+        for path in paths {
+            if !list.iter().any(|known| same_file(known, &path)) {
+                list.push(path);
+            }
+        }
+        self.choose_fgds(list)
+    }
+
+    /// Stops reading one FGD file of the list. Removing the last one, or every one but
+    /// the game's default, goes back to the default.
+    pub fn remove_fgd(&mut self, index: usize) -> Result<usize, String> {
+        let mut list = self.fgd_list();
+        if index >= list.len() {
+            return Err(format!("There is no FGD file number {}", index + 1));
+        }
+        list.remove(index);
+        let default = self.game_dir().and_then(default_fgd);
+        let only_default = match (list.as_slice(), &default) {
+            ([one], Some(default)) => same_file(one, default),
+            _ => false,
+        };
+        if only_default {
+            list.clear();
+        }
+        self.choose_fgds(list)
     }
 
     /// Puts a map at the top of File > Recent Maps and saves the list.
@@ -2225,7 +2272,15 @@ impl Editor {
     /// Reads entity classes from FGD files instead of the game's default FGD. Returns
     /// how many classes were read.
     pub fn set_fgds(&mut self, paths: &[PathBuf]) -> Result<usize, String> {
-        let data = GameData::load(paths)?;
+        let bin = self.game_dir().and_then(Path::parent).map(|root| root.join("bin"));
+        let data = match GameData::load_with_includes(paths, bin.as_deref()) {
+            Ok(data) => data,
+            Err(error) => {
+                self.fgd_error = Some(error.clone());
+                return Err(error);
+            }
+        };
+        self.fgd_error = None;
         let count = data.len();
         self.game_data = Some(Arc::new(data));
         self.rebuild_scene();
@@ -2567,6 +2622,16 @@ pub(crate) fn overlay_edits(entity: &Entity, matrix: &glam::DMat4) -> Vec<Edit> 
 
 pub(crate) fn find_entity(vmf: &Vmf, id: u32) -> Result<&Entity, String> {
     vmf.entity_by_id(id).ok_or_else(|| format!("no entity has id {id}"))
+}
+
+/// Whether two paths name the same file, ignoring case and slash direction as Windows
+/// does, and following links when both exist.
+fn same_file(a: &Path, b: &Path) -> bool {
+    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        return a == b;
+    }
+    let key = |path: &Path| path.to_string_lossy().replace('/', "\\").to_lowercase();
+    key(a) == key(b)
 }
 
 fn canvas_for(size: Vec2) -> Result<PixmapCanvas, String> {
