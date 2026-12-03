@@ -4,6 +4,7 @@
 mod camera_tool;
 mod chrome;
 mod compile_window;
+mod completion;
 mod context_menu;
 mod brush_tools;
 mod decal_tools;

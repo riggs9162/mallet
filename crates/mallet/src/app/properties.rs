@@ -11,6 +11,7 @@ use egui_phosphor::regular as icon;
 use mallet_content::{ClassKind, EntityClass, Property};
 use mallet_vmf::Connection;
 
+use super::completion::{self, Suggestion};
 use super::MalletApp;
 use crate::editor::{Editor, SelectMode, UserGroupRow};
 use crate::properties::InputLink;
@@ -468,7 +469,8 @@ fn visgroups_tab(ui: &mut egui::Ui, snapshot: &Snapshot, changes: &mut Vec<Chang
     }
 }
 
-/// Class name with a picker, and the entity id.
+/// Class name with a picker, and the entity id. The class field suggests the game's
+/// classes as they are typed.
 fn header(ui: &mut egui::Ui, state: &mut PropertiesState, snapshot: &Snapshot, changes: &mut Vec<Change>) {
     ui.horizontal(|ui| {
         let glyph = match snapshot.class.as_ref().map(|class| class.kind) {
@@ -482,7 +484,16 @@ fn header(ui: &mut egui::Ui, state: &mut PropertiesState, snapshot: &Snapshot, c
         } else {
             "classname"
         };
-        if let Some(value) = text_field(ui, &mut state.drafts, "classname".to_owned(), &current, hint, 220.0) {
+        let (_, committed) = completing_field(
+            ui,
+            &mut state.drafts,
+            "classname".to_owned(),
+            &current,
+            hint,
+            220.0,
+            || completion::plain(&snapshot.class_names),
+        );
+        if let Some(value) = committed {
             changes.push(Change::SetClass(value));
         }
         ui.menu_button(icon::CARET_DOWN, |ui| {
@@ -572,8 +583,16 @@ fn keyvalues_tab(
                     key_label(ui, key);
                     let (current, hint) = current_and_hint(value, "");
                     let width = state.field_width - 30.0;
-                    if let Some(text) = text_field(ui, &mut state.drafts, format!("raw:{key}"), &current, &hint, width)
-                    {
+                    let (_, committed) = completing_field(
+                        ui,
+                        &mut state.drafts,
+                        format!("raw:{key}"),
+                        &current,
+                        &hint,
+                        width,
+                        || value_suggestions(snapshot, key),
+                    );
+                    if let Some(text) = committed {
                         changes.push(Change::SetKey(key.clone(), text));
                     }
                     let removable = !key.eq_ignore_ascii_case("classname");
@@ -587,16 +606,21 @@ fn keyvalues_tab(
                     ui.end_row();
                 }
                 let (new_key, new_value) = &mut state.new_key;
-                ui.add(
-                    egui::TextEdit::singleline(new_key)
-                        .hint_text("new key")
-                        .desired_width(LABEL_WIDTH),
+                completion::completing_text_edit(
+                    ui,
+                    egui::Id::new("properties_new_key"),
+                    new_key,
+                    || key_suggestions(snapshot),
+                    |edit| edit.hint_text("new key").desired_width(LABEL_WIDTH),
                 );
                 let width = state.field_width - 30.0;
-                ui.add(
-                    egui::TextEdit::singleline(new_value)
-                        .hint_text("value")
-                        .desired_width(width),
+                let typed_key = new_key.trim().to_owned();
+                completion::completing_text_edit(
+                    ui,
+                    egui::Id::new("properties_new_value"),
+                    new_value,
+                    || value_suggestions(snapshot, &typed_key),
+                    |edit| edit.hint_text("value").desired_width(width),
                 );
                 let valid = !new_key.trim().is_empty();
                 if ui
@@ -661,8 +685,16 @@ fn keyvalues_tab(
                     key_label(ui, key);
                     let (current, hint) = current_and_hint(value, "");
                     let width = state.field_width;
-                    if let Some(text) = text_field(ui, &mut state.drafts, format!("key:{key}"), &current, &hint, width)
-                    {
+                    let (_, committed) = completing_field(
+                        ui,
+                        &mut state.drafts,
+                        format!("key:{key}"),
+                        &current,
+                        &hint,
+                        width,
+                        || value_suggestions(snapshot, key),
+                    );
+                    if let Some(text) = committed {
                         changes.push(Change::SetKey(key.clone(), text));
                     }
                     ui.end_row();
@@ -778,6 +810,7 @@ fn property_editor(
                     &current,
                     &hint,
                     &snapshot.targetnames,
+                    &[],
                     width - 34.0,
                 );
                 if let Some(text) = committed {
@@ -938,15 +971,28 @@ fn property_editor(
         }
         "angle" => angle_editor(ui, state, property, value, changes),
         "target_destination" | "target_name_or_class" => {
+            let classes: &[String] = if property.kind == "target_name_or_class" {
+                &snapshot.class_names
+            } else {
+                &[]
+            };
             let (response, committed) =
-                target_field(ui, state, draft_key, &current, &hint, &snapshot.targetnames, width);
+                target_field(ui, state, draft_key, &current, &hint, &snapshot.targetnames, classes, width);
             if let Some(text) = committed {
                 changes.push(Change::SetKey(property.name.clone(), text));
             }
             response
         }
         _ => {
-            let (response, committed) = text_field_response(ui, &mut state.drafts, draft_key, &current, &hint, width);
+            let (response, committed) = completing_field(
+                ui,
+                &mut state.drafts,
+                draft_key,
+                &current,
+                &hint,
+                width,
+                || value_suggestions(snapshot, &property.name),
+            );
             if let Some(text) = committed {
                 changes.push(Change::SetKey(property.name.clone(), text));
             }
@@ -1090,12 +1136,29 @@ fn text_field_response(
     hint: &str,
     width: f32,
 ) -> (egui::Response, Option<String>) {
+    completing_field(ui, drafts, key, current, hint, width, Vec::new)
+}
+
+/// A text field like [`text_field_response`] that suggests names as they are typed. A
+/// suggestion taken from the list applies at once.
+fn completing_field(
+    ui: &mut egui::Ui,
+    drafts: &mut HashMap<String, String>,
+    key: String,
+    current: &str,
+    hint: &str,
+    width: f32,
+    suggestions: impl FnOnce() -> Vec<Suggestion>,
+) -> (egui::Response, Option<String>) {
     let mut text = draft_text(drafts, &key, current);
-    let response = ui.add(
-        egui::TextEdit::singleline(&mut text)
-            .hint_text(hint)
-            .desired_width(width),
-    );
+    let id = egui::Id::new(("properties_field", &key));
+    let (response, taken) = completion::completing_text_edit(ui, id, &mut text, suggestions, |edit| {
+        edit.hint_text(hint).desired_width(width)
+    });
+    if let Some(name) = taken {
+        drafts.remove(&key);
+        return (response, (name != current).then_some(name));
+    }
     if response.changed() {
         drafts.insert(key.clone(), text);
     }
@@ -1110,7 +1173,9 @@ fn text_field_response(
     (response, committed)
 }
 
-/// A text field with a menu of the map's targetnames, filtered by what is typed.
+/// A text field with a menu of the map's targetnames, filtered by what is typed. The
+/// field suggests the targetnames, and `classes` after them, as they are typed.
+#[allow(clippy::too_many_arguments)]
 fn target_field(
     ui: &mut egui::Ui,
     state: &mut PropertiesState,
@@ -1118,16 +1183,18 @@ fn target_field(
     current: &str,
     hint: &str,
     targetnames: &[String],
+    classes: &[String],
     width: f32,
 ) -> (egui::Response, Option<String>) {
     let inner = ui.horizontal(|ui| {
-        let (response, mut committed) = text_field_response(
+        let (response, mut committed) = completing_field(
             ui,
             &mut state.drafts,
             key.clone(),
             current,
             hint,
             (width - 34.0).max(80.0),
+            || target_suggestions(targetnames, classes),
         );
         let typed = draft_text(&state.drafts, &key, current).to_ascii_lowercase();
         ui.menu_button(icon::CARET_DOWN, |ui| {
@@ -1155,6 +1222,67 @@ fn target_field(
         (response, committed)
     });
     inner.inner
+}
+
+/// Keys the class describes that the entities do not set yet, with their display names,
+/// for the new key field.
+fn key_suggestions(snapshot: &Snapshot) -> Vec<Suggestion> {
+    let Some(class) = &snapshot.class else {
+        return Vec::new();
+    };
+    class
+        .properties
+        .iter()
+        .filter(|property| {
+            property.kind != "flags"
+                && !snapshot
+                    .keys
+                    .iter()
+                    .any(|(key, _)| key.eq_ignore_ascii_case(&property.name))
+        })
+        .map(|property| Suggestion::noted(&property.name, &property.display))
+        .collect()
+}
+
+/// What a key's value field suggests: the key's choices with their names, the map's
+/// targetnames for keys that name an entity, or classes for keys that name a class.
+fn value_suggestions(snapshot: &Snapshot, key: &str) -> Vec<Suggestion> {
+    let property = snapshot.class.as_ref().and_then(|class| class.property(key));
+    if let Some(property) = property.filter(|property| !property.choices.is_empty()) {
+        return property
+            .choices
+            .iter()
+            .map(|choice| Suggestion::noted(choice.value.trim(), &choice.name))
+            .collect();
+    }
+    let kind = property.map_or("", |property| property.kind.as_str());
+    match kind {
+        "target_destination" | "filterclass" => completion::plain(&snapshot.targetnames),
+        "target_name_or_class" => target_suggestions(&snapshot.targetnames, &snapshot.class_names),
+        "pointentityclass" => completion::plain(&snapshot.class_names),
+        "npcclass" => snapshot
+            .class_names
+            .iter()
+            .filter(|name| name.starts_with("npc_"))
+            .map(Suggestion::plain)
+            .collect(),
+        _ if property.is_none() && NAMES_ENTITY.iter().any(|name| key.eq_ignore_ascii_case(name)) => {
+            completion::plain(&snapshot.targetnames)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Keys that name another entity on any class, for entities the FGD does not describe.
+const NAMES_ENTITY: [&str; 5] = ["target", "parentname", "filtername", "damagefilter", "lightingorigin"];
+
+/// The map's targetnames, then classes noted as such.
+fn target_suggestions(targetnames: &[String], classes: &[String]) -> Vec<Suggestion> {
+    targetnames
+        .iter()
+        .map(Suggestion::plain)
+        .chain(classes.iter().map(|name| Suggestion::noted(name, "class")))
+        .collect()
 }
 
 fn flags_tab(ui: &mut egui::Ui, snapshot: &Snapshot, flags: &Property, changes: &mut Vec<Change>) {
@@ -1332,6 +1460,7 @@ fn outputs_tab(
                     &output.target,
                     "name",
                     &snapshot.targetnames,
+                    &snapshot.class_names,
                     width + 34.0,
                 ) {
                     edited.target = text;
@@ -1408,7 +1537,7 @@ fn outputs_tab(
 }
 
 /// A text field for an output or input name, with a menu of the names the class has and
-/// their help.
+/// their help. The field suggests those names, with their help, as they are typed.
 fn port_field(
     ui: &mut egui::Ui,
     state: &mut PropertiesState,
@@ -1419,7 +1548,12 @@ fn port_field(
     help: &mut Option<(String, String)>,
 ) -> Option<String> {
     ui.horizontal(|ui| {
-        let (response, mut committed) = text_field_response(ui, &mut state.drafts, key.clone(), current, "", width);
+        let (response, mut committed) = completing_field(ui, &mut state.drafts, key.clone(), current, "", width, || {
+            ports
+                .iter()
+                .map(|(name, description)| Suggestion::noted(name, description))
+                .collect()
+        });
         if response.hovered() || response.has_focus() {
             if let Some((name, description)) = ports.iter().find(|(name, _)| name.eq_ignore_ascii_case(current)) {
                 *help = Some((name.clone(), description.clone()));
