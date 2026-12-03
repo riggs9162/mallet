@@ -69,6 +69,9 @@ pub(super) struct SkyBrowserState {
     /// The game folder the list was made for, and the list, sorted by name.
     listing: Option<(PathBuf, Vec<Entry>)>,
     listing_load: Option<mpsc::Receiver<Vec<Entry>>>,
+    /// Whether skyboxes were added or removed since the list was made, so it is made
+    /// again while the old one stays in view.
+    stale: bool,
     selected: Option<String>,
     /// Loaded skies by name, oldest first.
     cache: Vec<(String, Arc<SkyImages>)>,
@@ -230,6 +233,26 @@ fn find_skies(filesystem: &GameFs) -> Vec<Entry> {
 }
 
 impl SkyBrowserState {
+    /// Loads again the skies whose files under `materials/skybox/` changed, such as
+    /// `materials/skybox/sky_day01_01bk.vtf`, and lists the skies again when `listed`
+    /// says skyboxes were added or removed.
+    pub(super) fn forget(&mut self, files: &[String], listed: bool) {
+        let stems: Vec<&str> = files
+            .iter()
+            .filter_map(|path| path.strip_prefix("materials/skybox/"))
+            .map(|name| name.rsplit_once('.').map_or(name, |(stem, _)| stem))
+            .collect();
+        let before = self.cache.len();
+        self.cache
+            .retain(|(name, _)| !stems.iter().any(|stem| stem.starts_with(name.as_str())));
+        if self.cache.len() != before {
+            self.drawn = None;
+        }
+        if listed {
+            self.stale = true;
+        }
+    }
+
     /// Looks through the game's skyboxes on another thread when the game folder changed,
     /// and takes the list in once it is ready.
     fn list(&mut self, filesystem: &Arc<GameFs>) {
@@ -247,9 +270,10 @@ impl SkyBrowserState {
             }
             return;
         }
-        if current {
+        if current && !self.stale {
             return;
         }
+        self.stale = false;
         let (sender, receiver) = mpsc::channel();
         let filesystem = Arc::clone(filesystem);
         let spawned = std::thread::Builder::new()

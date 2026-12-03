@@ -1,10 +1,10 @@
 //! Notices when game files change while the editor runs, so edited materials, textures,
-//! models and hotspot `.rect` files show without restarting, materials and models added
-//! to or removed from a loose folder appear in the browsers, and a new addon folder can be
-//! mounted.
+//! models, sound scripts and hotspot `.rect` files show without restarting, materials and
+//! models added to or removed from a loose folder appear in the browsers, and a new addon
+//! folder can be mounted.
 //!
-//! Files already read are polled for changes. The `materials` and `models` folders of
-//! every mounted loose folder are also watched through the operating system's change
+//! Files already read are polled for changes. The `materials`, `models` and `scripts`
+//! folders of every mounted loose folder are also watched through the operating system's change
 //! notifications, which cost no disk reads while nothing changes.
 
 use std::collections::HashSet;
@@ -30,7 +30,7 @@ const ADDED_EVERY: u32 = 5;
 const SETTLE_AT_MOST: Duration = Duration::from_secs(5);
 
 /// The folders of a loose mount whose changes are watched.
-const WATCHED_FOLDERS: [&str; 2] = ["materials", "models"];
+const WATCHED_FOLDERS: [&str; 3] = ["materials", "models", "scripts"];
 
 /// Game files that changed, as one batch.
 #[derive(Debug, Default)]
@@ -65,8 +65,8 @@ pub struct ContentWatch {
 }
 
 impl ContentWatch {
-    /// Starts watching the loose files `filesystem` reads, and the materials and models
-    /// of its loose folders.
+    /// Starts watching the loose files `filesystem` reads, and the materials, models and
+    /// scripts of its loose folders.
     pub fn start(filesystem: &Arc<GameFs>) -> Self {
         let (sender, changes) = mpsc::channel();
         let (added_sender, added) = mpsc::channel();
@@ -137,7 +137,7 @@ struct Settled {
     created: bool,
 }
 
-/// Change notifications for the `materials` and `models` folders of every loose mount,
+/// Change notifications for the [`WATCHED_FOLDERS`] of every loose mount,
 /// gathered until they stop coming, so copying a whole folder in counts as one change.
 struct FolderWatch {
     watcher: RecommendedWatcher,
@@ -152,7 +152,7 @@ struct FolderWatch {
 }
 
 impl FolderWatch {
-    /// Watches each root itself, to see a `materials` or `models` folder appear, and the
+    /// Watches each root itself, to see one of the [`WATCHED_FOLDERS`] appear, and the
     /// ones it has with everything below them. `None` when the system offers no change
     /// notifications.
     fn start(roots: Vec<PathBuf>) -> Option<Self> {
@@ -257,7 +257,8 @@ impl FolderWatch {
     fn mark_listed(&mut self, folder: &str) {
         match folder {
             "materials" => self.pending.materials_listed = true,
-            _ => self.pending.models_listed = true,
+            "models" => self.pending.models_listed = true,
+            _ => {}
         }
     }
 

@@ -79,6 +79,16 @@ pub struct ContentRefresh {
     pub materials_listed: bool,
     /// Whether models were added or removed, so the list of models changed.
     pub models_listed: bool,
+    /// Game paths of the changed files under `materials/skybox/`, such as
+    /// `materials/skybox/sky_day01_01bk.vtf`.
+    pub skies: Vec<String>,
+}
+
+/// Whether a changed game file is a script the sound preview reads: a soundscape script,
+/// the game sound scripts or their manifests.
+fn is_sound_script(path: &str) -> bool {
+    path.strip_prefix("scripts/")
+        .is_some_and(|name| name.ends_with(".txt") && name.contains("sound"))
 }
 
 /// The extensions of the files a model is made of, longest first, so `.dx90.vtx` is
@@ -2172,6 +2182,17 @@ impl Editor {
         if rebuild {
             self.rebuild_scene();
         }
+        let scripts = changes.files.iter().any(|path| is_sound_script(path));
+        if scripts {
+            self.sound.reload_scripts();
+        }
+        let mut skies: Vec<String> = changes
+            .files
+            .iter()
+            .filter(|path| path.starts_with("materials/skybox/"))
+            .cloned()
+            .collect();
+        skies.sort();
         let reloaded = materials.len() + models.len();
         if reloaded > 0 {
             self.message = match (materials.as_slice(), models.as_slice()) {
@@ -2180,12 +2201,15 @@ impl Editor {
                 ([], models) => format!("Reloaded {} models", models.len()),
                 (materials, models) => format!("Reloaded {} materials and {} models", materials.len(), models.len()),
             };
+        } else if scripts {
+            self.message = "Reloaded the sound scripts".to_owned();
         }
         ContentRefresh {
             materials,
             models,
             materials_listed: changes.materials_listed,
             models_listed: changes.models_listed,
+            skies,
         }
     }
 

@@ -2367,6 +2367,9 @@ impl MalletApp {
         if !refresh.models.is_empty() {
             self.model_browser.forget(&refresh.models);
         }
+        if !refresh.skies.is_empty() {
+            self.sky_browser.forget(&refresh.skies, refresh.materials_listed);
+        }
         let changed = refresh.materials;
         if changed.is_empty() {
             return;
