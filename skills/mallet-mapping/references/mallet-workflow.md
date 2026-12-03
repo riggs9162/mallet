@@ -156,8 +156,12 @@ confirm bounce light and lightmap resolution, which the preview approximates.
 
 - `compile_map` with a `preset` and `wait_seconds`; `compile_status` for progress, warnings
   and errors with the brush or position each names.
-- On a leak: `load_pointfile` draws the leak line and moves the camera to it. Follow the line
-  from the entity it starts at to the void, close that gap, `clear_pointfile`, recompile.
+- `check_for_leaks` runs VBSP alone on the map as it is, saved or not, in seconds; read
+  `compile_status` until it ends. Use it after every sealing change instead of a full compile.
+- On a leak: `load_pointfile` draws the leak line, points the camera at the hole and reports
+  the entity that leaks, the hole's position (an estimate), the world brushes around it and
+  anything in it that does not seal (detail, brush entities, displacements, tool brushes).
+  Close that gap with a world brush, then `check_for_leaks` again until it reports sealed.
 - Preset names are the user's. Typical shapes: a fast preset (`vvis -fast`, `vrad -fast`),
   an entities-only preset (`vbsp -onlyents`) for I/O changes, a full preset, and a final
   preset with cubemaps and repacking. Create missing ones with `set_compile_preset`.

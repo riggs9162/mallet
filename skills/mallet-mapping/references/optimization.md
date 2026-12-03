@@ -65,9 +65,10 @@ where sight should end: at corners, doors and the ends of corridors.
   translucent materials, water, and brushes textured only with `tools/toolsskip`.
 - A leak means VVIS has nothing valid to work on: no visibility, and VRAD will not light
   properly. Never ignore a leak, and never test lighting on a leaking map.
-- Find it: `compile_status` reports the leak, `load_pointfile` draws the line from an
-  entity out to the void and moves the camera there. Follow the line to the first gap,
-  close it with a world brush, recompile. One leak is reported per compile, so repeat.
+- Find it: `check_for_leaks` runs VBSP alone in seconds; `load_pointfile` then names the
+  entity that leaks, the hole, the brushes around it and what in it does not seal. Check
+  the hole against the line itself, close it with a world brush and check again. One leak
+  is reported per run, so repeat until the map is sealed.
 - Usual causes: a gap between brushes off the grid; a sealing brush that was tied to an
   entity; a displacement used as the only floor; an entity placed outside the map;
   an areaportal that does not fill its opening.
