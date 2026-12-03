@@ -548,6 +548,13 @@ turned off one by one in Edit > Mallet Options > Game. An addon installed into t
 `addons` folder while Mallet runs is mounted within a few seconds, so a freshly ported or
 downloaded addon's models and materials show without a restart.
 
+Both browsers and the camera view keep up with the game's loose folders while Mallet runs.
+A material or model you add, rename or delete appears in or leaves the browser within a
+second or two, without pressing the refresh button, and the grid keeps its place. Saving a
+VMT, VTF or model file again draws its thumbnail, its preview and the props and faces that
+use it again. A VMT saved before its VTF fixes itself once the VTF lands. Copying a whole
+folder in counts as one change.
+
 ## Displacements
 
 Displacements turn a four-sided brush face into a grid of vertices you can sculpt into
