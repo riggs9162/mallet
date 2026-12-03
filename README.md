@@ -531,7 +531,9 @@ they lie on the clicked face's normal, and the shift moved so the texture runs o
 corner without a seam. Shift+right-click puts only the texture on, keeping the face's
 alignment, and holding Shift and the right button in a 3D view paints the current texture,
 keeping each face's alignment, onto every face the cursor passes over, without selecting
-them; letting go ends the stroke, and the whole stroke is one undo step. Scale, shift, luxel scale, rotation and the UV vectors apply as you drag,
+them; letting go ends the stroke, and the whole stroke is one undo step. In mouselook the
+crosshair paints: with mouselook toggled on, Shift+right button paints while the button is
+held, and while the right button holds mouselook, holding Shift paints. Scale, shift, luxel scale, rotation and the UV vectors apply as you drag,
 type, scroll or click their arrows, and a drag is one undo step. The ½ and ×2 buttons halve
 or double the scale of one axis while keeping the texture pinned at the face's corner, and
 the dice buttons shift each face randomly, for stairs. Justify (Fit, L, R, T, B, C, and

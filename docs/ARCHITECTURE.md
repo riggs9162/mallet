@@ -496,7 +496,8 @@ brush ids, so a ray picks one face through the plane it enters. Every face chang
 the brushes involved with `Edit::ReplaceSolids`, which undoes exactly. A drag passes a group
 to `History::apply_grouped`, which keeps only the first step's inverse, so the whole drag
 undoes at once. Texture painting (Shift and the right button held in a 3D view, in
-`app/texture_paint.rs`) picks faces along the cursor's path each frame and puts the current
+`app/texture_paint.rs`) picks faces along the rays between last frame's aim and this
+frame's, the cursor's or in mouselook the crosshair's, and puts the current
 material on each one through `Editor::paint_texture`, which leaves the face selection alone;
 every face of a stroke shares one group key, so the stroke undoes as one step.
 
