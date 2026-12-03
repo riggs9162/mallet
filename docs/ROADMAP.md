@@ -248,4 +248,4 @@ left. See the [README](../README.md) for how each one works.
 - A sound preview at the 3D camera: soundscapes chosen and played by the game's rules, and the ambient generics that play from the start.
 - CompilePal-style compile window with presets, a separate thread, a Problems tab, SourceCubemap and leak lines (Load and Unload Pointfile).
 - Editable key bindings, Mallet Options for every setting (grouped pages of explained settings with switches, per-page reset and a search across every page), and a local automation interface (MCP).
-- Update checks against GitHub releases when Mallet starts, and an Update Mallet window that installs a newer version in place.
+- Update checks against GitHub releases when Mallet starts and every five minutes while it is open, and an Update Mallet window that installs a newer version in place.

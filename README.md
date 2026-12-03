@@ -82,10 +82,11 @@ File > Open or by dropping a `.vmf` or `.mallet` file onto the window.
 
 ## Updates
 
-Mallet checks the releases at github.com/riggs9162/mallet when it starts, at most once every
-six hours. A debug build made for development never checks by itself. To turn the check off,
-go to Edit > Mallet Options > Interface and switch off "Check for updates when Mallet starts"
-in the Updates card.
+Mallet checks the releases at github.com/riggs9162/mallet when it starts and every five
+minutes while it is open, so a new release shows up soon after it is published. Restarting
+does not check sooner than that. A debug build made for development never checks by itself.
+To turn the check off, go to Edit > Mallet Options > Interface and switch off "Check for
+updates automatically" in the Updates card.
 
 When a newer release exists, the menu bar shows an "Update available" button with its
 version. It opens the Update Mallet window, with the installed and new versions, the release
@@ -761,7 +762,7 @@ by action or by key.
   thumbnails stay in memory.
 - **Interface**: the size of menus, panels and text, vertical sync, whether your
   Discord profile shows the map you are editing (Rich Presence, on by default), and
-  whether Mallet checks for a newer release when it starts (see [Updates](#updates)).
+  whether Mallet checks for newer releases by itself (see [Updates](#updates)).
 - **Keyboard** and **Automation**: the key bindings, and whether the MCP server runs and on
   which port.
 
