@@ -727,7 +727,9 @@ game step whose program is a Windows `.exe` is planned as `steam -applaunch <app
 instead (`compile::steam_launch`): the app id comes from the `appmanifest_*.acf` whose
 `installdir` holds the program, then `steam_appid.txt`, then a short list of known games,
 and `-game` becomes the bare folder name, or a `Z:` path when the game folder lies
-outside the install.
+outside the install. With `-hijack` in the arguments it is planned instead as
+`env STEAM_COMPAT_DATA_PATH=… <proton> run <exe> …`, using the Proton build named in the
+prefix's `config_info`, so the new process shares the running game's Wine server.
 
 `CompileJob` runs a plan on its own thread. Each program runs without a console window
 (below normal priority when the option is on), its stdout and stderr are read on two more

@@ -57,8 +57,11 @@ accompany Hammer++: their Linux builds are native binaries, and Mallet finds
 Linux start script (`hl2.sh`) when the game has one. When the game is the Windows build
 that Steam runs through Proton (such as `gmod.exe`), Mallet asks Steam to start it with
 `steam -applaunch` (or the Flatpak Steam), so the Proton version picked in Steam is used.
-Close the game before compiling: Steam does not pass `+map` or `-hijack` to a copy that
-is already running. GMod's entity definitions (`*.fgd`) are not loose on
+Steam will not start a game that is already running, so with `-hijack` among the Run game
+step's extra arguments Mallet instead runs `gmod.exe` straight through the Proton build and
+prefix that Steam last used for the game (read from its `compatdata/<appid>/config_info`),
+and the running copy loads the new map. Start the game from Steam at least once first;
+until then Mallet falls back to Steam. GMod's entity definitions (`*.fgd`) are not loose on
 disk; fetch `base.fgd`, `halflife2.fgd` and `garrysmod.fgd` from the Facepunch/garrysmod
 repository into the `garrysmod` folder, or list them in Mallet Options.
 
