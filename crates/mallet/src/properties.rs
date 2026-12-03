@@ -218,6 +218,45 @@ impl Editor {
         names.into_iter().collect()
     }
 
+    /// Every class the map's entities use, sorted, with how many entities use it.
+    pub fn map_classnames(&self) -> Vec<(String, usize)> {
+        self.count_map_values(|entity| Some(entity.classname().to_owned()))
+    }
+
+    /// Every key the map's entities set, sorted, with how many entities set it.
+    pub fn map_keys(&self) -> Vec<(String, usize)> {
+        let Some(document) = &self.document else {
+            return Vec::new();
+        };
+        let mut counts = std::collections::BTreeMap::<String, usize>::new();
+        for entity in document.vmf.all_entities() {
+            for item in &entity.items {
+                if let mallet_vmf::EntityItem::Key(pair) = item {
+                    if !pair.key.eq_ignore_ascii_case("id") {
+                        *counts.entry(pair.key.to_ascii_lowercase()).or_default() += 1;
+                    }
+                }
+            }
+        }
+        counts.into_iter().collect()
+    }
+
+    /// Every value the map's entities give `key`, sorted, with how many entities give it.
+    pub fn map_values(&self, key: &str) -> Vec<(String, usize)> {
+        self.count_map_values(|entity| entity.get(key).filter(|value| !value.is_empty()).map(str::to_owned))
+    }
+
+    fn count_map_values(&self, value: impl Fn(&Entity) -> Option<String>) -> Vec<(String, usize)> {
+        let Some(document) = &self.document else {
+            return Vec::new();
+        };
+        let mut counts = std::collections::BTreeMap::<String, usize>::new();
+        for found in document.vmf.all_entities().filter_map(&value) {
+            *counts.entry(found).or_default() += 1;
+        }
+        counts.into_iter().collect()
+    }
+
     /// Whether an output target names something: an entity's targetname or class, a
     /// wildcard, or one of the `!` names.
     pub fn target_exists(&self, target: &str) -> bool {

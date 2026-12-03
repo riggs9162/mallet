@@ -12,6 +12,7 @@ use std::sync::Arc;
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
 
+use super::completion::{self, completing_text_edit, Suggestion};
 use super::MalletApp;
 use crate::editor::{Editor, SelectMode};
 use crate::scene::Owner;
@@ -159,18 +160,43 @@ impl MalletApp {
             .show(ctx, |ui| {
                 egui::Grid::new("entity_report_filters").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     ui.label("Class");
-                    ui.add(egui::TextEdit::singleline(&mut report.class).hint_text("such as light or func_*").desired_width(220.0));
+                    completing_text_edit(
+                        ui,
+                        egui::Id::new("entity_report_class"),
+                        &mut report.class,
+                        || counted(editor.map_classnames()),
+                        |edit| edit.hint_text("such as light or func_*").desired_width(220.0),
+                    );
                     ui.end_row();
                     ui.label("Name");
-                    let name = ui.add(egui::TextEdit::singleline(&mut report.name).hint_text("targetname").desired_width(220.0));
+                    let (name, _) = completing_text_edit(
+                        ui,
+                        egui::Id::new("entity_report_name"),
+                        &mut report.name,
+                        || completion::plain(&editor.targetnames()),
+                        |edit| edit.hint_text("targetname").desired_width(220.0),
+                    );
                     if std::mem::take(&mut report.focus_name) {
                         name.request_focus();
                     }
                     ui.end_row();
                     ui.label("Keyvalue");
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut report.key).hint_text("key").desired_width(104.0));
-                        ui.add(egui::TextEdit::singleline(&mut report.value).hint_text("value").desired_width(104.0));
+                        completing_text_edit(
+                            ui,
+                            egui::Id::new("entity_report_key"),
+                            &mut report.key,
+                            || counted(editor.map_keys()),
+                            |edit| edit.hint_text("key").desired_width(104.0),
+                        );
+                        let key = report.key.trim().to_owned();
+                        completing_text_edit(
+                            ui,
+                            egui::Id::new("entity_report_value"),
+                            &mut report.value,
+                            || if key.is_empty() { Vec::new() } else { counted(editor.map_values(&key)) },
+                            |edit| edit.hint_text("value").desired_width(104.0),
+                        );
                     });
                     ui.end_row();
                 });
@@ -517,6 +543,14 @@ fn link_button(ui: &mut egui::Ui, link: &Link) -> Option<Vec<u32>> {
 
 /// The line under the filters: how many entities match, how many are listed when the
 /// list is cut short, and how many are picked.
+/// Names from the map as suggestions, each noted with how many entities have it.
+fn counted(names: Vec<(String, usize)>) -> Vec<Suggestion> {
+    names
+        .into_iter()
+        .map(|(name, count)| Suggestion::noted(name, format!("{count} in map")))
+        .collect()
+}
+
 fn count_text(matching: usize, picked: usize) -> String {
     let mut text = match matching {
         1 => "1 entity".to_owned(),
