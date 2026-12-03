@@ -424,7 +424,7 @@ impl View2D {
     }
 
     /// Draws what sits on top of the map: the resize handles, this view's selection
-    /// marquee, the block tool's box sizes and the corner label. The GPU-drawn views use this on top of their image.
+    /// marquee, the sizes along the handle box's sides and the corner label. The GPU-drawn views use this on top of their image.
     pub fn draw_overlay(&self, canvas: &mut dyn Canvas, rect: Rect, overlay: &Overlay, active: bool) {
         let style = style::current();
         if let Some(camera) = &overlay.view_camera {
@@ -480,8 +480,8 @@ impl View2D {
         if let Some(clip) = &overlay.clip {
             self.draw_clip_points(canvas, rect, clip);
         }
-        if let Some(block) = &overlay.block {
-            self.draw_measurements(canvas, rect, block, style.tool);
+        if let Some(handles) = &overlay.handles {
+            self.draw_side_measurements(canvas, rect, handles, style.tool);
         }
 
         let label_color = if active { Color32::WHITE } else { Color32::GRAY };
@@ -551,6 +551,35 @@ impl View2D {
         );
         canvas.label(width_at, &width, color);
         canvas.label(height_at, &height, color);
+    }
+
+    /// Labels a box's width above and below it and its height on both sides, clear of
+    /// the resize handles, so the size of the selection or the box being drawn reads
+    /// from whichever edge is nearest.
+    fn draw_side_measurements(&self, canvas: &mut dyn Canvas, rect: Rect, bounds: &Bounds, color: Color32) {
+        /// Rough width of one label character, in pixels, for centring.
+        const CHAR_PIXELS: f32 = 7.0;
+        /// Gap between a box and its labels, in pixels, past the handles on its edges.
+        const GAP: f32 = HANDLE_HALF_SIZE + 4.0;
+        /// Height of a label line, in pixels.
+        const LINE_PIXELS: f32 = 14.0;
+        let size = self.axis.project(bounds.size());
+        let screen = Rect::from_two_pos(
+            self.to_screen(rect, self.axis.project(bounds.min)),
+            self.to_screen(rect, self.axis.project(bounds.max)),
+        );
+        let width = format!("{:.1}", size.x);
+        let height = format!("{:.1}", size.y);
+        let width_x = screen.center().x - width.len() as f32 * CHAR_PIXELS / 2.0;
+        let height_y = screen.center().y - LINE_PIXELS / 2.0;
+        canvas.label(egui::pos2(width_x, screen.top() - GAP - LINE_PIXELS), &width, color);
+        canvas.label(egui::pos2(width_x, screen.bottom() + GAP), &width, color);
+        canvas.label(
+            egui::pos2(screen.left() - GAP - height.len() as f32 * CHAR_PIXELS, height_y),
+            &height,
+            color,
+        );
+        canvas.label(egui::pos2(screen.right() + GAP, height_y), &height, color);
     }
 
     /// Screen positions of the eight resize handles of a box in this view.
