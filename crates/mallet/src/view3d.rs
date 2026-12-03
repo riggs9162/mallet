@@ -514,8 +514,32 @@ impl Camera3D {
         ))
     }
 
+    /// Labels every edge of a box with its length, centred on the edge where it shows,
+    /// as the 2D views label the selection and the Block tool's box. Edges behind the
+    /// camera, outside the view or too short on screen to fit their label get none.
+    pub fn draw_box_measurements(&self, canvas: &mut dyn Canvas, rect: Rect, bounds: &Bounds, color: Color32) {
+        /// Rough width of one label character, in pixels, for centring.
+        const CHAR_PIXELS: f32 = 7.0;
+        /// Height of a label line, in pixels.
+        const LINE_PIXELS: f32 = 14.0;
+        for [a, b] in box_edges(bounds) {
+            let (Some(from), Some(to)) = (self.project(rect, a), self.project(rect, b)) else {
+                continue;
+            };
+            let text = format!("{:.1}", (b - a).length());
+            let text_pixels = text.len() as f32 * CHAR_PIXELS;
+            let middle = from.lerp(to, 0.5);
+            if from.distance(to) < text_pixels || !rect.contains(middle) {
+                continue;
+            }
+            let at = middle - egui::vec2(text_pixels / 2.0, LINE_PIXELS / 2.0);
+            canvas.label(at, &text, color);
+        }
+    }
+
     /// Draws every wireframe in perspective, clipping edges at the near plane. Selected
-    /// meshes are drawn last in red at the overlay's move offset, then the block tool's box.
+    /// meshes are drawn last in red at the overlay's move offset, then the block tool's box,
+    /// and the handle box's edges are labelled with their lengths.
     pub fn draw(&self, canvas: &mut dyn Canvas, rect: Rect, scene: &Scene, active: bool, overlay: &Overlay) {
         let style = style::current();
         canvas.fill(rect, style.background);
@@ -571,6 +595,10 @@ impl Camera3D {
             for (edge, color) in clip.edges_3d() {
                 draw_edges(canvas, &[edge], None, color);
             }
+        }
+
+        if let Some(handles) = &overlay.handles {
+            self.draw_box_measurements(canvas, rect, handles, style.tool);
         }
 
         let label_color = if active { Color32::WHITE } else { Color32::GRAY };

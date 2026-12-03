@@ -1365,6 +1365,9 @@ impl MalletApp {
                 } else {
                     egui::Color32::GRAY
                 };
+                if let Some(handles) = editor.handle_box() {
+                    editor.camera.draw_box_measurements(canvas, rect, &handles, crate::style::current().tool);
+                }
                 canvas.label(rect.left_top() + egui::vec2(6.0, 4.0), label, color);
                 if looking {
                     Camera3D::draw_crosshair(&painter, rect);
