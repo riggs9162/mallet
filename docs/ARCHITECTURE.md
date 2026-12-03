@@ -437,6 +437,15 @@ this entity; and Flags. Help for the hovered key shows at the bottom. Text field
 when they lose focus, and every change is an undoable edit; Apply commits whatever is
 still being typed, as Hammer's Apply does.
 
+Fields that name something suggest names as they are typed: the class field, target
+fields, the new key field, keys with choices or that name a class, and output and input
+names. `app/completion.rs` draws the list under the field in its own foreground area, so
+the window neither clips it nor grows, and builds the suggestions only for the focused
+field. A press on a row is read before the field loses the focus to it, so taking a
+suggestion applies once. The Entity tool's class field and the Entity Report's filters use
+the same list, the report's from what the map holds (`Editor::map_classnames`, `map_keys`
+and `map_values`).
+
 Side list keyvalues (FGD type `sidelist`, such as `sides` and `sides2`) get a Pick button.
 It starts a face pick (`face_pick.rs`): `Editor::face_pick` names the key, the entities and
 the tab. While it is active in the tab the window shows, clicks in the 3D view go to

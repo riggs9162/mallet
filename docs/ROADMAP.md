@@ -138,6 +138,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [ ] Mark, Mark + Add and the eyedropper on target name fields. Hammer
 - [ ] Copy and Paste of keyvalues between entities. Hammer
 - [x] Angles compass with Up and Down. Hammer
+- [x] Suggestions while typing classes, targetnames, keys, choice values and output and input names, also in the Entity tool and the Entity Report.
 - [ ] Help button showing the class's description, keyvalues, inputs and outputs. Hammer
 - [ ] Comments field. Hammer
 - [ ] Right-click a keyvalue to reset it to its default. H++
@@ -238,7 +239,7 @@ left. See the [README](../README.md) for how each one works.
 - Selection, Block, Entity and Texture Application tools; scale, rotate and skew handles; the Hammer++ 3D gizmo and pivot.
 - Overlay (Shift+O) and Decal (Shift+D) tools, with overlays and decals drawn on their faces in 3D and outlined in 2D.
 - Transform dialog, Snap Selected to Grid (and individually), Flip Objects, Align Objects, texture lock and texture scale lock, arrow-key nudging.
-- Object Properties from the FGD: keyvalues with typed editors, SmartEdit, Apply, outputs, inputs and flags, for several entities at once.
+- Object Properties from the FGD: keyvalues with typed editors, SmartEdit, Apply, outputs, inputs and flags, for several entities at once, with suggestions as you type classes, names, keys and outputs.
 - Picking brush faces for side list keyvalues, such as overlay and cubemap faces, by clicking them in the 3D view.
 - Face Edit sheet with Hammer++'s UV vector editing and hotspot texturing, Apply Nodraw, random shift, justify, smoothing groups and Replace Textures.
 - Texture browser over every mounted game and addon, with Hammer's filters, keywords, Mark and Replace.
