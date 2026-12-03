@@ -461,6 +461,9 @@ pub fn wait_for_previous() -> bool {
     true
 }
 
+/// Waits up to `timeout` for the process `pid` to exit, returning at once when it is gone
+/// already. The process handle is checked before use and closed exactly once, which is all
+/// the unsafe calls rely on.
 #[cfg(windows)]
 fn wait_for_exit(pid: u32, timeout: Duration) {
     use std::ffi::c_void;
@@ -473,7 +476,6 @@ fn wait_for_exit(pid: u32, timeout: Duration) {
     }
     const SYNCHRONIZE: u32 = 0x0010_0000;
     let milliseconds = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
-    // SAFETY: the handle is checked before use and closed exactly once.
     unsafe {
         let handle = OpenProcess(SYNCHRONIZE, 0, pid);
         if handle.is_null() {
@@ -484,6 +486,7 @@ fn wait_for_exit(pid: u32, timeout: Duration) {
     }
 }
 
+/// Waits up to `timeout` for the process `pid` to exit, watching its `/proc` entry.
 #[cfg(not(windows))]
 fn wait_for_exit(pid: u32, timeout: Duration) {
     let process = PathBuf::from(format!("/proc/{pid}"));
