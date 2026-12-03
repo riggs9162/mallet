@@ -23,6 +23,26 @@ const LEAK_CHECK_SUFFIX: &str = "_leakcheck";
 /// The files a leak check's copy leaves behind, by extension.
 const LEAK_CHECK_LEFTOVERS: [&str; 5] = ["vmf", "bsp", "prt", "log", "lin"];
 
+/// VBSP options a leak check leaves out, as they skip the leak check or need a BSP that
+/// the copy does not have.
+const LEAK_CHECK_DROPPED: [&str; 3] = ["-onlyents", "-onlyprops", "-noleaktest"];
+
+/// The VBSP step a leak check runs: the one of the preset used last, when it has one, so
+/// the same program and options are used, without the options that would skip the check.
+fn leak_check_step(own: Option<&Step>) -> Step {
+    let mut step = own.cloned().unwrap_or_else(|| Step::new(StepKind::Vbsp));
+    step.enabled = true;
+    step.options
+        .retain(|option| !LEAK_CHECK_DROPPED.contains(&option.flag.as_str()));
+    step.extra_args = step
+        .extra_args
+        .split_whitespace()
+        .filter(|arg| !LEAK_CHECK_DROPPED.contains(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    step
+}
+
 /// The copy of a map a leak check compiles: beside the VMF the compilers read, with
 /// [`LEAK_CHECK_SUFFIX`] added to its name.
 fn leak_check_vmf(vmf: &Path) -> PathBuf {
@@ -121,16 +141,12 @@ impl Editor {
         document
             .export(&copy)
             .map_err(|error| format!("could not write {} for VBSP: {error}", copy.display()))?;
-        let mut vbsp = Step::new(StepKind::Vbsp);
-        if let Some(own) = self
-            .compile_presets
-            .iter()
-            .find(|preset| preset.name == self.config.compile.last_preset)
-            .and_then(|preset| preset.steps.iter().find(|step| step.kind == StepKind::Vbsp))
-        {
-            vbsp = own.clone();
-            vbsp.enabled = true;
-        }
+        let vbsp = leak_check_step(
+            self.compile_presets
+                .iter()
+                .find(|preset| preset.name == self.config.compile.last_preset)
+                .and_then(|preset| preset.steps.iter().find(|step| step.kind == StepKind::Vbsp)),
+        );
         let preset = Preset {
             name: LEAK_CHECK_NAME.to_owned(),
             description: "Runs only VBSP, to see whether the map leaks.".to_owned(),
@@ -151,17 +167,29 @@ impl Editor {
             self.config.compile.line_limit(),
             notes,
         ));
+        self.compile_map = document.path.clone();
         self.message = format!("Checking {} for leaks", real.map_name());
         Ok(())
+    }
+
+    /// Whether the compile run last was a leak check, whose leak the Leak panel shows
+    /// instead of the compile window.
+    pub fn last_compile_was_leak_check(&self) -> bool {
+        self.compile_job
+            .as_ref()
+            .is_some_and(|job| job.lock().preset == LEAK_CHECK_NAME)
     }
 
     /// Tidies up after a leak check: moves its pointfile to where VBSP puts the map's own,
     /// so it is found again when the map is opened, and deletes the copy and what VBSP
     /// wrote for it. Returns where the pointfile is now.
-    fn finish_leak_check(&self, copy_pointfile: &Path) -> PathBuf {
-        let shown = match self.pointfile_path() {
-            Some(own) if copy_pointfile.is_file() && fs::rename(copy_pointfile, &own).is_ok() => own,
-            _ => copy_pointfile.to_owned(),
+    fn finish_leak_check(copy_pointfile: &Path) -> PathBuf {
+        let stem = copy_pointfile.file_stem().unwrap_or_default().to_string_lossy();
+        let own = copy_pointfile.with_file_name(format!("{}.lin", stem.trim_end_matches(LEAK_CHECK_SUFFIX)));
+        let shown = if copy_pointfile.is_file() && fs::rename(copy_pointfile, &own).is_ok() {
+            own
+        } else {
+            copy_pointfile.to_owned()
         };
         for extension in LEAK_CHECK_LEFTOVERS {
             let leftover = copy_pointfile.with_extension(extension);
@@ -195,6 +223,7 @@ impl Editor {
             Vec::new()
         };
         self.clear_pointfile();
+        self.compile_map = self.document.as_ref().and_then(|document| document.path.clone());
         self.compile_job = Some(CompileJob::start(
             context.map_name(),
             preset.name.clone(),
@@ -312,15 +341,17 @@ impl Editor {
             .then(|| read_pointfile(&pointfile))
             .flatten();
         let pointfile = if leak_check {
-            self.finish_leak_check(&pointfile)
+            Self::finish_leak_check(&pointfile)
         } else {
             pointfile
         };
-        if leak_check && !leaked && matches!(outcome, Outcome::Succeeded) {
+        let here = self.document.as_ref().and_then(|document| document.path.as_ref()) == self.compile_map.as_ref();
+        if here && leak_check && !leaked && matches!(outcome, Outcome::Succeeded) {
             self.clear_pointfile();
         }
         self.message = match &outcome {
             Outcome::Succeeded if leak_check && !leaked => format!("{map} is sealed: VBSP found no leak"),
+            Outcome::Succeeded | Outcome::Failed(_) if leak_check && leaked => format!("{map} leaks"),
             Outcome::Succeeded => format!(
                 "Compiled {map} in {seconds:.1} s ({}, {})",
                 crate::app::count(errors, "error"),
@@ -329,7 +360,9 @@ impl Editor {
             Outcome::Failed(error) => format!("Compile of {map} failed: {error}"),
             Outcome::Cancelled => format!("Compile of {map} cancelled"),
         };
-        if let Some(points) = leak_points {
+        if leak_points.is_some() && !here {
+            self.message = format!("{map} leaks. Switch to its tab and use Map > Load Pointfile to see where");
+        } else if let Some(points) = leak_points {
             let outcome_message = std::mem::take(&mut self.message);
             self.show_leak(points, Some(pointfile), true);
             self.message = format!("{}. {}", outcome_message.trim_end_matches('.'), self.message);
@@ -341,5 +374,22 @@ impl Editor {
         if let Err(error) = save_presets(&self.compile_presets) {
             self.message = format!("Could not save compile presets: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_leak_check_drops_the_options_that_skip_it() {
+        let mut own = Step::new(StepKind::Vbsp).with(&["-onlyents", "-nowater"]).disabled();
+        own.extra_args = "-onlyprops -low".to_owned();
+        let step = leak_check_step(Some(&own));
+        assert!(step.enabled);
+        assert!(step.option("-onlyents").is_none());
+        assert!(step.option("-nowater").is_some());
+        assert_eq!(step.extra_args, "-low");
+        assert_eq!(leak_check_step(None).kind, StepKind::Vbsp);
     }
 }

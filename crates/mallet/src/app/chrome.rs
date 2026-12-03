@@ -817,8 +817,10 @@ impl MalletApp {
                 egui::UserAttentionType::Informational,
             ));
         }
+        let leak_shown = editor.last_compile_was_leak_check() && editor.pointfile.is_some();
         if !matches!(outcome, crate::compile::Outcome::Succeeded)
             && !matches!(outcome, crate::compile::Outcome::Cancelled)
+            && !leak_shown
         {
             editor.compile_open = true;
             self.compile.tab = super::compile_window::Tab::Problems;

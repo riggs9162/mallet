@@ -481,6 +481,9 @@ pub struct Editor {
     pub compile_presets: Vec<Preset>,
     /// The running or last compile.
     pub compile_job: Option<CompileJob>,
+    /// The file of the map the running or last compile is of, so its leak line is shown
+    /// only on that map's tab.
+    pub compile_map: Option<PathBuf>,
     /// Whether the compile window is showing.
     pub compile_open: bool,
     /// A tab the `show_compile` tool asked the compile window to switch to.
@@ -633,6 +636,7 @@ impl Default for Editor {
             config: Config::default(),
             compile_presets: crate::compile::load_presets(),
             compile_job: None,
+            compile_map: None,
             compile_open: false,
             compile_tab: None,
             options_open: false,
