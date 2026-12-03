@@ -29,6 +29,7 @@ mod sky_browser;
 mod instance_browser;
 mod soundscape_browser;
 mod texture_browser;
+mod texture_paint;
 mod texture_tool;
 mod thumbnail_cache;
 mod transform_window;
@@ -318,6 +319,10 @@ pub struct MalletApp {
     paint_stroke: Option<displacement_tool::PaintStroke>,
     /// The Selection tool's Shift paint select stroke in progress, if any.
     paint_select: Option<paint_select::PaintSelect>,
+    /// The Texture tool's Shift right-button texture paint stroke in progress, if any.
+    texture_paint: Option<texture_paint::TexturePaint>,
+    /// How many texture paint strokes have started, so each stroke undoes on its own.
+    texture_strokes: u64,
     /// Where the displacement paint brush sits under the mouse.
     brush_spot: Option<displacement_tool::BrushSpot>,
     /// The displacement sculpt stroke in progress, if any.
@@ -418,6 +423,8 @@ impl MalletApp {
             overlay_drag: None,
             paint_stroke: None,
             paint_select: None,
+            texture_paint: None,
+            texture_strokes: 0,
             brush_spot: None,
             sculpt_stroke: None,
             brush_resize: None,
@@ -550,6 +557,7 @@ impl MalletApp {
         self.gizmo_press = None;
         self.gizmo_drag = None;
         self.paint_select = None;
+        self.texture_paint = None;
         if self.drag.take().is_some() {
             editor.overlay.transform = None;
             editor.overlay.marquee = None;
@@ -1253,6 +1261,7 @@ impl MalletApp {
                 || self.overlay_tool_3d(slot, rect, response, editor, pointer)
                 || painting);
         let selecting = !busy && self.paint_select_3d(slot, rect, response, editor, pointer, gizmo_hot);
+        let texture_painting = !busy && !painting && self.texture_paint_3d(slot, rect, response, editor, pointer);
         if editor.tool == Tool::Select && !busy && !looking && !selecting {
             let pressing = self.press_3d.as_ref().is_some_and(|press| matches!(press, Press3D::Object { slot: at, .. } | Press3D::Empty { slot: at, .. } | Press3D::Marquee { slot: at, .. } if *at == slot));
             if pressing || !gizmo_hot {
@@ -1336,7 +1345,7 @@ impl MalletApp {
             };
             self.selection_context_menu(response, hit, editor);
         }
-        if editor.tool == Tool::Texture && !painting {
+        if editor.tool == Tool::Texture && !painting && !texture_painting {
             let applied = if looking {
                 std::mem::take(&mut self.look_clicks[1])
             } else {
@@ -1437,8 +1446,9 @@ impl MalletApp {
     /// before any tool does. Holding it turns mouselook on once the mouse moves past the
     /// drag threshold, so a right-click that stays put still opens the menu or applies a
     /// texture, and letting it go turns mouselook off again. With Space held, a right drag
-    /// strafes the camera across its view instead. The Camera tool and displacement
-    /// painting keep the right button for themselves. Returns whether the camera moved.
+    /// strafes the camera across its view instead. The Camera tool, displacement
+    /// painting and the Texture tool's Shift texture painting keep the right button for
+    /// themselves. Returns whether the camera moved.
     fn right_button_camera(
         &mut self,
         ctx: &egui::Context,
@@ -1471,7 +1481,9 @@ impl MalletApp {
             self.camera_strafe = None;
             return false;
         }
-        let free = editor.tool != Tool::Camera && !(editor.tool == Tool::Texture && editor.displacement.painting());
+        let free = editor.tool != Tool::Camera
+            && !(editor.tool == Tool::Texture && editor.displacement.painting())
+            && !Self::texture_paint_press(editor, pointer);
         if pressed && free && response.hovered() && !editor.camera.mouse_look() {
             if space {
                 self.camera_strafe = Some(slot);

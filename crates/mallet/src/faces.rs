@@ -426,6 +426,23 @@ impl Editor {
         &mut self,
         sides: &BTreeSet<u32>,
         group: Option<&str>,
+        change: impl FnMut(&mut Side, &[DVec3]),
+    ) -> Result<usize, String> {
+        let group = group.map(|group| {
+            let mut hasher = DefaultHasher::new();
+            (group, sides).hash(&mut hasher);
+            hasher.finish()
+        });
+        self.edit_sides_grouped(sides, group, change)
+    }
+
+    /// Changes the sides with these ids through `change`, like [`Editor::edit_sides`].
+    /// Consecutive changes with the same `group` key undo as one, whichever faces they
+    /// touch.
+    pub fn edit_sides_grouped(
+        &mut self,
+        sides: &BTreeSet<u32>,
+        group: Option<u64>,
         mut change: impl FnMut(&mut Side, &[DVec3]),
     ) -> Result<usize, String> {
         if sides.is_empty() {
@@ -451,13 +468,7 @@ impl Editor {
         let edit = Edit::ReplaceSolids(solids);
         let document = self.document.as_mut().ok_or("no map is open")?;
         let result = match group {
-            Some(group) => {
-                let mut hasher = DefaultHasher::new();
-                (group, sides).hash(&mut hasher);
-                document
-                    .history
-                    .apply_grouped(&mut document.vmf, &edit, hasher.finish())
-            }
+            Some(group) => document.history.apply_grouped(&mut document.vmf, &edit, group),
             None => document.history.apply(&mut document.vmf, &edit),
         };
         result.map_err(|error| error.to_string())?;
@@ -491,6 +502,28 @@ impl Editor {
         self.remember_material(&material);
         self.message = format!("Applied {material} to {count} faces");
         Ok(count)
+    }
+
+    /// Texture painting: puts the current material on one face, keeping its alignment
+    /// and leaving the face selection alone. Every face painted with the same `stroke`
+    /// key undoes as one step. Returns whether the face changed; a face that already
+    /// has the material is left as it is.
+    pub fn paint_texture(&mut self, side: u32, stroke: u64) -> Result<bool, String> {
+        let material = self.material.trim().to_owned();
+        if material.is_empty() {
+            return Err("choose a material first".to_owned());
+        }
+        let sides = BTreeSet::from([side]);
+        let painted = self
+            .faces(&sides)
+            .iter()
+            .any(|face| face.side.material.eq_ignore_ascii_case(&material));
+        if painted {
+            return Ok(false);
+        }
+        self.edit_sides_grouped(&sides, Some(stroke), |side, _| side.material.clone_from(&material))?;
+        self.remember_material(&material);
+        Ok(true)
     }
 
     /// Sets scale, shift, rotation or lightmap scale on faces. `group` lets a drag make a
