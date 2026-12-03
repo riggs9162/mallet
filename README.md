@@ -192,6 +192,8 @@ search as the other browsers, and shows the clicked one around you in a live 3D 
 drag to look around, scroll to zoom, double-click to look ahead again, and tick Turn
 slowly to let it turn by itself. The sun shows where the map's `env_sun` (or the painted
 sky) puts it. Skies with sides missing are marked, and so are those with an HDR version.
+A skybox added to or removed from a loose folder joins or leaves the list by itself, and
+saving one of its sides again redraws the preview.
 Double-click a sky, or press Use as the map's sky, to make it worldspawn's sky name; the
 3D views show it behind the map at once, and the browser stays open to try others. The
 `skyname` key in Map Properties has a Browse button that opens it too.
@@ -488,7 +490,9 @@ falls silent here falls silent in the game as well. The 3D view names the sounds
 playing and warns about soundscapes no script defines and sound files that are missing.
 
 Room effects (`dsp`), sound mixers, sentences and `ambient_generic` presets and LFOs are
-left out. View > Reload Sound Scripts reads the scripts again after you edit them.
+left out. Saving a soundscape or sound script in a loose folder reads the scripts again
+by itself, and the Soundscape Browser's list follows; View > Reload Sound Scripts does
+the same by hand.
 
 Tools > Soundscape Browser lists every soundscape the game's scripts define, laid out
 like the texture and model browsers: script files on the left, names in the middle with

@@ -350,15 +350,18 @@ wildcard remembers the subfolders it mounted, and the content watch thread lists
 folder every five seconds: a new subfolder, such as an addon installed while Mallet runs,
 makes the editor build the game's file system again, keeping the entity classes, and drop
 the models, textures and lists read from the old one. The same thread also takes the
-operating system's change notifications (the `notify` crate) for the `materials` and
-`models` folders of every loose mount, and for each mount's root so those folders are
+operating system's change notifications (the `notify` crate) for the `materials`,
+`models` and `scripts` folders of every loose mount, and for each mount's root so those folders are
 seen when they are made. Notifications are gathered until a poll finds none new, or for
 at most five seconds, then handed over as one `ContentChanges`: the changed game paths,
 and whether materials or models were added or removed. Changed paths go the same way as
 files read and saved again; `Editor::take_content_changes` also drops the changed models
 from the model cache and the GPU. An added or removed file marks the browser's `Catalog`
 stale, and it is listed again in the background while the old listing stays in view; only
-the entries it lacks are forgotten and only new ones described. A VPK's tree is
+the entries it lacks are forgotten and only new ones described. The sky browser lists
+again the same way and drops the loaded skies whose `materials/skybox/` files changed, and
+a changed script under `scripts/` whose name has `sound` in it reloads the sound scripts,
+which the soundscape browser's list follows through `library_generation`. A VPK's tree is
 kept as folders sorted by path, each with its files sorted by name and all names in one
 string, which takes half the memory of a table of whole paths and finds a file with two
 binary searches.
