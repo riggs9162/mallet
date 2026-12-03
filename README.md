@@ -53,7 +53,12 @@ Hammer++ builds). On Linux, Source games ship few or none of these (GMod and the
 Source SDK bases have none; CSS only `bspzip`), so install the Tools++ compilers that
 accompany Hammer++: their Linux builds are native binaries, and Mallet finds
 `vbsp++`, `vvis++` and `vrad++` on PATH (typically `~/.local/bin`) or in the game's
-`bin` folders automatically. GMod's entity definitions (`*.fgd`) are not loose on
+`bin` folders automatically. To test a map, the Run game step starts the game's
+Linux start script (`hl2.sh`) when the game has one. When the game is the Windows build
+that Steam runs through Proton (such as `gmod.exe`), Mallet asks Steam to start it with
+`steam -applaunch` (or the Flatpak Steam), so the Proton version picked in Steam is used.
+Close the game before compiling: Steam does not pass `+map` or `-hijack` to a copy that
+is already running. GMod's entity definitions (`*.fgd`) are not loose on
 disk; fetch `base.fgd`, `halflife2.fgd` and `garrysmod.fgd` from the Facepunch/garrysmod
 repository into the `garrysmod` folder, or list them in Mallet Options.
 

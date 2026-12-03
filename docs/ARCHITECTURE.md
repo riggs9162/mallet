@@ -722,7 +722,12 @@ both use it.
 extra arguments and, for custom steps, a program, arguments and working folder) into
 `PlannedStep`s: a program to run, a program to launch, or a file to copy. Variables such
 as `{bsp}` are expanded here, so the plan is plain data that tests check without running
-anything. Presets live in `%APPDATA%\Mallet\compile_presets.json`.
+anything. Presets live in `%APPDATA%\Mallet\compile_presets.json`. Off Windows, a Run
+game step whose program is a Windows `.exe` is planned as `steam -applaunch <appid>`
+instead (`compile::steam_launch`): the app id comes from the `appmanifest_*.acf` whose
+`installdir` holds the program, then `steam_appid.txt`, then a short list of known games,
+and `-game` becomes the bare folder name, or a `Z:` path when the game folder lies
+outside the install.
 
 `CompileJob` runs a plan on its own thread. Each program runs without a console window
 (below normal priority when the option is on), its stdout and stderr are read on two more
