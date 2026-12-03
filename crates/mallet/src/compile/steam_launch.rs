@@ -3,7 +3,9 @@
 //! On Linux a Source game is often the Windows build (Garry's Mod's 64-bit branch, for
 //! instance) that Steam runs through Proton. Starting its `.exe` directly fails, so the
 //! game is asked for through `steam -applaunch` instead, which runs it with the
-//! compatibility tool the user picked for it in Steam.
+//! compatibility tool the user picked for it in Steam. Steam will not start a game twice,
+//! so to hand a map to a copy that is already running (`-hijack`) the program runs
+//! straight through Proton, in the same prefix and with the same build as that copy.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,7 +38,12 @@ fn is_windows_program(program: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
 }
 
-/// The command that asks Steam to start the game `program` belongs to, passing it `args`.
+/// The command that starts the game `program` belongs to, passing it `args`.
+///
+/// With `-hijack` among `args` the program runs straight through the Proton build and
+/// prefix the game last used, so it reaches a copy that is already running and hands it
+/// the map. Otherwise, or when the game has never run under Proton, Steam is asked to
+/// start the game, which it refuses to do twice.
 pub fn command(program: &Path, args: Vec<String>) -> Result<CommandLine, String> {
     let app = app_id(program).ok_or_else(|| {
         format!(
@@ -45,6 +52,11 @@ pub fn command(program: &Path, args: Vec<String>) -> Result<CommandLine, String>
             program.display()
         )
     })?;
+    if args.iter().any(|arg| arg.eq_ignore_ascii_case("-hijack")) {
+        if let Some(command) = proton_command(program, &app, &args) {
+            return Ok(command);
+        }
+    }
     let (steam, mut steam_args) = steam_program().ok_or_else(|| {
         format!(
             "{} is a Windows program, which Mallet starts through Steam, but Steam was not found on PATH.",
@@ -58,6 +70,61 @@ pub fn command(program: &Path, args: Vec<String>) -> Result<CommandLine, String>
         args: steam_args,
         working_dir: PathBuf::new(),
     })
+}
+
+/// The command that runs `program` with the Proton build and prefix Steam last used for
+/// app `app`, set up as Steam would: `env` sets the variables Proton reads, then Proton's
+/// `run` verb starts the program in the game's install folder. `None` when the game has
+/// no prefix yet, or its Proton build or Steam itself cannot be found.
+fn proton_command(program: &Path, app: &str, args: &[String]) -> Option<CommandLine> {
+    let (install, steamapps) = install_folder(program)?;
+    let prefix = steamapps.join("compatdata").join(app);
+    let proton = proton_script(&fs::read_to_string(prefix.join("config_info")).ok()?)?;
+    if !proton.is_file() {
+        return None;
+    }
+    let client = steam_root()?;
+    let env = on_path("env").unwrap_or_else(|| PathBuf::from("/usr/bin/env"));
+    let mut env_args = vec![
+        format!("STEAM_COMPAT_DATA_PATH={}", prefix.display()),
+        format!("STEAM_COMPAT_CLIENT_INSTALL_PATH={}", client.display()),
+        format!("STEAM_COMPAT_INSTALL_PATH={}", install.display()),
+        format!("SteamAppId={app}"),
+        format!("SteamGameId={app}"),
+        proton.display().to_string(),
+        "run".to_owned(),
+        program.display().to_string(),
+    ];
+    env_args.extend(args.iter().cloned());
+    Some(CommandLine {
+        program: env,
+        args: env_args,
+        working_dir: install.to_path_buf(),
+    })
+}
+
+/// The `proton` script named by a prefix's `config_info`, which Proton writes as its
+/// version followed by paths inside its own `files` (or, in older builds, `dist`) folder.
+fn proton_script(config_info: &str) -> Option<PathBuf> {
+    config_info.lines().skip(1).find_map(|line| {
+        let end = line.find("/files/").or_else(|| line.find("/dist/"))?;
+        Some(PathBuf::from(&line[..end]).join("proton"))
+    })
+}
+
+/// The Steam install: the first of the usual Steam folders, or the Flatpak build's, that
+/// has a `steamapps` folder.
+fn steam_root() -> Option<PathBuf> {
+    let mut dirs = crate::config::default_steam_dirs();
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(
+            Path::new(&home)
+                .join(".var/app")
+                .join(STEAM_FLATPAK)
+                .join(".local/share/Steam"),
+        );
+    }
+    dirs.into_iter().find(|dir| dir.join("steamapps").is_dir())
 }
 
 /// The value of `-game` for the game folder `game_dir`: its bare name when it sits in the
@@ -167,6 +234,25 @@ mod tests {
         assert_eq!(acf_value(text, "installdir").as_deref(), Some("GarrysMod"));
         assert_eq!(acf_value(text, "appid").as_deref(), Some("4000"));
         assert_eq!(acf_value(text, "name"), None);
+    }
+
+    #[test]
+    fn reads_the_proton_build_from_config_info() {
+        let info = "9.0-203\n/home/me/.steam/steam/steamapps/common/Proton 9.0 (Beta)/files/share/fonts/\n";
+        assert_eq!(
+            proton_script(info),
+            Some(PathBuf::from(
+                "/home/me/.steam/steam/steamapps/common/Proton 9.0 (Beta)/proton"
+            ))
+        );
+        let old = "5.0-10\n/home/me/.steam/steam/steamapps/common/Proton 5.0/dist/share/fonts/\n";
+        assert_eq!(
+            proton_script(old),
+            Some(PathBuf::from(
+                "/home/me/.steam/steam/steamapps/common/Proton 5.0/proton"
+            ))
+        );
+        assert_eq!(proton_script("9.0-203\n"), None);
     }
 
     #[test]
