@@ -16,6 +16,7 @@ use mallet_vmf::transform::{self, around, clean_vec3, TextureLock};
 use mallet_vmf::visgroup::{self, VisGroup};
 use mallet_vmf::{format_vec3, parse_vec3, Entity, EntityItem, IdAllocator, Solid, SolidItem, Vmf};
 
+use super::groups::CopyGroups;
 use super::{find_entity, Editor, SelectMode};
 use crate::document::Document;
 use crate::scene::{Owner, Remap};
@@ -400,7 +401,15 @@ impl Editor {
         let mut names = MapNames::new(vmf);
         let mut edits = Vec::new();
         let mut pasted = Vec::new();
+        let mut copy_groups = CopyGroups::new(
+            clipboard
+                .solids
+                .iter()
+                .map(Solid::editor)
+                .chain(clipboard.entities.iter().map(Entity::editor)),
+        );
         for copy in 1..=options.copies {
+            copy_groups.next_copy();
             let step = f64::from(copy);
             let turn = options.rotation * step;
             let matrix = DMat4::from_translation(shift + options.offset * step) * around(pivot, rotation_xyz(turn));
@@ -419,7 +428,9 @@ impl Editor {
                 let mut solid = source.clone();
                 sides.renumber_solid(&mut solid, &mut ids);
                 solid.apply_matrix(&matrix, lock);
-                set_group(solid_editor(&mut solid), group);
+                let solid_group =
+                    group.or_else(|| copy_groups.group_for(source.editor(), &mut ids, world_id, &mut edits));
+                set_group(solid_editor(&mut solid), solid_group);
                 pasted.extend(solid.id().map(Owner::Solid));
                 edits.push(Edit::AddSolid {
                     entity: world_id,
@@ -435,7 +446,9 @@ impl Editor {
             for mut entity in entities {
                 sides.remap_entity(&mut entity, OtherFaces::Drop);
                 transform_entity(&mut entity, &matrix, lock, turned);
-                set_group(entity_editor(&mut entity), group);
+                let entity_group =
+                    group.or_else(|| copy_groups.group_for(entity.editor(), &mut ids, world_id, &mut edits));
+                set_group(entity_editor(&mut entity), entity_group);
                 pasted.extend(entity.id().map(Owner::Entity));
                 edits.push(Edit::AddEntity { index: None, entity });
             }
@@ -786,7 +799,7 @@ pub(super) fn solid_editor(solid: &mut Solid) -> &mut Block {
 }
 
 /// An entity's `editor` block, added when it has none.
-fn entity_editor(entity: &mut Entity) -> &mut Block {
+pub(super) fn entity_editor(entity: &mut Entity) -> &mut Block {
     let index = match entity
         .items
         .iter()

@@ -56,6 +56,9 @@ mod sculpt;
 mod views;
 mod visgroups;
 
+use self::clipboard::{entity_editor, set_group, solid_editor};
+use self::groups::CopyGroups;
+
 pub use agent::{AgentView, HistoryMark};
 pub use autosave::{AutosaveState, Rescued};
 pub use brush_entities::DEFAULT_SOLID_ENTITY;
@@ -1721,6 +1724,7 @@ impl Editor {
     }
 
     /// Copies the selection with fresh ids, moves the copies by `offset` and selects them.
+    /// Copies of grouped objects go into new groups, not the groups of their originals.
     ///
     /// A cloned overlay, or other entity that lists brush faces, names the clones of the
     /// faces cloned with it, and keeps the faces that were not cloned.
@@ -1729,10 +1733,15 @@ impl Editor {
         if self.selection.is_empty() {
             return Err("nothing is selected".to_owned());
         }
+        let world = vmf.world().and_then(Entity::id).ok_or("the map has no world")?;
         let mut ids = IdAllocator::for_map(vmf);
         let mut sides = CopiedSides::default();
         let mut edits = Vec::new();
         let mut copies = Vec::new();
+        let mut copy_groups = CopyGroups::new(self.selection.iter().map(|owner| match *owner {
+            Owner::Solid(id) => vmf.solid_by_id(id).and_then(Solid::editor),
+            Owner::Entity(id) => vmf.entity_by_id(id).and_then(Entity::editor),
+        }));
         for owner in &self.selection {
             match *owner {
                 Owner::Solid(id) => {
@@ -1743,6 +1752,10 @@ impl Editor {
                     let mut solid = solid.clone();
                     sides.renumber_solid(&mut solid, &mut ids);
                     solid.translate(offset);
+                    if CopyGroups::is_grouped(solid.editor()) {
+                        let group = copy_groups.group_for(solid.editor(), &mut ids, world, &mut edits);
+                        set_group(solid_editor(&mut solid), group);
+                    }
                     copies.extend(solid.id().map(Owner::Solid));
                     edits.push(Edit::AddSolid {
                         entity,
@@ -1754,6 +1767,10 @@ impl Editor {
                     let mut entity = find_entity(vmf, id)?.clone();
                     sides.renumber_entity(&mut entity, &mut ids);
                     entity.translate(offset);
+                    if CopyGroups::is_grouped(entity.editor()) {
+                        let group = copy_groups.group_for(entity.editor(), &mut ids, world, &mut edits);
+                        set_group(entity_editor(&mut entity), group);
+                    }
                     copies.extend(entity.id().map(Owner::Entity));
                     edits.push(Edit::AddEntity { index: None, entity });
                 }
