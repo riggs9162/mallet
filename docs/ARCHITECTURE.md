@@ -495,7 +495,10 @@ The texture tool keeps a set of selected side ids per tab; scene faces carry the
 brush ids, so a ray picks one face through the plane it enters. Every face change replaces
 the brushes involved with `Edit::ReplaceSolids`, which undoes exactly. A drag passes a group
 to `History::apply_grouped`, which keeps only the first step's inverse, so the whole drag
-undoes at once.
+undoes at once. Texture painting (Shift and the right button held in a 3D view, in
+`app/texture_paint.rs`) picks faces along the cursor's path each frame and puts the current
+material on each one through `Editor::paint_texture`, which leaves the face selection alone;
+every face of a stroke shares one group key, so the stroke undoes as one step.
 
 Texture changes do not change shape, so they skip the full scene rebuild: `Scene::retexture`
 rebuilds only the meshes of the brushes involved and records the step in
