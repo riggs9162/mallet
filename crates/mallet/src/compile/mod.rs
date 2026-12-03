@@ -6,6 +6,7 @@
 mod run_map;
 pub mod runner;
 mod session;
+mod steam_launch;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1689,16 +1690,26 @@ pub fn plan_step(
             to: context.game_maps().join(format!("{}.bsp", context.map_name())),
         },
         StepKind::RunGame => {
+            let program = program(ToolKind::Game)?;
+            let through_steam = steam_launch::needs_steam(&program);
+            let game = if through_steam {
+                steam_launch::game_arg(&program, &context.game_dir)
+            } else {
+                game
+            };
             let mut args = vec!["-game".to_owned(), game];
             args.extend(option_args(step, context));
             args.extend(["+map".to_owned(), context.map_name()]);
-            let program = program(ToolKind::Game)?;
-            let working_dir = program.parent().map(Path::to_owned).unwrap_or_default();
-            Action::Launch(CommandLine {
-                program,
-                args,
-                working_dir,
-            })
+            if through_steam {
+                Action::Launch(steam_launch::command(&program, args)?)
+            } else {
+                let working_dir = program.parent().map(Path::to_owned).unwrap_or_default();
+                Action::Launch(CommandLine {
+                    program,
+                    args,
+                    working_dir,
+                })
+            }
         }
         StepKind::Custom => {
             let program = step
