@@ -126,7 +126,7 @@ impl Section {
             Section::Editing => "What new brushes and entities start with, and how selections move, turn and scale.",
             Section::Files => "How maps are saved and autosaved, and how Windows opens them.",
             Section::TextureBrowser => "How the texture browser scrolls and loads its thumbnails.",
-            Section::Interface => "How Mallet's window looks and draws, and what Discord shows.",
+            Section::Interface => "How Mallet's window looks and draws, what Discord shows, and whether Mallet looks for updates.",
             Section::Keyboard => "Every shortcut. Search above for an action or a key to find one. Rebinding comes later.",
             Section::Agents => {
                 "A local MCP server lets AI assistants and other programs on this computer inspect, edit and compile maps."
@@ -189,6 +189,7 @@ impl Section {
             Section::Interface => {
                 config.interface = config::InterfaceOptions::default();
                 config.discord = config::DiscordOptions::default();
+                config.updates.check_on_start = config::UpdateOptions::default().check_on_start;
             }
             Section::Agents => config.agents = config::AgentOptions::default(),
         }

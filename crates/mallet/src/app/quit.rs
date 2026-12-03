@@ -86,10 +86,14 @@ impl MalletApp {
                 }
                 if editor.tabs().get(index).is_none_or(|tab| tab.dirty) {
                     self.quit = Quit::default();
+                    self.updates.cancel_restart();
                 }
             }
             Some("Don't save") => self.quit.discard.push(tab.id),
-            Some(_) => self.quit = Quit::default(),
+            Some(_) => {
+                self.quit = Quit::default();
+                self.updates.cancel_restart();
+            }
             None => return,
         }
         ctx.request_repaint();

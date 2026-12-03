@@ -95,6 +95,7 @@ pub struct Config {
     pub interface: InterfaceOptions,
     pub agents: AgentOptions,
     pub discord: DiscordOptions,
+    pub updates: UpdateOptions,
     pub transform: TransformOptions,
     pub lighting: LightingOptions,
     pub sound: SoundOptions,
@@ -748,6 +749,31 @@ impl Default for DiscordOptions {
         Self {
             enabled: true,
             show_map_name: true,
+        }
+    }
+}
+
+/// Whether Mallet looks for newer releases, and what it last found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateOptions {
+    /// Ask GitHub for a newer release when Mallet starts, at most every six hours.
+    pub check_on_start: bool,
+    /// A release whose notice the user chose not to see again, by its tag.
+    pub skipped: Option<String>,
+    /// When Mallet last asked GitHub, in seconds since 1970.
+    pub last_check: Option<u64>,
+    /// The newest release GitHub named then, offered until the next check.
+    pub latest: Option<crate::update::Release>,
+}
+
+impl Default for UpdateOptions {
+    fn default() -> Self {
+        Self {
+            check_on_start: true,
+            skipped: None,
+            last_check: None,
+            latest: None,
         }
     }
 }

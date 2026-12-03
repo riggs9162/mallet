@@ -32,6 +32,7 @@ mod texture_browser;
 mod texture_tool;
 mod thumbnail_cache;
 mod transform_window;
+mod update_window;
 mod vertex_tool;
 mod visgroups;
 
@@ -350,6 +351,8 @@ pub struct MalletApp {
     entity_report: entity_report::EntityReport,
     /// What Discord shows about this Mallet.
     presence: Presence,
+    /// Looking for, installing and restarting into a newer Mallet.
+    updates: update_window::Updates,
     /// The autosaved copies an earlier Mallet left when it did not shut down correctly,
     /// until the user has said which to restore.
     recovery: Option<recovery::Recovery>,
@@ -432,6 +435,7 @@ impl MalletApp {
             problems: problems_window::ProblemsDialog::default(),
             entity_report: entity_report::EntityReport::default(),
             presence: Presence::start(),
+            updates: update_window::Updates::default(),
             recovery: recovery::Recovery::find(),
             quit: quit::Quit::default(),
         };
@@ -578,6 +582,7 @@ impl MalletApp {
         let mut sound_preview = editor.config.sound.preview;
         let mut reload_sounds = false;
         let mut draw_distance = editor.config.view.draw_distance;
+        let mut check_updates = false;
         egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 let logo = self.logo.get_or_insert_with(|| branding::logo_texture(ctx)).id();
@@ -866,15 +871,27 @@ impl MalletApp {
                     }
                 });
                 ui.menu_button("Help", |ui| {
+                    if ui
+                        .button("Check for Updates...")
+                        .on_hover_text("Ask GitHub whether a newer version of Mallet is out.")
+                        .clicked()
+                    {
+                        check_updates = true;
+                        ui.close_menu();
+                    }
                     if ui.button("About Mallet").clicked() {
                         editor.about_open = true;
                         ui.close_menu();
                     }
                 });
+                self.update_notice(ui, editor);
             });
         });
         if let Some(action) = chosen {
             self.dispatch(action, editor);
+        }
+        if check_updates {
+            self.check_for_updates(ctx);
         }
         if save_as {
             save_as_dialog(editor);
@@ -976,6 +993,9 @@ impl MalletApp {
                         ui.end_row();
                         ui.label("Settings");
                         ui.label(config::data_dir().map_or_else(String::new, |dir| dir.display().to_string()));
+                        ui.end_row();
+                        ui.label("Updates");
+                        ui.label(self.updates.about_line(editor));
                         ui.end_row();
                     });
                 ui.add_space(6.0);
@@ -2399,6 +2419,7 @@ impl MalletApp {
         self.instance_browser_window(ctx, frame, editor);
         self.options_window(ctx, editor);
         self.about_window(ctx, editor);
+        self.updates(ctx, editor);
         self.transform_window(ctx, editor);
         self.paste_special_window(ctx, editor);
         if let Some(text) = editor.system_clipboard.take() {
@@ -2432,9 +2453,10 @@ impl eframe::App for MalletApp {
     }
 
     /// Mallet is shutting down correctly, so its marker goes and the next start has
-    /// nothing to offer back.
+    /// nothing to offer back. After Install and Restart, the new version starts here.
     fn on_exit(&mut self) {
         editor::lock(&self.editor).end_session();
+        self.updates.relaunch_on_exit();
     }
 
     /// Feeds one frame of queued synthetic input from the `send_input` tool.

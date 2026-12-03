@@ -1459,6 +1459,15 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
                 .inner
         });
     });
+    let updates = &mut editor.config.updates;
+    form.card(ui, "Updates", |ui, form| {
+        form.toggle(
+            ui,
+            "Check for updates when Mallet starts",
+            "Asks GitHub for a newer release at most every six hours, and shows Update available in the menu bar when              there is one. Help > Check for Updates asks at any time.",
+            &mut updates.check_on_start,
+        );
+    });
 }
 
 /// A folder path that can be typed or browsed for; empty means `automatic`. Returns

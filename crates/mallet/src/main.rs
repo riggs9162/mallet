@@ -8,6 +8,7 @@
 //! AI agents can drive the editor through its MCP server; see `mcp`.
 //! When an error stops Mallet, every map with unsaved changes is copied to the autosave
 //! folder first; see `crash`.
+//! Mallet looks for newer releases and can install one in place of itself; see `update`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![recursion_limit = "256"]
@@ -51,6 +52,7 @@ mod sound;
 mod style;
 mod tools;
 mod transform;
+mod update;
 mod translation_plane;
 mod vertex_tool;
 mod view2d;
@@ -67,8 +69,10 @@ fn main() -> eframe::Result {
     crash::install_hook();
     let path = std::env::args_os().nth(1).map(PathBuf::from);
     let settings = config::Config::load();
+    let restarted = update::wait_for_previous();
+    update::remove_leftovers();
     // A map opened from Explorer while Mallet runs goes to that Mallet, as in Hammer.
-    if let (Some(path), Ok(Some(port))) = (&path, mcp::configured_port(&settings.agents)) {
+    if let (false, Some(path), Ok(Some(port))) = (restarted, &path, mcp::configured_port(&settings.agents)) {
         if handoff::hand_off(path, port) {
             return Ok(());
         }
