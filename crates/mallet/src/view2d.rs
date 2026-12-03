@@ -424,7 +424,7 @@ impl View2D {
     }
 
     /// Draws what sits on top of the map: the resize handles, this view's selection
-    /// marquee and the corner label. The GPU-drawn views use this on top of their image.
+    /// marquee, the block tool's box sizes and the corner label. The GPU-drawn views use this on top of their image.
     pub fn draw_overlay(&self, canvas: &mut dyn Canvas, rect: Rect, overlay: &Overlay, active: bool) {
         let style = style::current();
         if let Some(camera) = &overlay.view_camera {
@@ -479,6 +479,9 @@ impl View2D {
         }
         if let Some(clip) = &overlay.clip {
             self.draw_clip_points(canvas, rect, clip);
+        }
+        if let Some(block) = &overlay.block {
+            self.draw_measurements(canvas, rect, block, style.tool);
         }
 
         let label_color = if active { Color32::WHITE } else { Color32::GRAY };
