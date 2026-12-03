@@ -1,5 +1,6 @@
 //! A game's virtual file system, built from the search paths in its `gameinfo.txt` and,
-//! for Garry's Mod, the other games listed in `cfg/mount.cfg`.
+//! for Garry's Mod, the game content it ships in `sourceengine/content_*.vpk` and the other
+//! games listed in `cfg/mount.cfg`.
 
 use std::collections::HashMap;
 use std::fs;
@@ -196,8 +197,8 @@ fn stamp_text(file: &Path) -> Option<String> {
 
 impl GameFs {
     /// Mounts the `game` search paths of the `gameinfo.txt` in `game_dir`, such as
-    /// `.../GarrysMod/garrysmod` or `.../Half-Life 2/hl2`, then every game in its
-    /// `cfg/mount.cfg`, as Garry's Mod does.
+    /// `.../GarrysMod/garrysmod` or `.../Half-Life 2/hl2`, then the game content Garry's
+    /// Mod ships built in, then every game in its `cfg/mount.cfg`, as Garry's Mod does.
     ///
     /// Search paths that do not exist are skipped, as the engine does. Paths ending in
     /// `.vpk` mount the matching `_dir.vpk`; paths ending in `/*` mount every subfolder.
@@ -229,6 +230,7 @@ impl GameFs {
         for value in search_paths(&items) {
             filesystem.mount_search_path(&value, game_dir, &base_dir);
         }
+        filesystem.mount_built_in_content(&base_dir);
         for (name, folder) in mounted_games(game_dir) {
             if mount(&name) {
                 filesystem.mount_game(&name, &folder);
@@ -530,6 +532,31 @@ impl GameFs {
             };
             let source = self.source(&name, kind, &folder);
             self.add(Place::Folder(Folder::new(folder)), source);
+        }
+    }
+
+    /// Mounts the game content Garry's Mod ships in its own install, such as Counter-Strike:
+    /// Source in `sourceengine/content_cstrike_dir.vpk`. The engine mounts these archives
+    /// itself, so `gameinfo.txt` does not list them and they work without the game installed
+    /// or a `mount.cfg` entry. Other games have no such archives, so nothing is mounted.
+    fn mount_built_in_content(&mut self, base_dir: &Path) {
+        let Ok(children) = fs::read_dir(base_dir.join("sourceengine")) else {
+            return;
+        };
+        let mut archives: Vec<(String, PathBuf)> = children
+            .filter_map(Result::ok)
+            .filter_map(|child| {
+                let file_name = child.file_name().to_string_lossy().to_ascii_lowercase();
+                let stem = file_name.strip_suffix("_dir.vpk")?;
+                stem.starts_with("content_").then(|| (stem.to_owned(), child.path()))
+            })
+            .collect();
+        archives.sort();
+        for (name, path) in archives {
+            if let Ok(archive) = VpkArchive::open(&path) {
+                let source = self.source(&name, SourceKind::Game, &path);
+                self.add(Place::Vpk(archive), source);
+            }
         }
     }
 
