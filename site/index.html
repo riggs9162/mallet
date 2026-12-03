@@ -249,7 +249,7 @@ cargo run --release -p mallet</code></pre>
           <ol>
             <li>Mallet looks for Garry's Mod, Half-Life 2, the Source SDK Base 2013 games or Counter-Strike: Source in your Steam libraries. Pick another with <kbd>Tools</kbd> &rsaquo; <kbd>Game Folder...</kbd>, the folder that holds <code>gameinfo.txt</code>.</li>
             <li>Open a map with <kbd>File</kbd> &rsaquo; <kbd>Open</kbd>, or drop a <code>.vmf</code> or <code>.mallet</code> file onto the window.</li>
-            <li>Press <kbd>F9</kbd> to compile with the game's own tools. On Linux, install the Tools++ compilers (<code>vbsp++</code>, <code>vvis++</code>, <code>vrad++</code>) and Mallet finds them on your <code>PATH</code>. A game that runs through Proton, such as Garry's Mod's <code>gmod.exe</code>, is started through Steam, and with <code>-hijack</code> the running game loads the new map.</li>
+            <li>Press <kbd>F9</kbd> to compile with the game's own tools. On Linux, install the Tools++ compilers (<code>vbsp++</code>, <code>vvis++</code>, <code>vrad++</code>) and Mallet finds them on your <code>PATH</code>. A game that runs through Proton, such as Garry's Mod's <code>gmod.exe</code>, is started through Steam, and <code>-hijack</code> tries to hand the new map to a game that is already open.</li>
           </ol>
         </div>
       </div>
