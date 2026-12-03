@@ -26,10 +26,10 @@ use sha2::{Digest, Sha256};
 /// The GitHub repository Mallet is released from, as `owner/name`.
 pub const REPOSITORY: &str = "riggs9162/mallet";
 
-/// How long the automatic check waits before asking GitHub again, in seconds. GitHub
-/// allows sixty unauthenticated requests an hour, and Mallet may restart often while it
-/// is being worked on.
-pub const CHECK_INTERVAL_SECS: u64 = 6 * 60 * 60;
+/// How long the automatic check waits before asking GitHub again, in seconds, whether
+/// Mallet stays open or restarts in between. Twelve checks an hour stay well inside the
+/// sixty unauthenticated requests GitHub allows, however often Mallet restarts.
+pub const CHECK_INTERVAL_SECS: u64 = 5 * 60;
 
 /// Set by the Mallet that installed an update to its own process id when it starts the
 /// new program. The new program waits for that process to exit first.
@@ -146,6 +146,14 @@ pub fn now_secs() -> u64 {
 /// in the future, from a clock that was wrong, counts as due.
 pub fn check_due(last: Option<u64>, now: u64) -> bool {
     last.is_none_or(|last| last > now || now - last >= CHECK_INTERVAL_SECS)
+}
+
+/// How long until the automatic check is due again; zero when it is due now.
+pub fn next_check_in(last: Option<u64>, now: u64) -> Duration {
+    match last {
+        Some(last) if !check_due(Some(last), now) => Duration::from_secs(last + CHECK_INTERVAL_SECS - now),
+        _ => Duration::ZERO,
+    }
 }
 
 fn agent() -> ureq::Agent {
@@ -527,11 +535,18 @@ mod tests {
     }
 
     #[test]
-    fn the_automatic_check_waits_six_hours() {
+    fn the_automatic_check_waits_its_interval() {
         assert!(check_due(None, 1000));
         assert!(!check_due(Some(1000), 1000 + CHECK_INTERVAL_SECS - 1));
         assert!(check_due(Some(1000), 1000 + CHECK_INTERVAL_SECS));
         assert!(check_due(Some(5000), 1000));
+        assert_eq!(next_check_in(None, 1000), Duration::ZERO);
+        assert_eq!(
+            next_check_in(Some(1000), 1010),
+            Duration::from_secs(CHECK_INTERVAL_SECS - 10)
+        );
+        assert_eq!(next_check_in(Some(1000), 1000 + CHECK_INTERVAL_SECS), Duration::ZERO);
+        assert_eq!(next_check_in(Some(5000), 1000), Duration::ZERO);
     }
 
     #[test]

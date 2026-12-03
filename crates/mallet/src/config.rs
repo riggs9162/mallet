@@ -757,7 +757,8 @@ impl Default for DiscordOptions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdateOptions {
-    /// Ask GitHub for a newer release when Mallet starts, at most every six hours.
+    /// Ask GitHub for a newer release when Mallet starts and every five minutes while it
+    /// is open. The name is kept from when it only checked at start, so saved settings load.
     pub check_on_start: bool,
     /// A release whose notice the user chose not to see again, by its tag.
     pub skipped: Option<String>,

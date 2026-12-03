@@ -1463,8 +1463,8 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
     form.card(ui, "Updates", |ui, form| {
         form.toggle(
             ui,
-            "Check for updates when Mallet starts",
-            "Asks GitHub for a newer release at most every six hours, and shows Update available in the menu bar when              there is one. Help > Check for Updates asks at any time.",
+            "Check for updates automatically",
+            "Asks GitHub for a newer release when Mallet starts and every five minutes while it is open, and shows Update available in the menu bar when              there is one. Help > Check for Updates asks at any time.",
             &mut updates.check_on_start,
         );
     });

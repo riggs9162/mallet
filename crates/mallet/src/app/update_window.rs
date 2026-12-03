@@ -1,7 +1,7 @@
 //! The update notice in the menu bar and the Update Mallet window.
 //!
-//! Mallet asks GitHub for the newest release when it starts, at most every six hours
-//! (see [`crate::update`]), and Help > Check for Updates asks at once. A newer release
+//! Mallet asks GitHub for the newest release when it starts and again every five minutes
+//! while it stays open (see [`crate::update`]), and Help > Check for Updates asks at once. A newer release
 //! shows an "Update available" button in the menu bar, unless the user skipped that
 //! version. Install and Restart downloads, checks and swaps in the new program, then
 //! closes Mallet the normal way, so maps with unsaved changes are still asked about; the
@@ -37,8 +37,6 @@ enum Phase {
 /// The update check and install in progress, and the window showing them.
 #[derive(Default)]
 pub(super) struct Updates {
-    /// Whether the start-up check has been considered yet.
-    started: bool,
     /// The answer to a check still being waited for, and whether the user asked for it.
     check: Option<(Receiver<Result<Release, String>>, bool)>,
     /// Reports from an install still running.
@@ -143,22 +141,32 @@ fn note_lines(notes: &str) -> Vec<NoteLine> {
 }
 
 impl MalletApp {
-    /// Runs the start-up check once, takes in the answers of checks and installs, and
-    /// draws the Update Mallet window.
+    /// Runs the automatic check when it is due, takes in the answers of checks and
+    /// installs, and draws the Update Mallet window.
     pub(super) fn updates(&mut self, ctx: &egui::Context, editor: &mut Editor) {
-        if !self.updates.started {
-            self.updates.started = true;
-            let options = &editor.config.updates;
-            if options.check_on_start
-                && update::checks_by_itself()
-                && update::check_due(options.last_check, update::now_secs())
-            {
-                self.start_update_check(ctx, false);
-            }
-        }
+        self.automatic_update_check(ctx, editor);
         self.poll_update_check(editor);
         self.poll_update_install(ctx, editor);
         self.update_window(ctx, editor);
+    }
+
+    /// Asks GitHub for the newest release when Mallet starts and every five minutes after,
+    /// unless that is turned off or an update is being installed. While the next check is
+    /// not due, Mallet asks to be woken for it, so an idle window still checks.
+    fn automatic_update_check(&mut self, ctx: &egui::Context, editor: &Editor) {
+        let options = &editor.config.updates;
+        let busy = self.updates.check.is_some()
+            || self.updates.install.is_some()
+            || matches!(self.updates.phase, Phase::Installed(_));
+        if !options.check_on_start || !update::checks_by_itself() || busy {
+            return;
+        }
+        let wait = update::next_check_in(options.last_check, update::now_secs());
+        if wait.is_zero() {
+            self.start_update_check(ctx, false);
+        } else {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     /// Help > Check for Updates: asks GitHub now and opens the window with the answer.
