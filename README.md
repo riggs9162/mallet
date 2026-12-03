@@ -406,6 +406,12 @@ names can get a prefix or suffix, or be numbered so no other entity in the map h
 outputs between the pasted entities follow the new names. Group each copy puts every copy
 in a group of its own in the saved map.
 
+Copies of grouped objects, from Paste, Paste Special or a Shift+drag clone, go into new
+groups of their own instead of joining the groups they were copied from, so a click in
+Groups mode picks the copy apart from the original. Objects that shared a group share a
+new one, a fresh group for each copy; an object copied without the rest of its group is
+left in no group.
+
 ## Lighting
 
 Click the camera viewport's label and pick 3D Lighting Preview to see the map lit the
