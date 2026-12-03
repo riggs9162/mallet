@@ -779,6 +779,16 @@ impl MalletApp {
             Action::CreateBlock if editor.tool == Tool::Block && editor.block_shape == Shape::Arch => {
                 self.open_arch_dialog(editor)
             }
+            Action::CheckForLeaks => {
+                if editor.is_untitled() {
+                    editor.message = "Save the map first, then check it for leaks".to_owned();
+                } else {
+                    match editor.start_leak_check() {
+                        Ok(()) => editor.message = "Checking the map for leaks".to_owned(),
+                        Err(error) => editor.message = format!("Could not check for leaks: {error}"),
+                    }
+                }
+            }
             Action::CompileAgain => {
                 let preset = editor.config.compile.last_preset.clone();
                 if editor.is_untitled() {

@@ -1041,12 +1041,14 @@ fn problems_tab(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
                         .strong(),
                 );
                 ui.label(
-                    RichText::new("The red line runs from an entity out to the void. Seal the gap it passes through.")
+                    RichText::new(
+                        "The red line runs from the entity that leaks, out through the hole, to the void. Seal the hole.",
+                    )
                         .color(MUTED),
                 );
             });
             ui.horizontal(|ui| {
-                if ui.button(format!("{} Go to the leak", icon::CROSSHAIR)).clicked() {
+                if ui.button(format!("{} Go to the hole", icon::CROSSHAIR)).clicked() {
                     commands.push(Command::GoToLeak);
                 }
                 if ui.button(format!("{} Hide the leak line", icon::EYE_SLASH)).clicked() {

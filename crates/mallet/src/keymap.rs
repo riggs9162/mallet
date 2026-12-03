@@ -99,6 +99,18 @@ pub enum Action {
     Compile,
     /// Compile again with the preset used last.
     CompileAgain,
+    /// Show a leak line from a VBSP pointfile, as Hammer's Load Pointfile does.
+    LoadPointfile,
+    /// Hide the leak line, as Hammer's Unload Pointfile does.
+    UnloadPointfile,
+    /// Point the camera at the hole the leak line gets out through.
+    GoToLeak,
+    /// Move along the leak line one point out towards the void.
+    NextLeakPoint,
+    /// Move along the leak line one point back towards the entity that leaks.
+    PreviousLeakPoint,
+    /// Run only VBSP on the map, to see whether it leaks.
+    CheckForLeaks,
     /// Open Mallet Options.
     Options,
     SelectAll,
@@ -378,6 +390,10 @@ impl KeyMap {
                 (Action::Ungroup, Chord::ctrl(Key::U)),
                 (Action::Compile, Chord::key(Key::F9)),
                 (Action::CompileAgain, Chord::shift(Key::F9)),
+                (Action::CheckForLeaks, Chord::ctrl(Key::F9)),
+                (Action::GoToLeak, Chord::ctrl_shift(Key::L)),
+                (Action::NextLeakPoint, Chord::alt(Key::PageDown)),
+                (Action::PreviousLeakPoint, Chord::alt(Key::PageUp)),
                 (Action::SelectAll, Chord::ctrl_shift(Key::A)),
                 (Action::IgnoreGroups, Chord::ctrl(Key::W)),
                 (Action::ClearSelection, Chord::shift(Key::Q)),

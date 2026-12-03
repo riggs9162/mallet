@@ -12,6 +12,7 @@ mod displacement_tool;
 mod entity_report;
 mod entity_tools;
 pub(crate) use compile_window::count;
+mod leak_panel;
 mod map_dialogs;
 mod asset_browser;
 mod model_browser;
@@ -131,6 +132,10 @@ const KEY_ACTIONS: &[Action] = &[
     Action::Ungroup,
     Action::Compile,
     Action::CompileAgain,
+    Action::CheckForLeaks,
+    Action::GoToLeak,
+    Action::NextLeakPoint,
+    Action::PreviousLeakPoint,
     Action::SelectAll,
     Action::ClearSelection,
     Action::IgnoreGroups,
@@ -666,6 +671,16 @@ impl MalletApp {
                     ui.separator();
                     menu_item(ui, keymap, "Entity Report...", Action::EntityReport, &mut chosen);
                     menu_item(ui, keymap, "Check for Problems...", Action::CheckForProblems, &mut chosen);
+                    ui.separator();
+                    menu_item(ui, keymap, "Check for Leaks", Action::CheckForLeaks, &mut chosen);
+                    menu_item(ui, keymap, "Load Pointfile...", Action::LoadPointfile, &mut chosen);
+                    let leak = editor.pointfile.is_some();
+                    ui.add_enabled_ui(leak, |ui| {
+                        menu_item(ui, keymap, "Unload Pointfile", Action::UnloadPointfile, &mut chosen);
+                        menu_item(ui, keymap, "Go to Leak", Action::GoToLeak, &mut chosen);
+                        menu_item(ui, keymap, "Next Leak Point", Action::NextLeakPoint, &mut chosen);
+                        menu_item(ui, keymap, "Previous Leak Point", Action::PreviousLeakPoint, &mut chosen);
+                    });
                     menu_item(ui, keymap, "Show Information...", Action::MapInformation, &mut chosen);
                     menu_item(ui, keymap, "Map Properties...", Action::MapProperties, &mut chosen);
                     ui.separator();
@@ -1365,6 +1380,7 @@ impl MalletApp {
                 let texture = self.render_camera(render_state, editor, slot, style);
                 let full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
                 painter.image(texture, rect, full, egui::Color32::WHITE);
+                leak_panel::draw_leak_3d(&painter, &editor.camera, rect, editor);
                 let label = match style {
                     CameraStyle::Textured | CameraStyle::Lit if editor.materials.is_none() => "camera (no game set)",
                     _ => editor.layout[slot].label(),
@@ -1433,9 +1449,12 @@ impl MalletApp {
                     ctx.request_repaint_after(Duration::from_millis(33));
                 }
             }
-            None => editor
-                .camera
-                .draw(canvas, rect, &editor.scene, active, &editor.display_overlay()),
+            None => {
+                editor
+                    .camera
+                    .draw(canvas, rect, &editor.scene, active, &editor.display_overlay());
+                leak_panel::draw_leak_3d(&painter, &editor.camera, rect, editor);
+            }
         }
         if moving {
             ctx.request_repaint();
@@ -1788,6 +1807,7 @@ impl MalletApp {
                 view.draw(canvas, rect, &editor.scene, editor.shown_grid(), response.hovered(), &overlay, wires);
             }
         }
+        leak_panel::draw_leak_2d(&painter, &view, rect, editor);
         camera_tool::draw_cameras(&painter, &view, rect, editor);
         if let Some(position) = response.hover_pos() {
             let point = snap(view.to_world(rect, position), editor.snap_step());
@@ -2434,6 +2454,7 @@ impl MalletApp {
         self.map_dialogs(ctx, editor);
         self.visgroup_windows(ctx, editor);
         self.problems_window(ctx, editor);
+        self.leak_window(ctx, editor);
         self.entity_report_window(ctx, editor);
         self.properties_window(ctx, editor);
         self.run_map_window(ctx, editor);
@@ -3210,6 +3231,27 @@ fn run(action: Action, editor: &mut Editor) {
                 let _ = editor.open_in_tab(&path);
             }
         }
+        Action::LoadPointfile => {
+            let mut dialog = rfd::FileDialog::new().add_filter("VBSP pointfiles", &["lin"]);
+            if let Some(folder) = editor.pointfile_path().and_then(|path| path.parent().map(Path::to_owned)) {
+                dialog = dialog.set_directory(folder);
+            }
+            if let Some(path) = dialog.pick_file() {
+                if let Err(error) = editor.load_pointfile(&path) {
+                    editor.message = format!("Could not load the pointfile: {error}");
+                }
+            }
+        }
+        Action::UnloadPointfile => {
+            editor.clear_pointfile();
+            editor.message = "The leak line is hidden".to_owned();
+        }
+        Action::GoToLeak if editor.pointfile.is_none() => {
+            editor.message = "No leak line is loaded: use Map > Check for Leaks or Load Pointfile".to_owned();
+        }
+        Action::GoToLeak => editor.go_to_leak(),
+        Action::NextLeakPoint => editor.step_leak(1),
+        Action::PreviousLeakPoint => editor.step_leak(-1),
         Action::NewFile => editor.new_tab(),
         Action::SaveFile => save_map(editor),
         Action::Undo => {

@@ -514,6 +514,23 @@ impl Camera3D {
         ))
     }
 
+    /// Where a world segment shows in a viewport, cut at the near plane, or `None` when
+    /// all of it is behind the camera.
+    pub fn project_segment(&self, rect: Rect, a: DVec3, b: DVec3) -> Option<[Pos2; 2]> {
+        /// Where segments are cut, just past the near plane so the cut end still projects.
+        const CUT: f64 = NEAR * 1.001;
+        let (depth_a, depth_b) = (self.depth(a), self.depth(b));
+        if depth_a < CUT && depth_b < CUT {
+            return None;
+        }
+        let cut = |from: DVec3, to: DVec3, depth_from: f64, depth_to: f64| {
+            from + (to - from) * ((CUT - depth_from) / (depth_to - depth_from))
+        };
+        let a = if depth_a < CUT { cut(a, b, depth_a, depth_b) } else { a };
+        let b = if depth_b < CUT { cut(b, a, depth_b, depth_a) } else { b };
+        Some([self.project(rect, a)?, self.project(rect, b)?])
+    }
+
     /// Labels the edges of a box that face the camera with their lengths, centred on the
     /// edge where it shows, as the 2D views label the selection and the Block tool's box.
     /// An edge faces the camera when either face it borders does. Edges behind the camera,

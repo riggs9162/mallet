@@ -5,22 +5,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use eframe::egui::Color32;
 use glam::DVec3;
-use mallet_vmf::geometry::Bounds;
 
-use super::runner::read_pointfile;
-use super::{plan, save_presets, CompileJob, Context, Outcome, Preset, StepKind};
+use super::{plan, save_presets, CompileJob, Context, Outcome, Preset, Step, StepKind};
 use crate::config::{self, ToolKind};
 use crate::document::MapFormat;
 use crate::editor::Editor;
-use crate::scene::{next_generation, WireMesh};
+use crate::leak::read_pointfile;
 
 /// The default folder beside a `.mallet` map that holds the VMF copy its compiles read.
 pub const COMPILE_FOLDER: &str = "mallet_compile";
 
-/// The colour of the leak line, as in Hammer.
-const POINTFILE_COLOR: Color32 = Color32::from_rgb(255, 40, 40);
+/// The name a leak check's compile goes by in the compile window.
+const LEAK_CHECK_NAME: &str = "Leak check";
+/// What is added to the map's name for the copy a leak check compiles.
+const LEAK_CHECK_SUFFIX: &str = "_leakcheck";
+/// The files a leak check's copy leaves behind, by extension.
+const LEAK_CHECK_LEFTOVERS: [&str; 5] = ["vmf", "bsp", "prt", "log", "lin"];
+
+/// The copy of a map a leak check compiles: beside the VMF the compilers read, with
+/// [`LEAK_CHECK_SUFFIX`] added to its name.
+fn leak_check_vmf(vmf: &Path) -> PathBuf {
+    let stem = vmf.file_stem().unwrap_or_default().to_string_lossy();
+    vmf.with_file_name(format!("{stem}{LEAK_CHECK_SUFFIX}.vmf"))
+}
 
 impl Editor {
     /// The program used for a tool: the one chosen in Mallet Options, or the best one
@@ -39,6 +47,17 @@ impl Editor {
     /// folder beside it (`mallet_compile` unless Mallet Options names another), which
     /// [`Editor::start_compile`] writes; the BSP and logs land there too.
     pub fn compile_context(&self) -> Result<Context, String> {
+        let vmf = self.compile_vmf_path()?;
+        let game_dir = self
+            .game_dir()
+            .map(|dir| dir.components().collect::<PathBuf>())
+            .ok_or("choose a game folder first (Edit > Mallet Options > Game)")?;
+        Ok(Context { vmf, game_dir })
+    }
+
+    /// The VMF the compilers read for the open map: the map itself, or for a `.mallet`
+    /// map its copy in the compile folder.
+    pub fn compile_vmf_path(&self) -> Result<PathBuf, String> {
         let document = self.document.as_ref().ok_or("no map is open")?;
         let path = document
             .path
@@ -55,11 +74,7 @@ impl Editor {
                 folder.join(name).with_extension("vmf")
             }
         };
-        let game_dir = self
-            .game_dir()
-            .map(|dir| dir.components().collect::<PathBuf>())
-            .ok_or("choose a game folder first (Edit > Mallet Options > Game)")?;
-        Ok(Context { vmf, game_dir })
+        Ok(vmf)
     }
 
     pub fn preset(&self, name: &str) -> Option<&Preset> {
@@ -81,13 +96,87 @@ impl Editor {
 
     /// Saves the map if needed and starts compiling it with a preset.
     pub fn start_compile(&mut self, preset_name: &str) -> Result<(), String> {
-        if self.compile_running() {
-            return Err("a compile is already running".to_owned());
-        }
         let preset = self
             .preset(preset_name)
             .cloned()
             .ok_or_else(|| format!("there is no preset named \"{preset_name}\""))?;
+        self.start_compile_with(&preset, true)
+    }
+
+    /// Map > Check for Leaks: runs only VBSP, which takes seconds and traces a leak line
+    /// when the map leaks. It reads a copy of the map as it is now, saved or not, written
+    /// beside the VMF the compilers read so instances are found the same way, and leaves
+    /// that VMF's BSP alone. The preset used last lends its VBSP step, and stays the one
+    /// Compile Again uses.
+    pub fn start_leak_check(&mut self) -> Result<(), String> {
+        if self.compile_running() {
+            return Err("a compile is already running".to_owned());
+        }
+        let real = self.compile_context()?;
+        let copy = leak_check_vmf(&real.vmf);
+        if let Some(folder) = copy.parent() {
+            fs::create_dir_all(folder).map_err(|error| format!("could not create {}: {error}", folder.display()))?;
+        }
+        let document = self.document.as_ref().ok_or("no map is open")?;
+        document
+            .export(&copy)
+            .map_err(|error| format!("could not write {} for VBSP: {error}", copy.display()))?;
+        let mut vbsp = Step::new(StepKind::Vbsp);
+        if let Some(own) = self
+            .compile_presets
+            .iter()
+            .find(|preset| preset.name == self.config.compile.last_preset)
+            .and_then(|preset| preset.steps.iter().find(|step| step.kind == StepKind::Vbsp))
+        {
+            vbsp = own.clone();
+            vbsp.enabled = true;
+        }
+        let preset = Preset {
+            name: LEAK_CHECK_NAME.to_owned(),
+            description: "Runs only VBSP, to see whether the map leaks.".to_owned(),
+            steps: vec![vbsp],
+        };
+        let context = Context {
+            vmf: copy.clone(),
+            game_dir: real.game_dir.clone(),
+        };
+        let steps = plan(&preset, &context, &|tool| self.tool_path(tool))?;
+        let notes = self.leak_check_notes();
+        self.compile_job = Some(CompileJob::start(
+            real.map_name(),
+            preset.name,
+            steps,
+            copy.with_extension("lin"),
+            self.config.compile.low_priority,
+            self.config.compile.line_limit(),
+            notes,
+        ));
+        self.message = format!("Checking {} for leaks", real.map_name());
+        Ok(())
+    }
+
+    /// Tidies up after a leak check: moves its pointfile to where VBSP puts the map's own,
+    /// so it is found again when the map is opened, and deletes the copy and what VBSP
+    /// wrote for it. Returns where the pointfile is now.
+    fn finish_leak_check(&self, copy_pointfile: &Path) -> PathBuf {
+        let shown = match self.pointfile_path() {
+            Some(own) if copy_pointfile.is_file() && fs::rename(copy_pointfile, &own).is_ok() => own,
+            _ => copy_pointfile.to_owned(),
+        };
+        for extension in LEAK_CHECK_LEFTOVERS {
+            let leftover = copy_pointfile.with_extension(extension);
+            if leftover != shown {
+                let _ = fs::remove_file(leftover);
+            }
+        }
+        shown
+    }
+
+    /// Starts compiling with a preset; `remember` makes it the one Compile Again uses.
+    fn start_compile_with(&mut self, preset: &Preset, remember: bool) -> Result<(), String> {
+        if self.compile_running() {
+            return Err("a compile is already running".to_owned());
+        }
         let dirty = self.document.as_ref().is_some_and(|document| document.dirty);
         if dirty && self.config.compile.save_before && !self.is_untitled() {
             self.save(None)?;
@@ -115,7 +204,7 @@ impl Editor {
             self.config.compile.line_limit(),
             notes,
         ));
-        if self.config.compile.last_preset != preset.name {
+        if remember && self.config.compile.last_preset != preset.name {
             self.config.compile.last_preset = preset.name.clone();
             let _ = self.config.save();
         }
@@ -189,7 +278,7 @@ impl Editor {
     /// and reports the outcome. Returns the outcome the first time it is seen.
     pub fn poll_compile(&mut self) -> Option<Outcome> {
         let job = self.compile_job.as_ref()?;
-        let (outcome, leaked, pointfile, log, map, errors, warnings, seconds) = {
+        let (outcome, leaked, pointfile, log, map, errors, warnings, seconds, leak_check) = {
             let mut state = job.lock();
             if state.handled {
                 return None;
@@ -208,6 +297,7 @@ impl Editor {
                 state.errors(),
                 state.warnings(),
                 state.elapsed().as_secs_f32(),
+                state.preset == LEAK_CHECK_NAME,
             )
         };
         if let Some((text, started_at)) = log {
@@ -218,12 +308,19 @@ impl Editor {
                 }
             }
         }
-        if leaked && self.config.compile.load_pointfile {
-            if let Some(points) = read_pointfile(&pointfile) {
-                self.set_pointfile(points);
-            }
+        let leak_points = (leaked && (self.config.compile.load_pointfile || leak_check))
+            .then(|| read_pointfile(&pointfile))
+            .flatten();
+        let pointfile = if leak_check {
+            self.finish_leak_check(&pointfile)
+        } else {
+            pointfile
+        };
+        if leak_check && !leaked && matches!(outcome, Outcome::Succeeded) {
+            self.clear_pointfile();
         }
         self.message = match &outcome {
+            Outcome::Succeeded if leak_check && !leaked => format!("{map} is sealed: VBSP found no leak"),
             Outcome::Succeeded => format!(
                 "Compiled {map} in {seconds:.1} s ({}, {})",
                 crate::app::count(errors, "error"),
@@ -232,6 +329,11 @@ impl Editor {
             Outcome::Failed(error) => format!("Compile of {map} failed: {error}"),
             Outcome::Cancelled => format!("Compile of {map} cancelled"),
         };
+        if let Some(points) = leak_points {
+            let outcome_message = std::mem::take(&mut self.message);
+            self.show_leak(points, Some(pointfile), true);
+            self.message = format!("{}. {}", outcome_message.trim_end_matches('.'), self.message);
+        }
         Some(outcome)
     }
 
@@ -239,70 +341,5 @@ impl Editor {
         if let Err(error) = save_presets(&self.compile_presets) {
             self.message = format!("Could not save compile presets: {error}");
         }
-    }
-
-    /// Shows a leak line in the views and points the 3D camera along it.
-    pub fn set_pointfile(&mut self, points: Vec<DVec3>) {
-        self.pointfile = Some(points);
-        self.add_pointfile_to_scene();
-        self.go_to_leak();
-    }
-
-    pub fn clear_pointfile(&mut self) {
-        if self.pointfile.take().is_some() {
-            self.scene
-                .meshes
-                .retain(|mesh| mesh.owner.is_some() || mesh.color != POINTFILE_COLOR);
-            self.scene.geometry_generation = next_generation();
-        }
-    }
-
-    /// Puts the camera at the start of the leak line, looking along it.
-    pub fn go_to_leak(&mut self) {
-        let Some(points) = &self.pointfile else { return };
-        let (start, next) = (points[0], points[1]);
-        let direction = (next - start).normalize_or_zero();
-        self.camera.position = start - direction * 64.0;
-        let flat = direction.truncate().length();
-        self.camera.yaw = direction.y.atan2(direction.x).to_degrees();
-        self.camera.pitch = direction.z.atan2(flat).to_degrees();
-        let mut bounds = Bounds::EMPTY;
-        for point in points {
-            bounds.add_point(*point);
-        }
-        for index in 0..self.views.len() {
-            let rect = self.viewport_rects[1];
-            self.views[index].fit(&bounds, rect);
-        }
-    }
-
-    /// Adds the leak line to a freshly built scene. It belongs to nothing, so it cannot
-    /// be picked or selected.
-    pub fn add_pointfile_to_scene(&mut self) {
-        let Some(points) = &self.pointfile else { return };
-        let edges: Vec<[DVec3; 2]> = points.windows(2).map(|pair| [pair[0], pair[1]]).collect();
-        let mut bounds = Bounds::EMPTY;
-        for point in points {
-            bounds.add_point(*point);
-        }
-        self.scene.meshes.push(WireMesh {
-            color: POINTFILE_COLOR,
-            edges,
-            faces: Vec::new(),
-            bounds,
-            geometry_bounds: bounds,
-            planes: Vec::new(),
-            owner: None,
-            solid: None,
-            selected: false,
-            model: None,
-            sprite: None,
-            text: None,
-            origin: None,
-            first_face: None,
-            decal: false,
-            instanced: false,
-        });
-        self.scene.geometry_generation = next_generation();
     }
 }

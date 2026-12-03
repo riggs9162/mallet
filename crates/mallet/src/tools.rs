@@ -1050,11 +1050,20 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "load_pointfile",
-            "Show a VBSP leak line (.lin) in the views and move the camera to it. Defaults to the open map's.",
+            "Show a VBSP leak line (.lin) in the views and move the camera to the hole it leaks through. \
+             Defaults to the open map's. Returns the entity that leaks, the hole and the brushes around it.",
             json!({ "path": { "type": "string" } }),
             &[],
         ),
         tool("clear_pointfile", "Hide the leak line.", json!({}), &[]),
+        tool(
+            "check_for_leaks",
+            "Run VBSP alone on a copy of the map as it is now, saved or not, as Map > Check for Leaks does. \
+             It takes seconds; read compile_status until it ends. A leak loads its line; load_pointfile then \
+             reports the entity, the hole and the brushes around it.",
+            json!({}),
+            &[],
+        ),
         tool(
             "show_properties",
             "Open or close the Object Properties window for the current selection, as Alt+Enter does.",
@@ -1988,13 +1997,14 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
         "load_pointfile" => {
             let path = match optional_string(args, "path")? {
                 Some(path) => PathBuf::from(path),
-                None => editor.compile_context()?.vmf.with_extension("lin"),
+                None => editor.compile_vmf_path()?.with_extension("lin"),
             };
-            let points = compile::runner::read_pointfile(&path)
-                .ok_or_else(|| format!("{} is not a pointfile", path.display()))?;
-            let count = points.len();
-            editor.set_pointfile(points);
-            Ok(ToolResult::text(format!("Showing a leak line of {count} points.")))
+            editor.load_pointfile(&path)?;
+            Ok(ToolResult::text(leak_report(editor)))
+        }
+        "check_for_leaks" => {
+            editor.start_leak_check()?;
+            Ok(ToolResult::text("Checking the map for leaks. Read compile_status until it ends."))
         }
         "clear_pointfile" => {
             editor.clear_pointfile();
@@ -3829,6 +3839,26 @@ fn string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("\"{key}\" must be a string"))
+}
+
+/// What the leak line shown says: what leaks, the hole and the brushes around it, as
+/// `load_pointfile` reports it.
+fn leak_report(editor: &Editor) -> String {
+    let Some(leak) = &editor.pointfile else {
+        return "No leak line is shown.".to_owned();
+    };
+    let mut lines = vec![format!("{}.", leak.summary()), format!("The line has {} points.", leak.points.len())];
+    if let Some(hole) = &leak.hole {
+        if !hole.around.is_empty() {
+            let ids: Vec<String> = hole.around.iter().map(u32::to_string).collect();
+            lines.push(format!("World brushes around the hole: {}.", ids.join(", ")));
+        }
+        lines.extend(hole.notes.iter().cloned());
+    }
+    if editor.leak_stale() {
+        lines.push("The line may be out of date: the map changed after it was traced.".to_owned());
+    }
+    lines.join("\n")
 }
 
 fn optional_string<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, String> {

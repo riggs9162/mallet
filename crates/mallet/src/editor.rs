@@ -29,6 +29,7 @@ use crate::content_watch::ContentWatch;
 use crate::document::Document;
 use crate::input::InputFrame;
 use crate::instances::{InstanceLibrary, Placed};
+use crate::leak::Leak;
 use crate::lighting::{load_texture_lights, TextureLights};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{
@@ -49,6 +50,7 @@ mod clipboard;
 mod displacements;
 mod groups;
 mod hollow;
+mod leak;
 mod primitives;
 mod sculpt;
 mod views;
@@ -368,7 +370,7 @@ pub struct MapState {
     overlay: Overlay,
     last_block: Bounds,
     refit_on_layout: bool,
-    pointfile: Option<Vec<DVec3>>,
+    pointfile: Option<Leak>,
     face_selection: BTreeSet<u32>,
     visgroups: VisGroupList,
 }
@@ -507,8 +509,8 @@ pub struct Editor {
     /// The 2D view (0 top, 1 front, 2 side) the mouse was over last, which Flip and Align
     /// work in.
     pub active_view: usize,
-    /// The leak line VBSP traced, shown in the views.
-    pub pointfile: Option<Vec<DVec3>>,
+    /// The leak line VBSP traced, shown in the views, with where it leaks.
+    pub pointfile: Option<Leak>,
     /// Brush faces the texture tool has selected, by side id.
     pub face_selection: BTreeSet<u32>,
     /// The side list keyvalue that clicks in the 3D view pick faces for, if any.
@@ -892,6 +894,7 @@ impl Editor {
                 self.show_document(document);
                 self.message = format!("Loaded {}", path.display());
                 self.remember_map(path);
+                self.load_pointfile_beside_map();
                 Ok(())
             }
             Err(error) => {

@@ -670,20 +670,6 @@ fn position_in(text: &str) -> Option<DVec3> {
     }
 }
 
-/// Reads a VBSP pointfile (`.lin`): one point per line, tracing the leak from an entity
-/// to the void.
-pub fn read_pointfile(path: &Path) -> Option<Vec<DVec3>> {
-    let text = fs::read_to_string(path).ok()?;
-    let points: Vec<DVec3> = text
-        .lines()
-        .filter_map(|line| {
-            let numbers: Vec<f64> = line.split_whitespace().filter_map(|part| part.parse().ok()).collect();
-            (numbers.len() == 3).then(|| DVec3::new(numbers[0], numbers[1], numbers[2]))
-        })
-        .collect();
-    (points.len() >= 2).then_some(points)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

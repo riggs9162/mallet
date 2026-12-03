@@ -33,6 +33,7 @@ mod handoff;
 mod input;
 mod instances;
 mod keymap;
+mod leak;
 mod lighting;
 mod look_buttons;
 mod mcp;
