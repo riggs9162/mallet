@@ -440,6 +440,9 @@ impl<X> Listing<X> {
 pub(super) struct Catalog<X> {
     pub(super) listing: Option<Listing<X>>,
     pending: Option<(PathBuf, Receiver<Listing<X>>)>,
+    /// Whether files were added or removed since the listing was made, so it is made
+    /// again while the old one stays in view.
+    stale: bool,
 }
 
 impl<X> Default for Catalog<X> {
@@ -447,17 +450,31 @@ impl<X> Default for Catalog<X> {
         Self {
             listing: None,
             pending: None,
+            stale: false,
         }
     }
 }
 
+/// What [`Catalog::receive`] took in this frame.
+pub(super) enum Received {
+    Nothing,
+    /// A first listing of the game.
+    Fresh,
+    /// A listing made again after files were added or removed, in place of the one shown.
+    Refreshed {
+        /// The entries the old listing had and the new one lacks.
+        removed: Vec<String>,
+    },
+}
+
 impl<X: Send + 'static> Catalog<X> {
     /// Starts listing `game` in the background with `work`, unless it is listed or being
-    /// listed already. Returns whether it started.
+    /// listed already. A stale listing is made again while it stays shown. Returns
+    /// whether a first listing started, so the old one was dropped.
     pub(super) fn list(&mut self, game: &Path, work: impl FnOnce() -> Listing<X> + Send + 'static) -> bool {
         let listed = self.listing.as_ref().is_some_and(|listing| listing.game == game);
         let listing = self.pending.as_ref().is_some_and(|(pending, _)| pending == game);
-        if listed || listing {
+        if listing || (listed && !self.stale) {
             return false;
         }
         let (sender, receiver) = mpsc::channel();
@@ -465,24 +482,43 @@ impl<X: Send + 'static> Catalog<X> {
             let _ = sender.send(work());
         });
         self.pending = Some((game.to_path_buf(), receiver));
+        self.stale = false;
+        if listed {
+            return false;
+        }
         self.listing = None;
         true
     }
 
-    /// Takes in a finished listing. Returns whether one arrived this frame.
-    pub(super) fn receive(&mut self, ctx: &egui::Context) -> bool {
+    /// Takes in a finished listing.
+    pub(super) fn receive(&mut self, ctx: &egui::Context) -> Received {
         let Some((_, receiver)) = &self.pending else {
-            return false;
+            return Received::Nothing;
         };
         match receiver.try_recv() {
             Ok(listing) => {
-                self.listing = Some(listing);
                 self.pending = None;
-                true
+                let old = self.listing.replace(listing);
+                let Some(old) = old.filter(|old| self.listing.as_ref().is_some_and(|new| new.game == old.game)) else {
+                    return Received::Fresh;
+                };
+                let kept: HashSet<&str> = self
+                    .listing
+                    .iter()
+                    .flat_map(|listing| listing.entries.iter())
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+                let removed = old
+                    .entries
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .filter(|name| !kept.contains(name.as_str()))
+                    .collect();
+                Received::Refreshed { removed }
             }
             Err(_) => {
                 ctx.request_repaint_after(Duration::from_millis(50));
-                false
+                Received::Nothing
             }
         }
     }
@@ -491,6 +527,13 @@ impl<X: Send + 'static> Catalog<X> {
     pub(super) fn reset(&mut self) {
         self.listing = None;
         self.pending = None;
+        self.stale = false;
+    }
+
+    /// Makes the listing again the next time it is shown, keeping the old one in view
+    /// until the new one is ready, after files were added or removed.
+    pub(super) fn mark_stale(&mut self) {
+        self.stale = true;
     }
 }
 

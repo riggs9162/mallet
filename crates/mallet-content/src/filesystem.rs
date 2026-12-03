@@ -260,6 +260,31 @@ impl GameFs {
         &self.sources
     }
 
+    /// The root of every mounted loose folder, in priority order.
+    pub fn loose_roots(&self) -> Vec<PathBuf> {
+        self.mounts
+            .iter()
+            .filter_map(|mount| match &mount.place {
+                Place::Folder(folder) => Some(folder.root.clone()),
+                Place::Vpk(_) => None,
+            })
+            .collect()
+    }
+
+    /// Forgets which directories were found missing in the loose folders, so a directory
+    /// made since is found at once instead of after [`MISSING_FOR`].
+    pub fn forget_missing_directories(&self) {
+        for mount in &self.mounts {
+            if let Place::Folder(folder) = &mount.place {
+                folder
+                    .directories
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .retain(|_, known| matches!(known, Known::Present));
+            }
+        }
+    }
+
     /// Whether any mount has a game file, without reading it.
     pub fn exists(&self, path: &str) -> bool {
         let path = normalize(path);

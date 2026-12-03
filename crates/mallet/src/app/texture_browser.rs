@@ -20,7 +20,7 @@ use super::asset_browser::{
     self, card, checkerboard, chip, empty_state, grid_columns, grid_lines, group_by_folder, hidden_paths, in_folder,
     muted, paint_thumbnail, path_bar, per_row_slider, remember, restore_hidden, source_lines, status_line, thousands,
     toggle_chip, toggle_favourite, upload, warning, Catalog, FolderPick, Grid, KeyMove, Listing, Loaders, Marks,
-    Narrowing, Search, SearchBox, Shelf, ShelfAction, Shown, Thumbnail, Thumbnails,
+    Narrowing, Received, Search, SearchBox, Shelf, ShelfAction, Shown, Thumbnail, Thumbnails,
 };
 use super::thumbnail_cache::ThumbnailCache;
 use super::MalletApp;
@@ -363,11 +363,27 @@ impl TextureBrowserState {
         }
     }
 
+    /// Lists the game's materials again the next time the browser shows, keeping the
+    /// current listing in view meanwhile, after materials were added or removed.
+    pub(super) fn relist(&mut self) {
+        self.catalog.mark_stale();
+    }
+
     /// Takes in the listing, material descriptions and finished thumbnails.
     fn receive(&mut self, ctx: &egui::Context) {
-        if self.catalog.receive(ctx) {
-            self.start_index();
-            self.restore_view();
+        match self.catalog.receive(ctx) {
+            Received::Nothing => {}
+            Received::Fresh => {
+                self.start_index();
+                self.restore_view();
+            }
+            Received::Refreshed { removed } => {
+                for name in &removed {
+                    self.info.remove(name);
+                    self.thumbnails.remove(name);
+                }
+                self.start_index();
+            }
         }
         if let Some(receiver) = &self.index_receiver {
             let mut finished = false;
@@ -405,10 +421,17 @@ impl TextureBrowserState {
         }
     }
 
-    /// Describes every material in the background, in batches, for the filters.
+    /// Describes every material not described yet in the background, in batches, for the
+    /// filters.
     fn start_index(&mut self) {
         let Some(listing) = &self.catalog.listing else { return };
-        let names: Vec<String> = listing.entries.iter().map(|(name, _)| name.clone()).collect();
+        let names: Vec<String> = listing
+            .entries
+            .iter()
+            .map(|(name, _)| name)
+            .filter(|name| !self.info.contains_key(name.as_str()))
+            .cloned()
+            .collect();
         let (sender, receiver) = mpsc::channel();
         if let Some(loader) = self.index_loader.clone() {
             let queue = self.thumbnails.queue();

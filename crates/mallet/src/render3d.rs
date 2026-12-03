@@ -2367,6 +2367,18 @@ impl Renderer3D {
         self.spawn_loaders(keys, loader);
     }
 
+    /// Drops the uploaded copies of `models`, such as `models/props/crate.mdl`, in every
+    /// variant and level of detail, so they upload again once loaded again. `models` is
+    /// sorted.
+    pub fn forget_models(&mut self, models: &[String]) {
+        let changed = |key: &str| {
+            let path = key.split('#').next().unwrap_or(key);
+            models.binary_search_by(|model| model.as_str().cmp(path)).is_ok()
+        };
+        self.gpu_models.retain(|key, _| !changed(key));
+        self.model_wire_edges.retain(|key, _| !changed(key));
+    }
+
     /// Loads the textures of the materials that use any of the `changed` game files
     /// again, as [`mallet_content::GameFs::changed_files`] reports them. The textures
     /// drawn now stay until the new ones arrive.

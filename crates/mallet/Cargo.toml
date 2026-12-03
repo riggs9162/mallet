@@ -24,6 +24,7 @@ discord-rich-presence = "1.1.0"
 texpresso = "2"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 sha2 = "0.10"
+notify = { version = "8", default-features = false }
 
 # Low compile priority (nice) on non-Windows targets.
 [target.'cfg(unix)'.dependencies]

@@ -2357,7 +2357,17 @@ impl MalletApp {
             self.texture_previews.clear();
             return;
         }
-        let changed = editor.take_content_changes();
+        let refresh = editor.take_content_changes();
+        if refresh.materials_listed {
+            self.texture_browser.relist();
+        }
+        if refresh.models_listed {
+            self.model_browser.relist();
+        }
+        if !refresh.models.is_empty() {
+            self.model_browser.forget(&refresh.models);
+        }
+        let changed = refresh.materials;
         if changed.is_empty() {
             return;
         }

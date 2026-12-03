@@ -20,7 +20,7 @@ use super::asset_browser::{
     self, card, checkerboard, chip, elide, empty_state, grid_columns, grid_lines, group_by_folder, hidden_paths,
     in_folder, muted, paint_thumbnail, path_bar, per_row_slider, remember, restore_hidden, source_lines, status_line,
     thousands, toggle_chip, toggle_favourite, upload, warning, Catalog, FolderPick, Grid, KeyMove, Listing, Loaders,
-    Marks, Narrowing, Search, SearchBox, Shelf, ShelfAction, Shown, Thumbnail, Thumbnails, ROOT_FOLDER,
+    Marks, Narrowing, Received, Search, SearchBox, Shelf, ShelfAction, Shown, Thumbnail, Thumbnails, ROOT_FOLDER,
 };
 use super::MalletApp;
 use crate::config::{ModelBrowserView, ModelKinds, TextureBrowserOptions};
@@ -686,10 +686,40 @@ impl ModelBrowserState {
         }
     }
 
+    /// Lists the game's models again the next time the browser shows, keeping the
+    /// current listing in view meanwhile, after models were added or removed.
+    pub(super) fn relist(&mut self) {
+        self.catalog.mark_stale();
+    }
+
+    /// Draws again the thumbnails and the preview of `models`, such as
+    /// `models/props/crate.mdl`, after their files changed.
+    pub(super) fn forget(&mut self, models: &[String]) {
+        for path in models {
+            self.thumbnails.remove(path);
+            self.prop_traits.remove(path);
+        }
+        let previewed = self.preview.texture.as_ref().map(|(_, path)| path);
+        let info = self.preview.info.as_ref().map(|(path, _)| path);
+        if previewed.into_iter().chain(info).any(|path| models.contains(path)) {
+            self.preview.worker = None;
+            self.preview.asked = None;
+            self.preview.info = None;
+            self.preview.error = None;
+        }
+    }
+
     /// Takes in the listing, what the index found out and finished thumbnails.
     fn receive(&mut self, ctx: &egui::Context) {
-        if self.catalog.receive(ctx) {
-            self.restore_view();
+        match self.catalog.receive(ctx) {
+            Received::Nothing => {}
+            Received::Fresh => self.restore_view(),
+            Received::Refreshed { removed } => {
+                for path in &removed {
+                    self.thumbnails.remove(path);
+                    self.prop_traits.remove(path);
+                }
+            }
         }
         if let Some(check) = &mut self.traits_check {
             let mut finished = false;

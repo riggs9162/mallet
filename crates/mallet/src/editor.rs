@@ -68,6 +68,40 @@ pub use sculpt::{SculptDirection, SculptSettings, SculptTool, DEFAULT_SCULPT_RAD
 
 pub use clipboard::{Clipboard, PasteAt, PasteCursor, PasteOptions, PastePlacing, MAX_COPIES};
 
+/// What the window must refresh of its own after game files changed.
+#[derive(Debug, Default)]
+pub struct ContentRefresh {
+    /// Keys of the materials read again, such as `brick/brickwall001a`, sorted.
+    pub materials: Vec<String>,
+    /// Paths of the models whose files changed, such as `models/props/crate.mdl`, sorted.
+    pub models: Vec<String>,
+    /// Whether materials were added or removed, so the list of materials changed.
+    pub materials_listed: bool,
+    /// Whether models were added or removed, so the list of models changed.
+    pub models_listed: bool,
+}
+
+/// The extensions of the files a model is made of, longest first, so `.dx90.vtx` is
+/// taken off whole.
+const MODEL_FILE_EXTENSIONS: [&str; 8] = [".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".vtx", ".mdl", ".vvd", ".phy", ".ani"];
+
+/// The models whose files are among `files`, as `models/props/crate.mdl`, sorted.
+fn changed_models(files: &HashSet<String>) -> Vec<String> {
+    let mut models: Vec<String> = files
+        .iter()
+        .filter(|path| path.starts_with("models/"))
+        .filter_map(|path| {
+            let stem = MODEL_FILE_EXTENSIONS
+                .iter()
+                .find_map(|extension| path.strip_suffix(extension))?;
+            Some(format!("{stem}.mdl"))
+        })
+        .collect();
+    models.sort();
+    models.dedup();
+    models
+}
+
 /// Material given to new brushes until a texture browser exists.
 pub const DEFAULT_MATERIAL: &str = "DEV/DEV_MEASUREGENERIC01B";
 /// Depth range used for the first block before any block has been created.
@@ -2115,28 +2149,81 @@ impl Editor {
         names
     }
 
-    /// Takes in the game files saved since the last call: the materials that use them are
-    /// read again and the camera view loads their textures again. Returns the keys of the
-    /// materials that changed, such as `brick/brickwall001a`, for the window to drop its
-    /// own pictures of them.
-    pub fn take_content_changes(&mut self) -> Vec<String> {
+    /// Takes in the game files changed since the last call: the materials and models that
+    /// use them are read again and the camera view loads them again. Returns what the
+    /// window must refresh of its own.
+    pub fn take_content_changes(&mut self) -> ContentRefresh {
         let Some(watch) = &self.content_watch else {
-            return Vec::new();
+            return ContentRefresh::default();
         };
-        let changed = watch.take();
-        if changed.is_empty() {
-            return Vec::new();
+        let changes = watch.take();
+        if changes.is_empty() {
+            return ContentRefresh::default();
         }
+        if changes.materials_listed {
+            self.material_list = None;
+        }
+        if changes.models_listed {
+            self.model_list = None;
+        }
+        let models = changed_models(&changes.files);
+        let mut rebuild = self.forget_models(&models);
+        let materials = self.forget_changed_materials(&changes.files, &mut rebuild);
+        if rebuild {
+            self.rebuild_scene();
+        }
+        let reloaded = materials.len() + models.len();
+        if reloaded > 0 {
+            self.message = match (materials.as_slice(), models.as_slice()) {
+                ([only], []) | ([], [only]) => format!("Reloaded {only}"),
+                (materials, []) => format!("Reloaded {} materials", materials.len()),
+                ([], models) => format!("Reloaded {} models", models.len()),
+                (materials, models) => format!("Reloaded {} materials and {} models", materials.len(), models.len()),
+            };
+        }
+        ContentRefresh {
+            materials,
+            models,
+            materials_listed: changes.materials_listed,
+            models_listed: changes.models_listed,
+        }
+    }
+
+    /// Drops the loaded copies of `models`, such as `models/props/crate.mdl`, so they load
+    /// again. Returns whether the map uses any of them.
+    fn forget_models(&mut self, models: &[String]) -> bool {
+        if models.is_empty() {
+            return false;
+        }
+        let changed = |key: &str| models.binary_search_by(|model| model.as_str().cmp(split_variant_key(key).0)).is_ok();
+        let before = self.models.len();
+        self.models.retain(|key, _| !changed(key));
+        self.model_errors.retain(|key, _| !changed(key));
+        if let Some(gpu) = &mut self.gpu {
+            gpu.forget_models(models);
+        }
+        self.models.len() != before
+    }
+
+    /// Reads again the materials that use the changed `files`. Returns their keys, such as
+    /// `brick/brickwall001a`, and sets `rebuild` when decals the map places changed size.
+    fn forget_changed_materials(&mut self, files: &HashSet<String>, rebuild: &mut bool) -> Vec<String> {
         let Some(materials) = self.materials.as_mut() else {
             return Vec::new();
         };
-        let forgotten = materials.forget_changed(&changed);
-        if let Some(gpu) = &mut self.gpu {
-            gpu.reload_changed(&changed, materials);
+        if !files.iter().any(|path| path.starts_with("materials/")) {
+            return Vec::new();
         }
-        let mut changed_materials: Vec<String> = changed
+        let forgotten = materials.forget_changed(files);
+        if let Some(gpu) = &mut self.gpu {
+            gpu.reload_changed(files, materials);
+        }
+        let mut changed_materials: Vec<String> = files
             .iter()
-            .filter_map(|path| path.strip_prefix("materials/")?.strip_suffix(".vmt"))
+            .filter_map(|path| {
+                let path = path.strip_prefix("materials/")?;
+                path.strip_suffix(".vmt").or_else(|| path.strip_suffix(".vtf"))
+            })
             .map(str::to_owned)
             .chain(forgotten)
             .collect();
@@ -2148,14 +2235,7 @@ impl Editor {
             let key = key.strip_suffix(".vmt").unwrap_or(key);
             changed_materials.binary_search_by(|changed| changed.as_str().cmp(key)).is_err()
         });
-        if self.decal_sizes.len() != decals_before {
-            self.rebuild_scene();
-        }
-        self.message = match changed_materials.as_slice() {
-            [] => return changed_materials,
-            [only] => format!("Reloaded {only}"),
-            many => format!("Reloaded {} materials", many.len()),
-        };
+        *rebuild |= self.decal_sizes.len() != decals_before;
         changed_materials
     }
 
