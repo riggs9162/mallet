@@ -602,12 +602,7 @@ impl MalletApp {
                     super::new_objects::entity_class_menu(ui, editor);
                     lighting_menu(ui, editor);
                 });
-                ui.add(
-                    egui::TextEdit::singleline(&mut editor.entity_class)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("classname"),
-                )
-                .on_hover_text("Class the entity tool creates; type to narrow the list beside Entity tool");
+                super::new_objects::entity_class_field(ui, editor);
                 if editor.class_takes_model(&editor.entity_class) {
                     let mut browse = false;
                     ui.horizontal(|ui| {

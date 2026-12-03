@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
-use mallet_content::ClassKind;
+use mallet_content::{ClassKind, GameData};
 use mallet_vmf::primitive::{Shape, MAX_SIDES, MIN_SIDES};
 
 use crate::editor::{Editor, ENTITY_CLASSES};
@@ -44,15 +44,7 @@ pub(super) fn entity_class_menu(ui: &mut egui::Ui, editor: &mut Editor) {
     ui.menu_button(icon::CARET_DOWN, |ui| {
         ui.set_max_height(380.0);
         ui.set_min_width(200.0);
-        let names: Vec<String> = match editor.game_data.as_deref() {
-            Some(data) => data.class_names(ClassKind::Point).into_iter().map(str::to_owned).collect(),
-            None => Vec::new(),
-        };
-        let names = if names.is_empty() {
-            ENTITY_CLASSES.iter().map(|name| (*name).to_owned()).collect()
-        } else {
-            names
-        };
+        let names = point_class_names(editor.game_data.as_deref());
         let typed = editor.entity_class.trim().to_ascii_lowercase();
         let exact = names.iter().any(|name| name.eq_ignore_ascii_case(&typed));
         let matching: Vec<&String> = names
@@ -74,4 +66,30 @@ pub(super) fn entity_class_menu(ui: &mut egui::Ui, editor: &mut Editor) {
     })
     .response
     .on_hover_text("Every point entity class; type in the box to narrow the list");
+}
+
+/// Every point class of the game's FGD, or a few common ones without one.
+pub(super) fn point_class_names(game_data: Option<&GameData>) -> Vec<String> {
+    let names: Vec<String> = game_data
+        .map(|data| data.class_names(ClassKind::Point).into_iter().map(str::to_owned).collect())
+        .unwrap_or_default();
+    if names.is_empty() {
+        ENTITY_CLASSES.iter().map(|name| (*name).to_owned()).collect()
+    } else {
+        names
+    }
+}
+
+/// The Entity tool's class field, which suggests point classes as they are typed.
+pub(super) fn entity_class_field(ui: &mut egui::Ui, editor: &mut Editor) {
+    let game_data = editor.game_data.clone();
+    super::completion::completing_text_edit(
+        ui,
+        egui::Id::new("entity_tool_class"),
+        &mut editor.entity_class,
+        || super::completion::plain(&point_class_names(game_data.as_deref())),
+        |edit| edit.desired_width(f32::INFINITY).hint_text("classname"),
+    )
+    .0
+    .on_hover_text("Class the entity tool creates; type to see matching classes, or use the list beside Entity tool");
 }
