@@ -499,8 +499,9 @@ where it allows that (`reflect`). Among equally good rectangles one is picked at
 pressing Fit again gives another look. Hold Alt while pressing Fit to use only the rectangles
 marked `alt`.
 
-The texture browser lists every material the game mounts, including the games in Garry's
-Mod's `cfg/mount.cfg` and every addon. The sidebar narrows it to particular games, addons
+The texture browser lists every material the game mounts, including the Counter-Strike:
+Source and Half-Life 2 content Garry's Mod ships built in (no `cfg/mount.cfg` entry or
+installed game needed), the games in Garry's Mod's `cfg/mount.cfg` and every addon. The sidebar narrows it to particular games, addons
 or folders, each with a count; the bar below has Hammer's filter, keywords, "only used
 textures", Mark, Replace, Open Source and the Opaque, Translucent, Selfillum, EnvMask and
 error filters. The "per row" slider sets how many textures fit across, and they resize with

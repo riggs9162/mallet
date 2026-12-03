@@ -332,7 +332,10 @@ or minimized, because Windows sends no repaints to a minimized window.
 
 `GameFs` mounts the `game` search paths of a game's `gameinfo.txt` in priority order:
 loose folders, `folder/*` wildcards such as GMod's addons, and VPK archives (only their
-directory trees are read up front). After them come the games Garry's Mod lists in
+directory trees are read up front). Next come the `sourceengine/content_*_dir.vpk`
+archives Garry's Mod ships in its install, such as `content_cstrike` for Counter-Strike:
+Source: the engine mounts them itself, so `gameinfo.txt` does not list them. After them
+come the games Garry's Mod lists in
 `cfg/mount.cfg`, each folder with every `*_dir.vpk` in it, unless Mallet Options turns
 them off. Every mount belongs to a `Source` (a game VPK or folder, a mounted game, an
 addon or downloads), and listings say which source each file is read from, so the texture
