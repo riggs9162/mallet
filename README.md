@@ -222,6 +222,9 @@ These follow Hammer++'s default keybindings.
 | Shift+G | Magnify tool: left-click a 2D view to zoom in and right-click to zoom out, around the cursor |
 | Alt+Enter or double-click | Object Properties for the selection: keyvalues, outputs, inputs and flags from the game's FGD. Angles get Hammer's compass with Up and Down, models a Browse... button, and colours a colour picker; fields apply when you leave them, and Apply applies what is still being typed. Turn SmartEdit off to see every key as plain text. Fields that name something suggest it as you type: classes, the map's targetnames, the class's keys, a key's choices, and output and input names with their help. Up and Down pick a suggestion, Enter, Tab or a click takes it, and without one picked the field keeps what you typed |
 | F9 / Shift+F9 | Run Map: Hammer's normal compile dialog, or the compile window after Expert... / compile again with the preset used last |
+| Ctrl+F9 | Check for Leaks: run VBSP alone and show the leak line if the map leaks |
+| Ctrl+Shift+L | Go to Leak: point the camera at the hole the leak line gets out through |
+| Alt+Page Down / Alt+Page Up | Walk the leak line one point out towards the void / back towards the entity |
 | Click | In 2D, click a brush's centre × or its outline to select it; in 3D, click it (or aim the crosshair at it in mouselook). Props are hit where their model is, so clicks through gaps reach what is behind; only when nothing else is hit does a prop's box count. In the textured and lighting views a click only hits what the view draws: tool, nodraw and sky faces hidden from the toolbar, hidden helpers and props past their fade distance let the click through to what shows behind them. The wireframe view still hits everything. Entities are selected whole; Ctrl+click adds or removes and Shift+click adds |
 | Hold the left button on an object (3D) | Every half second the selection steps to the next object behind it, under the cursor, so stacked objects can be reached without clicking again |
 | Click a selected object (3D) | Select only that object when others are selected too; otherwise switch the gizmo between moving and scaling |
@@ -267,7 +270,7 @@ These follow Hammer++'s default keybindings.
 | 1 to 9 and 0 over a 2D view | Preset zooms: 5 is one pixel per unit, each key below halves it and each above doubles it |
 | 1 / 2 over the 3D view | Draw less / more of the map, like Hammer's far clipping plane |
 | Ctrl+Shift+F | Find Entities: the Entity Report with its name filter ready. Map > Entity Report lists the map's entities by class, name or keyvalue (a trailing `*` matches the start), each suggesting the classes, names, keys and values the map uses as you type, with Go to, Select All, Properties and Delete. Ctrl and Shift pick several rows, which follow the editor's selection. With one picked, it lists the entity's outputs and the outputs that fire into it, each a link to the other end. Rows with problems carry a warning, and Only with problems lists just those |
-| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, unused keyvalues, lightmap scales of 0, duplicate ids, brushes that touch or cross the map border at ±16384 and props whose class loses their model, with Go to Error, Fix and Fix All (Map menu) |
+| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, unused keyvalues, lightmap scales of 0, duplicate ids, brushes that touch or cross the map border at ±16384, props whose class loses their model and the leak a loaded leak line shows, with Go to Error, Fix and Fix All (Map menu) |
 | Ctrl+Shift+G | Go to Brush Number: select a brush by its number and centre the views on it; View > Go to Coordinates centres them on a point |
 | Mouse wheel | Zoom a 2D view around the cursor (with Ctrl, every 2D view zooms to match), or move the 3D camera along its view, 60 units a notch |
 | Arrow keys over a 2D view with nothing to nudge | Pan the view |
@@ -715,9 +718,40 @@ understand; tick "Show Hammer++ options" (or "Show game tools options") to see t
 
 While it runs, the window shows each step's progress and time and the live output.
 Errors and warnings are collected on the Problems tab, with buttons that select the brush
-or show the place a message names. When the map leaks, the leak line is drawn in red in
-every view and the 3D camera moves to it. Logs are kept in `%APPDATA%\Mallet\logs`, and
+or show the place a message names. Logs are kept in `%APPDATA%\Mallet\logs`, and
 Shift+F9 compiles again with the last preset.
+
+### Finding leaks
+
+When VBSP finds a leak it writes a pointfile (`<map>.lin`), a line from the void to an
+entity inside the map. Mallet reads it after the compile and shows where the map leaks:
+
+- The line is drawn in red over every view, on top of the walls, with arrows that run
+  the way the leak goes: from the entity that leaks (green dot), out through the hole
+  (white ring), to the void.
+- The Leak panel names the entity, with Select, and the hole, with Go to, which points
+  the 3D camera at it from inside the map and frames it in the 2D views. Select the
+  brushes around it picks the world brushes beside the gap, which is usually where a
+  brush needs closing. Mallet also says when something in the hole does not seal the
+  map: a `func_detail` or other brush entity, a displacement or a brush made only of
+  tool textures such as clip or trigger. When the entity itself is not walled in, the
+  panel says it most likely stands outside the map.
+- Alt+Page Down and Alt+Page Up (or the arrows in the panel) walk the camera along the
+  line one point at a time.
+- Map > Check for Leaks (Ctrl+F9) runs VBSP alone, which takes seconds, and loads the
+  new line. It compiles a copy of the map as it is now, unsaved changes included, beside
+  the VMF the compilers read, then deletes the copy, so your own BSP is left alone. A map
+  that does not leak gets "sealed" in the status bar.
+- Map > Load Pointfile... and Unload Pointfile do what Hammer's do, and a map opened
+  with a pointfile beside it that is not older than the map shows its line straight
+  away. Once the map changes the line turns orange, as it may be out of date; check
+  again to trace it afresh.
+- Check for Problems lists the leak too.
+
+Mallet estimates the hole without the BSP: walking out from the entity, it is where the
+number of rays that get past the map's sealing world brushes jumps most, which happens
+where the line crosses a wall through a gap. Treat it as a pointer and follow the line
+to confirm. It looks at the map itself, not the brushes that instances place.
 
 [SourceCubemap](https://github.com/riggs9162/SourceCubemap) builds cubemaps without
 starting the game; Mallet runs it in place on the compiled BSP so the cubemaps keep the

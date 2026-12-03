@@ -754,8 +754,31 @@ threads, and lines go into a shared `JobState` that the window, the status bar a
 read. Progress comes from the compilers' `0...1...2` counters. Lines that read as errors
 or warnings become `Problem`s with the brush id or position they name. After VBSP, a new
 `.lin` pointfile (or "leaked" in the output) marks a leak: the compile stops and the
-editor draws the line as an ownerless scene mesh, which every view shows but nothing can
-select. Cancelling kills the running program and skips the rest.
+editor reads the line into a `leak::Leak`. Cancelling kills the running program and
+skips the rest. Map > Check for Leaks exports the open map, saved or not, to
+`<map>_leakcheck.vmf` beside the VMF the compilers read (so instances resolve the same)
+and runs a one-step preset of VBSP alone on it, using the last preset's VBSP step when it
+has one; Compile Again does not remember it. When it ends, the copy's pointfile is moved
+to `<map>.lin` and the copy's VMF, BSP, portal file and log are deleted.
+
+`leak::Leak` turns VBSP's line, which runs from the void to the entity, round so it runs
+the way the leak goes, finds the entity at its start and estimates the hole without the
+BSP. The world brushes that seal (not displacements, and not made only of tool materials
+such as clip, trigger or hint) are kept as planes and boxes, and each point looked at
+casts 26 rays (along the axes and the diagonals between them) and counts those that get
+past every one. An entity from which more than half escape stands outside the map. The
+search samples the line every 8 units (further apart past 400 samples) until a point is
+clearly outside, takes the pair of samples with the biggest rise in escaping rays (the
+one nearer the void on a tie, since a room missing a whole wall lets rays out well before
+the wall), and samples that stretch every 2 units to place the hole. A rise is used rather
+than a threshold because a pocket of void between two wings of a map lets fewer rays out
+than open void does. Sealing brushes within 64 units are listed as around the hole, and brush
+entities, displacements and tool brushes within 8 units are named as things in the hole
+that do not seal. The leak remembers the undo history's change count when it was loaded
+and whether its file is older than the map, which makes it stale. `app::leak_panel`
+draws it over the 2D and 3D views with the egui painter, after the map, so walls never
+hide it, and shows the Leak panel. The line is also an ownerless scene mesh, which
+offscreen renders such as MCP screenshots show and nothing can select.
 
 `Config` is one serde struct with defaults for every field, so older `config.json` files
 load. Saves write `config.json.partial` and rename it over the file, so a save cut
@@ -1181,7 +1204,8 @@ Tools:
 | `compile_status`, `cancel_compile` | Steps, progress, problems, leak and output of the compile |
 | `show_compile`, `show_options`, `show_about` | Open the compile window or Mallet Options on a tab (Options can also open on a search of every setting), or Help > About |
 | `list_recent_maps` | The maps opened or saved lately, latest first |
-| `load_pointfile`, `clear_pointfile` | Show or hide a leak line |
+| `load_pointfile`, `clear_pointfile` | Show or hide a leak line; loading reports the entity that leaks, the hole, the brushes around it and what in the hole does not seal |
+| `check_for_leaks` | Run VBSP alone on a copy of the open map, as Map > Check for Leaks does |
 | `list_materials` | The game's materials, filtered, or the ones the map uses with counts |
 | `get_faces`, `select_faces`, `pick_face` | Brush faces: details, texture tool selection, and the face under a camera pixel, which `pick_face` can also put on an entity's side list |
 | `set_faces` | Material, scale, shift, rotation, lightmap scale, alignment and justify, as one undo step |
