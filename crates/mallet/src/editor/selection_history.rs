@@ -73,7 +73,7 @@ impl Editor {
         while let Some(step) = self.take_due_step(redo) {
             if self.restore_selection(step, redo) {
                 self.message = if redo {
-                    "Selected again what Undo had deselected".to_owned()
+                    "Forward to the next selection".to_owned()
                 } else {
                     "Back to the previous selection".to_owned()
                 };
