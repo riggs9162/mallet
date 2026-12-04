@@ -1051,6 +1051,9 @@ impl MalletApp {
                         ui.label("Updates");
                         ui.label(self.updates.about_line(editor));
                         ui.end_row();
+                        ui.label("Discord");
+                        ui.hyperlink(DISCORD_INVITE);
+                        ui.end_row();
                     });
                 ui.add_space(6.0);
             });
