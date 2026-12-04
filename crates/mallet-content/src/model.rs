@@ -342,7 +342,7 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
     };
     let mdl_data = terminate_names(read(".mdl")?);
     let mdl = parse_mdl(&mdl_data)?;
-    let vtx_data = read(".dx90.vtx").or_else(|_| read(".vtx"))?;
+    let vtx_data = crate::vtx_layout::classic(read(".dx90.vtx").or_else(|_| read(".vtx"))?);
     let vtx = Vtx::read(&vtx_data).map_err(|error| error.to_string())?;
     let vvd = Vvd::read(&read(".vvd")?).map_err(|error| error.to_string())?;
     let body_groups: Vec<BodyGroup> = mdl

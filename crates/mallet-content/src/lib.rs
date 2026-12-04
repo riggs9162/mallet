@@ -16,6 +16,7 @@ pub mod sound;
 pub mod steam;
 pub mod vpk;
 pub mod vtf;
+mod vtx_layout;
 
 pub use error::ContentError;
 pub use fgd::{default_fgd, Choice, ClassKind, EntityClass, GameData, Port, Property};
