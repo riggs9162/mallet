@@ -845,8 +845,9 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "set_faces",
-            "Change brush faces like Face Edit: material, scale, shift, rotation, lightmap scale, alignment to \
-             world or face, and justify (left, right, top, bottom, center, fit). Fit on a hotspot texture (one \
+            "Change brush faces like Face Edit: material, scale, shift, rotation, lightmap scale (a \
+             displacement never goes finer than the finest scale at which its lightmap fits in 125 luxels a \
+             side, as in Hammer; the answer shows the scale it got), alignment to world or face, and justify (left, right, top, bottom, center, fit). Fit on a hotspot texture (one \
              whose VMT names a .rect file with %rectanglemap) fits each face into its best matching rectangle, \
              as in Hammer++. Applies to the given sides, the selected faces, or every face of the selected \
              brushes. Undoable.",
@@ -880,7 +881,8 @@ fn editor_definitions() -> Value {
             "Hammer's Create from the Face Edit sheet's Displacement tab: make four-sided brush faces into flat \
              displacements of power 2, 3 or 4 (5, 9 or 17 vertices a side; default 3). The rest of a \
              displacement's brush is hidden, as the game leaves it out. A face that already is one starts over. \
-             Applies to the given sides, the selected faces, or every face of the selected brushes. Undoable.",
+             As in Hammer, a face whose lightmap would be more than 125 luxels a side at its lightmap scale \
+             gets the finest scale at which it fits. Applies to the given sides, the selected faces, or every face of the selected brushes. Undoable.",
             json!({
                 "sides": { "type": "array", "items": { "type": "integer" } },
                 "power": { "type": "integer", "minimum": 2, "maximum": 4 }

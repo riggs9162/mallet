@@ -366,13 +366,15 @@ impl Editor {
             (ApplyHow::Texture, _) | (ApplyHow::Values | ApplyHow::Wrap, None) => {
                 self.apply_material(&sides, &material)
             }
-            (ApplyHow::Values, Some(lifted)) => self.edit_sides(&sides, None, |side, _| {
+            (ApplyHow::Values, Some(lifted)) => self.edit_sides(&sides, None, |side, polygon| {
                 side.material.clone_from(&material);
                 side.copy_alignment(&lifted);
+                side.fit_displacement_lightmap(polygon);
             }),
-            (ApplyHow::Wrap, Some(lifted)) => self.edit_sides(&sides, None, |side, _| {
+            (ApplyHow::Wrap, Some(lifted)) => self.edit_sides(&sides, None, |side, polygon| {
                 side.material.clone_from(&material);
                 side.wrap_alignment(&lifted);
+                side.fit_displacement_lightmap(polygon);
             }),
         };
         match result {
