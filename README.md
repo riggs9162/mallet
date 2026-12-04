@@ -58,9 +58,14 @@ Edit > Mallet Options > Compile tools (Browse lists every file on Linux) and the
 are found beside it. A tool unpacked without its executable bit is marked executable
 when it first runs, the compile window offers the Hammer++ options for the `++` names,
 and the tools are given your Steam folder as `STEAM_PATH` unless you set that yourself.
-Tools++ has no VBSPInfo for Linux, so a VBSPInfo step, like any step set to continue
-on error whose program is missing, is skipped with a warning instead of stopping the
-compile. To test a map, the Run game step starts the game's
+Tools++ has no VBSPInfo for Linux, so when the VBSPInfo program is not found (on any
+system) the VBSPInfo step writes Mallet's own report instead: the compilers' table of
+what the BSP holds against the engine's limits, Garry's Mod's raised ones for a Garry's
+Mod map and the Source SDK 2013's otherwise, with a warning for anything over 80% full.
+It reads maps that BSPZip compressed too, and takes `-size` and `-liststaticprops`; the
+other options need the program. Any other
+step set to continue on error whose program is missing is skipped with a warning
+instead of stopping the compile. To test a map, the Run game step starts the game's
 Linux start script (`hl2.sh`) when the game has one. When the game is the Windows build
 that Steam runs through Proton (such as `gmod.exe`), Mallet asks Steam to start it with
 `steam -applaunch` (or the Flatpak Steam), so the Proton version picked in Steam is used.

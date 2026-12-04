@@ -230,7 +230,7 @@ pub(super) fn tools(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
         if !cfg!(windows) {
             form.note(
                 ui,
-                "On Linux, choose one of the Tools++ programs, such as vbsp++, and the others are found in its                  folder. Tools++ has no VBSPInfo, so compiles leave that step out.",
+                "On Linux, choose one of the Tools++ programs, such as vbsp++, and the others are found in its                  folder. Tools++ has no VBSPInfo, so Mallet writes that report itself.",
             );
         }
         for tool in ToolKind::ALL {
@@ -274,10 +274,10 @@ pub(super) fn tools(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
                         (icon::CHECK_CIRCLE, GOOD, "Ready".to_owned())
                     }
                     Some(path) => (icon::X_CIRCLE, ERROR, format!("{} does not exist", path.display())),
-                    None if tool == ToolKind::Vbspinfo && !cfg!(windows) => (
-                        icon::MINUS_CIRCLE,
+                    None if tool == ToolKind::Vbspinfo => (
+                        icon::CHECK_CIRCLE,
                         muted(ui),
-                        "Not found, so compiles leave this step out".to_owned(),
+                        "Not found, so Mallet writes this report itself".to_owned(),
                     ),
                     None => (icon::X_CIRCLE, ERROR, "Not found on this computer".to_owned()),
                 };

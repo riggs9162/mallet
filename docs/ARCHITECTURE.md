@@ -750,8 +750,14 @@ runtime its `toolmanifest.vdf` requires, so the new process can reach the runnin
 Wine server. Flatpak Steam installs always go through Steam.
 
 A step that continues on error and whose tool is not found is planned as `Action::Skip`
-with the reason, which the runner logs as a warning and marks skipped; the Linux Tools++
-have no VBSPInfo, so presets with that step still compile there. Tools are found by
+with the reason, which the runner logs as a warning and marks skipped. A VBSPInfo step
+whose program is not found is planned as `Action::Report` instead, as the Linux Tools++
+have no VBSPInfo: `compile::bsp_info` reads the BSP's header and prints the compilers'
+own table (objects per lump from the lump's length and the size of its records, over
+the limit of `Limits::GarrysMod` or `Limits::Sdk`, picked from the game folder), the
+entity count from the entity lump and the static props from the `sprp` game lump, and
+returns a warning for each row over 80% full. Lumps and game lumps that BSPZip compressed
+are unpacked with `lzma-rs`, since the Full preset repacks before this step. Tools are found by
 `ToolKind::candidates`: the game's `bin` folders, `PATH` for the `++` names off Windows,
 then the folders of the tools chosen by hand (`ToolPaths::folders`), so one chosen
 program finds the rest of its set. `Build::of` reads both `vbspplusplus.exe` and `vbsp++`

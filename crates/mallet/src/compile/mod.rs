@@ -3,6 +3,7 @@
 //! picked from a catalog and free extra arguments. Steps can use variables such as
 //! `{bsp}` and `{gamedir}`, so custom tools fit into the same chain.
 
+pub mod bsp_info;
 pub mod pack;
 mod run_map;
 pub mod runner;
@@ -1636,6 +1637,12 @@ pub enum Action {
     Copy { from: PathBuf, to: PathBuf },
     /// Find the content a map uses and pack it into the BSP.
     Pack(pack::PackJob),
+    /// Write Mallet's own report on a compiled map, as VBSPInfo would.
+    Report {
+        bsp: PathBuf,
+        args: Vec<String>,
+        limits: bsp_info::Limits,
+    },
     /// Leave the step out and say why, as when an optional step's program is missing.
     Skip(String),
 }
@@ -1646,6 +1653,10 @@ impl Action {
             Action::Run(command) | Action::Launch(command) => command.display(),
             Action::Copy { from, to } => format!("copy \"{}\" \"{}\"", from.display(), to.display()),
             Action::Pack(job) => job.display(),
+            Action::Report { bsp, args, .. } => std::iter::once(format!("Mallet's BSP report \"{}\"", bsp.display()))
+                .chain(args.iter().cloned())
+                .collect::<Vec<_>>()
+                .join(" "),
             Action::Skip(reason) => reason.clone(),
         }
     }
@@ -1747,6 +1758,11 @@ pub fn plan_step(
                 vec![no_extension(context.vmf.clone())],
             )?
         }
+        StepKind::Vbspinfo if program(ToolKind::Vbspinfo).is_err() => Action::Report {
+            bsp: context.bsp(),
+            args: option_args(step, context),
+            limits: bsp_info::Limits::of(&context.game_dir),
+        },
         StepKind::Vbspinfo => run(ToolKind::Vbspinfo, Vec::new(), vec![bsp])?,
         StepKind::Pack => Action::Pack(pack::PackJob {
             bspzip: program(ToolKind::Bspzip)?,
@@ -1830,10 +1846,11 @@ pub fn plan_step(
 
 /// The tool an optional step cannot run without and that is missing: a step that lets the
 /// compile continue when it fails is left out instead of stopping the compile before it
-/// starts. The Linux Tools++ have no VBSPInfo, for one.
+/// starts. A VBSPInfo step is never left out: without the program it writes Mallet's own
+/// report.
 fn missing_optional_tool(step: &Step, tool: &dyn Fn(ToolKind) -> Option<PathBuf>) -> Option<ToolKind> {
     let own_program = step.program.as_ref().is_some_and(|path| !path.as_os_str().is_empty());
-    if !step.continue_on_error || own_program {
+    if !step.continue_on_error || own_program || step.kind == StepKind::Vbspinfo {
         return None;
     }
     step.kind.tool().filter(|kind| tool(*kind).is_none())
@@ -2033,22 +2050,40 @@ mod tests {
 
     #[test]
     fn an_optional_step_without_its_program_is_skipped() {
-        let without_vbspinfo = |kind: ToolKind| (kind != ToolKind::Vbspinfo).then(|| tools(kind)).flatten();
+        let without_game = |kind: ToolKind| (kind != ToolKind::Game).then(|| tools(kind)).flatten();
         let preset = Preset {
             name: "Full".to_owned(),
             description: String::new(),
-            steps: vec![Step::new(StepKind::Vbsp), Step::new(StepKind::Vbspinfo)],
+            steps: vec![Step::new(StepKind::Vbsp), Step::new(StepKind::RunGame)],
         };
-        let steps = plan(&preset, &context(), &without_vbspinfo).unwrap();
+        let steps = plan(&preset, &context(), &without_game).unwrap();
         assert!(matches!(steps[0].action, Action::Run(_)));
         let Action::Skip(reason) = &steps[1].action else {
-            panic!("VBSPInfo is skipped")
+            panic!("the game is skipped")
         };
-        assert!(reason.contains("VBSPInfo was not found"));
+        assert!(reason.contains("Game was not found"));
 
         let mut required = preset.clone();
         required.steps[1].continue_on_error = false;
-        assert!(plan(&required, &context(), &without_vbspinfo).is_err());
+        assert!(plan(&required, &context(), &without_game).is_err());
+    }
+
+    #[test]
+    fn vbspinfo_without_its_program_writes_mallets_own_report() {
+        let without_vbspinfo = |kind: ToolKind| (kind != ToolKind::Vbspinfo).then(|| tools(kind)).flatten();
+        let mut step = Step::new(StepKind::Vbspinfo).with(&["-size"]);
+        step.continue_on_error = false;
+        let planned = plan_step(&step, &context(), &without_vbspinfo).unwrap();
+        let Action::Report { bsp, args, limits } = &planned.action else {
+            panic!("VBSPInfo is reported by Mallet")
+        };
+        assert_eq!(bsp, &context().bsp());
+        assert_eq!(args, &["-size".to_owned()]);
+        assert_eq!(*limits, bsp_info::Limits::of(&context().game_dir));
+        assert!(matches!(
+            plan_step(&step, &context(), &tools).unwrap().action,
+            Action::Run(_)
+        ));
     }
 
     #[test]

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use glam::DVec3;
 
 use super::pack::{self, Note, PackJob};
-use super::{Action, CommandLine, PlannedStep, StepKind};
+use super::{bsp_info, Action, CommandLine, PlannedStep, StepKind};
 
 /// How many of the last lines of a program whose output is left out of the log are kept,
 /// to show when the program fails.
@@ -371,6 +371,7 @@ fn run(
             Action::Pack(job) => run_pack(state, cancel, index, job, low_priority, &environment),
             Action::Launch(command) => launch(command),
             Action::Copy { from, to } => copy(from, to),
+            Action::Report { bsp, args, limits } => report(state, index, bsp, args, *limits),
             Action::Skip(reason) => Ok(Some(reason.clone())),
         };
         // VBSP++ exits with an error on a leak and stock VBSP does not, so look for one
@@ -528,6 +529,33 @@ fn run_pack(
         environment,
     };
     pack::run(job, &mut host, &|| cancel.load(Ordering::SeqCst))
+}
+
+/// Writes Mallet's own report on a compiled map into the log, with the limits it is near
+/// or over as warnings.
+fn report(
+    state: &Mutex<JobState>,
+    index: usize,
+    bsp: &Path,
+    args: &[String],
+    limits: bsp_info::Limits,
+) -> Result<Option<String>, String> {
+    let report = bsp_info::report(bsp, args, limits)?;
+    let mut state = lock(state);
+    for line in report.lines {
+        state.push(Some(index), LineKind::Output, line);
+    }
+    for text in report.warnings {
+        state.push(Some(index), LineKind::Warning, text.clone());
+        state.problems.push(Problem {
+            step: index,
+            severity: Severity::Warning,
+            text,
+            brush: None,
+            position: None,
+        });
+    }
+    Ok(None)
 }
 
 /// Runs a program, streaming its output into the log until it exits or is cancelled.

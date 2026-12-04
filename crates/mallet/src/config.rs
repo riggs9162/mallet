@@ -1227,11 +1227,10 @@ impl ToolKind {
     pub fn missing(self) -> String {
         let hint = match self {
             _ if cfg!(windows) => "",
-            ToolKind::Vbspinfo => " The Linux Tools++ come without VBSPInfo, so a compile can leave the step out.",
             ToolKind::Vbsp | ToolKind::Vvis | ToolKind::Vrad | ToolKind::Bspzip => {
                 " On Linux, download the Tools++ compilers and choose one of them there, such as vbsp++; the                  others are found beside it."
             }
-            ToolKind::SourceCubemap | ToolKind::Game => "",
+            ToolKind::Vbspinfo | ToolKind::SourceCubemap | ToolKind::Game => "",
         };
         format!(
             "{} was not found. Set it in Edit > Mallet Options > Compile tools.{hint}",

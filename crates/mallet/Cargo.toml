@@ -26,6 +26,7 @@ texpresso = "2"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 sha2 = "0.10"
 notify = { version = "8", default-features = false }
+lzma-rs = "0.3.0"
 
 # Low compile priority (nice) on non-Windows targets.
 [target.'cfg(unix)'.dependencies]
