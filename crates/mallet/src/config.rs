@@ -1111,6 +1111,10 @@ pub struct ViewOptions {
     /// Show the displacement vertices the compiler collapses, as pink squares in the 3D
     /// views: Hammer's Displacement Edge Collapse.
     pub collapsed_vertices: bool,
+    /// Tint the displacement triangles a player cannot walk on in the 3D views: red where
+    /// they are too steep to walk on, yellow where they are too steep to build on, as Hammer
+    /// tags them.
+    pub walkable_triangles: bool,
     /// Draw every prop model's triangles as a cyan wireframe in the 2D views.
     pub model_wireframes: bool,
     /// Show and let be clicked in the 2D views only what the 3D camera sees.
@@ -1190,6 +1194,7 @@ impl Default for ViewOptions {
         Self {
             net_graph: true,
             collapsed_vertices: false,
+            walkable_triangles: false,
             model_wireframes: false,
             only_seen_2d: false,
             tool_textures: true,

@@ -38,6 +38,7 @@ mod transform_window;
 mod update_window;
 mod vertex_tool;
 mod visgroups;
+mod walkable_overlay;
 
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -757,6 +758,14 @@ impl MalletApp {
                         Action::ToggleDisplacementEdgeCollapse,
                         &mut chosen,
                     );
+                    menu_toggle(
+                        ui,
+                        keymap,
+                        "Walkable Displacement Triangles",
+                        editor.config.view.walkable_triangles,
+                        Action::ToggleWalkableTriangles,
+                        &mut chosen,
+                    );
                     if ui.checkbox(&mut show_net_graph, "Net Graph").clicked() {
                         ui.close_menu();
                     }
@@ -1458,6 +1467,10 @@ impl MalletApp {
                     self.sculpt_brush,
                     editor.displacement.sculpt.radius,
                 );
+                if editor.config.view.walkable_triangles {
+                    let triangles = editor.walkable_triangle_overlay();
+                    walkable_overlay::draw_walkable_triangles(&painter, &editor.camera, rect, &triangles);
+                }
                 if editor.config.view.collapsed_vertices {
                     let points = editor.collapsed_vertex_points();
                     displacement_tool::draw_collapsed_vertices(&painter, &editor.camera, rect, &points);
@@ -3401,6 +3414,17 @@ fn run(action: Action, editor: &mut Editor) {
                 "Showing in pink the displacement vertices the compiler collapses next to lower-power neighbours"
             } else {
                 "Hiding the collapsed displacement vertices"
+            }
+            .to_owned();
+        }
+        Action::ToggleWalkableTriangles => {
+            let shown = !editor.config.view.walkable_triangles;
+            editor.config.view.walkable_triangles = shown;
+            editor.save_config();
+            editor.message = if shown {
+                "Tinting in red the displacement triangles too steep to walk on, and in yellow those too steep to build on"
+            } else {
+                "Hiding the walkable displacement triangles"
             }
             .to_owned();
         }

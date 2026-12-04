@@ -37,6 +37,10 @@ pub enum Action {
     /// Show the displacement vertices the compiler collapses where a displacement meets a
     /// neighbour of a lower power, as Hammer's Displacement Edge Collapse button does.
     ToggleDisplacementEdgeCollapse,
+    /// Tint the displacement triangles a player cannot walk on in the 3D views, red where
+    /// they are too steep to walk on and yellow where they are too steep to build on, as
+    /// Hammer tags them.
+    ToggleWalkableTriangles,
     /// Show or hide the cyan wireframe of every prop model in the 2D views.
     ToggleModelWireframes,
     /// Show everything in the 2D views, or only what the 3D camera sees.

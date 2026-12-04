@@ -410,8 +410,9 @@ impl Displacement {
     }
 }
 
-/// The tag bits of a triangle facing this way.
-fn tag_for(normal: DVec3) -> u32 {
+/// The walkable and buildable tag bits of a triangle facing this way, as Hammer gives
+/// them: walkable when its normal points up at least 0.7, buildable at 0.8.
+pub fn tag_for(normal: DVec3) -> u32 {
     let mut tag = 0;
     if normal.z >= WALKABLE_NORMAL {
         tag |= TAG_WALKABLE;

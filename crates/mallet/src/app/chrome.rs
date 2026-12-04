@@ -326,6 +326,12 @@ impl MalletApp {
                         Action::ToggleDisplacementEdgeCollapse,
                         editor.config.view.collapsed_vertices,
                     ),
+                    (
+                        icon::FOOTPRINTS,
+                        "Walkable Displacement Triangles: tint displacement triangles red where they are too steep to walk on and yellow where they are too steep to build on, as Hammer tags them",
+                        Action::ToggleWalkableTriangles,
+                        editor.config.view.walkable_triangles,
+                    ),
                 ];
                 for (glyph, name, action, on) in toggles {
                     if self

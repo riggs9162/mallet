@@ -57,6 +57,7 @@ mod sculpt;
 mod selection_history;
 mod views;
 mod visgroups;
+pub(crate) mod walkable;
 
 use self::clipboard::{entity_editor, set_group, solid_editor};
 use self::groups::CopyGroups;
@@ -604,6 +605,9 @@ pub struct Editor {
     /// Where the vertices are that Displacement Edge Collapse shows, and the geometry
     /// generation they were worked out for.
     collapsed_points: Option<(u64, Arc<Vec<DVec3>>)>,
+    /// Where the triangles are that the Walkable Displacement Triangles view tints, and the
+    /// geometry generation they were worked out for.
+    walkable_triangles: Option<(u64, Arc<Vec<walkable::SlopeTriangle>>)>,
     /// The last block created; new blocks reuse its depth.
     last_block: Bounds,
     /// Camera, top, front and side viewport rectangles from the latest window layout.
@@ -722,6 +726,7 @@ impl Default for Editor {
             vertex: Default::default(),
             displacement: DisplacementTool::default(),
             collapsed_points: None,
+            walkable_triangles: None,
             last_block: DEFAULT_BLOCK,
             viewport_rects: quad_rects(Rect::from_min_size(Pos2::ZERO, DEFAULT_AREA), VIEWPORT_GAP),
             pixels_per_point: 1.0,
