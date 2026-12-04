@@ -187,7 +187,7 @@ and undo history; a dot marks unsaved changes.
 
 The Discord button at the right end of the menu bar, or Help > Join the Discord, opens the
 invite to Mallet's Discord server in your browser, where you can ask questions, share maps
-and report problems.
+and report problems. Help > About Mallet shows the same link.
 
 The toolbar has the buttons of Hammer's Map Operations and Map View toolbars: new, open
 and save, undo and redo, cut, copy and paste, Carve, Group, Ungroup and Toggle Group

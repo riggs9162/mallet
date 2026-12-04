@@ -350,7 +350,7 @@ focus.
 
 The menu bar itself is drawn by `menu_bar` in `app.rs`. Its right end holds the Discord
 button, which opens the `DISCORD_INVITE` link in the browser, as Help > Join the Discord
-does. The invite is a constant because it never expires; the website instead reads the
+does; the About window shows the same link. The invite is a constant because it never expires; the website instead reads the
 current invite from Discord's widget.
 
 ## Shared editor state
