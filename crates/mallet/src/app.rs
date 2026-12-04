@@ -2499,6 +2499,9 @@ impl MalletApp {
         if editor.update_sound(ctx.input(|input| input.focused)) {
             ctx.request_repaint_after(SOUND_UPDATE_INTERVAL);
         }
+        if !ctx.input(|input| input.pointer.any_down()) {
+            editor.observe_selection();
+        }
         editor.timings.update_ms = elapsed_ms(update_started);
         editor.frames_drawn += 1;
     }
@@ -3271,10 +3274,10 @@ fn run(action: Action, editor: &mut Editor) {
         Action::NewFile => editor.new_tab(),
         Action::SaveFile => save_map(editor),
         Action::Undo => {
-            let _ = editor.step_history(false);
+            let _ = editor.undo();
         }
         Action::Redo => {
-            let _ = editor.step_history(true);
+            let _ = editor.redo();
         }
         Action::Cut => report(editor.cut_selection().map(drop), editor),
         Action::Copy => report(editor.copy_selection().map(drop), editor),

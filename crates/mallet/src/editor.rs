@@ -53,11 +53,13 @@ mod hollow;
 mod leak;
 mod primitives;
 mod sculpt;
+mod selection_history;
 mod views;
 mod visgroups;
 
 use self::clipboard::{entity_editor, set_group, solid_editor};
 use self::groups::CopyGroups;
+use self::selection_history::SelectionHistory;
 
 pub use agent::{AgentView, HistoryMark};
 pub use autosave::{AutosaveState, Rescued};
@@ -381,6 +383,7 @@ pub struct MapState {
     pointfile: Option<Leak>,
     face_selection: BTreeSet<u32>,
     visgroups: VisGroupList,
+    selection_history: SelectionHistory,
 }
 
 /// What a tab shows in the tab strip.
@@ -530,6 +533,8 @@ pub struct Editor {
     pub pointfile: Option<Leak>,
     /// Brush faces the texture tool has selected, by side id.
     pub face_selection: BTreeSet<u32>,
+    /// The selections Undo and Redo step through, beside the map's edit history.
+    selection_history: SelectionHistory,
     /// The side list keyvalue that clicks in the 3D view pick faces for, if any.
     pub(crate) face_pick: Option<crate::face_pick::FacePick>,
     /// The sound position key that the next click in the 3D view places, when its
@@ -678,6 +683,7 @@ impl Default for Editor {
             active_view: 0,
             pointfile: None,
             face_selection: BTreeSet::new(),
+            selection_history: SelectionHistory::default(),
             face_pick: None,
             position_pick: None,
             clipper: crate::clipper::Clipper::default(),
@@ -903,6 +909,7 @@ impl Editor {
             pointfile: self.pointfile.take(),
             face_selection: std::mem::take(&mut self.face_selection),
             visgroups: std::mem::take(&mut self.visgroups),
+            selection_history: std::mem::take(&mut self.selection_history),
         }
     }
 
@@ -918,6 +925,7 @@ impl Editor {
         self.pointfile = map.pointfile;
         self.face_selection = map.face_selection;
         self.visgroups = map.visgroups;
+        self.selection_history = map.selection_history;
         if self.scene.has_instances() && self.scene.instances_read != self.instances.generation() {
             self.rebuild_scene();
         }
@@ -957,6 +965,7 @@ impl Editor {
         })?;
         self.document = Some(document);
         self.selection.clear();
+        self.selection_history = SelectionHistory::default();
         self.face_selection.clear();
         self.overlay = Overlay::default();
         self.reload_texture_lights();
@@ -996,6 +1005,7 @@ impl Editor {
         self.scene = self.build_scene(&document);
         self.document = Some(document);
         self.selection.clear();
+        self.selection_history = SelectionHistory::default();
         self.overlay = Overlay::default();
         self.reload_texture_lights();
         self.refresh_visgroups();
@@ -1481,7 +1491,13 @@ impl Editor {
             }
         }
         self.drop_covered_solids();
-        if self.selection != before {
+        self.show_selection(self.selection != before);
+    }
+
+    /// Marks the selection in the views after it was set. When it `changed`, the
+    /// handles, the pivot and the clip preview start over for it.
+    fn show_selection(&mut self, changed: bool) {
+        if changed {
             self.overlay.handle_mode = crate::transform::HandleMode::for_gizmo(self.config.transform.gizmo_mode);
             self.overlay.pivot = None;
             self.refresh_clip_preview();
