@@ -13,6 +13,42 @@ use glam::{DMat3, DVec2, DVec3};
 /// How far inside a face, in luxels, a luxel that falls outside it is moved.
 const INSET: f64 = 0.25;
 
+/// The most luxels a displacement's lightmap has along a side
+/// (`MAX_DISP_LIGHTMAP_DIM_WITHOUT_BORDER`). VBSP squeezes a bigger one down to this,
+/// stretching its luxels, so its shadows come out blurrier than its scale asks for.
+pub const MAX_DISPLACEMENT_LUXELS: u32 = 125;
+
+/// The luxels a displacement on a four-cornered face gets along its two directions at
+/// `scale` units per luxel, before VBSP squeezes them to [`MAX_DISPLACEMENT_LUXELS`]: the
+/// longer of each pair of opposite edges divided by the scale, rounded down, plus one, as
+/// `CCoreDispSurface::CalcLuxelCoords` counts them. `None` unless `corners` has four
+/// points.
+pub fn displacement_luxels(corners: &[DVec3], scale: u32) -> Option<[u32; 2]> {
+    let [first, second, third, fourth]: [DVec3; 4] = corners.try_into().ok()?;
+    let scale = f64::from(scale.max(1));
+    let count = |a: f64, b: f64| (a.max(b) / scale) as u32 + 1;
+    Some([
+        count(first.distance(fourth), second.distance(third)),
+        count(first.distance(second), fourth.distance(third)),
+    ])
+}
+
+/// The smallest whole lightmap scale at which a displacement on a four-cornered face fits
+/// in [`MAX_DISPLACEMENT_LUXELS`] each way: the value Hammer raises the face's lightmap
+/// scale to when it is set lower. `None` unless `corners` has four points.
+pub fn smallest_displacement_scale(corners: &[DVec3]) -> Option<u32> {
+    let fits = |scale: u32| {
+        displacement_luxels(corners, scale)
+            .is_some_and(|luxels| luxels.iter().all(|count| *count <= MAX_DISPLACEMENT_LUXELS))
+    };
+    let [width, height] = displacement_luxels(corners, 1)?;
+    let mut scale = (width.max(height) / MAX_DISPLACEMENT_LUXELS).max(1);
+    while !fits(scale) {
+        scale += 1;
+    }
+    Some(scale)
+}
+
 /// The luxel grid of one face.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LuxelGrid {

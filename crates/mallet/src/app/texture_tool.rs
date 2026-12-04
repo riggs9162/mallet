@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use eframe::egui::{self, Color32, RichText};
 use egui_phosphor::regular as icon;
 use glam::DVec3;
+use mallet_vmf::displacement::{polygon_corners, DEFAULT_LIGHTMAP_SCALE};
+use mallet_vmf::lightmap::{displacement_luxels, smallest_displacement_scale, MAX_DISPLACEMENT_LUXELS};
 use mallet_vmf::texture::Justify;
 use mallet_vmf::{Side, TexAxis};
 
@@ -350,6 +352,33 @@ fn small(ui: &mut egui::Ui, text: &str, hint: &str) -> bool {
         .clicked()
 }
 
+/// Under the luxel scale of a displaced face: how many luxels its lightmap has each way,
+/// and a warning when that is more than VBSP allows, with the finest scale that fits.
+fn displacement_luxels_label(ui: &mut egui::Ui, face: &FaceInfo) {
+    if face.side.dispinfo().is_none() {
+        return;
+    }
+    let corners = polygon_corners(&face.polygon);
+    let scale = face.side.lightmap_scale.unwrap_or(DEFAULT_LIGHTMAP_SCALE);
+    let (Some([width, height]), Some(smallest)) =
+        (displacement_luxels(&corners, scale), smallest_displacement_scale(&corners))
+    else {
+        return;
+    };
+    let text = format!("{width} × {height} luxels");
+    let fits = width.max(height) <= MAX_DISPLACEMENT_LUXELS;
+    let label = if fits {
+        ui.weak(text)
+    } else {
+        ui.colored_label(ui.visuals().warn_fg_color, format!("{text}, too big"))
+    };
+    label.on_hover_text(format!(
+        "The displacement's lightmap at this luxel scale. VBSP allows at most {MAX_DISPLACEMENT_LUXELS} luxels a side \
+         and stretches bigger ones to fit, blurring their shadows. The finest scale that fits this face is {smallest}; \
+         setting a finer one gives it {smallest} instead."
+    ));
+}
+
 /// Texture scale (with halve and double), texture shift (with random shift), luxel scale
 /// and rotation.
 fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
@@ -429,6 +458,9 @@ fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
                 if spin(ui, &mut luxels, 1.0, 0.2, 0, differ, repeat) {
                     values.lightmap_scale = Some(luxels.round().clamp(1.0, 1024.0) as u32);
                     group = Some("lightmap");
+                }
+                if let Some(face) = faces.first() {
+                    displacement_luxels_label(ui, face);
                 }
                 ui.label("Rotation:");
                 let mut rotation = side.rotation.unwrap_or(0.0);

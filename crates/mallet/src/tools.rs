@@ -440,7 +440,8 @@ fn editor_definitions() -> Value {
             "Hammer's Check for Problems (Alt+P): a missing player start, entities with no class or a class the \
              game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and \
              parents naming entities that do not exist, unused \
-             keyvalues, lightmap scales of 0 and duplicate ids. It also finds props whose class loses their \
+             keyvalues, lightmap scales of 0, displacements whose lightmaps are more than 125 luxels a side \
+             at their luxel scale (fix gives each the finest scale that fits) and duplicate ids. It also finds props whose class loses their \
              model in the map compiler or in game, such as a model with prop data on a prop_static, and says \
              why. With fix, also fixes the ones that can be fixed (as one undo step) and checks again; a prop \
              with the wrong class is given the class its entry names under fix, such as prop_dynamic_override.",

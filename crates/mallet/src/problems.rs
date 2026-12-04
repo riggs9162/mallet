@@ -1,12 +1,14 @@
 //! Hammer's Check for Problems (Alt+P): what would make the map fail to compile or play,
 //! with a fix for the problems Hammer can fix itself.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mallet_content::{ClassKind, MaterialLoader, PropTraits};
 use mallet_vmf::edit::Edit;
-use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, MAP_LIMIT};
-use mallet_vmf::Entity;
+use mallet_vmf::displacement::{polygon_corners, DEFAULT_LIGHTMAP_SCALE};
+use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Face, MAP_LIMIT};
+use mallet_vmf::lightmap::{displacement_luxels, MAX_DISPLACEMENT_LUXELS};
+use mallet_vmf::{Entity, Solid};
 
 use crate::editor::Editor;
 use crate::scene::Owner;
@@ -34,8 +36,48 @@ const SPECIAL_TARGETS_PREFIX: char = '!';
 /// `func_detail_illusionary` into detail brushes that nothing collides with.
 const COMPILER_CLASSES: &[&str] = &["func_detail_illusionary"];
 
-/// The lightmap scale a fix gives faces with none.
-const DEFAULT_LIGHTMAP_SCALE: u32 = 16;
+/// The problem with the displacements of `solid`, whose face polygons are `faces`, whose
+/// lightmaps are more than [`MAX_DISPLACEMENT_LUXELS`] a side at their scale, or `None`
+/// when every one fits.
+fn displacement_lightmap_problem(solid: &Solid, faces: &[Face], object: Option<Owner>) -> Option<Problem> {
+    let mut sides = Vec::new();
+    let mut largest = [0, 0];
+    for (index, side) in solid.sides().enumerate() {
+        if side.dispinfo().is_none() {
+            continue;
+        }
+        let Some(face) = faces.iter().find(|face| face.side == index) else {
+            continue;
+        };
+        let scale = side.lightmap_scale.unwrap_or(DEFAULT_LIGHTMAP_SCALE);
+        let Some(luxels) = displacement_luxels(&polygon_corners(&face.vertices), scale) else {
+            continue;
+        };
+        if luxels.iter().any(|count| *count > MAX_DISPLACEMENT_LUXELS) {
+            sides.push(side.id.to_string());
+            largest = [largest[0].max(luxels[0]), largest[1].max(luxels[1])];
+        }
+    }
+    let first = sides.first()?;
+    let id = solid.id().unwrap_or(0);
+    let [width, height] = largest;
+    let detail = match sides.len() {
+        1 => format!(
+            "Displacement face {first} of brush {id} needs a {width} by {height} luxel lightmap; VBSP squeezes it to \
+             {MAX_DISPLACEMENT_LUXELS} a side, blurring its shadows"
+        ),
+        count => format!(
+            "{count} displacement faces of brush {id} need lightmaps of up to {width} by {height} luxels; VBSP \
+             squeezes them to {MAX_DISPLACEMENT_LUXELS} a side, blurring their shadows"
+        ),
+    };
+    Some(Problem {
+        kind: ProblemKind::DisplacementLightmapTooBig,
+        object,
+        detail,
+        items: sides,
+    })
+}
 
 /// What kind of problem a check found, which decides what Fix does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -47,6 +89,9 @@ pub enum ProblemKind {
     MissingTarget,
     UnusedKeys,
     BadLightmapScale,
+    /// A displacement's lightmap is more than 125 luxels a side at its scale, so VBSP
+    /// squeezes it and stretches its luxels.
+    DisplacementLightmapTooBig,
     DuplicateId,
     WrongPropClass,
     UnknownClass,
@@ -68,6 +113,7 @@ impl ProblemKind {
             Self::MissingTarget => "Missing target",
             Self::UnusedKeys => "Unused keyvalues",
             Self::BadLightmapScale => "Invalid lightmap scale",
+            Self::DisplacementLightmapTooBig => "Displacement lightmap too big",
             Self::DuplicateId => "Duplicate id",
             Self::WrongPropClass => "Wrong prop class",
             Self::UnknownClass => "Unknown class",
@@ -85,7 +131,8 @@ pub struct Problem {
     pub kind: ProblemKind,
     pub object: Option<Owner>,
     pub detail: String,
-    /// For unused keyvalues, the keys; for a bad lightmap scale, the side ids; for a prop
+    /// For unused keyvalues, the keys; for a bad lightmap scale or a displacement lightmap
+    /// that is too big, the side ids; for a prop
     /// with the wrong class, the class Fix gives it, when one stands in for its own.
     pub items: Vec<String>,
 }
@@ -99,7 +146,8 @@ impl Problem {
             | ProblemKind::EmptyBrushEntity
             | ProblemKind::InvalidSolid
             | ProblemKind::UnusedKeys
-            | ProblemKind::BadLightmapScale => true,
+            | ProblemKind::BadLightmapScale
+            | ProblemKind::DisplacementLightmapTooBig => true,
             ProblemKind::WrongPropClass => !self.items.is_empty(),
             ProblemKind::NoPlayerStart
             | ProblemKind::MissingTarget
@@ -269,6 +317,7 @@ impl Editor {
                         items: bad_scales,
                     });
                 }
+                problems.extend(displacement_lightmap_problem(solid, &faces, solid_owner));
             }
             if world {
                 continue;
@@ -458,12 +507,14 @@ impl Editor {
 
     /// Fixes the problems that can be fixed, as one undo step: entities with no class or
     /// no brushes and invalid brushes are deleted, unused keys removed, lightmap scales
-    /// of 0 set to 16, and a prop with the wrong class is given the class that stands in
+    /// of 0 set to 16, displacements whose lightmaps are too big given the finest scale
+    /// at which they fit, and a prop with the wrong class is given the class that stands in
     /// for its own. Returns how many problems were fixed.
     pub fn fix_problems(&mut self, problems: &[Problem]) -> Result<usize, String> {
         let mut edits = Vec::new();
         let mut fixed = 0;
         let mut scales: Vec<u32> = Vec::new();
+        let mut too_big: BTreeSet<u32> = BTreeSet::new();
         for problem in problems.iter().filter(|problem| problem.fixable()) {
             match (problem.kind, problem.object) {
                 (ProblemKind::NoClass | ProblemKind::EmptyBrushEntity, Some(Owner::Entity(entity))) => {
@@ -487,6 +538,9 @@ impl Editor {
                 (ProblemKind::BadLightmapScale, _) => {
                     scales.extend(problem.items.iter().filter_map(|id| id.parse::<u32>().ok()));
                 }
+                (ProblemKind::DisplacementLightmapTooBig, _) => {
+                    too_big.extend(problem.items.iter().filter_map(|id| id.parse::<u32>().ok()));
+                }
                 (ProblemKind::WrongPropClass, Some(Owner::Entity(entity))) => {
                     let Some(class) = problem.items.first() else { continue };
                     edits.extend(self.prop_class_edits(entity, class));
@@ -501,6 +555,11 @@ impl Editor {
         if !scales.is_empty() {
             let sides = scales.into_iter().collect();
             self.edit_sides(&sides, None, |side, _| side.lightmap_scale = Some(DEFAULT_LIGHTMAP_SCALE))?;
+        }
+        if !too_big.is_empty() {
+            self.edit_sides(&too_big, None, |side, polygon| {
+                side.fit_displacement_lightmap(polygon);
+            })?;
         }
         self.message = format!("Fixed {fixed} problems");
         Ok(fixed)

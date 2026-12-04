@@ -11,6 +11,7 @@ use std::hash::{Hash, Hasher};
 use glam::DVec3;
 use mallet_vmf::edit::Edit;
 use mallet_vmf::geometry::solid_faces;
+use mallet_vmf::lightmap::MAX_DISPLACEMENT_LUXELS;
 use mallet_vmf::texture::{Hotspot, Justify, TexelTransform};
 use mallet_vmf::{Side, Solid};
 
@@ -534,7 +535,12 @@ impl Editor {
         values: FaceValues,
         group: Option<&str>,
     ) -> Result<usize, String> {
-        self.edit_sides(sides, group, |side, _| set_values(side, &values))
+        let mut raised = Vec::new();
+        let count = self.edit_sides(sides, group, |side, polygon| raised.extend(set_values(side, &values, polygon)))?;
+        if let Some(message) = raised_lightmap_message(&raised) {
+            self.message = message;
+        }
+        Ok(count)
     }
 
     /// Material, alignment, values and justify in one undo step, in that order.
@@ -558,6 +564,7 @@ impl Editor {
         };
         let seed = random_seed();
         let values = change.values;
+        let mut raised = Vec::new();
         let count = self.edit_sides(sides, None, |side, polygon| {
             if let Some(material) = &change.material {
                 side.material.clone_from(material);
@@ -565,7 +572,7 @@ impl Editor {
             if let Some(to_face) = change.align {
                 side.align(to_face);
             }
-            set_values(side, &values);
+            raised.extend(set_values(side, &values, polygon));
             if let Some(how) = change.justify {
                 let size = size_of
                     .get(&side.material)
@@ -593,6 +600,9 @@ impl Editor {
         })?;
         if let Some(material) = &change.material {
             self.remember_material(material);
+        }
+        if let Some(message) = raised_lightmap_message(&raised) {
+            self.message = message;
         }
         Ok(count)
     }
@@ -915,8 +925,10 @@ fn replace_ignoring_case(text: &str, find: &str, replacement: &str) -> String {
     result
 }
 
-/// Puts the values Face Edit set on a side; values left `None` stay as they are.
-fn set_values(side: &mut Side, values: &FaceValues) {
+/// Puts the values Face Edit set on a side with this polygon; values left `None` stay as
+/// they are. A displacement given a lightmap scale too fine for its lightmap to fit gets
+/// the smallest scale that fits instead, as in Hammer, which is returned.
+fn set_values(side: &mut Side, values: &FaceValues, polygon: &[DVec3]) -> Option<u32> {
     if let Some(rotation) = values.rotation {
         side.set_rotation(rotation);
     }
@@ -932,12 +944,31 @@ fn set_values(side: &mut Side, values: &FaceValues) {
             axis.axis = direction;
         }
     }
-    if let Some(lightmap_scale) = values.lightmap_scale {
-        side.lightmap_scale = Some(lightmap_scale.max(1));
-    }
     if let Some(groups) = values.smoothing_groups {
         side.smoothing_groups = Some(groups);
     }
+    let lightmap_scale = values.lightmap_scale?;
+    side.lightmap_scale = Some(lightmap_scale.max(1));
+    side.fit_displacement_lightmap(polygon)
+}
+
+/// The status message after displacements were given a coarser lightmap scale than asked
+/// so their lightmaps fit, or `None` when none were.
+pub(crate) fn raised_lightmap_message(raised: &[u32]) -> Option<String> {
+    let smallest = raised.iter().min()?;
+    let largest = raised.iter().max()?;
+    let scale = if smallest == largest {
+        smallest.to_string()
+    } else {
+        format!("{smallest} to {largest}")
+    };
+    let faces = match raised.len() {
+        1 => "1 displacement".to_owned(),
+        count => format!("{count} displacements"),
+    };
+    Some(format!(
+        "Raised the luxel scale of {faces} to {scale}, the finest at which their lightmaps fit in {MAX_DISPLACEMENT_LUXELS} luxels a side"
+    ))
 }
 
 /// A brush's faces with their polygons; sides with no area get an empty polygon.

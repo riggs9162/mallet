@@ -16,6 +16,7 @@ use mallet_vmf::geometry::solid_faces;
 use mallet_vmf::{Side, Solid};
 
 use super::Editor;
+use crate::faces::raised_lightmap_message;
 
 /// The power Create uses until another is chosen, as in Hammer.
 pub const DEFAULT_POWER: u32 = 3;
@@ -217,6 +218,7 @@ impl Editor {
         }
         let mut solids = self.solids_where(|solid| solid.sides().any(|side| sides.contains(&side.id)));
         let (mut made, mut skipped) = (0, 0);
+        let mut raised = Vec::new();
         for solid in &mut solids {
             let polygons: HashMap<usize, (Vec<DVec3>, DVec3)> = solid_faces(solid)
                 .into_iter()
@@ -232,6 +234,9 @@ impl Editor {
                 match created {
                     Some(displacement) => {
                         side.set_displacement(Some(&displacement));
+                        if let Some((polygon, _)) = polygons.get(&index) {
+                            raised.extend(side.fit_displacement_lightmap(polygon));
+                        }
                         made += 1;
                     }
                     None => skipped += 1,
@@ -253,6 +258,9 @@ impl Editor {
             1 => format!("Made {made_text} of power {power}; 1 face without four sides was left alone"),
             _ => format!("Made {made_text} of power {power}; {skipped} faces without four sides were left alone"),
         };
+        if let Some(raised) = raised_lightmap_message(&raised) {
+            self.message = format!("{}. {raised}", self.message);
+        }
         Ok(made)
     }
 

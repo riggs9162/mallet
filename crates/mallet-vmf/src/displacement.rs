@@ -15,6 +15,7 @@ use glam::DVec3;
 
 use crate::geometry::Bounds;
 use crate::kv::{Block, Item, Pair};
+use crate::lightmap::smallest_displacement_scale;
 use crate::transform::clean;
 use crate::{parse_numbers, parse_vec3, Side};
 
@@ -28,6 +29,8 @@ pub use sculpt::{sculpt, SculptBrush, SculptMode, StrokeMemory, CARVE_PROFILE};
 
 /// The name of the block a displacement face keeps its data in.
 pub const BLOCK: &str = "dispinfo";
+/// The lightmap scale VBSP gives a face that has none.
+pub const DEFAULT_LIGHTMAP_SCALE: u32 = 16;
 /// The smallest power Hammer's Create offers.
 pub const MIN_POWER: u32 = 2;
 /// The largest power the compilers accept.
@@ -464,6 +467,21 @@ impl Side {
             }
             (None, None) => {}
         }
+    }
+
+    /// Raises the lightmap scale of a displaced face with this polygon to the smallest
+    /// one its lightmap fits at, as Hammer does, and returns the new scale. A face with no
+    /// scale counts as VBSP's default of 16. Returns `None`, changing nothing, for a plain
+    /// face, a face with other than four corners or one whose scale already fits.
+    pub fn fit_displacement_lightmap(&mut self, polygon: &[DVec3]) -> Option<u32> {
+        self.dispinfo()?;
+        let smallest = smallest_displacement_scale(&polygon_corners(polygon))?;
+        let scale = self.lightmap_scale.unwrap_or(DEFAULT_LIGHTMAP_SCALE);
+        if scale >= smallest {
+            return None;
+        }
+        self.lightmap_scale = Some(smallest);
+        Some(smallest)
     }
 }
 
