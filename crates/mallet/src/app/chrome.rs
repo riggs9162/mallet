@@ -248,6 +248,12 @@ impl MalletApp {
                         Action::ToggleModelWireframes,
                         editor.config.view.model_wireframes,
                     ),
+                    (
+                        icon::BINOCULARS,
+                        "Show only what the 3D camera sees in the 2D views",
+                        Action::ToggleSeenOnly2D,
+                        editor.config.view.only_seen_2d,
+                    ),
                 ];
                 for (glyph, name, action, on) in grid_toggles {
                     if self

@@ -130,6 +130,9 @@ pub struct ViewFilter {
     /// already drew. Their return lags a frame or more behind the camera, so only views
     /// that are drawn again until [`Renderer3D::occlusion_pending`] clears may set it.
     pub occlusion: bool,
+    /// Also ask which 256-unit cells of brushes are hidden, for the 2D views to show only
+    /// what the camera sees. Chunks alone are too coarse for that.
+    pub brush_cells: bool,
 }
 
 /// One corner of a brush face on the GPU. The textured view shades it by its normal, as
@@ -673,6 +676,23 @@ struct Target {
     skybox_uniform_group: wgpu::BindGroup,
 }
 
+/// What a camera slot's latest draw saw.
+struct Seen3D {
+    /// The camera's matrix, to tell whether the camera has moved since.
+    matrix: Mat4,
+    planes: [Vec4; 6],
+    /// What occlusion culling knew to be hidden when the slot was drawn.
+    hidden: Arc<HashSet<occlusion::Occludee>>,
+    /// The geometry generation of the scene drawn.
+    generation: u64,
+    /// Stands for all of the above, so a draw that saw the same has the same.
+    stamp: u64,
+}
+
+/// A 256-unit cell of the world and the box around the brushes and point entities whose
+/// centres fall in it.
+type BrushCell = ([i32; 3], Vec3, Vec3);
+
 /// Draw counts from the latest camera frame, to show what culling saves.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RenderStats {
@@ -718,6 +738,14 @@ pub struct Renderer3D {
     occlusion_queries: occlusion::Queries,
     /// What each slot's view is known to hide.
     occlusion: [occlusion::SlotOcclusion; 4],
+    /// What each camera slot's latest draw saw, for the 2D views to show only that.
+    seen: [Option<Seen3D>; 4],
+    /// The box around the brushes and point entities of every 256-unit cell, with the
+    /// geometry generation they were made from.
+    brush_cells: Option<(u64, Vec<BrushCell>)>,
+    /// The edges of the meshes the 2D views show while they show only what the camera
+    /// sees, with what they were built from.
+    seen_edges: Option<(u64, Option<LineMesh>)>,
     /// The running smoke of each `func_smokevolume`, by entity id.
     smoke: HashMap<u32, smoke::SmokeSim>,
     /// The time, in seconds since [`Self::started`], the smoke was last run to.
@@ -971,6 +999,9 @@ impl Renderer3D {
             animating: [false; 4],
             occlusion_queries: occlusion::Queries::new(device, &uniform_layout),
             occlusion: Default::default(),
+            seen: Default::default(),
+            brush_cells: None,
+            seen_edges: None,
             smoke: HashMap::new(),
             smoke_time: 0.0,
             gpu_models: HashMap::new(),
@@ -1062,6 +1093,52 @@ impl Renderer3D {
     /// shadow maps to draw or luxels to bake.
     pub fn lighting_pending(&self) -> bool {
         self.lit.as_ref().is_some_and(lit::LitState::pending)
+    }
+
+    /// Changes whenever a draw of camera slot `slot` saw something else than the draw
+    /// before it, so what [`Self::seen_mask`] gives may have changed.
+    pub fn seen_stamp(&self, slot: usize) -> u64 {
+        self.seen.get(slot).and_then(Option::as_ref).map_or(0, |seen| seen.stamp)
+    }
+
+    /// Which meshes of `scene` the camera in slot `slot` sees, one answer per mesh: those
+    /// in its view that occlusion culling has not found hidden. Brushes and point
+    /// entities count by their chunk and their 256-unit cell, props by their cell, so a
+    /// mesh near something seen can count as seen too. Selected meshes and meshes that
+    /// belong to nothing always count.
+    ///
+    /// What is hidden is taken from the slot's latest draw while that showed this scene
+    /// through `camera` at `size` pixels; otherwise only the camera's view decides.
+    pub fn seen_mask(&self, slot: usize, scene: &Scene, camera: &Camera3D, size: [u32; 2]) -> Vec<bool> {
+        let size = [size[0].max(1), size[1].max(1)];
+        let matrix = view_projection(camera, size[0] as f32 / size[1] as f32);
+        let drawn = self.seen.get(slot).and_then(Option::as_ref).filter(|seen| {
+            seen.matrix == matrix && seen.generation == scene.geometry_generation
+        });
+        let planes = drawn.map_or_else(|| frustum_planes(matrix), |seen| seen.planes);
+        let hidden = drawn.map(|seen| &*seen.hidden).filter(|hidden| !hidden.is_empty());
+        scene
+            .meshes
+            .iter()
+            .map(|mesh| {
+                if mesh.selected || mesh.owner.is_none() {
+                    return true;
+                }
+                let (min, max) = (mesh.bounds.min.as_vec3(), mesh.bounds.max.as_vec3());
+                if !box_visible(&planes, min, max) {
+                    return false;
+                }
+                let Some(hidden) = hidden else {
+                    return true;
+                };
+                let cell = occlusion::cell(min, max);
+                if mesh.model.is_some() {
+                    return !hidden.contains(&occlusion::Occludee::Props(cell));
+                }
+                !hidden.contains(&occlusion::Occludee::Brushes(cell))
+                    && !hidden.contains(&occlusion::Occludee::Chunk(chunk_cell(&mesh.bounds)))
+            })
+            .collect()
     }
 
     /// Whether slot `slot` is still waiting to hear what its latest draw hid, so it
@@ -1311,6 +1388,9 @@ impl Renderer3D {
             self.update_edges(scene, overlay);
         }
         self.update_selection_edges_3d(scene, overlay, &look);
+        if culling && filter.brush_cells {
+            self.update_brush_cells(scene);
+        }
         if textured {
             self.ensure_glow_target(slot, size);
             self.update_selection_faces(scene, overlay, look.selection);
@@ -1360,6 +1440,21 @@ impl Renderer3D {
         let planes = frustum_planes(matrix);
         let mut occlusion_frame =
             culling.then(|| self.occlusion[slot].frame(matrix, crate::view3d::NEAR as f32));
+        if let (Some(frame), Some((_, cells)), true) = (&mut occlusion_frame, &self.brush_cells, filter.brush_cells) {
+            for (cell, min, max) in cells.iter().filter(|(_, min, max)| box_visible(&planes, *min, *max)) {
+                frame.ask_brushes(*cell, *min, *max);
+            }
+        }
+        self.seen[slot] = Some(Seen3D {
+            matrix,
+            planes,
+            hidden: if culling { self.occlusion[slot].hidden() } else { Arc::default() },
+            generation: scene.geometry_generation,
+            stamp: self::signature(|hasher| {
+                matrix.to_cols_array().map(f32::to_bits).hash(hasher);
+                (culling, self.occlusion[slot].version(), scene.geometry_generation).hash(hasher);
+            }),
+        });
         let occlusion_view = self::signature(|hasher| {
             (style, size, filter, scene.geometry_generation, scene.selection_generation, self.textures_version)
                 .hash(hasher);
@@ -1645,7 +1740,9 @@ impl Renderer3D {
         }
         let asked = occlusion_frame.map(|frame| {
             let target = self.targets[slot].as_ref().expect("target was just created");
-            self.occlusion_queries.ask(&self.device, &mut encoder, target, frame.boxes())
+            let counts = self.occlusion[slot].counts_buffer(&self.device);
+            self.occlusion_queries
+                .ask((&self.device, &self.queue), &mut encoder, target, frame.boxes(), counts)
         });
         self.queue.submit([encoder.finish()]);
         if let Some(asked) = asked {
@@ -2228,13 +2325,20 @@ impl Renderer3D {
             };
             format!("{drawn:?}").hash(hasher);
             wires.map(|wires| (wires.still_key, wires.moving_key)).hash(hasher);
+            scene.key_2d().hash(hasher);
         });
         self.reused[slot] = !recreated && self.signatures[slot] == Some(signature);
         if self.reused[slot] {
             return (&self.targets[slot].as_ref().expect("target exists").color_view, false);
         }
         self.signatures[slot] = Some(signature);
-        self.update_edges(scene, overlay);
+        let seen_only = scene.key_2d().is_some();
+        if seen_only {
+            self.update_seen_edges(scene, overlay);
+        } else {
+            self.seen_edges = None;
+            self.update_edges(scene, overlay);
+        }
         self.update_selection_edges(scene, overlay, look.selection);
         if let Some(wires) = wires {
             self.update_model_wires(wires);
@@ -2296,7 +2400,12 @@ impl Renderer3D {
             let mut pass = begin_pass(&mut encoder, target, &look);
             pass.set_pipeline(&self.flat_line_pipeline);
             pass.set_bind_group(0, &target.uniform_group, &[]);
-            for lines in [under.as_ref(), self.static_edges()].into_iter().flatten() {
+            let map_edges = if seen_only {
+                self.seen_edges.as_ref().and_then(|(_, mesh)| mesh.as_ref())
+            } else {
+                self.static_edges()
+            };
+            for lines in [under.as_ref(), map_edges].into_iter().flatten() {
                 lines.draw(&mut pass);
             }
             if !batches.is_empty() {
@@ -2849,6 +2958,48 @@ impl Renderer3D {
         let rebuilt = self.cell_faces(kept, None, 0.0, true);
         let mesh = self.upload_cells(&rebuilt);
         self.drag_faces = Some(DragFaces { key, cells, mesh });
+    }
+
+    /// Keeps [`Self::brush_cells`] matching the scene.
+    fn update_brush_cells(&mut self, scene: &Scene) {
+        let generation = scene.geometry_generation;
+        if self.brush_cells.as_ref().is_some_and(|(built, _)| *built == generation) {
+            return;
+        }
+        let mut cells: HashMap<[i32; 3], (Vec3, Vec3)> = HashMap::new();
+        let brushes = scene
+            .meshes
+            .iter()
+            .filter(|mesh| mesh.owner.is_some() && mesh.model.is_none() && !mesh.bounds.is_empty());
+        for mesh in brushes {
+            let (min, max) = (mesh.bounds.min.as_vec3(), mesh.bounds.max.as_vec3());
+            cells
+                .entry(occlusion::cell(min, max))
+                .and_modify(|(low, high)| {
+                    *low = low.min(min);
+                    *high = high.max(max);
+                })
+                .or_insert((min, max));
+        }
+        let cells = cells.into_iter().map(|(cell, (min, max))| (cell, min, max)).collect();
+        self.brush_cells = Some((generation, cells));
+    }
+
+    /// Keeps [`Self::seen_edges`] matching the meshes the 2D views show, leaving the
+    /// selection out while a drag draws it where it is going.
+    fn update_seen_edges(&mut self, scene: &Scene, overlay: &Overlay) {
+        let hiding = overlay.hides_selection();
+        let key = signature(|hasher| {
+            (scene.key_2d(), scene.geometry_generation, scene.selection_generation, hiding).hash(hasher);
+        });
+        if self.seen_edges.as_ref().is_some_and(|(built, _)| *built == key) {
+            return;
+        }
+        let mut vertices = Vec::new();
+        for mesh in scene.meshes_2d().filter(|mesh| !(hiding && mesh.selected)) {
+            push_edges(&mut vertices, &mesh.edges, None, mesh.color);
+        }
+        self.seen_edges = Some((key, self.line_mesh(&vertices)));
     }
 
     /// The cells of the chunks in view that occlusion culling leaves out of this frame;

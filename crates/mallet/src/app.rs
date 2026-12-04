@@ -107,6 +107,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::ToggleHalfGridSnap,
     Action::ToggleShowGrid,
     Action::ToggleModelWireframes,
+    Action::ToggleSeenOnly2D,
     Action::ToggleToolTextures,
     Action::ToggleHelpers,
     Action::ToggleNodraw,
@@ -674,6 +675,8 @@ impl MalletApp {
                     menu_toggle(ui, keymap, "Show Grid", editor.show_grid, Action::ToggleShowGrid, &mut chosen);
                     let wires = editor.config.view.model_wireframes;
                     menu_toggle(ui, keymap, "Model Wireframes in 2D", wires, Action::ToggleModelWireframes, &mut chosen);
+                    let seen_only = editor.config.view.only_seen_2d;
+                    menu_toggle(ui, keymap, "Only What the Camera Sees in 2D", seen_only, Action::ToggleSeenOnly2D, &mut chosen);
                     ui.menu_button("Grid Settings", |ui| {
                         menu_item(ui, keymap, "Smaller Grid", Action::GridSmaller, &mut chosen);
                         menu_item(ui, keymap, "Larger Grid", Action::GridLarger, &mut chosen);
@@ -1191,6 +1194,7 @@ impl MalletApp {
             [false; 2]
         };
         let mut camera_updated = false;
+        editor.refresh_seen_2d();
         let (mut camera_ms, mut views_ms) = (0.0, 0.0);
         self.cursor = None;
         editor.paste_cursor = None;
@@ -1230,6 +1234,9 @@ impl MalletApp {
         }
         editor.timings.camera_ms = camera_ms;
         editor.timings.views_2d_ms = views_ms;
+        if editor.seen_2d_outdated() {
+            ui.ctx().request_repaint();
+        }
     }
 
     /// Handles and draws a 3D viewport slot. The camera is shared, so it only takes
@@ -3345,6 +3352,16 @@ fn run(action: Action, editor: &mut Editor) {
             editor.config.view.model_wireframes = shown;
             editor.save_config();
             editor.message = format!("Model wireframes in the 2D views {}", on_off(shown));
+        }
+        Action::ToggleSeenOnly2D => {
+            let only = !editor.config.view.only_seen_2d;
+            editor.config.view.only_seen_2d = only;
+            editor.save_config();
+            editor.message = if only {
+                "The 2D views show only what the 3D camera sees".to_owned()
+            } else {
+                "The 2D views show the whole map".to_owned()
+            };
         }
         Action::ToggleToolTextures => {
             let shown = !editor.config.view.tool_textures;

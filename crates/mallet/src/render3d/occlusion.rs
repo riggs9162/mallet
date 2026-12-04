@@ -18,13 +18,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-use eframe::wgpu::{self, util::DeviceExt};
+use eframe::wgpu;
 use glam::{Mat4, Vec3, Vec4};
 
 use super::{Target, DEPTH_FORMAT};
 
-/// Side length of the world cubes props are grouped into, each asked about as one box.
-const PROP_CELL: f32 = 256.0;
+/// Side length of the world cubes props are grouped into, each asked about as one box,
+/// and of the finer cubes brushes are asked about in for the 2D views.
+const CELL: f32 = 256.0;
 /// How far a box is grown past what it holds before it is asked about, so a face lying
 /// on the box's own side cannot hide the box.
 const MARGIN: f32 = 4.0;
@@ -57,8 +58,17 @@ fn vs_box(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
 pub(super) enum Occludee {
     /// The brush faces of one chunk, by its cell.
     Chunk([i32; 3]),
-    /// The props whose centres fall in one [`PROP_CELL`] cube of the world.
+    /// The props whose centres fall in one [`CELL`] cube of the world.
     Props([i32; 3]),
+    /// The brushes and point entities whose centres fall in one [`CELL`] cube of the
+    /// world. Nothing is left out of the 3D view by these, which are finer than chunks:
+    /// they tell the 2D views what the camera sees.
+    Brushes([i32; 3]),
+}
+
+/// The [`CELL`] cube the centre of a box falls in.
+pub(super) fn cell(min: Vec3, max: Vec3) -> [i32; 3] {
+    (((min + max) * 0.5) / CELL).floor().as_ivec3().to_array()
 }
 
 /// The eight corners of a box.
@@ -78,6 +88,9 @@ pub(super) struct Queries {
     pipeline: wgpu::RenderPipeline,
     set: wgpu::QuerySet,
     resolved: wgpu::Buffer,
+    /// The boxes' corners, written anew for every frame asked about, and how many bytes
+    /// the buffer holds. Making a buffer per frame costs more than the queries do.
+    boxes: Option<(wgpu::Buffer, u64)>,
 }
 
 impl Queries {
@@ -132,18 +145,25 @@ impl Queries {
             usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        Self { pipeline, set, resolved }
+        Self {
+            pipeline,
+            set,
+            resolved,
+            boxes: None,
+        }
     }
 
     /// Draws every box of `asked` against the depth buffer of `target`, as that frame
-    /// left it, and copies the counts where they can be read back. Returns `None` when
-    /// there is nothing to ask about.
+    /// left it, and copies the counts into `counts`, a buffer from
+    /// [`SlotOcclusion::counts_buffer`], to be read back. Returns `None` when there is
+    /// nothing to ask about.
     pub(super) fn ask(
-        &self,
-        device: &wgpu::Device,
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
         encoder: &mut wgpu::CommandEncoder,
         target: &Target,
         asked: Vec<(Occludee, Vec3, Vec3)>,
+        counts: wgpu::Buffer,
     ) -> Option<Asked> {
         let depth_view = target.depth_view.as_ref()?;
         if asked.is_empty() {
@@ -156,11 +176,20 @@ impl Queries {
                 BOX_TRIANGLES.map(|corner| corners[corner].to_array())
             })
             .collect();
-        let boxes = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mallet occlusion boxes"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let bytes: &[u8] = bytemuck::cast_slice(&vertices);
+        let needed = bytes.len() as u64;
+        if self.boxes.as_ref().is_none_or(|(_, held)| *held < needed) {
+            let held = needed.next_power_of_two();
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("mallet occlusion boxes"),
+                size: held,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.boxes = Some((buffer, held));
+        }
+        let (boxes, _) = self.boxes.as_ref()?;
+        queue.write_buffer(boxes, 0, bytes);
         let count = asked.len() as u32;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -179,7 +208,7 @@ impl Queries {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &target.uniform_group, &[]);
-            pass.set_vertex_buffer(0, boxes.slice(..));
+            pass.set_vertex_buffer(0, boxes.slice(..needed));
             for index in 0..count {
                 pass.begin_occlusion_query(index);
                 pass.draw(index * BOX_VERTICES..(index + 1) * BOX_VERTICES, 0..1);
@@ -187,17 +216,12 @@ impl Queries {
             }
         }
         let size = u64::from(count) * u64::from(wgpu::QUERY_SIZE);
-        let counts = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mallet occlusion readback"),
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         encoder.resolve_query_set(&self.set, 0..count, &self.resolved, 0);
         encoder.copy_buffer_to_buffer(&self.resolved, 0, &counts, 0, size);
         Some(Asked {
             occludees: asked.into_iter().map(|(occludee, ..)| occludee).collect(),
             counts,
+            size,
         })
     }
 }
@@ -206,6 +230,8 @@ impl Queries {
 pub(super) struct Asked {
     occludees: Vec<Occludee>,
     counts: wgpu::Buffer,
+    /// How many bytes of `counts` this frame's counts fill.
+    size: u64,
 }
 
 /// One frame's counts on their way back from the graphics card.
@@ -216,6 +242,8 @@ struct Readback {
     view: u64,
     occludees: Vec<Occludee>,
     counts: wgpu::Buffer,
+    /// How many bytes of `counts` are mapped.
+    size: u64,
     state: Arc<AtomicU8>,
 }
 
@@ -231,12 +259,19 @@ pub(super) struct SlotOcclusion {
     /// The view whose answer came back the same as what its frame already left out, so
     /// that frame was right and further answers for the same view need no waiting for.
     confirmed: Option<u64>,
+    /// Buffers whose counts have been read, to be used again.
+    spare: Vec<wgpu::Buffer>,
 }
 
 impl SlotOcclusion {
     /// Changes with what is hidden, for the signature a slot's image is reused by.
     pub(super) fn version(&self) -> u64 {
         self.version
+    }
+
+    /// What the latest answer found no pixel of.
+    pub(super) fn hidden(&self) -> Arc<HashSet<Occludee>> {
+        Arc::clone(&self.hidden)
     }
 
     /// Whether an answer that could change the picture is still on its way, so the slot
@@ -246,6 +281,18 @@ impl SlotOcclusion {
         self.waiting.iter().any(|readback| Some(readback.view) != self.confirmed)
     }
 
+    /// A buffer a frame's counts can be copied into and read back from.
+    pub(super) fn counts_buffer(&mut self, device: &wgpu::Device) -> wgpu::Buffer {
+        self.spare.pop().unwrap_or_else(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("mallet occlusion readback"),
+                size: u64::from(wgpu::QUERY_SET_MAX_QUERIES) * u64::from(wgpu::QUERY_SIZE),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        })
+    }
+
     /// Forgets everything, for a view drawn without occlusion culling.
     pub(super) fn reset(&mut self) {
         self.hidden = Arc::default();
@@ -253,12 +300,16 @@ impl SlotOcclusion {
         self.confirmed = None;
     }
 
-    /// Takes in the newest answer that has arrived, if any.
+    /// Takes in the newest answer that has arrived, if any. The graphics card is only
+    /// asked when none has, as answers also arrive whenever anything is submitted to it.
     pub(super) fn poll(&mut self, device: &wgpu::Device) {
         if self.waiting.is_empty() {
             return;
         }
-        device.poll(wgpu::Maintain::Poll);
+        let arrived = |readback: &Readback| readback.state.load(Ordering::Acquire) != WAITING;
+        if !self.waiting.iter().any(arrived) {
+            device.poll(wgpu::Maintain::Poll);
+        }
         self.waiting.retain(|readback| readback.state.load(Ordering::Acquire) != FAILED);
         let Some(newest) = self
             .waiting
@@ -273,7 +324,7 @@ impl SlotOcclusion {
         let mut view = None;
         for readback in self.waiting.iter().filter(|readback| readback.serial == newest) {
             view = Some(readback.view);
-            let bytes = readback.counts.slice(..).get_mapped_range();
+            let bytes = readback.counts.slice(..readback.size).get_mapped_range();
             let (counts, _) = bytes.as_chunks::<{ wgpu::QUERY_SIZE as usize }>();
             for (occludee, count) in readback.occludees.iter().zip(counts) {
                 if u64::from_le_bytes(*count) == 0 {
@@ -281,7 +332,15 @@ impl SlotOcclusion {
                 }
             }
         }
+        let (read, waiting) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|readback| readback.serial == newest);
+        self.waiting = waiting;
         self.waiting.retain(|readback| readback.serial > newest);
+        for readback in read {
+            readback.counts.unmap();
+            self.spare.push(readback.counts);
+        }
         self.confirmed = if self.replace(hidden) { None } else { view };
     }
 
@@ -291,14 +350,14 @@ impl SlotOcclusion {
     /// it is drawn.
     pub(super) fn submitted(&mut self, asked: Option<Asked>, view: u64) {
         self.serial += 1;
-        let Some(Asked { occludees, counts }) = asked else {
+        let Some(Asked { occludees, counts, size }) = asked else {
             self.waiting.clear();
             self.confirmed = if self.replace(HashSet::new()) { None } else { Some(view) };
             return;
         };
         let state = Arc::new(AtomicU8::new(WAITING));
         let arrived = Arc::clone(&state);
-        counts.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+        counts.slice(..size).map_async(wgpu::MapMode::Read, move |result| {
             arrived.store(if result.is_ok() { READY } else { FAILED }, Ordering::Release);
         });
         self.waiting.push(Readback {
@@ -306,6 +365,7 @@ impl SlotOcclusion {
             view,
             occludees,
             counts,
+            size,
             state,
         });
     }
@@ -329,6 +389,7 @@ impl SlotOcclusion {
             near,
             chunks: Vec::new(),
             prop_cells: HashMap::new(),
+            brushes: Vec::new(),
         }
     }
 }
@@ -343,6 +404,8 @@ pub(super) struct Frame {
     /// The box around every prop in view in each cell, hidden ones included, so a hidden
     /// cell keeps being asked about and can come back.
     prop_cells: HashMap<[i32; 3], (Vec3, Vec3)>,
+    /// The boxes around the brushes of the cells in view, when the 2D views ask.
+    brushes: Vec<(Occludee, Vec3, Vec3)>,
 }
 
 impl Frame {
@@ -356,7 +419,7 @@ impl Frame {
 
     /// Whether a prop in view inside `min` to `max` is hidden. A selected prop never is.
     pub(super) fn prop_hidden(&mut self, min: Vec3, max: Vec3, selected: bool) -> bool {
-        let cell = (((min + max) * 0.5) / PROP_CELL).floor().as_ivec3().to_array();
+        let cell = cell(min, max);
         self.prop_cells
             .entry(cell)
             .and_modify(|(low, high)| {
@@ -365,6 +428,12 @@ impl Frame {
             })
             .or_insert((min, max));
         !selected && self.hidden.contains(&Occludee::Props(cell)) && !self.crosses_near(min, max)
+    }
+
+    /// Asks after this frame about the brushes of `cell`, which are inside `min` to
+    /// `max` and in view.
+    pub(super) fn ask_brushes(&mut self, cell: [i32; 3], min: Vec3, max: Vec3) {
+        self.brushes.push((Occludee::Brushes(cell), min, max));
     }
 
     /// Whether any of a box, grown by [`MARGIN`], is nearer than the near plane. Such a
@@ -377,7 +446,7 @@ impl Frame {
     }
 
     /// The boxes to ask about, grown by [`MARGIN`]: chunks first, then cells of props,
-    /// as many as one set of queries holds. Anything left out counts as showing.
+    /// then cells of brushes, as many as one set of queries holds. Anything left out counts as showing.
     pub(super) fn boxes(self) -> Vec<(Occludee, Vec3, Vec3)> {
         let props = self
             .prop_cells
@@ -387,6 +456,7 @@ impl Frame {
             .iter()
             .copied()
             .chain(props)
+            .chain(self.brushes.iter().copied())
             .filter(|(_, min, max)| !self.crosses_near(*min, *max))
             .take(wgpu::QUERY_SET_MAX_QUERIES as usize)
             .map(|(occludee, min, max)| (occludee, min - MARGIN, max + MARGIN))

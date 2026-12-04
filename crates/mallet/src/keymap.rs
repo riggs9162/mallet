@@ -39,6 +39,8 @@ pub enum Action {
     ToggleDisplacementEdgeCollapse,
     /// Show or hide the cyan wireframe of every prop model in the 2D views.
     ToggleModelWireframes,
+    /// Show everything in the 2D views, or only what the 3D camera sees.
+    ToggleSeenOnly2D,
     /// Show or hide tool textures (clip, trigger, hint and the like) in the 3D views.
     ToggleToolTextures,
     /// Show or hide editor-only helpers (entity boxes, editor sprites and editor models)

@@ -339,7 +339,7 @@ impl View2D {
 
         let view_min = self.to_world(rect, rect.left_bottom());
         let view_max = self.to_world(rect, rect.right_top());
-        let unselected = scene.meshes.iter().filter(|mesh| !mesh.selected);
+        let unselected = scene.meshes_2d().filter(|mesh| !mesh.selected);
         let selected = scene.meshes.iter().filter(|mesh| mesh.selected);
         for mesh in unselected.chain(selected) {
             let (color, remap) = mesh.appearance(overlay);
@@ -385,7 +385,7 @@ impl View2D {
         let view_max = self.to_world(rect, rect.right_top());
         let arm = CROSS_PIXELS / self.scale;
         let mut crosses = Vec::new();
-        for mesh in scene.meshes.iter().filter(|mesh| mesh.owner.is_some()) {
+        for mesh in scene.meshes_2d().filter(|mesh| mesh.owner.is_some()) {
             let (color, remap) = mesh.appearance(overlay);
             let bounds = mesh.mapped_geometry_bounds(remap.as_ref());
             let (min, max) = (self.axis.project(bounds.min), self.axis.project(bounds.max));

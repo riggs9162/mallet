@@ -1113,6 +1113,8 @@ pub struct ViewOptions {
     pub collapsed_vertices: bool,
     /// Draw every prop model's triangles as a cyan wireframe in the 2D views.
     pub model_wireframes: bool,
+    /// Show and let be clicked in the 2D views only what the 3D camera sees.
+    pub only_seen_2d: bool,
     /// Draw tool faces the compilers remove in the 3D views: clip, trigger, hint, skip,
     /// origin, areaportal and the like.
     pub tool_textures: bool,
@@ -1189,6 +1191,7 @@ impl Default for ViewOptions {
             net_graph: true,
             collapsed_vertices: false,
             model_wireframes: false,
+            only_seen_2d: false,
             tool_textures: true,
             helpers: true,
             nodraw: true,

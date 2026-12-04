@@ -5,6 +5,7 @@
 //! or minimized.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -34,7 +35,7 @@ use crate::lighting::{load_texture_lights, TextureLights};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{
     decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, FaceHit, ModelCache, ModelWires, Overlay,
-    Owner, Scene, Sight,
+    Owner, Scene, Seen2D, Sight,
 };
 use crate::view2d::{Axis2D, View2D};
 use crate::view3d::Camera3D;
@@ -469,6 +470,9 @@ pub struct Editor {
     pub instances: InstanceLibrary,
     /// The prop model wireframes the 2D views show while they are turned on.
     pub model_wires: ModelWires,
+    /// The camera slot the 2D views take what they show from while they show only what
+    /// the 3D camera sees, and the stamp of what it had seen when they last asked.
+    seen_2d_asked: Option<(usize, u64)>,
     /// The size of the picture each decal texture seen so far projects, shared by every
     /// tab.
     pub decal_sizes: DecalSizes,
@@ -655,6 +659,7 @@ impl Default for Editor {
             models: ModelCache::new(),
             instances: InstanceLibrary::default(),
             model_wires: ModelWires::default(),
+            seen_2d_asked: None,
             decal_sizes: DecalSizes::new(),
             model_errors: HashMap::new(),
             game_data: None,
@@ -2140,6 +2145,45 @@ impl Editor {
         shown
     }
 
+    /// Works out which objects the 2D views show while they show only what the 3D camera
+    /// sees: what the first 3D view of the layout sees. Without that setting, a 3D view or
+    /// the renderer, they show everything.
+    pub fn refresh_seen_2d(&mut self) {
+        self.seen_2d_asked = None;
+        let slot = self
+            .layout
+            .iter()
+            .position(|mode| mode.camera_style().is_some())
+            .filter(|_| self.config.view.only_seen_2d);
+        let (Some(slot), Some(gpu)) = (slot, self.gpu.as_ref()) else {
+            self.scene.only_2d = None;
+            return;
+        };
+        let size = self.slot_pixels(slot);
+        let stamp = gpu.seen_stamp(slot);
+        self.seen_2d_asked = Some((slot, stamp));
+        let mut hasher = DefaultHasher::new();
+        (slot, stamp, size, self.scene.geometry_generation, self.scene.selection_generation).hash(&mut hasher);
+        let camera = &self.camera;
+        for value in [camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.pitch, camera.fov, camera.far] {
+            value.to_bits().hash(&mut hasher);
+        }
+        let input = hasher.finish();
+        if self.scene.only_2d.as_ref().is_some_and(|seen| seen.input == input) {
+            return;
+        }
+        let shown = gpu.seen_mask(slot, &self.scene, &self.camera, size);
+        self.scene.only_2d = Some(Seen2D::new(input, self.scene.geometry_generation, shown));
+    }
+
+    /// Whether the 3D view has been drawn since [`Self::refresh_seen_2d`] asked what it
+    /// sees, so the 2D views should be drawn again with the newer answer.
+    pub fn seen_2d_outdated(&self) -> bool {
+        self.seen_2d_asked
+            .zip(self.gpu.as_ref())
+            .is_some_and(|((slot, stamp), gpu)| gpu.seen_stamp(slot) != stamp)
+    }
+
     /// Fits the whole map into the three 2D views.
     pub fn fit_2d(&mut self) {
         for index in 0..self.views.len() {
@@ -2673,6 +2717,7 @@ impl Editor {
     /// Renders a 2D view on the GPU at layout-point size, with its handles and marquee
     /// drawn on top, and reads it back.
     fn render_view_gpu(&mut self, slot: usize, view: usize) -> Option<PixmapCanvas> {
+        self.refresh_seen_2d();
         let overlay = self.display_overlay();
         let points = self.viewport_rects[slot].size();
         let pixels = [points.x.round().max(1.0) as u32, points.y.round().max(1.0) as u32];
@@ -2748,6 +2793,7 @@ impl Editor {
             prop_fades: self.config.view.prop_fades,
             model_lods: self.config.view.model_lods,
             occlusion: self.config.view.occlusion_culling,
+            brush_cells: self.config.view.occlusion_culling && self.config.view.only_seen_2d,
         }
     }
 

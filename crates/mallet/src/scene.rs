@@ -516,7 +516,10 @@ impl ModelWires {
             hasher.finish()
         };
         let still_key = key(&|hasher| {
-            (scene.geometry_generation, loaded, hiding).hash(hasher);
+            (scene.geometry_generation, loaded, hiding, scene.key_2d()).hash(hasher);
+            if scene.key_2d().is_some() {
+                scene.selection_generation.hash(hasher);
+            }
             if hiding {
                 scene.selection_generation.hash(hasher);
             }
@@ -530,7 +533,7 @@ impl ModelWires {
             }
         });
         if !self.built || still_key != self.still_key {
-            let standing = scene.meshes.iter().filter(|mesh| !(hiding && mesh.selected));
+            let standing = scene.meshes_2d().filter(|mesh| !(hiding && mesh.selected));
             self.still = self.groups(standing, models, |mesh| mesh.model.as_ref().map(|model| model.transform));
             self.still_key = still_key;
         }
@@ -901,6 +904,35 @@ pub struct Scene {
     /// The [`crate::instances::InstanceLibrary::generation`] the instances were placed
     /// from.
     pub instances_read: u64,
+    /// Which meshes the 2D views show and let be clicked, while they show only what the
+    /// 3D camera sees; `None` shows everything.
+    pub only_2d: Option<Seen2D>,
+}
+
+/// The meshes of a scene the 2D views show while they show only what the 3D camera sees.
+pub struct Seen2D {
+    /// Stands for everything `shown` was worked out from, so it is only worked out again
+    /// when some of that changes.
+    pub input: u64,
+    /// Changes with `shown`, for what is cached by it.
+    key: u64,
+    /// The geometry generation of the scene `shown` is about.
+    generation: u64,
+    /// One answer per mesh of the scene, in order.
+    shown: Vec<bool>,
+}
+
+impl Seen2D {
+    pub fn new(input: u64, generation: u64, shown: Vec<bool>) -> Self {
+        let mut hasher = DefaultHasher::new();
+        (generation, &shown).hash(&mut hasher);
+        Self {
+            input,
+            key: hasher.finish(),
+            generation,
+            shown,
+        }
+    }
 }
 
 /// What one instance entity places in the scene.
@@ -1495,6 +1527,29 @@ impl Scene {
         self.meshes.iter().filter_map(|mesh| mesh.owner).collect()
     }
 
+    /// What [`Self::only_2d`] says while it is about this scene as it is now. A scene
+    /// that has changed since shows everything until it is worked out again.
+    fn seen_2d(&self) -> Option<&Seen2D> {
+        self.only_2d
+            .as_ref()
+            .filter(|seen| seen.generation == self.geometry_generation)
+    }
+
+    /// Changes with which meshes the 2D views show; `None` while they show everything.
+    pub fn key_2d(&self) -> Option<u64> {
+        self.seen_2d().map(|seen| seen.key)
+    }
+
+    /// The meshes the 2D views show and let be clicked: all of them, or only what the 3D
+    /// camera sees. Selected meshes always show.
+    pub fn meshes_2d(&self) -> impl Iterator<Item = &WireMesh> {
+        let seen = self.seen_2d();
+        self.meshes.iter().enumerate().filter_map(move |(index, mesh)| {
+            let shown = mesh.selected || seen.is_none_or(|seen| seen.shown.get(index).copied().unwrap_or(true));
+            shown.then_some(mesh)
+        })
+    }
+
     /// Picks what is under a 2D view point the way Hammer does: a brush's centre cross
     /// first, then its outline. Clicking empty space inside a brush picks nothing, so a
     /// selection rectangle can start there. Among several hits the smallest brush wins.
@@ -1518,7 +1573,7 @@ impl Scene {
                     .iter()
                     .any(|[a, b]| segment_distance(point, axis.project(*a), axis.project(*b)) <= tolerance)
         };
-        let pickable = || self.meshes.iter().filter(|mesh| !mesh.decal);
+        let pickable = || self.meshes_2d().filter(|mesh| !mesh.decal);
         smallest(&mut pickable().filter(on_centre)).or_else(|| smallest(&mut pickable().filter(on_outline)))
     }
 
@@ -1931,8 +1986,7 @@ impl Scene {
     /// With `solids`, brushes of entities count as their own solids rather than entities.
     pub fn owners_touching(&self, axis: Axis2D, corner_a: DVec2, corner_b: DVec2, solids: bool) -> BTreeSet<Owner> {
         let (min, max) = (corner_a.min(corner_b), corner_a.max(corner_b));
-        self.meshes
-            .iter()
+        self.meshes_2d()
             .filter(|mesh| !mesh.decal && !mesh.geometry_bounds.is_empty())
             .filter(|mesh| {
                 let centre = axis.project(mesh.geometry_bounds.center());
