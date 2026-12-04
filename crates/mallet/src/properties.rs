@@ -126,14 +126,51 @@ impl Editor {
         self.apply_edits(edits)
     }
 
+    /// Changes the class of what the properties window shows, as one undoable step.
+    /// The world keeps its class: when `ids` holds it because world brushes are
+    /// selected, those brushes are tied to a new entity of `classname` instead, as
+    /// Hammer does, and the other entities change class. Returns the entities the window
+    /// shows afterwards.
+    pub fn set_class_of_targets(&mut self, ids: &[u32], classname: &str) -> Result<Vec<u32>, String> {
+        let classname = classname.trim();
+        if classname.is_empty() {
+            return Err("a class name cannot be empty".to_owned());
+        }
+        let world = self.world_id();
+        if !ids.iter().any(|id| Some(*id) == world) {
+            self.set_class_on(ids, classname)?;
+            return Ok(ids.to_vec());
+        }
+        if classname.eq_ignore_ascii_case(mallet_vmf::WORLD_CLASS) {
+            return Ok(ids.to_vec());
+        }
+        if self.properties_world {
+            return Err(mallet_vmf::edit::EditError::CannotReclassWorld.to_string());
+        }
+        let mut others: Vec<u32> = ids.iter().copied().filter(|id| Some(*id) != world).collect();
+        let extra = self.class_change_edits(&others, classname);
+        others.push(self.tie_world_brushes(classname, extra)?);
+        Ok(others)
+    }
+
+    /// The id of the map's world.
+    fn world_id(&self) -> Option<u32> {
+        self.document.as_ref()?.vmf.world()?.id()
+    }
+
     /// The edits that change the class of several entities the way
-    /// [`Editor::set_class_on`] does, for a step that does more than that.
+    /// [`Editor::set_class_on`] does, for a step that does more than that. The world is
+    /// left out, as it is always `worldspawn`.
     pub(crate) fn class_change_edits(&self, ids: &[u32], classname: &str) -> Vec<Edit> {
         let defaults = self.class_defaults(classname);
         let has_fgd = self.entity_class(classname).is_some();
+        let world = self.world_id();
         let mut edits = Vec::new();
         for id in ids {
             let Some(entity) = self.entity(*id) else { continue };
+            if Some(*id) == world {
+                continue;
+            }
             if entity.classname() != classname {
                 edits.push(Edit::SetKey {
                     entity: *id,

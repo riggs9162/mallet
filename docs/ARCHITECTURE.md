@@ -445,7 +445,11 @@ the separator the map uses, and change through the undoable `Edit::SetConnection
 
 Alt+Enter, Edit > Properties or a double-click opens one window for the selected entities
 (the world for world brushes, and Map > Map Properties always the world). It edits every
-selected entity at once and shows "(different)" where they disagree. Tabs: Keyvalues,
+selected entity at once and shows "(different)" where they disagree. The world's class
+is fixed: `Edit::SetKey` and `Edit::RemoveKey` refuse to change it, a `world` block read
+with another class is put back to `worldspawn`, and a class chosen in the window while
+world brushes are selected ties those brushes to a new entity instead
+(`Editor::set_class_of_targets`). Tabs: Keyvalues,
 with an editor per FGD type (choices, colour pickers, target names from the map, a model
 Browse... button, and for angles a compass with Up and Down) and SmartEdit, which turned
 off shows every key as plain text; Outputs, with named-target checks and pickers for the

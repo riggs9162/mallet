@@ -88,6 +88,17 @@ struct Snapshot {
     selected: usize,
 }
 
+impl Change {
+    /// Whether the change sets the class, by the class field or the raw `classname` key.
+    fn sets_class(&self) -> bool {
+        match self {
+            Self::SetClass(_) => true,
+            Self::SetKey(key, _) => key.eq_ignore_ascii_case("classname"),
+            _ => false,
+        }
+    }
+}
+
 /// A change made in the window, applied after drawing it.
 enum Change {
     SetKey(String, String),
@@ -181,9 +192,15 @@ impl MalletApp {
         if stale_position {
             editor.stop_position_pick();
         }
+        changes.sort_by_key(|change| !change.sets_class());
+        let mut ids = snapshot.ids.clone();
         for change in changes {
-            let ids = &snapshot.ids;
+            let ids = &mut ids;
+            let sets_class = change.sets_class();
             let result = match change {
+                Change::SetClass(classname) | Change::SetKey(_, classname) if sets_class => {
+                    editor.set_class_of_targets(ids, &classname).map(|shown| *ids = shown)
+                }
                 Change::SetKey(key, value) => editor.set_key_on(ids, &key, &value),
                 Change::SetClass(classname) => editor.set_class_on(ids, &classname),
                 Change::RemoveKey(key) => editor.remove_key_on(ids, &key),

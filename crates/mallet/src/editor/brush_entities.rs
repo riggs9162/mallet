@@ -39,6 +39,49 @@ impl Editor {
         let (solids, emptied) = self.solids_to_tie(None)?;
         let vmf = &self.document.as_ref().ok_or("no map is open")?.vmf;
         let id = IdAllocator::for_map(vmf).object();
+        let entity = self.brush_entity(id, classname, &solids);
+        let count = solids.len();
+        let mut edits = removals(&solids, &emptied);
+        edits.push(Edit::AddEntity { index: None, entity });
+        self.apply_edit(&Edit::Batch(edits))?;
+        self.select([Owner::Entity(id)], SelectMode::Replace);
+        self.message = format!("Tied {count} brushes to a new {classname}");
+        Ok(id)
+    }
+
+    /// Ties only the selected world brushes to a new entity of `classname` with the
+    /// class's default keyvalues. The selected entities stay as they are, apart from
+    /// `extra`, further edits made in the same undo step, and stay selected along with
+    /// the new entity. Returns the new entity's id.
+    pub fn tie_world_brushes(&mut self, classname: &str, extra: Vec<Edit>) -> Result<u32, String> {
+        let vmf = &self.document.as_ref().ok_or("no map is open")?.vmf;
+        let mut solids = Vec::new();
+        let mut kept = Vec::new();
+        for owner in &self.selection {
+            match *owner {
+                Owner::Solid(id) => solids.extend(vmf.world_solid(id).cloned()),
+                Owner::Entity(id) => kept.push(Owner::Entity(id)),
+            }
+        }
+        if solids.is_empty() {
+            return Err("select some world brushes to tie to an entity".to_owned());
+        }
+        let id = IdAllocator::for_map(vmf).object();
+        let entity = self.brush_entity(id, classname, &solids);
+        let count = solids.len();
+        let mut edits = removals(&solids, &[]);
+        edits.push(Edit::AddEntity { index: None, entity });
+        edits.extend(extra);
+        self.apply_edit(&Edit::Batch(edits))?;
+        kept.push(Owner::Entity(id));
+        self.select(kept, SelectMode::Replace);
+        self.message = format!("Tied {count} brushes to a new {classname}");
+        Ok(id)
+    }
+
+    /// A new brush entity of `classname` holding `solids`, with the class's default
+    /// keyvalues when the game data knows it as a brush class.
+    fn brush_entity(&self, id: u32, classname: &str, solids: &[Solid]) -> Entity {
         let mut entity = Entity::default();
         entity.set("id", id.to_string());
         entity.set("classname", classname);
@@ -50,14 +93,8 @@ impl Editor {
                 entity.set(&key, value);
             }
         }
-        let count = solids.len();
         entity.items.extend(solids.iter().cloned().map(EntityItem::Solid));
-        let mut edits = removals(&solids, &emptied);
-        edits.push(Edit::AddEntity { index: None, entity });
-        self.apply_edit(&Edit::Batch(edits))?;
-        self.select([Owner::Entity(id)], SelectMode::Replace);
-        self.message = format!("Tied {count} brushes to a new {classname}");
-        Ok(id)
+        entity
     }
 
     /// Adds the other selected brushes, and the brushes of the other selected brush
