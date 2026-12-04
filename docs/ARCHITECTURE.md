@@ -1129,6 +1129,29 @@ eight sound positions in a ring around the camera and no ambient generics; closi
 browser stops it. `Editor::new_soundscape` is the soundscape `entity_tool_keys` gives new
 `env_soundscape` and `env_soundscape_triggerable` entities.
 
+`app/sound_browser.rs` is the same kind of window for single sounds, with two lists. The
+files come from `GameFs::list_sourced("sound/", "")` on a `Catalog` thread, as the model
+browser lists models, so the shared sidebar of sources and folders works on them. The game
+sounds are `SoundPreview::game_sounds` and `lua_sounds`, rebuilt when `library_generation`
+changes. While the browser is open (`SoundFrame::browsing_sounds`) the preview reads the
+game sound scripts, including the files in `scripts/sounds/`, and starts a "lua sounds"
+thread that reads every file under `lua/` and `gamemodes/` and hands the ones that mention
+`sound.Add` to `mallet_vmf::sound_lua::lua_sounds`. That scanner never runs Lua: it skips
+comments and strings, parses the table constructor and keeps a call only when its name and
+files are literals. The rows passing the filters are cached under a hash of the filters and
+listings, since a game has tens of thousands of sound files.
+
+`SoundPreview::audition_file` and `audition_sound` play one sound through the mixer in
+both speakers, outside the preview's voices, and silence the soundscape and the ambient
+generics meanwhile; `listen` and an audition end each other. `audition` reports the
+playhead from `Mixer::position`, and `seek_audition` moves it. `sound_file` hands the
+browser the decoded file for the wave it draws. The file worker reads the file asked for
+last first, so stepping through a list never waits behind the files passed over.
+`mallet_content::decode_sound` reads OGG Vorbis through symphonia next to MP3.
+`Editor::new_sound` is the `message` `entity_tool_keys` gives new `ambient_generic`
+entities, and Object Properties shows a Browse button for every keyvalue of FGD type
+`sound`.
+
 ## MCP server
 
 The editor starts an MCP server at `http://127.0.0.1:7414/mcp` (Streamable HTTP transport,
@@ -1238,6 +1261,8 @@ Tools:
 | `list_lights` | The map's lights as the lighting preview reads them, the sky light, fog, sky, texture lights in use, the latest frame's lighting numbers and, optionally, the lighting entity catalogue |
 | `sound_preview` | What the sound preview plays: the soundscape entity in charge, every voice with its volume, distance and the gain of each speaker, the scripts read and the mix's peak level; optionally the map's sound entities, the game's soundscape names and what one soundscape plays; turns the preview on or off, listens to a soundscape by name and reloads the scripts |
 | `show_soundscape_browser` | Open the soundscape browser with a search |
+| `show_sound_browser` | Open the sound browser with a search |
+| `list_sounds` | The game's sound files by path under `sound/`, or its game sounds from the sound scripts and Lua `sound.Add` calls with their channel, sound level, volume and pitch ranges and files |
 | `show_instance_browser` | Open the instance browser with a search |
 | `list_soundscapes`, `describe_soundscape` | The game's soundscapes, read straight from its scripts on every call, and what one plays line by line, with the sound files the game lacks and the positions the map's entities are missing |
 | `soundscape_at` | Which soundscape a player hears at points of the map, with the nearest soundscape entities and whether each is in range and in sight |

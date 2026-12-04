@@ -136,7 +136,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 ### Object Properties
 
 - [ ] Model tab: skin, bodygroups, sequence preview and attachments for prop entities. Hammer
-- [ ] Browse buttons for model, sound, sprite, material and particle keyvalues. Hammer
+- [ ] Browse buttons for sprite, material and particle keyvalues; model and sound keyvalues have theirs. Hammer
 - [ ] Mark, Mark + Add and the eyedropper on target name fields. Hammer
 - [ ] Copy and Paste of keyvalues between entities. Hammer
 - [x] Angles compass with Up and Down. Hammer
@@ -154,7 +154,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Draw animated props in the pose the game shows: the first frame of the `DefaultAnim` sequence, or of the first sequence, skinned through the model's bones.
 - [x] Soundscape browser: the game's soundscapes by script file, what each plays, a listen button and a way to give one to the selected `env_soundscape`.
 - [ ] Room effects (`dsp`) in the sound preview.
-- [ ] Sound browser (Ctrl+Shift+S) with playback of WAV, MP3 and OGG, a volume slider and Reload Sounds. Hammer, improved in H++
+- [x] Sound browser (Ctrl+Shift+S) with playback of WAV, MP3 and OGG, a volume slider and Reload Sounds, plus the wave with its loop point, game sounds from the sound scripts and from Lua `sound.Add`, stars and recent sounds. Hammer, improved in H++
 - [ ] Particle browser with a preview of each system. Hammer (from Alien Swarm), H++
 - [ ] Alpha channel display in the texture browser. H++
 - [ ] Entity Gallery. Hammer (low priority)

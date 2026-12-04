@@ -290,6 +290,7 @@ These follow Hammer++'s default keybindings.
 | Ctrl+Shift+F | Find Entities: the Entity Report with its name filter ready. Map > Entity Report lists the map's entities by class, name or keyvalue (a trailing `*` matches the start), each suggesting the classes, names, keys and values the map uses as you type, with Go to, Select All, Properties and Delete. Ctrl and Shift pick several rows, which follow the editor's selection. With one picked, it lists the entity's outputs and the outputs that fire into it, each a link to the other end. Rows with problems carry a warning, and Only with problems lists just those |
 | Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, unused keyvalues, lightmap scales of 0, duplicate ids, brushes that touch or cross the map border at ±16384, props whose class loses their model and the leak a loaded leak line shows, with Go to Error, Fix and Fix All (Map menu) |
 | Ctrl+Shift+G | Go to Brush Number: select a brush by its number and centre the views on it; View > Go to Coordinates centres them on a point |
+| Ctrl+Shift+S | Sound Browser: list, play and pick the game's sound files and game sounds |
 | Mouse wheel | Zoom a 2D view around the cursor (with Ctrl, every 2D view zooms to match), or move the 3D camera along its view, 60 units a notch |
 | Arrow keys over a 2D view with nothing to nudge | Pan the view |
 | Middle-drag or Space+drag | Pan a 2D view |
@@ -535,6 +536,35 @@ too) while the mouse is over the browser. Double-click a soundscape, or press Us
 on the selected `env_soundscape` entities, or to make it the soundscape the Entity tool
 gives new ones. The `soundscape` key in Object Properties has a Browse button that opens
 it too.
+
+Tools > Sound Browser (Ctrl+Shift+S) is the same kind of window for single sounds. Its
+Files side lists every WAV, MP3 and OGG file under the game's `sound` folders, from the
+game, the games it mounts and its addons, with the sources and folder tree of the texture
+and model browsers. Its Game sounds side lists the named sounds the game's sound scripts
+define (`scripts/game_sounds_manifest.txt`, the scripts in `scripts/sounds/` and the map's
+own `maps/<map>_level_sounds.txt`), script by script, and under Lua files the ones the
+game's Lua registers with `sound.Add`. Mallet reads those Lua files as text and never
+runs them, so it finds the calls that are written out with plain values; such a sound
+exists in the game only once that Lua has run.
+
+Click a sound to see its wave on the right, with its length, sample rate and channels.
+The part a WAV repeats from its loop point is tinted, and the browser says when a file
+has none, since the game then plays it once even on an entity set to loop. A game sound
+shows its channel, sound level, volume and pitch ranges and every file it picks from,
+each with its own play button, and files the game lacks are marked. Play plays the sound
+by itself in place of what the map plays at the camera, whether or not the sound preview
+is on; a game sound plays as the game would start it, with a file, volume and pitch
+picked from its script. Click the wave to play the sound, and click or drag on it while
+it plays to jump to that point. Play on click
+plays each sound as you pick it, with a click or with the arrow keys while the mouse is
+over the browser; Space plays and stops, and Enter uses the sound.
+
+Star the sounds you keep coming back to and show only those with Starred, find the ones
+you used last under Recent, and tick Only used for the sounds the map's entities name.
+Double-click a sound, or press Use, to put it on the selected `ambient_generic` entities,
+or to make it the sound the Entity tool gives new ones. Every keyvalue the FGD types as a
+sound has a Browse button in Object Properties that opens the browser for that key. The
+reload button lists the files and reads the scripts and Lua files again.
 
 ## Texturing
 
