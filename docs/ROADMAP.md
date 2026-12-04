@@ -220,6 +220,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] Undo levels setting. Hammer
 - [ ] Load and save window state presets. Hammer
 - [x] Discord Rich Presence, with the map name optional. H++ (low priority)
+- [x] Christmas decorations over the holidays: falling snow and a garland of lights, with Off and Always in Mallet Options. Mallet
 
 ## Milestone 7: lighting and compiling
 

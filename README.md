@@ -915,9 +915,13 @@ by action or by key.
   Windows file types.
 - **Texture browser**: scrolling, thumbnail size, loading threads and how many
   thumbnails stay in memory.
-- **Interface**: the size of menus, panels and text, vertical sync, whether your
-  Discord profile shows the map you are editing (Rich Presence, on by default), and
-  whether Mallet checks for newer releases by itself (see [Updates](#updates)).
+- **Interface**: the size of menus, panels and text, vertical sync, the Christmas
+  decorations, whether your Discord profile shows the map you are editing (Rich Presence,
+  on by default), and whether Mallet checks for newer releases by itself (see
+  [Updates](#updates)). Christmas decorations are snow falling over the window and a
+  garland of lights along the top of the viewports. They show from 1 December to
+  6 January unless you set them to Always or Off, never get in the way of a click, and
+  are left out of the screenshots agents take.
 - **Keyboard** and **Automation**: the key bindings, and whether the MCP server runs and on
   which port.
 

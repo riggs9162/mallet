@@ -83,6 +83,14 @@ the wanted status (the map's name, and whether it is compiling), only sending it
 it changes. While Discord is not running the thread retries every 15 seconds, and
 turning presence off in Mallet Options clears the activity at once.
 
+`festive.rs` draws the Christmas decorations: snow over the whole window and a garland
+along the top of the viewports. They go on a foreground layer painted after everything
+else, so they take no input. Each snowflake's place is worked out from its number and the
+time, so nothing is kept between frames. While they show and the window is focused, a
+frame is asked for about thirty times a second; the viewports reuse their images on those
+frames, so only the interface is drawn again. Whether they show is `FestiveMode` in the
+interface options, and a window screenshot taken for an agent skips them.
+
 ## Edits and undo
 
 Every change to a map is an `Edit` (`mallet_vmf::edit`). Applying an edit returns its
