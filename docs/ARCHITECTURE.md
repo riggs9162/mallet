@@ -96,6 +96,20 @@ step's inverse. When the steps replace brushes, a brush that a later step change
 added to that inverse, so a paint stroke that reaches more displacements as it goes still
 undoes at once.
 
+Selecting is not an edit, so it stays out of `History`: it never dirties the map and never
+moves `History::changes` or the step counts that autosave, tool batches and
+`History::join_latest` rely on. `editor/selection_history.rs` keeps the selections Undo and
+Redo step through beside it, one journal per map tab. The window calls
+`Editor::observe_selection` once a frame while no mouse button is held; when the selection
+differs from the last one seen and the map has not changed since, the earlier selection
+becomes a step, tagged with how many edits could be undone at that moment. A selection
+that changed together with the map, as cloning, pasting and deleting change it, belongs to
+that edit and adds no step. `Editor::undo` and `Editor::redo`, which Ctrl+Z and Ctrl+Y
+call, compare that tag with the history's depth to take selection steps and edits in the
+order they happened, and skip a step whose objects are gone. `Editor::step_history` still
+steps edits only: tools rolling back their own edit and the MCP `undo` and `redo` tools
+use it, and an agent working in its own view never adds selection steps.
+
 Edits that add brushes or entities carry them with ids already assigned by
 `IdAllocator`, which starts above every id in the map, including ids inside blocks kept
 verbatim. Moving a brush shifts its texture offsets so textures stay locked to it, and

@@ -20,6 +20,7 @@ and the [Selection Tool](https://developer.valvesoftware.com/wiki/Hammer_Selecti
 
 - [x] A box dragged with the Selection tool stays on screen with handles to resize or move it; Enter selects what it covers, by each object's centre cross, and Escape drops it. Automatic infinite selection, in Mallet Options, selects as soon as the mouse is let go. Hammer
 - [ ] Shift+arrow keys clone and nudge the selection. Hammer
+- [x] Undo and Redo step through selection changes as well as edits, so Ctrl+Z after a click goes back to what was selected before. Mallet
 - [x] Texture painting: Shift and the right mouse button held in a 3D view put the current texture on every face the cursor passes over, without selecting them, as one undo step, with the crosshair painting in mouselook. Mallet
 - [ ] Alt held while rotating turns freely, whatever the rotation snapping. Hammer
 - [ ] Page Up and Page Down step through the objects under the last click, outside the Camera tool. Hammer
