@@ -19,7 +19,7 @@ pub mod vtf;
 mod vtx_layout;
 
 pub use error::ContentError;
-pub use fgd::{default_fgd, Choice, ClassKind, EntityClass, GameData, Port, Property};
+pub use fgd::{default_fgd, fgd_folders, Choice, ClassKind, EntityClass, GameData, Port, Property};
 pub use filesystem::{mounted_games, GameFile, GameFs, Source, SourceKind};
 pub use material::{
     parallel_map, AlphaMode, Material, MaterialDetails, MaterialInfo, MaterialLoader, Materials, SpriteLook,

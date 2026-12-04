@@ -20,7 +20,7 @@ use mallet_vmf::{format_vec3, Entity, IdAllocator, SavedCamera, Solid, Vmf};
 
 use std::sync::Arc;
 
-use mallet_content::{default_fgd, parallel_map, GameData, GameFs, Materials};
+use mallet_content::{default_fgd, fgd_folders, parallel_map, GameData, GameFs, Materials};
 
 use crate::canvas::PixmapCanvas;
 use crate::compile::{CompileJob, Preset};
@@ -474,6 +474,12 @@ pub struct Editor {
     /// Why the chosen FGD files could not be read the last time they were tried, shown in
     /// Options until a read works.
     pub fgd_error: Option<String>,
+    /// The installs the mounted game's compile tools and FGD files can come from, its own
+    /// first. A game that ships neither, such as one built on Alien Swarm, borrows them
+    /// from the install of its engine's tools.
+    pub tool_roots: Vec<PathBuf>,
+    /// The mounted game's own FGD, read when no other is chosen.
+    game_fgd: Option<PathBuf>,
     /// A screenshot of the whole window asked for by the MCP `screenshot` tool.
     pub window_shot: WindowShot,
     /// Whether the Object Properties window is showing.
@@ -648,6 +654,8 @@ impl Default for Editor {
             model_errors: HashMap::new(),
             game_data: None,
             fgd_error: None,
+            tool_roots: Vec::new(),
+            game_fgd: None,
             properties_open: false,
             properties_tab: None,
             config: Config::default(),
@@ -2170,9 +2178,7 @@ impl Editor {
     /// textures. Returns how many search paths were mounted.
     pub fn set_game_dir(&mut self, game_dir: &Path) -> Result<usize, String> {
         let mounts = self.mount_game(game_dir)?;
-        let fgd = default_fgd(game_dir);
-        self.game_data = fgd.and_then(|fgd| GameData::load(&[fgd]).ok()).map(Arc::new);
-        self.fgd_error = None;
+        self.load_game_fgd();
         self.reload_texture_lights();
         self.rebuild_scene();
         self.message = format!("Using game content from {} ({mounts} search paths)", game_dir.display());
@@ -2191,6 +2197,8 @@ impl Editor {
         })
         .map_err(|error| error.to_string())?;
         let mounts = filesystem.mounts().len();
+        self.tool_roots = mallet_content::steam::tool_roots(game_dir, &self.config.steam_dirs());
+        self.game_fgd = default_fgd(game_dir, &fgd_folders(game_dir, &self.tool_roots));
         let materials = Materials::new(filesystem);
         self.content_watch = Some(ContentWatch::start(&materials.shared_filesystem()));
         self.materials = Some(materials);
@@ -2364,9 +2372,7 @@ impl Editor {
     /// back to the game's default FGD.
     pub fn choose_fgds(&mut self, paths: Vec<PathBuf>) -> Result<usize, String> {
         let count = if paths.is_empty() {
-            let fgd = self.game_dir().and_then(default_fgd);
-            self.game_data = fgd.and_then(|fgd| GameData::load(&[fgd]).ok()).map(Arc::new);
-            self.fgd_error = None;
+            self.load_game_fgd();
             self.rebuild_scene();
             self.game_data.as_ref().map_or(0, |data| data.len())
         } else {
@@ -2381,7 +2387,7 @@ impl Editor {
     /// game's default FGD when none are chosen.
     pub fn fgd_list(&self) -> Vec<PathBuf> {
         if self.config.fgds.is_empty() {
-            self.game_dir().and_then(default_fgd).into_iter().collect()
+            self.game_fgd.clone().into_iter().collect()
         } else {
             self.config.fgds.clone()
         }
@@ -2407,7 +2413,7 @@ impl Editor {
             return Err(format!("There is no FGD file number {}", index + 1));
         }
         list.remove(index);
-        let default = self.game_dir().and_then(default_fgd);
+        let default = self.game_fgd.clone();
         let only_default = match (list.as_slice(), &default) {
             ([one], Some(default)) => same_file(one, default),
             _ => false,
@@ -2456,8 +2462,7 @@ impl Editor {
     /// Reads entity classes from FGD files instead of the game's default FGD. Returns
     /// how many classes were read.
     pub fn set_fgds(&mut self, paths: &[PathBuf]) -> Result<usize, String> {
-        let bin = self.game_dir().and_then(Path::parent).map(|root| root.join("bin"));
-        let data = match GameData::load_with_includes(paths, bin.as_deref()) {
+        let data = match GameData::load_with_includes(paths, &self.fgd_folders()) {
             Ok(data) => data,
             Err(error) => {
                 self.fgd_error = Some(error.clone());
@@ -2466,10 +2471,35 @@ impl Editor {
         };
         self.fgd_error = None;
         let count = data.len();
+        self.message = match missing_includes_note(&data) {
+            Some(note) => format!("Read {count} entity classes. {note}"),
+            None => format!("Read {count} entity classes"),
+        };
         self.game_data = Some(Arc::new(data));
         self.rebuild_scene();
-        self.message = format!("Read {count} entity classes");
         Ok(count)
+    }
+
+    /// Reads the mounted game's own FGD, the one used when no other is chosen. A game
+    /// without one has no entity classes; one that cannot be read says why in Options.
+    fn load_game_fgd(&mut self) {
+        self.fgd_error = None;
+        self.game_data = None;
+        let Some(fgd) = self.game_fgd.clone() else {
+            return;
+        };
+        match GameData::load_with_includes(&[fgd], &self.fgd_folders()) {
+            Ok(data) => self.game_data = Some(Arc::new(data)),
+            Err(error) => self.fgd_error = Some(error),
+        }
+    }
+
+    /// The folders FGD files are looked for in: the game folder, then the `bin` folder of
+    /// each install its tools can come from.
+    pub fn fgd_folders(&self) -> Vec<PathBuf> {
+        self.game_dir()
+            .map(|game_dir| fgd_folders(game_dir, &self.tool_roots))
+            .unwrap_or_default()
     }
 
     /// Loads, in parallel, every prop model the map uses that is not loaded yet.
@@ -2806,6 +2836,23 @@ pub(crate) fn overlay_edits(entity: &Entity, matrix: &glam::DMat4) -> Vec<Edit> 
 
 pub(crate) fn find_entity(vmf: &Vmf, id: u32) -> Result<&Entity, String> {
     vmf.entity_by_id(id).ok_or_else(|| format!("no entity has id {id}"))
+}
+
+
+/// What to tell the user about the files the FGDs include that were found nowhere, if
+/// there are any.
+pub fn missing_includes_note(data: &GameData) -> Option<String> {
+    let missing = &data.missing_includes;
+    let verb = match missing.len() {
+        0 => return None,
+        1 => "was",
+        _ => "were",
+    };
+    Some(format!(
+        "{}, included by the FGD files, {verb} not found, so classes built on {} may lack keys.",
+        missing.join(", "),
+        if missing.len() == 1 { "it" } else { "them" }
+    ))
 }
 
 /// Whether two paths name the same file, ignoring case and slash direction as Windows

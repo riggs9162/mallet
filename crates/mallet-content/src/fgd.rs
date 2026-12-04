@@ -121,6 +121,9 @@ pub struct GameData {
     classes: HashMap<String, EntityClass>,
     /// The FGD files read, including `@include`d ones.
     pub files: Vec<PathBuf>,
+    /// The files an `@include` named that were found nowhere, as written. Their classes
+    /// are missing, and classes built on them lack what they would have inherited.
+    pub missing_includes: Vec<String>,
 }
 
 impl GameData {
@@ -128,15 +131,18 @@ impl GameData {
     /// the same name, as in Hammer. Mallet's own classes ([`EDITOR_CLASSES`]) come first,
     /// so a file that has one of them replaces it.
     pub fn load(paths: &[PathBuf]) -> Result<Self, String> {
-        Self::load_with_includes(paths, None)
+        Self::load_with_includes(paths, &[])
     }
 
     /// Reads FGD files as [`GameData::load`] does. An `@include` is looked for beside the
-    /// file that names it and then in `include_folder`, the way Hammer also finds it in
-    /// its own `bin` folder, so a custom FGD kept elsewhere can still include `base.fgd`.
-    pub fn load_with_includes(paths: &[PathBuf], include_folder: Option<&Path>) -> Result<Self, String> {
+    /// file that names it and then in each of `include_folders` in order, the way Hammer
+    /// also finds it in its own `bin` folder, so a custom FGD kept elsewhere can still
+    /// include `base.fgd`. One found nowhere is left out and listed in
+    /// [`GameData::missing_includes`]: a game such as Lambda Wars includes files it does
+    /// not ship, and its own classes are still worth having.
+    pub fn load_with_includes(paths: &[PathBuf], include_folders: &[PathBuf]) -> Result<Self, String> {
         let mut raw = RawData {
-            include_folder: include_folder.map(Path::to_owned),
+            include_folders: include_folders.to_vec(),
             ..RawData::default()
         };
         raw.parse(EDITOR_CLASSES, None)?;
@@ -182,13 +188,36 @@ impl GameData {
 }
 
 /// Picks the FGD Hammer would use for a game folder such as `.../GarrysMod/garrysmod`:
-/// a file in the game's `bin` folder named after the game folder, or a known fallback.
-pub fn default_fgd(game_dir: &Path) -> Option<PathBuf> {
-    let bin = game_dir.parent()?.join("bin");
+/// the first existing file its `gameinfo.txt` names with `GameData`, else a file named
+/// after the game folder, else a known fallback. Each is looked for in `folders` in
+/// order, which [`fgd_folders`] gives.
+pub fn default_fgd(game_dir: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
+    let find = |name: &str| {
+        let written = Path::new(name);
+        if written.is_absolute() {
+            return written.is_file().then(|| written.to_owned());
+        }
+        let bare = written.file_name().map(Path::new).filter(|bare| *bare != written);
+        folders
+            .iter()
+            .flat_map(|folder| [Some(folder.join(written)), bare.map(|bare| folder.join(bare))])
+            .flatten()
+            .find(|path| path.is_file())
+    };
     let game = game_dir.file_name()?.to_string_lossy().to_ascii_lowercase();
-    let mut names = vec![format!("{game}.fgd")];
+    let mut names = crate::steam::game_data_files(game_dir);
+    names.push(format!("{game}.fgd"));
     names.extend(["halflife2.fgd", "hl2mp.fgd", "cstrike.fgd", "base.fgd"].map(str::to_owned));
-    names.into_iter().map(|name| bin.join(name)).find(|path| path.is_file())
+    names.iter().find_map(|name| find(name))
+}
+
+/// The folders a game's FGD files are looked for in, most wanted first: the game folder,
+/// then the `bin` folder of each install in `tool_roots`, which
+/// [`crate::steam::tool_roots`] gives.
+pub fn fgd_folders(game_dir: &Path, tool_roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut folders = vec![game_dir.to_owned()];
+    folders.extend(tool_roots.iter().map(|root| root.join("bin")));
+    folders
 }
 
 /// Classes as written, before base classes are merged in.
@@ -199,7 +228,9 @@ struct RawData {
     /// Canonical paths of the files read, so each is read once.
     seen: Vec<PathBuf>,
     /// Where an `@include` is looked for when it is not beside the file that names it.
-    include_folder: Option<PathBuf>,
+    include_folders: Vec<PathBuf>,
+    /// The `@include`d files found nowhere, as written.
+    missing_includes: Vec<String>,
 }
 
 impl RawData {
@@ -217,18 +248,26 @@ impl RawData {
     }
 
     /// The file an `@include` names: beside the including file when it is there, else in
-    /// the include folder when it is there, else beside the including file so reading it
-    /// reports the missing file.
+    /// the first include folder that has it.
     fn include_path(&self, folder: Option<&Path>, file: &str) -> Option<PathBuf> {
-        let beside = folder.map(|folder| folder.join(file));
-        if beside.as_deref().is_some_and(Path::is_file) {
-            return beside;
+        folder
+            .into_iter()
+            .chain(self.include_folders.iter().map(PathBuf::as_path))
+            .map(|folder| folder.join(file))
+            .find(|path| path.is_file())
+    }
+
+    /// Reads an `@include`d file, or notes it as missing when it is found nowhere.
+    fn include(&mut self, folder: Option<&Path>, file: &str) -> Result<(), String> {
+        match self.include_path(folder, file) {
+            Some(path) => self.read_file(&path),
+            None => {
+                if !self.missing_includes.iter().any(|known| known.eq_ignore_ascii_case(file)) {
+                    self.missing_includes.push(file.to_owned());
+                }
+                Ok(())
+            }
         }
-        let fallback = self.include_folder.as_ref().map(|folder| folder.join(file));
-        if fallback.as_deref().is_some_and(Path::is_file) {
-            return fallback;
-        }
-        beside
     }
 
     fn parse(&mut self, text: &str, folder: Option<&Path>) -> Result<(), String> {
@@ -248,9 +287,7 @@ impl RawData {
             let kind = match directive.as_str() {
                 "include" => {
                     let file = parser.string()?;
-                    if let Some(path) = self.include_path(folder, &file) {
-                        self.read_file(&path)?;
-                    }
+                    self.include(folder, &file)?;
                     continue;
                 }
                 "baseclass" => ClassKind::Base,
@@ -292,6 +329,7 @@ impl RawData {
         GameData {
             classes,
             files: self.files,
+            missing_includes: self.missing_includes,
         }
     }
 }
@@ -824,21 +862,90 @@ mod tests {
         assert!(GameData::parse(game).unwrap().class("point_worldtext").unwrap().world_text);
     }
 
+    /// A game folder of the Alien Swarm kind in a new temporary install: its FGD sits in
+    /// the game folder, named by `gameinfo.txt`, and includes a `base.fgd` that only
+    /// another install's `bin` folder has, and a file nothing has.
+    fn swarm_style_game(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("mallet-fgd-{name}-{}", std::process::id()));
+        let game = root.join("game/mymod");
+        let tools = root.join("tools");
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(tools.join("bin")).unwrap();
+        fs::write(
+            game.join("gameinfo.txt"),
+            "\"GameInfo\"
+{
+	game \"My Mod\"
+	GameData	\"mymod.fgd\"
+	FileSystem
+	{
+		SteamAppId 1
+	}
+}
+",
+        )
+        .unwrap();
+        fs::write(
+            game.join("mymod.fgd"),
+            "@include \"base.fgd\"
+@include \"absent.fgd\"
+@PointClass base(Targetname, Absent) = my_unit : \"A unit.\" []
+",
+        )
+        .unwrap();
+        fs::write(
+            tools.join("bin/base.fgd"),
+            "@BaseClass = Targetname [ targetname(target_source) : \"Name\" ]
+",
+        )
+        .unwrap();
+        (root, game, tools)
+    }
+
+    #[test]
+    fn finds_the_fgd_a_gameinfo_names_in_the_game_folder() {
+        let (root, game, tools) = swarm_style_game("gameinfo");
+        let folders = fgd_folders(&game, &[game.parent().unwrap().to_owned(), tools]);
+        assert_eq!(default_fgd(&game, &folders), Some(game.join("mymod.fgd")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_include_found_nowhere_is_left_out_and_listed() {
+        let (root, game, tools) = swarm_style_game("includes");
+        let fgd = game.join("mymod.fgd");
+
+        let alone = GameData::load(std::slice::from_ref(&fgd)).unwrap();
+        assert_eq!(alone.missing_includes, ["base.fgd", "absent.fgd"]);
+        assert!(alone.class("my_unit").unwrap().property("targetname").is_none());
+
+        let folders = fgd_folders(&game, &[tools.clone()]);
+        let data = GameData::load_with_includes(&[fgd], &folders).unwrap();
+        assert_eq!(data.missing_includes, ["absent.fgd"]);
+        assert!(data.class("my_unit").unwrap().property("targetname").is_some());
+        assert!(data.files.contains(&tools.join("bin").join("base.fgd")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn reads_installed_game_fgds() {
         let Some(dir) = std::env::var_os("MALLET_GAME_DIR") else {
             return;
         };
-        let Some(fgd) = default_fgd(Path::new(&dir)) else {
+        let dir = Path::new(&dir);
+        let steam: Vec<PathBuf> = std::env::var_os("MALLET_STEAM_DIR").map(PathBuf::from).into_iter().collect();
+        let folders = fgd_folders(dir, &crate::steam::tool_roots(dir, &steam));
+        let Some(fgd) = default_fgd(dir, &folders) else {
             return;
         };
         let started = std::time::Instant::now();
-        let data = GameData::load(&[fgd]).unwrap();
+        let data = GameData::load_with_includes(&[fgd], &folders).unwrap();
         eprintln!(
-            "{} classes from {:?} in {:?}",
+            "{} classes from {:?} in {:?}, missing {:?}",
             data.len(),
             data.files,
-            started.elapsed()
+            started.elapsed(),
+            data.missing_includes
         );
         let prop = data.class("prop_static").unwrap();
         assert!(prop.studio_from_model);

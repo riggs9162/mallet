@@ -185,6 +185,9 @@ pub(super) fn game(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, comm
 "));
                 }
             }
+            if let Some(note) = editor.game_data.as_deref().and_then(crate::editor::missing_includes_note) {
+                ui.add(egui::Label::new(RichText::new(note).color(WARNING)).wrap());
+            }
             if let Some(error) = &editor.fgd_error {
                 ui.add(egui::Label::new(RichText::new(format!("Could not read the FGD files: {error}")).color(ERROR)).wrap());
             }

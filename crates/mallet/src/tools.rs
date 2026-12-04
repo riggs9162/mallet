@@ -710,7 +710,7 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "set_fgds",
-            "Read entity classes from exactly these FGD files, in order, in place of the game's default FGD, and              remember the choice. To add to the game's classes, list its default FGD first (get_settings shows the              current list). An empty list goes back to the default. @include looks beside the file, then in the              game's bin folder.",
+            "Read entity classes from exactly these FGD files, in order, in place of the game's default FGD, and              remember the choice. To add to the game's classes, list its default FGD first (get_settings shows the              current list). An empty list goes back to the default. @include looks beside the file, then in the              game folder and the bin folders of the game and of the install its tools come from; one found              nowhere is left out and reported.",
             json!({ "paths": { "type": "array", "items": { "type": "string" } } }),
             &["paths"],
         ),
@@ -1620,7 +1620,11 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 .map(PathBuf::from)
                 .collect();
             let count = editor.choose_fgds(paths)?;
-            Ok(ToolResult::text(format!("Read {count} entity classes.")))
+            let note = editor.game_data.as_deref().and_then(crate::editor::missing_includes_note);
+            Ok(ToolResult::text(match note {
+                Some(note) => format!("Read {count} entity classes. {note}"),
+                None => format!("Read {count} entity classes."),
+            }))
         }
         "get_settings" => {
             let tools: serde_json::Map<String, Value> = ToolKind::ALL
@@ -2644,6 +2648,7 @@ fn status_json(editor: &Editor) -> Value {
         "fgd": editor.game_data.as_deref().map(|data| json!({
             "files": data.files.iter().map(|path| path.display().to_string()).collect::<Vec<_>>(),
             "classes": data.len(),
+            "missing_includes": data.missing_includes,
         })),
         "properties_open": editor.properties_open,
         "entity_marker": editor.overlay.entity.map(|point| [point.x, point.y, point.z]),
