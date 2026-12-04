@@ -1612,12 +1612,11 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             Ok(ToolResult::text(format!("Read {count} entity classes.")))
         }
         "get_settings" => {
-            let game_dir = editor.game_dir().map(PathBuf::from);
             let tools: serde_json::Map<String, Value> = ToolKind::ALL
                 .into_iter()
                 .map(|tool| {
-                    let found: Vec<String> = tool
-                        .candidates(game_dir.as_deref())
+                    let found: Vec<String> = editor
+                        .tool_candidates(tool)
                         .iter()
                         .map(|path| path.display().to_string())
                         .collect();

@@ -892,6 +892,25 @@ impl ToolPaths {
         };
         *slot = path;
     }
+
+    /// The folders of the compile tools chosen by hand, in the order of the tools. The
+    /// other tools are looked for there too, so choosing one program of a set finds the
+    /// rest.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        let mut folders: Vec<PathBuf> = Vec::new();
+        for tool in ToolKind::COMPILERS {
+            let folder = self
+                .get(tool)
+                .and_then(|path| path.parent())
+                .filter(|folder| !folder.as_os_str().is_empty());
+            if let Some(folder) = folder {
+                if !folders.iter().any(|known| known == folder) {
+                    folders.push(folder.to_path_buf());
+                }
+            }
+        }
+        folders
+    }
 }
 
 /// How compiles behave.
@@ -1193,6 +1212,42 @@ impl ToolKind {
         ToolKind::Game,
     ];
 
+    /// The tools that come as a set, in one folder: the compilers and BSPZip.
+    pub const COMPILERS: [ToolKind; 5] = [
+        ToolKind::Vbsp,
+        ToolKind::Vvis,
+        ToolKind::Vrad,
+        ToolKind::Vbspinfo,
+        ToolKind::Bspzip,
+    ];
+
+    /// What to tell the user when the tool is not found.
+    pub fn missing(self) -> String {
+        let hint = match self {
+            _ if cfg!(windows) => "",
+            ToolKind::Vbspinfo => " The Linux Tools++ come without VBSPInfo, so a compile can leave the step out.",
+            ToolKind::Vbsp | ToolKind::Vvis | ToolKind::Vrad | ToolKind::Bspzip => {
+                " On Linux, download the Tools++ compilers and choose one of them there, such as vbsp++; the                  others are found beside it."
+            }
+            ToolKind::SourceCubemap | ToolKind::Game => "",
+        };
+        format!(
+            "{} was not found. Set it in Edit > Mallet Options > Compile tools.{hint}",
+            self.label()
+        )
+    }
+
+    /// The file names the tool goes by in a folder of compile tools, best first: the
+    /// game's own build, then the Hammer++ or Tools++ build.
+    fn file_names(self) -> Vec<String> {
+        let name = self.key();
+        if cfg!(windows) {
+            vec![format!("{name}.exe"), format!("{name}plusplus.exe")]
+        } else {
+            vec![name.to_owned(), format!("{name}++")]
+        }
+    }
+
     /// The name shown in Mallet Options.
     pub fn label(self) -> &'static str {
         match self {
@@ -1236,8 +1291,10 @@ impl ToolKind {
     /// the usual install places. On Linux these are the game's own Linux tools, the
     /// Tools++ builds in its folders or on `PATH`, and the game's start script, then its
     /// Windows build, which the compile starts through Steam and Proton; other Windows
-    /// programs are left out, as they cannot be started there.
-    pub fn candidates(self, game_dir: Option<&Path>) -> Vec<PathBuf> {
+    /// programs are left out, as they cannot be started there. A compile tool is also
+    /// looked for in `tool_folders`, the folders of the tools chosen by hand, after the
+    /// game's own.
+    pub fn candidates(self, game_dir: Option<&Path>, tool_folders: &[PathBuf]) -> Vec<PathBuf> {
         let root = game_dir.and_then(Path::parent);
         let mut found: Vec<PathBuf> = Vec::new();
         let mut add = |path: PathBuf| {
@@ -1299,8 +1356,18 @@ impl ToolKind {
                 }
             }
             _ => {
-                let Some(root) = root else { return found };
                 let name = self.key();
+                let beside_chosen = |add: &mut dyn FnMut(PathBuf)| {
+                    for folder in tool_folders {
+                        for file in self.file_names() {
+                            add(folder.join(file));
+                        }
+                    }
+                };
+                let Some(root) = root else {
+                    beside_chosen(&mut add);
+                    return found;
+                };
                 #[cfg(windows)]
                 {
                     for folder in ["bin/win64", "bin"] {
@@ -1322,6 +1389,7 @@ impl ToolKind {
                         add(folder.join(format!("{name}++")));
                     }
                 }
+                beside_chosen(&mut add);
             }
         }
         found
@@ -1390,6 +1458,27 @@ mod tests {
         config.view.camera_speed = 500.0;
         config.save_to(&path).unwrap();
         assert_eq!(Config::load_from(&path), config);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn choosing_one_compiler_finds_the_others_beside_it() {
+        let folder = std::env::temp_dir().join(format!("mallet-tools-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let name = |tool: ToolKind| tool.file_names().pop().unwrap();
+        for tool in [ToolKind::Vbsp, ToolKind::Vvis] {
+            fs::write(folder.join(name(tool)), b"").unwrap();
+        }
+        let mut tools = ToolPaths::default();
+        assert!(tools.folders().is_empty());
+        tools.set(ToolKind::Vbsp, Some(folder.join(name(ToolKind::Vbsp))));
+        tools.set(ToolKind::Game, Some(PathBuf::from("/elsewhere/hl2.sh")));
+        assert_eq!(tools.folders(), [folder.clone()]);
+
+        let found = ToolKind::Vvis.candidates(None, &tools.folders());
+        assert_eq!(found, [folder.join(name(ToolKind::Vvis))]);
+        assert!(ToolKind::Vrad.candidates(None, &tools.folders()).is_empty());
+        assert!(ToolKind::Vvis.candidates(None, &[]).is_empty());
         fs::remove_dir_all(folder).unwrap();
     }
 }

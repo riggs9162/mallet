@@ -52,14 +52,36 @@ fn leak_check_vmf(vmf: &Path) -> PathBuf {
 
 impl Editor {
     /// The program used for a tool: the one chosen in Mallet Options, or the best one
-    /// found next to the game.
+    /// found next to the game or beside the tools chosen there.
     pub fn tool_path(&self, tool: ToolKind) -> Option<PathBuf> {
         self.config
             .tools
             .get(tool)
             .filter(|path| !path.as_os_str().is_empty())
             .cloned()
-            .or_else(|| tool.candidates(self.game_dir()).into_iter().next())
+            .or_else(|| self.tool_candidates(tool).into_iter().next())
+    }
+
+    /// Every copy of a tool found on this computer, best first.
+    pub fn tool_candidates(&self, tool: ToolKind) -> Vec<PathBuf> {
+        tool.candidates(self.game_dir(), &self.config.tools.folders())
+    }
+
+    /// The variables the programs of a compile are given. Off Windows that is the Steam
+    /// folder, as `STEAM_PATH`, which the Tools++ compilers read to find the games a
+    /// `gameinfo.txt` mounts by app id and otherwise take to be `~/.steam/steam`. A
+    /// `STEAM_PATH` set outside Mallet is left alone.
+    fn compile_environment(&self) -> Vec<(String, PathBuf)> {
+        if cfg!(windows) || std::env::var_os("STEAM_PATH").is_some() {
+            return Vec::new();
+        }
+        let chosen = self.config.steam_dir.clone().into_iter();
+        chosen
+            .chain(crate::config::default_steam_dirs())
+            .find(|dir| dir.join("steamapps").is_dir())
+            .map(|dir| ("STEAM_PATH".to_owned(), dir))
+            .into_iter()
+            .collect()
     }
 
     /// What a compile of the open map would be about, or why it cannot run. The

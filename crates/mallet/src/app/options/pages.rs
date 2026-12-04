@@ -221,15 +221,20 @@ pub(super) fn game(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, comm
 
 /// The Compile tools page: one row per compiler, with the copies found on this computer.
 pub(super) fn tools(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
-    let game_dir = editor.game_dir().map(PathBuf::from);
     form.card(ui, "Programs", |ui, form| {
         form.note(
             ui,
             "Leave a path empty to let Mallet find the program next to the game. The arrow lists every copy \
              found, including 64-bit and Hammer++ builds.",
         );
+        if !cfg!(windows) {
+            form.note(
+                ui,
+                "On Linux, choose one of the Tools++ programs, such as vbsp++, and the others are found in its                  folder. Tools++ has no VBSPInfo, so compiles leave that step out.",
+            );
+        }
         for tool in ToolKind::ALL {
-            let candidates = tool.candidates(game_dir.as_deref());
+            let candidates = editor.tool_candidates(tool);
             let chosen = editor.config.tools.get(tool).cloned();
             let resolved = chosen.clone().or_else(|| candidates.first().cloned());
             form.row(ui, tool.label(), tool.description(), |ui| {
