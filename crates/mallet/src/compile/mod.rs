@@ -29,6 +29,8 @@ pub enum StepKind {
     Vrad,
     Vbspinfo,
     SourceCubemap,
+    /// Packs the content the map uses into the BSP, as CompilePal's pack step does.
+    Pack,
     /// `bspzip -repack -compress`: makes the BSP smaller.
     Repack,
     /// Copies the BSP into the game's `maps` folder.
@@ -41,10 +43,11 @@ pub enum StepKind {
 
 impl StepKind {
     /// Every kind, in the order the "Add step" menu lists them.
-    pub const ALL: [StepKind; 9] = [
+    pub const ALL: [StepKind; 10] = [
         StepKind::Vbsp,
         StepKind::Vvis,
         StepKind::Vrad,
+        StepKind::Pack,
         StepKind::SourceCubemap,
         StepKind::Repack,
         StepKind::Vbspinfo,
@@ -60,6 +63,7 @@ impl StepKind {
             StepKind::Vrad => "VRAD",
             StepKind::Vbspinfo => "VBSPInfo",
             StepKind::SourceCubemap => "SourceCubemap",
+            StepKind::Pack => "Pack content (BSPZip)",
             StepKind::Repack => "Repack (BSPZip)",
             StepKind::CopyToGame => "Copy to game",
             StepKind::RunGame => "Run game",
@@ -76,6 +80,9 @@ impl StepKind {
             StepKind::SourceCubemap => {
                 "Renders every env_cubemap on the graphics card and builds them into the BSP, without starting the game."
             }
+            StepKind::Pack => {
+                "Packs the custom content the map uses into the BSP, so the map works without the addons the content is from."
+            }
             StepKind::Repack => "Compresses the BSP's lumps and pakfile, making the download smaller.",
             StepKind::CopyToGame => "Copies the BSP into the game's maps folder.",
             StepKind::RunGame => "Starts the game on the map. Mallet does not wait for it.",
@@ -91,7 +98,7 @@ impl StepKind {
             StepKind::Vrad => Some(ToolKind::Vrad),
             StepKind::Vbspinfo => Some(ToolKind::Vbspinfo),
             StepKind::SourceCubemap => Some(ToolKind::SourceCubemap),
-            StepKind::Repack => Some(ToolKind::Bspzip),
+            StepKind::Pack | StepKind::Repack => Some(ToolKind::Bspzip),
             StepKind::RunGame => Some(ToolKind::Game),
             StepKind::CopyToGame | StepKind::Custom => None,
         }
@@ -105,6 +112,7 @@ impl StepKind {
             StepKind::Vrad => VRAD_OPTIONS,
             StepKind::Vbspinfo => VBSPINFO_OPTIONS,
             StepKind::SourceCubemap => SOURCECUBEMAP_OPTIONS,
+            StepKind::Pack => PACK_OPTIONS,
             StepKind::Repack => REPACK_OPTIONS,
             StepKind::RunGame => GAME_OPTIONS,
             StepKind::CopyToGame | StepKind::Custom => &[],
@@ -1117,6 +1125,76 @@ const VBSPINFO_OPTIONS: &[OptionSpec] = &[
     option("-size", "World bounds", "Prints the bounds of the world."),
 ];
 
+const PACK_OPTIONS: &[OptionSpec] = &[
+    option(
+        "-noswvtx",
+        "No .sw.vtx files",
+        "Leaves out the .sw.vtx file of every model. No current game reads them, so the map gets smaller.",
+    ),
+    option(
+        "-nomountedvpk",
+        "Loose files only",
+        "Takes nothing from the VPK archives of mounted games. Content that is only in such an archive is then not packed.",
+    ),
+    option(
+        "-dryrun",
+        "Dry run",
+        "Writes the list of files that would be packed and leaves the map as it is.",
+    ),
+    option(
+        "-verbose",
+        "Verbose",
+        "Lists the content folders, the archives of mounted games and BSPZip's own output.",
+    ),
+    option(
+        "-detailedreport",
+        "Detailed report",
+        "Lists every packed file, grouped by kind.",
+    ),
+    split(valued(
+        "-include",
+        "Include files",
+        "",
+        "Packs these files as well. Each must be in a content folder of the game. Put a path with spaces in quotes.",
+    )),
+    split(valued(
+        "-includedir",
+        "Include folders",
+        "",
+        "Packs every file in these folders as well.",
+    )),
+    split(valued(
+        "-includefilelist",
+        "Include file lists",
+        "",
+        "Packs the files of these lists as well. A list has two lines per file: its path in the map, then where it is on disk.",
+    )),
+    split(valued(
+        "-exclude",
+        "Exclude files",
+        "",
+        "Never packs these files.",
+    )),
+    split(valued(
+        "-excludedir",
+        "Exclude folders",
+        "",
+        "Never packs a file from these folders, such as an addon whose content players already have.",
+    )),
+    split(valued(
+        "-excludevpk",
+        "Exclude VPK contents",
+        "",
+        "Never packs a file that is in one of these VPK archives.",
+    )),
+    split(valued(
+        "-sourcedirectory",
+        "More content folders",
+        "",
+        "Looks for content in these folders too. A * stands for any folder name.",
+    )),
+];
+
 const REPACK_OPTIONS: &[OptionSpec] = &[pp(valued(
     "-threads",
     "Threads",
@@ -1411,6 +1489,7 @@ pub fn default_presets() -> Vec<Preset> {
                     "-StaticPropPolys",
                     "-TextureShadows",
                 ]),
+                Step::new(StepKind::Pack).with(&["-noswvtx"]).disabled(),
                 Step::new(StepKind::SourceCubemap).with(&["--quality"]),
                 Step::new(StepKind::Repack),
                 Step::new(StepKind::Vbspinfo),
@@ -1553,6 +1632,8 @@ pub enum Action {
     Launch(CommandLine),
     /// Copy a file.
     Copy { from: PathBuf, to: PathBuf },
+    /// Find the content a map uses and pack it into the BSP.
+    Pack(pack::PackJob),
 }
 
 impl Action {
@@ -1560,6 +1641,7 @@ impl Action {
         match self {
             Action::Run(command) | Action::Launch(command) => command.display(),
             Action::Copy { from, to } => format!("copy \"{}\" \"{}\"", from.display(), to.display()),
+            Action::Pack(job) => job.display(),
         }
     }
 }
@@ -1666,6 +1748,12 @@ pub fn plan_step(
             )?
         }
         StepKind::Vbspinfo => run(ToolKind::Vbspinfo, Vec::new(), vec![bsp])?,
+        StepKind::Pack => Action::Pack(pack::PackJob {
+            bspzip: program(ToolKind::Bspzip)?,
+            bsp: context.bsp(),
+            game_dir: context.game_dir.clone(),
+            options: pack::PackOptions::parse(&option_args(step, context))?,
+        }),
         StepKind::Repack => run(
             ToolKind::Bspzip,
             vec!["-repack".to_owned(), "-compress".to_owned()],
@@ -1855,6 +1943,36 @@ mod tests {
             "+map".to_owned(),
             "my map".to_owned()
         ]));
+    }
+
+    #[test]
+    fn pack_reads_its_options_and_plans_bspzip() {
+        let mut step = Step::new(StepKind::Pack).with(&["-noswvtx", "-excludedir", "-include"]);
+        step.options[1].value = "\"{gamedir}/addons/my content\"".to_owned();
+        step.options[2].value = "a.txt \"{mapdir}/b c.txt\"".to_owned();
+        step.extra_args = "-sourcedirectory D:/content/*".to_owned();
+        let planned = plan_step(&step, &context(), &tools).unwrap();
+        let Action::Pack(job) = planned.action else {
+            panic!("pack is its own action")
+        };
+        assert!(job.options.skip_software_vtx && !job.options.dry_run);
+        assert_eq!(
+            job.options.exclude_folders,
+            ["C:/Steam/GarrysMod/garrysmod/addons/my content"]
+        );
+        assert_eq!(job.options.include_files, ["a.txt", "D:/maps/b c.txt"]);
+        assert_eq!(job.options.source_folders, ["D:/content/*"]);
+        assert_eq!(job.bsp, PathBuf::from("D:/maps/my map.bsp"));
+        let command = job.command();
+        assert_eq!(command.program, PathBuf::from("C:/bin/bspzip.exe"));
+        assert_eq!(command.args[0], "-addlist");
+        assert_eq!(command.args[1], command.args[3]);
+
+        step.extra_args = "stray".to_owned();
+        step.options.clear();
+        assert!(plan_step(&step, &context(), &tools).unwrap_err().contains("stray"));
+        let dry = plan_step(&Step::new(StepKind::Pack).with(&["-dryrun"]), &context(), &tools).unwrap();
+        assert!(dry.action.display().contains("dry run"));
     }
 
     #[test]

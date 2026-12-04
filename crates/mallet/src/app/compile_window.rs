@@ -1150,6 +1150,7 @@ pub(super) fn step_icon(kind: StepKind) -> &'static str {
         StepKind::Vrad => icon::SUN,
         StepKind::Vbspinfo => icon::INFO,
         StepKind::SourceCubemap => icon::GLOBE_SIMPLE,
+        StepKind::Pack => icon::ARCHIVE,
         StepKind::Repack => icon::PACKAGE,
         StepKind::CopyToGame => icon::COPY,
         StepKind::RunGame => icon::GAME_CONTROLLER,

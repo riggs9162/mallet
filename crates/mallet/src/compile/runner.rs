@@ -2,6 +2,7 @@
 //! output streamed into a shared log, progress read from the compilers' `0...1...2`
 //! counters, errors and warnings collected, and a leak noticed from VBSP's pointfile.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use glam::DVec3;
 
+use super::pack::{self, Note, PackJob};
 use super::{Action, CommandLine, PlannedStep, StepKind};
+
+/// How many of the last lines of a program whose output is left out of the log are kept,
+/// to show when the program fails.
+const HIDDEN_LINES_KEPT: usize = 30;
 
 /// Why VBSP reports a leak when it finds no entity inside the map. Stock VBSP only says
 /// "leaked" then, and writes no leak line.
@@ -329,7 +335,8 @@ fn run(state: &Mutex<JobState>, cancel: &AtomicBool, steps: &[PlannedStep], low_
             state.push(Some(index), LineKind::Command, step.action.display());
         }
         let mut result = match &step.action {
-            Action::Run(command) => run_program(state, cancel, index, command, low_priority),
+            Action::Run(command) => run_program(state, cancel, index, command, low_priority, &[], Echo::Problems),
+            Action::Pack(job) => run_pack(state, cancel, index, job, low_priority),
             Action::Launch(command) => launch(command),
             Action::Copy { from, to } => copy(from, to),
         };
@@ -415,6 +422,77 @@ fn run(state: &Mutex<JobState>, cancel: &AtomicBool, steps: &[PlannedStep], low_
     state.outcome = Some(outcome);
 }
 
+/// What becomes of the lines a program prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Echo {
+    /// Listed, with errors and warnings picked out as problems.
+    Problems,
+    /// Listed as they are.
+    Plain,
+    /// Left out of the log.
+    Hidden,
+}
+
+/// The pack step's view of a running compile: its messages go into the log and the
+/// programs it runs are run like any other step's.
+struct PackHost<'a> {
+    state: &'a Mutex<JobState>,
+    cancel: &'a AtomicBool,
+    index: usize,
+    low_priority: bool,
+}
+
+impl pack::Host for PackHost<'_> {
+    fn note(&mut self, kind: Note, text: &str) {
+        let mut state = lock(self.state);
+        match kind {
+            Note::Info => state.push(Some(self.index), LineKind::Info, text),
+            Note::Warning => {
+                state.push(Some(self.index), LineKind::Warning, text);
+                state.problems.push(Problem {
+                    step: self.index,
+                    severity: Severity::Warning,
+                    text: text.to_owned(),
+                    brush: None,
+                    position: None,
+                });
+            }
+        }
+    }
+
+    fn run(&mut self, command: &CommandLine, environment: &[(&str, &Path)], show_output: bool) -> Result<(), String> {
+        lock(self.state).push(Some(self.index), LineKind::Command, command.display());
+        let echo = if show_output { Echo::Plain } else { Echo::Hidden };
+        run_program(
+            self.state,
+            self.cancel,
+            self.index,
+            command,
+            self.low_priority,
+            environment,
+            echo,
+        )
+        .map(|_| ())
+    }
+}
+
+/// Runs a pack step: finds the content the map uses and has BSPZip add it to the BSP.
+fn run_pack(
+    state: &Mutex<JobState>,
+    cancel: &AtomicBool,
+    index: usize,
+    job: &PackJob,
+    low_priority: bool,
+) -> Result<Option<String>, String> {
+    let mut host = PackHost {
+        state,
+        cancel,
+        index,
+        low_priority,
+    };
+    pack::run(job, &mut host, &|| cancel.load(Ordering::SeqCst))
+}
+
 /// Runs a program, streaming its output into the log until it exits or is cancelled.
 fn run_program(
     state: &Mutex<JobState>,
@@ -422,8 +500,13 @@ fn run_program(
     index: usize,
     command: &CommandLine,
     low_priority: bool,
+    environment: &[(&str, &Path)],
+    echo: Echo,
 ) -> Result<Option<String>, String> {
     let mut process = Command::new(&command.program);
+    for (name, value) in environment {
+        process.env(name, value);
+    }
     process
         .args(&command.args)
         .stdin(Stdio::null())
@@ -460,6 +543,7 @@ fn run_program(
     drop(sender);
 
     let mut partial = [String::new(), String::new()];
+    let mut hidden: VecDeque<String> = VecDeque::new();
     let mut killed = false;
     loop {
         match receiver.recv_timeout(Duration::from_millis(50)) {
@@ -472,13 +556,24 @@ fn run_program(
                     // Progress counters rewrite the line with \r; keep the last version.
                     let line = line.trim_end_matches(['\n', '\r']);
                     let line = line.rsplit('\r').find(|part| !part.trim().is_empty()).unwrap_or("");
-                    state.output(index, line);
+                    match echo {
+                        Echo::Problems => state.output(index, line),
+                        Echo::Plain => state.push(Some(index), LineKind::Output, line.trim_end()),
+                        Echo::Hidden => {
+                            if hidden.len() == HIDDEN_LINES_KEPT {
+                                hidden.pop_front();
+                            }
+                            hidden.push_back(line.trim_end().to_owned());
+                        }
+                    }
                 }
                 let current = partial[stream].rsplit('\r').next().unwrap_or("").to_owned();
                 if let Some(progress) = progress_of(&current) {
                     state.steps[index].progress = Some(progress);
                 }
-                state.partial = current;
+                if echo != Echo::Hidden {
+                    state.partial = current;
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -492,8 +587,18 @@ fn run_program(
     {
         let mut state = lock(state);
         for rest in partial {
-            if !rest.trim().is_empty() {
-                state.output(index, &rest);
+            if rest.trim().is_empty() {
+                continue;
+            }
+            match echo {
+                Echo::Problems => state.output(index, &rest),
+                Echo::Plain => state.push(Some(index), LineKind::Output, rest.trim_end()),
+                Echo::Hidden => hidden.push_back(rest.trim_end().to_owned()),
+            }
+        }
+        if !killed && !status.success() {
+            for line in hidden {
+                state.push(Some(index), LineKind::Output, line);
             }
         }
     }

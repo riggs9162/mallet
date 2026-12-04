@@ -737,7 +737,7 @@ fn editor_definitions() -> Value {
         tool(
             "set_compile_preset",
             "Create or replace a compile preset (matched by name). Steps have kind (vbsp, vvis, vrad, vbspinfo, \
-             source_cubemap, repack, copy_to_game, run_game, custom), enabled, options [{flag, value}], \
+             source_cubemap, pack, repack, copy_to_game, run_game, custom), enabled, options [{flag, value}], \
              extra_args, and for custom steps name, program, args and working_dir. Arguments may use {map}, {vmf}, \
              {bsp}, {mapdir}, {gamedir}, {gamemaps} and {bindir}.",
             json!({ "preset": { "type": "object" } }),
