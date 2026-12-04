@@ -112,6 +112,8 @@ enum Change {
     BrowseModel(String),
     /// Open the soundscape browser to pick a soundscape for this key.
     BrowseSoundscape(String),
+    /// Open the sound browser to pick a sound file or a game sound for this key.
+    BrowseSound(String),
     /// Open the sky browser to pick the map's sky.
     BrowseSky,
     BrowseInstance(String),
@@ -158,6 +160,7 @@ impl MalletApp {
         let mut changes = Vec::new();
         let mut browse_model = None;
         let mut browse_soundscape = None;
+        let mut browse_sound = None;
         let mut browse_sky = false;
         let mut browse_instance = None;
         egui::Window::new(title)
@@ -219,6 +222,10 @@ impl MalletApp {
                     browse_soundscape = Some(key);
                     Ok(())
                 }
+                Change::BrowseSound(key) => {
+                    browse_sound = Some(key);
+                    Ok(())
+                }
                 Change::BrowseSky => {
                     browse_sky = true;
                     Ok(())
@@ -261,6 +268,13 @@ impl MalletApp {
                 key,
             };
             self.open_soundscape_browser(editor, pick);
+        }
+        if let Some(key) = browse_sound {
+            let pick = super::model_browser::Pick::Keys {
+                ids: snapshot.ids.clone(),
+                key,
+            };
+            self.open_sound_browser(editor, pick);
         }
         if browse_sky {
             self.open_sky_browser(editor);
@@ -771,6 +785,12 @@ fn property_editor(
         .classname
         .as_deref()
         .is_some_and(|classname| crate::position_pick::is_position_key(classname, &property.name));
+    let names_sound = property.kind == "sound"
+        || (property.name.eq_ignore_ascii_case(crate::editor::AMBIENT_SOUND_KEY)
+            && snapshot
+                .classname
+                .as_deref()
+                .is_some_and(|class| class.eq_ignore_ascii_case(crate::editor::AMBIENT_CLASS)));
     let names_sky = property.name.eq_ignore_ascii_case("skyname") && snapshot.classname.as_deref() == Some("worldspawn");
     let names_instance = property.name.eq_ignore_ascii_case("file")
         && snapshot
@@ -937,6 +957,26 @@ fn property_editor(
                     changes.push(Change::SetKey(property.name.clone(), text));
                 }
                 picker
+            })
+            .inner
+        }
+        _ if names_sound => {
+            ui.horizontal(|ui| {
+                let width = (width - 92.0).max(80.0);
+                let (response, committed) =
+                    text_field_response(ui, &mut state.drafts, draft_key.clone(), &current, &hint, width);
+                if let Some(text) = committed {
+                    changes.push(Change::SetKey(property.name.clone(), text));
+                }
+                if ui
+                    .button(format!("{} Browse...", icon::SPEAKER_HIGH))
+                    .on_hover_text("Sound browser: listen to the game's sound files and game sounds and pick one")
+                    .clicked()
+                {
+                    state.drafts.remove(&draft_key);
+                    changes.push(Change::BrowseSound(property.name.clone()));
+                }
+                response
             })
             .inner
         }

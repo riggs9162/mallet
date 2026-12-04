@@ -151,6 +151,7 @@ pub enum Action {
     NextViewType,
     /// Select a brush by its number and centre the views on it.
     GoToBrush,
+    SoundBrowser,
     /// Centre the views on typed coordinates.
     GoToCoordinates,
     /// Open Object Properties for the map's worldspawn.
@@ -416,6 +417,7 @@ impl KeyMap {
                 (Action::ToggleHelpers, Chord::alt(Key::O)),
                 (Action::NextViewType, Chord::key(Key::Tab)),
                 (Action::GoToBrush, Chord::ctrl_shift(Key::G)),
+                (Action::SoundBrowser, Chord::ctrl_shift(Key::S)),
                 (Action::CheckForProblems, Chord::alt(Key::P)),
                 (Action::FindEntities, Chord::ctrl_shift(Key::F)),
                 (Action::Transform, Chord::ctrl(Key::M)),
