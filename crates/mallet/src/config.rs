@@ -1413,9 +1413,10 @@ impl ToolKind {
     /// Tools++ builds in its folders or on `PATH`, and the game's start script, then its
     /// Windows build, which the compile starts through Steam and Proton; other Windows
     /// programs are left out, as they cannot be started there. A compile tool is also
-    /// looked for in `tool_folders`, the folders of the tools chosen by hand, after the
-    /// game's own.
-    pub fn candidates(self, game_dir: Option<&Path>, tool_folders: &[PathBuf]) -> Vec<PathBuf> {
+    /// looked for in the other installs in `tool_roots`, which a game that ships no
+    /// compilers borrows them from, and in `tool_folders`, the folders of the tools chosen
+    /// by hand, after the game's own.
+    pub fn candidates(self, game_dir: Option<&Path>, tool_roots: &[PathBuf], tool_folders: &[PathBuf]) -> Vec<PathBuf> {
         let root = game_dir.and_then(Path::parent);
         let mut found: Vec<PathBuf> = Vec::new();
         let mut add = |path: PathBuf| {
@@ -1485,12 +1486,16 @@ impl ToolKind {
                         }
                     }
                 };
-                let Some(root) = root else {
+                let roots: Vec<&Path> = root
+                    .into_iter()
+                    .chain(tool_roots.iter().map(PathBuf::as_path).filter(|other| Some(*other) != root))
+                    .collect();
+                if roots.is_empty() {
                     beside_chosen(&mut add);
                     return found;
-                };
+                }
                 #[cfg(windows)]
-                {
+                for root in &roots {
                     for folder in ["bin/win64", "bin"] {
                         add(root.join(folder).join(format!("{name}.exe")));
                     }
@@ -1500,11 +1505,13 @@ impl ToolKind {
                 }
                 #[cfg(not(windows))]
                 {
-                    for folder in ["bin/linux64", "bin"] {
-                        add(root.join(folder).join(name));
-                    }
-                    for folder in ["bin/linux64", "bin", "bin/win64"] {
-                        add(root.join(folder).join(format!("{name}++")));
+                    for root in &roots {
+                        for folder in ["bin/linux64", "bin"] {
+                            add(root.join(folder).join(name));
+                        }
+                        for folder in ["bin/linux64", "bin", "bin/win64"] {
+                            add(root.join(folder).join(format!("{name}++")));
+                        }
                     }
                     for folder in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
                         add(folder.join(format!("{name}++")));
@@ -1605,10 +1612,33 @@ mod tests {
         tools.set(ToolKind::Game, Some(PathBuf::from("/elsewhere/hl2.sh")));
         assert_eq!(tools.folders(), [folder.clone()]);
 
-        let found = ToolKind::Vvis.candidates(None, &tools.folders());
+        let found = ToolKind::Vvis.candidates(None, &[], &tools.folders());
         assert_eq!(found, [folder.join(name(ToolKind::Vvis))]);
-        assert!(ToolKind::Vrad.candidates(None, &tools.folders()).is_empty());
-        assert!(ToolKind::Vvis.candidates(None, &[]).is_empty());
+        assert!(ToolKind::Vrad.candidates(None, &[], &tools.folders()).is_empty());
+        assert!(ToolKind::Vvis.candidates(None, &[], &[]).is_empty());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_game_without_compilers_borrows_those_of_another_install() {
+        let folder = std::env::temp_dir().join(format!("mallet-borrowed-tools-{}", std::process::id()));
+        let game = folder.join("game/mymod");
+        let own = folder.join("game/bin");
+        let other = folder.join("other/bin");
+        for made in [&game, &own, &other] {
+            fs::create_dir_all(made).unwrap();
+        }
+        let file = ToolKind::Vbsp.file_names().remove(0);
+        fs::write(other.join(&file), b"").unwrap();
+        let roots = [folder.join("game"), folder.join("other")];
+
+        let found = ToolKind::Vbsp.candidates(Some(&game), &roots, &[]);
+        assert_eq!(found, [other.join(&file)]);
+        assert!(ToolKind::Vbsp.candidates(Some(&game), &roots[..1], &[]).is_empty());
+
+        fs::write(own.join(&file), b"").unwrap();
+        let found = ToolKind::Vbsp.candidates(Some(&game), &roots, &[]);
+        assert_eq!(found, [own.join(&file), other.join(&file)]);
         fs::remove_dir_all(folder).unwrap();
     }
 }

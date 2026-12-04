@@ -54,7 +54,8 @@ fn leak_check_vmf(vmf: &Path) -> PathBuf {
 
 impl Editor {
     /// The program used for a tool: the one chosen in Mallet Options, or the best one
-    /// found next to the game or beside the tools chosen there.
+    /// found next to the game, in an install the game borrows its tools from, or beside
+    /// the tools chosen there.
     pub fn tool_path(&self, tool: ToolKind) -> Option<PathBuf> {
         self.config
             .tools
@@ -66,7 +67,7 @@ impl Editor {
 
     /// Every copy of a tool found on this computer, best first.
     pub fn tool_candidates(&self, tool: ToolKind) -> Vec<PathBuf> {
-        tool.candidates(self.game_dir(), &self.config.tools.folders())
+        tool.candidates(self.game_dir(), &self.tool_roots, &self.config.tools.folders())
     }
 
     /// The variables the programs of a compile are given. Off Windows that is the Steam
