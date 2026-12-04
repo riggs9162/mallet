@@ -982,7 +982,8 @@ changes, never for selection changes or camera moves:
   alpha-tested faces included), so an answer is exact for the view it was measured in and
   only lags while the camera moves. A box with a corner nearer than the near plane is
   never asked about and always counts as showing, selected props are never left out, and
-  boxes past the 4096 queries of one set count as showing. What is hidden has a version
+  when there are more boxes than the 4096 queries of one set, the nearest are asked about
+  in an order that stays the same from frame to frame, and the rest count as showing. What is hidden has a version
   in the slot's reuse signature, so an answer that changes it draws the slot again, and
   `Renderer3D::occlusion_pending` has the window repaint until the answer for the latest
   view has come back the same as what its frame left out. Views drawn once never set the
@@ -992,12 +993,13 @@ changes, never for selection changes or camera moves:
 - The 2D views can show only what the 3D camera sees (`ViewOptions::only_seen_2d`).
   Chunks are too coarse for that, so `ViewFilter::brush_cells` has the camera view also
   ask about the box around the brushes and point entities of every 256-unit cell in view
-  (`Occludee::Brushes`); those answers leave nothing out of the 3D view. Every real draw
-  of a camera slot records its matrix, frustum and what was hidden (`Seen3D`).
+  (`Occludee::Brushes`), except in chunks already known to be hidden; those answers leave
+  nothing out of the 3D view. Every real draw of a camera slot records what was hidden
+  (`Seen3D`).
   `Editor::refresh_seen_2d`, run before the viewports are drawn, has
   `Renderer3D::seen_mask` give one answer per scene mesh for the first 3D view of the
-  layout: in the frustum and, while the record is of this scene through this camera,
-  not in a hidden chunk or cell. Selected and ownerless meshes always count. The answers
+  layout: in the camera's frustum and, while the record is of this scene and the slot is
+  being shown, not in a hidden chunk or cell. Selected and ownerless meshes always count. The answers
   go in `Scene::only_2d` (`Seen2D`), which `Scene::meshes_2d` filters by, and everything
   2D reads meshes through that: the edge buffer (`update_seen_edges`, a buffer of its
   own, as the full one is shared with the 3D wireframe view), centre crosses, the CPU
