@@ -1636,6 +1636,8 @@ pub enum Action {
     Copy { from: PathBuf, to: PathBuf },
     /// Find the content a map uses and pack it into the BSP.
     Pack(pack::PackJob),
+    /// Leave the step out and say why, as when an optional step's program is missing.
+    Skip(String),
 }
 
 impl Action {
@@ -1644,6 +1646,7 @@ impl Action {
             Action::Run(command) | Action::Launch(command) => command.display(),
             Action::Copy { from, to } => format!("copy \"{}\" \"{}\"", from.display(), to.display()),
             Action::Pack(job) => job.display(),
+            Action::Skip(reason) => reason.clone(),
         }
     }
 }
@@ -1720,12 +1723,7 @@ pub fn plan_step(
             .clone()
             .filter(|path| !path.as_os_str().is_empty())
             .or_else(|| tool(kind))
-            .ok_or_else(|| {
-                format!(
-                    "{} was not found. Set it in Edit > Mallet Options > Compile tools.",
-                    kind.label()
-                )
-            })
+            .ok_or_else(|| kind.missing())
     };
     let game = display(&context.game_dir);
     let bsp = display(&context.bsp());
@@ -1830,7 +1828,19 @@ pub fn plan_step(
     })
 }
 
-/// Plans every enabled step of a preset.
+/// The tool an optional step cannot run without and that is missing: a step that lets the
+/// compile continue when it fails is left out instead of stopping the compile before it
+/// starts. The Linux Tools++ have no VBSPInfo, for one.
+fn missing_optional_tool(step: &Step, tool: &dyn Fn(ToolKind) -> Option<PathBuf>) -> Option<ToolKind> {
+    let own_program = step.program.as_ref().is_some_and(|path| !path.as_os_str().is_empty());
+    if !step.continue_on_error || own_program {
+        return None;
+    }
+    step.kind.tool().filter(|kind| tool(*kind).is_none())
+}
+
+/// Plans every enabled step of a preset. An optional step whose program is missing is
+/// planned as skipped.
 pub fn plan(
     preset: &Preset,
     context: &Context,
@@ -1840,7 +1850,15 @@ pub fn plan(
         .steps
         .iter()
         .filter(|step| step.enabled)
-        .map(|step| plan_step(step, context, tool))
+        .map(|step| match missing_optional_tool(step, tool) {
+            Some(kind) => Ok(PlannedStep {
+                title: step.title(),
+                kind: step.kind,
+                action: Action::Skip(format!("Skipped {}: {}", step.title(), kind.missing())),
+                continue_on_error: true,
+            }),
+            None => plan_step(step, context, tool),
+        })
         .collect::<Result<_, _>>()?;
     if steps.is_empty() {
         return Err(format!("the preset \"{}\" has no steps turned on", preset.name));
@@ -2011,6 +2029,26 @@ mod tests {
         assert_eq!(stock, Build::Stock);
         assert!(plusplus.supports(Build::Any) && plusplus.supports(Build::PlusPlus));
         assert!(!stock.supports(Build::PlusPlus));
+    }
+
+    #[test]
+    fn an_optional_step_without_its_program_is_skipped() {
+        let without_vbspinfo = |kind: ToolKind| (kind != ToolKind::Vbspinfo).then(|| tools(kind)).flatten();
+        let preset = Preset {
+            name: "Full".to_owned(),
+            description: String::new(),
+            steps: vec![Step::new(StepKind::Vbsp), Step::new(StepKind::Vbspinfo)],
+        };
+        let steps = plan(&preset, &context(), &without_vbspinfo).unwrap();
+        assert!(matches!(steps[0].action, Action::Run(_)));
+        let Action::Skip(reason) = &steps[1].action else {
+            panic!("VBSPInfo is skipped")
+        };
+        assert!(reason.contains("VBSPInfo was not found"));
+
+        let mut required = preset.clone();
+        required.steps[1].continue_on_error = false;
+        assert!(plan(&required, &context(), &without_vbspinfo).is_err());
     }
 
     #[test]

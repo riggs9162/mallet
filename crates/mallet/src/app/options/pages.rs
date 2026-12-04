@@ -274,6 +274,11 @@ pub(super) fn tools(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
                         (icon::CHECK_CIRCLE, GOOD, "Ready".to_owned())
                     }
                     Some(path) => (icon::X_CIRCLE, ERROR, format!("{} does not exist", path.display())),
+                    None if tool == ToolKind::Vbspinfo && !cfg!(windows) => (
+                        icon::MINUS_CIRCLE,
+                        muted(ui),
+                        "Not found, so compiles leave this step out".to_owned(),
+                    ),
                     None => (icon::X_CIRCLE, ERROR, "Not found on this computer".to_owned()),
                 };
                 ui.add(egui::Label::new(RichText::new(format!("{glyph} {text}")).size(12.0).color(color)).truncate());

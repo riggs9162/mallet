@@ -29,9 +29,11 @@ const LEAK_CHECK_DROPPED: [&str; 3] = ["-onlyents", "-onlyprops", "-noleaktest"]
 
 /// The VBSP step a leak check runs: the one of the preset used last, when it has one, so
 /// the same program and options are used, without the options that would skip the check.
+/// It never continues on error, so a missing VBSP is reported instead of skipped.
 fn leak_check_step(own: Option<&Step>) -> Step {
     let mut step = own.cloned().unwrap_or_else(|| Step::new(StepKind::Vbsp));
     step.enabled = true;
+    step.continue_on_error = false;
     step.options
         .retain(|option| !LEAK_CHECK_DROPPED.contains(&option.flag.as_str()));
     step.extra_args = step
@@ -413,5 +415,7 @@ mod tests {
         assert!(step.option("-nowater").is_some());
         assert_eq!(step.extra_args, "-low");
         assert_eq!(leak_check_step(None).kind, StepKind::Vbsp);
+        own.continue_on_error = true;
+        assert!(!leak_check_step(Some(&own)).continue_on_error);
     }
 }

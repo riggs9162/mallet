@@ -327,6 +327,19 @@ fn run(state: &Mutex<JobState>, cancel: &AtomicBool, steps: &[PlannedStep], low_
         if cancel.load(Ordering::SeqCst) {
             break;
         }
+        if let Action::Skip(reason) = &step.action {
+            let mut state = lock(state);
+            state.steps[index].status = StepStatus::Skipped;
+            state.push(Some(index), LineKind::Warning, reason.clone());
+            state.problems.push(Problem {
+                step: index,
+                severity: Severity::Warning,
+                text: reason.clone(),
+                brush: None,
+                position: None,
+            });
+            continue;
+        }
         {
             let mut state = lock(state);
             state.steps[index].status = StepStatus::Running;
@@ -339,6 +352,7 @@ fn run(state: &Mutex<JobState>, cancel: &AtomicBool, steps: &[PlannedStep], low_
             Action::Pack(job) => run_pack(state, cancel, index, job, low_priority),
             Action::Launch(command) => launch(command),
             Action::Copy { from, to } => copy(from, to),
+            Action::Skip(reason) => Ok(Some(reason.clone())),
         };
         // VBSP++ exits with an error on a leak and stock VBSP does not, so look for one
         // either way and explain it instead of the exit code.
