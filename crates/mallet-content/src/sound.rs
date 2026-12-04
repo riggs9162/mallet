@@ -1,7 +1,7 @@
 //! Sound files as the engine plays them: WAV with 8 to 32 bit samples or Microsoft
-//! ADPCM, and MP3. A WAV's loop point is read from its `cue ` or `smpl` chunk, as the
-//! engine reads it: a file with one repeats from that sample to its end, and a file
-//! without one plays once however it is started.
+//! ADPCM, MP3 and OGG Vorbis. A WAV's loop point is read from its `cue ` or `smpl`
+//! chunk, as the engine reads it: a file with one repeats from that sample to its end,
+//! and a file without one plays once however it is started.
 
 use std::io::Cursor;
 
@@ -72,12 +72,15 @@ pub fn load_sound(filesystem: &GameFs, file: &str) -> Result<SoundData, String> 
     decode_sound(&bytes).map_err(|error| format!("{path}: {error}"))
 }
 
-/// Decodes a WAV or MP3 file.
+/// Decodes a WAV, MP3 or OGG Vorbis file. Only a WAV can carry a loop point, so an MP3 or
+/// OGG Vorbis sound plays once.
 pub fn decode_sound(bytes: &[u8]) -> Result<SoundData, String> {
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
         decode_wav(bytes)
+    } else if bytes.starts_with(b"OggS") {
+        decode_compressed(bytes, "ogg")
     } else {
-        decode_mp3(bytes)
+        decode_compressed(bytes, "mp3")
     }
 }
 
@@ -251,13 +254,15 @@ fn adpcm_samples(data: &[u8], format: &WavFormat, fact_frames: Option<usize>) ->
     Ok(samples)
 }
 
-fn decode_mp3(bytes: &[u8]) -> Result<SoundData, String> {
+/// Decodes a compressed sound such as MP3 or OGG Vorbis, using `extension` as the format hint
+/// for the probe.
+fn decode_compressed(bytes: &[u8], extension: &str) -> Result<SoundData, String> {
     let stream = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
     let mut hint = Hint::new();
-    hint.with_extension("mp3");
+    hint.with_extension(extension);
     let mut reader = symphonia::default::get_probe()
         .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
-        .map_err(|error| format!("not a WAV or MP3 file the engine plays ({error})"))?;
+        .map_err(|error| format!("not a WAV, MP3 or OGG file the engine plays ({error})"))?;
     let track = reader
         .default_track(TrackType::Audio)
         .ok_or("the file has no sound in it")?;
