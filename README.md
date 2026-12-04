@@ -41,8 +41,8 @@ and the Vulkan loader — on Debian/Ubuntu:
 Both X11 and Wayland are supported.
 
 The 3D view shows textures from a Source game. On first start Mallet looks for Garry's
-Mod, Half-Life 2, the Source SDK Base 2013 games or Counter-Strike: Source in your Steam
-libraries; choose another with Tools > Game Folder... (the folder that contains
+Mod, Half-Life 2, the Source SDK Base 2013 games, Counter-Strike: Source, Alien Swarm or
+Lambda Wars in your Steam libraries; choose another with Tools > Game Folder... (the folder that contains
 `gameinfo.txt`). Steam itself is found at `C:\Program Files (x86)\Steam` on Windows, or
 `~/.steam/steam` (then `~/.local/share/Steam`, then the Flatpak and Snap folders) on Linux, together with every library in
 its `libraryfolders.vdf`. For Half-Life 2 it picks
@@ -51,7 +51,13 @@ of `hl2`. A mod that lives outside its base game, such as a Mapbase mod
 in `steamapps/sourcemods`, works too: Mallet reads the `SteamAppId` in its `gameinfo.txt`,
 finds that game (Source SDK Base 2013, say) in your Steam libraries and mounts the
 Half-Life 2 content the mod lists from there. If the status bar says the base game was
-not found, install it or set the Steam folder in Mallet Options. The choice is saved in `%APPDATA%\Mallet\config.json` on
+not found, install it or set the Steam folder in Mallet Options. Games of the Alien
+Swarm engine branch, such as Lambda Wars, work as well: the `pak01_dir.vpk` in each folder
+they search is mounted as the engine does, the FGD their `gameinfo.txt` names with
+`GameData` is read from the game folder, and because they ship neither `base.fgd` nor
+compilers, both are borrowed from an installed Alien Swarm (a free download on Steam).
+Their models, whose mesh files are laid out differently from Half-Life 2's, load too.
+The choice is saved in `%APPDATA%\Mallet\config.json` on
 Windows and `~/.config/Mallet/config.json` on Linux.
 
 Compiling uses the game's own tools: on Windows the usual `bin/win64` exes (and the
@@ -869,12 +875,14 @@ by action or by key.
   content. Add FGD files... reads your own FGDs after the game's, so their
   classes join the game's ones and a class of the same name replaces the game's, as in
   Hammer's Game Data files list. Each added file has a remove button, and Use only the
-  game's own FGD goes back to the default. An `@include` is looked for beside the FGD and
-  then in the game's `bin` folder, so a custom FGD kept anywhere can include `base.fgd`.
-  When a file cannot be read, the card says why.
+  game's own FGD goes back to the default. An `@include` is looked for beside the FGD,
+  then in the game folder and the `bin` folders of the game and of the installs its tools
+  come from, so a custom FGD kept anywhere can include `base.fgd`. An included file found
+  nowhere is left out with a warning, and the rest of the classes still load. When a file
+  cannot be read, the card says why.
 - **Compile tools**: VBSP, VVIS, VRAD, VBSPInfo, BSPZip, SourceCubemap and the game, each
   found automatically, with a menu of every copy found, including 64-bit and Hammer++
-  builds.
+  builds, and for a game that ships no compilers those of the game it builds on.
 - **Compiling**: how compiles run, the folder `.mallet` maps compile in and how much
   compiler output the compile window keeps.
 - **Viewports**: draw distance (5000 units at first), field of view, hiding props past their

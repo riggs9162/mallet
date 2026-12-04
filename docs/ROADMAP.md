@@ -241,6 +241,7 @@ Hammer and Hammer++ features Mallet has today, so the lists above stay focused o
 left. See the [README](../README.md) for how each one works.
 
 - Lossless VMF loading and saving, the `.mallet` format, map tabs, recent maps and Windows file types.
+- Games of the Alien Swarm engine branch, such as Lambda Wars: their packed content, their models, the FGD their `gameinfo.txt` names, and compilers borrowed from Alien Swarm.
 - Hammer's four-viewport layout with 3D Textured, 3D Wireframe, 3D Lighting Preview and 2D Top, Front and Side views.
 - Selection, Block, Entity and Texture Application tools; scale, rotate and skew handles; the Hammer++ 3D gizmo and pivot.
 - Overlay (Shift+O) and Decal (Shift+D) tools, with overlays and decals drawn on their faces in 3D and outlined in 2D.

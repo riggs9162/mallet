@@ -345,7 +345,10 @@ from the folder the game folder sits in, and when nothing is there, from the ins
 the Steam app the `SteamAppId` of `gameinfo.txt` names, found through the app manifests
 of the Steam libraries (`mallet_content::steam`). That is how a mod in
 `steamapps/sourcemods` mounts the Half-Life 2 content of Source SDK Base 2013. The pack
-step resolves archives the same way, so that content is never packed. Next come the `sourceengine/content_*_dir.vpk`
+step resolves archives the same way, so that content is never packed. A search path
+folder that holds a `pak01_dir.vpk` gets that archive mounted after it: the engines of the
+Alien Swarm branch (Alien Swarm, Lambda Wars, Left 4 Dead 2, Portal 2) load it on their
+own, so `gameinfo.txt` never lists it. Next come the `sourceengine/content_*_dir.vpk`
 archives Garry's Mod ships in its install, such as `content_cstrike` for Counter-Strike:
 Source: the engine mounts them itself, so `gameinfo.txt` does not list them. After them
 come the games Garry's Mod lists in
@@ -406,7 +409,7 @@ that cannot be found render as Hammer's pink and black checkers.
 skin 0: the first level of detail as `meshes`, and each lower one in `lods` with its switch
 point. `vmdl` refuses a fixed 64-byte name with no terminating zero, which studiomdl writes
 for names of 64 characters or more and the engine accepts, so `terminate_names` puts a
-zero at the end of the header's name and each body part model's before parsing. `vmdl` builds only the first level, so `lower_lod_strips` walks the `.vtx` itself for
+zero at the end of the header's name and each body part model's before parsing. The `.vtx` files of the Alien Swarm branch end each strip group and strip header with two more numbers, which `vmdl` would misread without end, so `vtx_layout::classic` shortens those headers first when only that layout accounts for every strip group's indices. `vmdl` builds only the first level, so `lower_lod_strips` walks the `.vtx` itself for
 the others; every level indexes the same vertices. Shadow levels (negative switch points)
 are left out. Each mesh's material is resolved against the
 model's `$cdmaterials` folders in order, as the engine does. The parser panics on some
@@ -429,13 +432,20 @@ a cache shared by all tabs, with the error for each model that failed.
 ## Entity classes
 
 `GameData` reads FGD files, following `@include` (beside the including file, then in the
-folder `GameData::load_with_includes` is given, which the editor sets to the game's `bin`
-folder as Hammer finds includes in its own), and merges each class with its base
+folders `GameData::load_with_includes` is given, which the editor sets to
+`fgd_folders`: the game folder and the `bin` folder of each install in
+`steam::tool_roots`, as Hammer finds includes in its own `bin`). An include found nowhere
+is left out and listed in `GameData::missing_includes`, which Options and `set_fgds`
+report, since a game such as Lambda Wars includes files it does not ship. It merges each class with its base
 classes: keyvalues with types, defaults, help and choices, spawnflags, inputs and outputs,
 and the `size()`, `color()`, `studio()`, `iconsprite()`, `sprite()` and `worldtext()` helpers. Base classes have their
 own namespace, since `base.fgd` has both a `Light` base class and a `light` point class.
-Mallet reads the FGD in the game's `bin` folder named after the game folder (such as
-`garrysmod.fgd`) unless `Config::fgds` lists others. Adding files in Options or Tools >
+Mallet reads the game's own FGD (`default_fgd`) unless `Config::fgds` lists others: the
+file `gameinfo.txt` names with `GameData`, as games of the Alien Swarm branch do, else
+the one named after the game folder (such as `garrysmod.fgd`), else a known fallback,
+each looked for in `fgd_folders`. `steam::tool_roots` is the game's engine roots, the
+install of its `ToolsAppId`, and for a game that mounts `swarm_base` the install of Alien
+Swarm, whose `bin` has the `base.fgd` and compilers such games leave out. Adding files in Options or Tools >
 Add Game Data Files (`Editor::add_fgds`) seeds that list with the default FGD, so added
 classes join the game's; `Editor::fgd_error` keeps the last read failure for Options to
 show. The scene uses a class's
@@ -775,8 +785,8 @@ the limit of `Limits::GarrysMod` or `Limits::Sdk`, picked from the game folder),
 entity count from the entity lump and the static props from the `sprp` game lump, and
 returns a warning for each row over 80% full. Lumps and game lumps that BSPZip compressed
 are unpacked with `lzma-rs`, since the Full preset repacks before this step. Tools are found by
-`ToolKind::candidates`: the game's `bin` folders, `PATH` for the `++` names off Windows,
-then the folders of the tools chosen by hand (`ToolPaths::folders`), so one chosen
+`ToolKind::candidates`: the game's `bin` folders, those of the other installs in
+`Editor::tool_roots`, `PATH` for the `++` names off Windows, then the folders of the tools chosen by hand (`ToolPaths::folders`), so one chosen
 program finds the rest of its set. `Build::of` reads both `vbspplusplus.exe` and `vbsp++`
 as Hammer++ builds. Off Windows the runner marks a program without an executable bit as
 executable before starting it, and the job passes the Steam folder as `STEAM_PATH`, which
