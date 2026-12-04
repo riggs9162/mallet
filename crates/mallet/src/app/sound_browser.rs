@@ -50,6 +50,10 @@ struct ScriptEntry {
     lua: bool,
 }
 
+/// What the used sounds were counted from: the map's geometry generation and the
+/// reading of the scripts.
+type UsedFrom = (u64, Option<u64>);
+
 /// The game sounds sorted by name, rebuilt when the scripts are read again.
 struct ScriptList {
     /// Which reading of the scripts the list was built from.
@@ -100,8 +104,9 @@ pub(super) struct SoundBrowserState {
     scripts: Option<ScriptList>,
     /// The sound clicked last, as the list names it, shown in the details pane.
     selected: Option<String>,
-    /// The sounds the map's entities name, in lower case, cached per geometry generation.
-    used: Option<(u64, Arc<HashSet<String>>)>,
+    /// The sounds the map's entities name, in lower case, cached per geometry generation
+    /// and reading of the scripts.
+    used: Option<(UsedFrom, Arc<HashSet<String>>)>,
     /// The rows passing every filter, kept until a filter or a listing changes.
     shown: Option<(u64, Arc<Vec<usize>>)>,
     waveform: Option<Waveform>,
@@ -470,9 +475,17 @@ impl SoundBrowserState {
     }
 
     /// Every sound the map's entities name in any of their keys, recounted when the map
-    /// changes: files by their path under `sound/` and game sounds by name, lower case.
+    /// or the scripts change: files by their path under `sound/` and game sounds by name,
+    /// lower case. A value counts when it names a sound file or a game sound the scripts
+    /// define, so other keys' values are left out; a plain number never counts, since
+    /// some addons name game sounds "1" and "2".
     fn used_sounds(&mut self, editor: &Editor) -> Arc<HashSet<String>> {
-        let generation = editor.scene.geometry_generation;
+        let scripts = self.scripts.as_ref();
+        let generation = (editor.scene.geometry_generation, scripts.map(|list| list.built_from));
+        let game_sound = |key: &str| {
+            key.parse::<f64>().is_err()
+                && scripts.is_some_and(|list| list.entries.binary_search_by(|entry| entry.key.as_str().cmp(key)).is_ok())
+        };
         if let Some((cached, used)) = &self.used {
             if *cached == generation {
                 return Arc::clone(used);
@@ -485,9 +498,11 @@ impl SoundBrowserState {
             .flat_map(|document| document.vmf.entities())
             .flat_map(|entity| entity.items.iter())
             .filter_map(|item| match item {
-                EntityItem::Key(pair) if !pair.value.trim().is_empty() => Some(list_key(&pair.value)),
+                EntityItem::Key(pair) if !pair.value.trim().is_empty() => Some(&pair.value),
                 _ => None,
             })
+            .filter(|value| is_file_name(value.trim()) || game_sound(&value.trim().to_ascii_lowercase()))
+            .map(|value| list_key(value))
             .collect();
         let used = Arc::new(used);
         self.used = Some((generation, Arc::clone(&used)));
