@@ -328,7 +328,9 @@ impl Editor {
 
     /// Cuts every selected brush, including the brushes of selected entities, along the
     /// plane through `points` (wound so their normal points to the front). Brushes the
-    /// plane misses are left alone; displacements are skipped. Overlays and other
+    /// plane misses are left alone. A displaced face the plane cuts is fitted to each
+    /// part; a brush whose cut would leave a displaced face without four corners is
+    /// skipped. Overlays and other
     /// entities that list cut faces in `sides` are given the faces those became. The
     /// whole clip is one undo step. Returns how many brushes were cut.
     pub fn clip_selection(&mut self, points: [DVec3; 3], keep: Keep) -> Result<usize, String> {
@@ -383,7 +385,9 @@ impl Editor {
         if cut == 0 {
             return Err(match displacements {
                 0 => "the clip plane does not cut any selected brush".to_owned(),
-                _ => "displacements cannot be clipped".to_owned(),
+                _ => "the cut would leave a displacement without four corners; cut straight across it, from one \
+                      edge to the opposite one"
+                    .to_owned(),
             });
         }
         edits.extend(side_list_edits(vmf, &faces));
@@ -392,7 +396,10 @@ impl Editor {
         let noun = if cut == 1 { "brush" } else { "brushes" };
         self.message = match displacements {
             0 => format!("Clipped {cut} {noun}, keeping {}", keep.label()),
-            skipped => format!("Clipped {cut} {noun}, keeping {}; skipped {skipped} displacements", keep.label()),
+            skipped => format!(
+                "Clipped {cut} {noun}, keeping {}; skipped {skipped} whose displacements would be left without four corners",
+                keep.label()
+            ),
         };
         Ok(cut)
     }

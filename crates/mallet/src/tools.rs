@@ -608,8 +608,10 @@ fn editor_definitions() -> Value {
             "clip_selection",
             "Cut the selected brushes, and the brushes of selected entities, along the plane through \
              three points, like the Clipping tool. The points are wound like a VMF side's plane: the \
-             front is the side (a - b) x (c - b) points to. Brushes the plane misses are left alone and \
-             displacements are skipped. The new faces get the editor's current material. Overlays on \
+             front is the side (a - b) x (c - b) points to. Brushes the plane misses are left alone. A \
+             displaced face the plane cuts is fitted to each part, keeping its shape, as long as each part \
+             has four corners; a brush whose cut would leave a displaced face with three or five corners is \
+             skipped. The new faces get the editor's current material. Overlays on \
              cut faces follow them. Undoable as one step. Returns how many brushes were cut.",
             json!({
                 "points": {

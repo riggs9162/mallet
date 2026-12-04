@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use glam::DVec3;
 
 use crate::build::new_side;
-use crate::geometry::{solid_faces, Plane, EPSILON};
+use crate::displacement::{polygon_corners, resample, same_corners, Displacement, Surface};
+use crate::geometry::{solid_faces, Face, Plane, EPSILON};
 use crate::texture::world_axes;
 use crate::{IdAllocator, Solid, SolidItem};
 
@@ -69,7 +70,9 @@ pub enum ClipError {
     NoPlane,
     /// The plane misses the brush, or only touches it.
     Uncut,
-    /// The brush has displacements, which a cut would destroy.
+    /// The brush has displacements the cut cannot keep. Carve never keeps them; a clip
+    /// keeps each one whose face is left with four corners and refuses a cut that would
+    /// leave a displaced face with three or five.
     Displacement,
 }
 
@@ -78,6 +81,10 @@ pub enum ClipError {
 ///
 /// Each half gets a new face on the cut with `material`, aligned to the world like a new
 /// face in Hammer. Sides that end up with no area in a half are dropped from it.
+///
+/// A displaced face the cut runs through is fitted to its part in each half, keeping the
+/// shape, alphas and blends it had there, as long as that part has four corners. A face
+/// the cut leaves whole keeps its displacement as it was.
 pub fn split_solid(
     solid: &Solid,
     points: [DVec3; 3],
@@ -85,9 +92,6 @@ pub fn split_solid(
     ids: &mut IdAllocator,
 ) -> Result<Split, ClipError> {
     let plane = Plane::from_points(points).ok_or(ClipError::NoPlane)?;
-    if solid.sides().any(|side| side.dispinfo().is_some()) {
-        return Err(ClipError::Displacement);
-    }
     let faces = solid_faces(solid);
     let distances = faces.iter().flat_map(|face| &face.vertices).map(|vertex| plane.distance(*vertex));
     let (lowest, highest) = distances.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), distance| {
@@ -97,9 +101,61 @@ pub fn split_solid(
         return Err(ClipError::Uncut);
     }
     let [a, b, c] = points;
-    let back = half(solid, points, material, ids).ok_or(ClipError::Uncut)?;
-    let front = half(solid, [c, b, a], material, ids).ok_or(ClipError::Uncut)?;
+    let mut back = half(solid, points, material, ids).ok_or(ClipError::Uncut)?;
+    let mut front = half(solid, [c, b, a], material, ids).ok_or(ClipError::Uncut)?;
+    let displaced = displaced_faces(solid, &faces);
+    if !displaced.is_empty() {
+        fit_displacements(&mut back, &displaced)?;
+        fit_displacements(&mut front, &displaced)?;
+    }
     Ok(Split { front, back })
+}
+
+/// A displaced face of a brush about to be cut, with the surface it makes.
+struct DisplacedFace {
+    side: u32,
+    displacement: Displacement,
+    surface: Surface,
+    polygon: Vec<DVec3>,
+}
+
+/// The displaced faces of `solid`, whose face polygons are `faces`.
+fn displaced_faces(solid: &Solid, faces: &[Face]) -> Vec<DisplacedFace> {
+    solid
+        .sides()
+        .enumerate()
+        .filter_map(|(index, side)| {
+            let displacement = side.displacement()?;
+            let face = faces.iter().find(|face| face.side == index)?;
+            let surface = Surface::new(&displacement, &polygon_corners(&face.vertices), face.plane.normal)?;
+            Some(DisplacedFace {
+                side: side.id,
+                displacement,
+                surface,
+                polygon: face.vertices.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Fits each displacement of a cut piece to what is left of its face.
+fn fit_displacements(piece: &mut Solid, displaced: &[DisplacedFace]) -> Result<(), ClipError> {
+    let faces = solid_faces(piece);
+    for (index, side) in piece.sides_mut().enumerate() {
+        let Some(old) = displaced.iter().find(|old| old.side == side.id) else {
+            continue;
+        };
+        let Some(face) = faces.iter().find(|face| face.side == index) else {
+            continue;
+        };
+        if same_corners(&face.vertices, &old.polygon) {
+            continue;
+        }
+        let fitted = resample(&old.displacement, &old.surface, &face.vertices, face.plane.normal)
+            .ok_or(ClipError::Displacement)?;
+        side.set_displacement(Some(&fitted));
+    }
+    Ok(())
 }
 
 /// The part of `solid` behind the plane through `points`, or `None` when nothing is left.
