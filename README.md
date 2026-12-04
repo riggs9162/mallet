@@ -185,6 +185,10 @@ with the selection mode, current texture and selection details. Tools that are n
 yet are shown greyed out. Each tab is its own map with its own views, camera, selection
 and undo history; a dot marks unsaved changes.
 
+The Discord button at the right end of the menu bar, or Help > Join the Discord, opens the
+invite to Mallet's Discord server in your browser, where you can ask questions, share maps
+and report problems.
+
 The toolbar has the buttons of Hammer's Map Operations and Map View toolbars: new, open
 and save, undo and redo, cut, copy and paste, Carve, Group, Ungroup and Toggle Group
 Ignore (which cycles the selection mode), the three QuickHide buttons, toEntity, toWorld

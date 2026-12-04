@@ -348,6 +348,11 @@ toolbar (Phosphor icons) under the menus, the tab strip, the tool palette on the
 the object panel on the right. Keyboard shortcuts are ignored while a text field has
 focus.
 
+The menu bar itself is drawn by `menu_bar` in `app.rs`. Its right end holds the Discord
+button, which opens the `DISCORD_INVITE` link in the browser, as Help > Join the Discord
+does. The invite is a constant because it never expires; the website instead reads the
+current invite from Discord's widget.
+
 ## Shared editor state
 
 `Editor` (in `crates/mallet/src/editor.rs`) owns the open document, the wireframe scene,
