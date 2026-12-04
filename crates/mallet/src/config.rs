@@ -31,7 +31,7 @@ pub fn default_steam_dirs() -> Vec<PathBuf> {
 pub const DEFAULT_STEAM_DIR: &str = "~/.steam/steam";
 
 /// The Steam folders tried when `steam_dir` is not set, in order: the link in the home
-/// folder, then the folder a manual install uses.
+/// folder, the folder a manual install uses, then those of the Flatpak and Snap builds.
 #[cfg(not(windows))]
 pub fn default_steam_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -39,6 +39,8 @@ pub fn default_steam_dirs() -> Vec<PathBuf> {
         let home = PathBuf::from(home);
         dirs.push(home.join(".steam/steam"));
         dirs.push(home.join(".local/share/Steam"));
+        dirs.push(home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+        dirs.push(home.join("snap/steam/common/.local/share/Steam"));
     }
     dirs
 }

@@ -234,10 +234,10 @@ pub struct CompileJob {
 }
 
 impl CompileJob {
-    /// Starts running `steps` on a background thread.
     /// Starts running `steps` on a background thread. `notes` are warnings found before
     /// compiling, listed first with the place they name. The log keeps the latest
-    /// `max_lines` lines.
+    /// `max_lines` lines. `environment` holds variables every program the steps run is
+    /// given.
     pub fn start(
         map: String,
         preset: String,
@@ -246,6 +246,7 @@ impl CompileJob {
         low_priority: bool,
         max_lines: usize,
         notes: Vec<(String, Option<DVec3>)>,
+        environment: Vec<(String, PathBuf)>,
     ) -> Self {
         let state = JobState {
             map,
@@ -291,7 +292,7 @@ impl CompileJob {
         let (shared, cancelled) = (Arc::clone(&state), Arc::clone(&cancel));
         thread::Builder::new()
             .name("compile".to_owned())
-            .spawn(move || run(&shared, &cancelled, &steps, low_priority))
+            .spawn(move || run(&shared, &cancelled, &steps, low_priority, &environment))
             .expect("the compile thread starts");
         Self { state, cancel }
     }
@@ -319,7 +320,17 @@ fn lock(state: &Mutex<JobState>) -> MutexGuard<'_, JobState> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn run(state: &Mutex<JobState>, cancel: &AtomicBool, steps: &[PlannedStep], low_priority: bool) {
+fn run(
+    state: &Mutex<JobState>,
+    cancel: &AtomicBool,
+    steps: &[PlannedStep],
+    low_priority: bool,
+    environment: &[(String, PathBuf)],
+) {
+    let environment: Vec<(&str, &Path)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_path()))
+        .collect();
     let started_at = lock(state).started_at;
     let pointfile = lock(state).pointfile.clone();
     let mut failure: Option<String> = None;
@@ -348,8 +359,16 @@ fn run(state: &Mutex<JobState>, cancel: &AtomicBool, steps: &[PlannedStep], low_
             state.push(Some(index), LineKind::Command, step.action.display());
         }
         let mut result = match &step.action {
-            Action::Run(command) => run_program(state, cancel, index, command, low_priority, &[], Echo::Problems),
-            Action::Pack(job) => run_pack(state, cancel, index, job, low_priority),
+            Action::Run(command) => run_program(
+                state,
+                cancel,
+                index,
+                command,
+                low_priority,
+                &environment,
+                Echo::Problems,
+            ),
+            Action::Pack(job) => run_pack(state, cancel, index, job, low_priority, &environment),
             Action::Launch(command) => launch(command),
             Action::Copy { from, to } => copy(from, to),
             Action::Skip(reason) => Ok(Some(reason.clone())),
@@ -454,6 +473,7 @@ struct PackHost<'a> {
     cancel: &'a AtomicBool,
     index: usize,
     low_priority: bool,
+    environment: &'a [(&'a str, &'a Path)],
 }
 
 impl pack::Host for PackHost<'_> {
@@ -477,13 +497,14 @@ impl pack::Host for PackHost<'_> {
     fn run(&mut self, command: &CommandLine, environment: &[(&str, &Path)], show_output: bool) -> Result<(), String> {
         lock(self.state).push(Some(self.index), LineKind::Command, command.display());
         let echo = if show_output { Echo::Plain } else { Echo::Hidden };
+        let environment: Vec<(&str, &Path)> = self.environment.iter().chain(environment).copied().collect();
         run_program(
             self.state,
             self.cancel,
             self.index,
             command,
             self.low_priority,
-            environment,
+            &environment,
             echo,
         )
         .map(|_| ())
@@ -497,12 +518,14 @@ fn run_pack(
     index: usize,
     job: &PackJob,
     low_priority: bool,
+    environment: &[(&str, &Path)],
 ) -> Result<Option<String>, String> {
     let mut host = PackHost {
         state,
         cancel,
         index,
         low_priority,
+        environment,
     };
     pack::run(job, &mut host, &|| cancel.load(Ordering::SeqCst))
 }
@@ -906,6 +929,7 @@ mod tests {
             false,
             1000,
             vec![("checked first".to_owned(), None)],
+            Vec::new(),
         );
         let deadline = Instant::now() + Duration::from_secs(20);
         while job.is_running() && Instant::now() < deadline {

@@ -190,6 +190,7 @@ impl Editor {
             self.config.compile.low_priority,
             self.config.compile.line_limit(),
             notes,
+            self.compile_environment(),
         ));
         self.compile_map = document.path.clone();
         self.message = format!("Checking {} for leaks", real.map_name());
@@ -256,6 +257,7 @@ impl Editor {
             self.config.compile.low_priority,
             self.config.compile.line_limit(),
             notes,
+            self.compile_environment(),
         ));
         if remember && self.config.compile.last_preset != preset.name {
             self.config.compile.last_preset = preset.name.clone();
