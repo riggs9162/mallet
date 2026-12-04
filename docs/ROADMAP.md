@@ -191,6 +191,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] Show nodraw faces, collision model wireframe and detail sprites toggles. Hammer
 - [x] Props past their fade distance hidden, and distant props drawn with their models' lower levels of detail, as the game does. Mallet
 - [x] Occlusion culling in the textured and lighting views: brushes and props wholly behind what is in front of them are not drawn. Mallet
+- [x] The 2D views can show, and let be clicked, only what the 3D camera sees, so large maps stay workable in 2D. Mallet
 - [ ] Model fade preview with start and end fade distances. Hammer
 - [ ] 2D skybox and 3D skybox in the textured view, toggled from the toolbar. H++
 - [ ] Fog preview in the textured view, with View > Set Fog Preview choosing the controller. H++

@@ -987,7 +987,26 @@ changes, never for selection changes or camera moves:
   `Renderer3D::occlusion_pending` has the window repaint until the answer for the latest
   view has come back the same as what its frame left out. Views drawn once never set the
   flag, as stale answers would stay in their picture: the instance browser turns it off,
-  and screenshots draw until nothing is pending.
+  and screenshots draw until nothing is pending. The query, resolve and readback buffers
+  are kept and used again, as making them every frame cost more than the culling saved.
+- The 2D views can show only what the 3D camera sees (`ViewOptions::only_seen_2d`).
+  Chunks are too coarse for that, so `ViewFilter::brush_cells` has the camera view also
+  ask about the box around the brushes and point entities of every 256-unit cell in view
+  (`Occludee::Brushes`); those answers leave nothing out of the 3D view. Every real draw
+  of a camera slot records its matrix, frustum and what was hidden (`Seen3D`).
+  `Editor::refresh_seen_2d`, run before the viewports are drawn, has
+  `Renderer3D::seen_mask` give one answer per scene mesh for the first 3D view of the
+  layout: in the frustum and, while the record is of this scene through this camera,
+  not in a hidden chunk or cell. Selected and ownerless meshes always count. The answers
+  go in `Scene::only_2d` (`Seen2D`), which `Scene::meshes_2d` filters by, and everything
+  2D reads meshes through that: the edge buffer (`update_seen_edges`, a buffer of its
+  own, as the full one is shared with the 3D wireframe view), centre crosses, the CPU
+  fallback, `ModelWires`, `pick_2d` and `owners_touching`. A scene that has changed since
+  the answers were made shows everything until they are made again, and without a 3D
+  view or the renderer everything shows. The 2D reuse signature hashes the answers, not
+  the camera, so flying only redraws the 2D views when what is seen changes. Because the
+  2D views can be drawn before the 3D view in a frame, `Editor::seen_2d_outdated`
+  compares the record's stamp from before and after and asks for one more frame.
 - Point entities whose class has `iconsprite()` show that icon facing the camera in
   place of their box. Classes with `sprite()`, such as env_sprite, show their own sprite
   as the game draws it, rebuilt every frame in `render3d::sprites`, which follows the

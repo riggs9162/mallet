@@ -317,10 +317,19 @@ View > Net Graph toggles a frame timing overlay in the 3D view's bottom-right co
 frame rate, CPU time per frame, how many chunks and props culling left to draw, how many of
 them were left out for being hidden behind something, how many viewports
 reused their last image, and how many textures are still loading. The textured and lighting
-views skip brushes and props that sit wholly behind what is in front of them, so a room
-costs no more to draw for the city outside it. What comes out from behind a wall can show
+views skip brushes and props that sit wholly behind what is in front of them, which keeps
+large maps lighter to look around in. What comes out from behind a wall can show
 a frame or two late while the camera moves; a view at rest always shows everything it
-should. Options > Viewports > Occlusion culling turns it off. View > 3D draw distance
+should. Options > Viewports > Occlusion culling turns it off.
+
+On a large map the 2D views are a wall of lines. Map > Only What the Camera Sees in 2D, or
+the binoculars button on the toolbar, makes them show only what the 3D view sees: what is
+in its view and not hidden behind something else, so standing in a room leaves that room
+in the 2D views. What is not shown cannot be clicked or box-selected there either, and the
+selection always stays shown. The views follow the camera as it moves. What counts as seen
+is worked out in blocks 256 units across, so a few things just behind a wall can show too.
+With occlusion culling off, or a wireframe 3D view, everything in the camera's view shows,
+hidden or not. Screenshots taken by connected programs follow the setting too. View > 3D draw distance
 sets how far the 3D view draws, like Hammer's back clipping plane. For the best
 speed on large maps, run the release build (`cargo build --release -p mallet`).
 
