@@ -347,7 +347,8 @@ fn attributes(
                     let mut on = all;
                     let checkbox = egui::Checkbox::new(&mut on, name).indeterminate(some && !all);
                     if ui.add(checkbox).on_hover_text(hint).changed() {
-                        result = Some(editor.set_displacement_flag(sides, flag, on));
+                        let (set, clear) = if on { (flag, 0) } else { (0, flag) };
+                        result = Some(editor.set_displacement_flags(sides, set, clear));
                     }
                     ui.end_row();
                 }

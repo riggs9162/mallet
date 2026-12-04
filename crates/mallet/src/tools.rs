@@ -3727,22 +3727,22 @@ fn displacement_tool(editor: &mut Editor, name: &str, args: &Value) -> Result<To
                     optional_number(args, "power")?.ok_or("\"power\" is required")? as u32,
                 )?,
                 "flags" => {
-                    let mut changed = 0;
-                    let mut given = false;
+                    let (mut on, mut off) = (0, 0);
                     for (key, flag) in [
                         ("no_physics", mallet_vmf::displacement::FLAG_NO_PHYSICS),
                         ("no_hull", mallet_vmf::displacement::FLAG_NO_HULL),
                         ("no_ray", mallet_vmf::displacement::FLAG_NO_RAY),
                     ] {
-                        if let Some(on) = args.get(key).and_then(Value::as_bool) {
-                            given = true;
-                            changed = changed.max(editor.set_displacement_flag(&sides, flag, on)?);
+                        match args.get(key).and_then(Value::as_bool) {
+                            Some(true) => on |= flag,
+                            Some(false) => off |= flag,
+                            None => {}
                         }
                     }
-                    if !given {
+                    if on | off == 0 {
                         return Err("pass no_physics, no_hull or no_ray as true or false".to_owned());
                     }
-                    changed
+                    editor.set_displacement_flags(&sides, on, off)?
                 }
                 "reset_shape" => editor.reset_displacement_shape(&sides)?,
                 "reset_alpha" => editor.reset_displacement_alpha(&sides)?,

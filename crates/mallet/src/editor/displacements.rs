@@ -456,18 +456,15 @@ impl Editor {
         })
     }
 
-    /// Turns a collision flag ([`displacement::FLAG_NO_PHYSICS`], [`displacement::FLAG_NO_HULL`]
-    /// or [`displacement::FLAG_NO_RAY`]) on or off for the displacements among `sides`.
-    /// Returns how many changed.
-    pub fn set_displacement_flag(&mut self, sides: &BTreeSet<u32>, flag: u32, on: bool) -> Result<usize, String> {
+    /// Turns the collision flags in `on` on and those in `off` off for the displacements
+    /// among `sides`, as one undo step. The flags are [`displacement::FLAG_NO_PHYSICS`],
+    /// [`displacement::FLAG_NO_HULL`] and [`displacement::FLAG_NO_RAY`]. Returns how many
+    /// changed.
+    pub fn set_displacement_flags(&mut self, sides: &BTreeSet<u32>, on: u32, off: u32) -> Result<usize, String> {
         self.edit_patches(sides, |patches| {
             let mut changed = Vec::new();
             for (index, patch) in patches.iter_mut().enumerate() {
-                let flags = if on {
-                    patch.displacement.flags | flag
-                } else {
-                    patch.displacement.flags & !flag
-                };
+                let flags = (patch.displacement.flags | on) & !off;
                 if flags != patch.displacement.flags {
                     patch.displacement.flags = flags;
                     changed.push(index);
