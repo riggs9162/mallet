@@ -516,11 +516,16 @@ fn run_program(
         process.current_dir(&command.working_dir);
     }
     #[cfg(not(windows))]
-    load_libraries_beside(&mut process, &command.program);
+    {
+        load_libraries_beside(&mut process, &command.program);
+        if let Some(note) = make_executable(&command.program) {
+            lock(state).push(Some(index), LineKind::Info, note);
+        }
+    }
     hide_window(&mut process, low_priority);
     let mut child = process
         .spawn()
-        .map_err(|error| format!("Could not start {}: {error}", command.program.display()))?;
+        .map_err(|error| could_not_start(&command.program, &error))?;
     lower_priority(&child, low_priority);
 
     let (sender, receiver) = mpsc::channel::<(usize, Vec<u8>)>();
@@ -648,6 +653,36 @@ fn load_libraries_beside(process: &mut Command, program: &Path) {
     if let Ok(paths) = std::env::join_paths(std::iter::once(folder.to_path_buf()).chain(listed)) {
         process.env("LD_LIBRARY_PATH", paths);
     }
+}
+
+/// Marks a program as executable when it is a file that nobody may run, as tools
+/// unpacked from a zip archive often are, and says so. `None` when nothing changed.
+#[cfg(not(windows))]
+fn make_executable(program: &Path) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = fs::metadata(program).ok().filter(fs::Metadata::is_file)?;
+    let mode = metadata.permissions().mode();
+    if mode & 0o111 != 0 {
+        return None;
+    }
+    fs::set_permissions(program, fs::Permissions::from_mode(mode | 0o111)).ok()?;
+    Some(format!("Marked {} as a program that may run", program.display()))
+}
+
+/// Why a program did not start, with what to do about the causes seen on Linux: a file
+/// that is not marked executable, and a program built for another system.
+fn could_not_start(program: &Path, error: &std::io::Error) -> String {
+    let shown = program.display();
+    let advice = match error.kind() {
+        std::io::ErrorKind::PermissionDenied if !cfg!(windows) => {
+            format!(" Allow it to run with: chmod +x \"{shown}\"")
+        }
+        std::io::ErrorKind::NotFound if program.is_file() => {
+            " The file exists, so it was built for another system or its loader is missing.".to_owned()
+        }
+        _ => String::new(),
+    };
+    format!("Could not start {shown}: {error}.{advice}")
 }
 
 /// Runs the compiler at a lower priority when asked, as `BELOW_NORMAL` does on Windows.
