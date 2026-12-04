@@ -679,7 +679,7 @@ Displacement tab:
   share, so a sculpted hillside loses its lumps without its overall shape. Strength sets
   how far each vertex moves towards its neighbours each pass, and Passes how many passes
   run. The outer edge of the selection stays where it is, so terrain keeps meeting the
-  walls around it.
+  walls around it, and the selection is sewn afterwards.
 - **Blend by** paints a texture where the surface is steep (Slope, in degrees from level
   ground) or high (Height, in world units): nothing below From, full strength from To on,
   fading in between, times Strength. Paint picks the texture: First or Second of a
@@ -718,7 +718,8 @@ View > Displacement Edge Collapse marks in pink the vertices the compiler will l
 where a displacement meets a neighbour of a lower power, so no cracks open there, as
 Hammer's toolbar button of that name does. View > Walkable Displacement Triangles tints
 the triangles of displacements near the camera red where they are too steep to walk on and
-yellow where they are too steep to build on, as Hammer tags them.
+yellow where they are too steep to build on, as Hammer tags them. Like the pink squares,
+the tint is drawn over the view, so it shows through walls.
 
 Displacements move, rotate, copy and paste with their brushes and keep their painted
 shape and alpha. The Clipping tool cuts displacement brushes too: a displaced face the cut

@@ -792,6 +792,11 @@ vertex on an edge whose neighbour, its power shifted by the spans, lacks it, or 
 it, is removed with everything that depends on it, and the passes repeat until nothing
 changes. `Editor::collapsed_vertex_points` caches the result by geometry generation for the
 pink squares the window draws, and `get_displacement` reports it by vertex index.
+`Editor::walkable_triangle_overlay` (`editor/walkable.rs`) caches the same way the
+triangles the Walkable Displacement Triangles view tints, rated from their normals by
+`tag_for`, and `app/walkable_overlay.rs` draws those near the camera that face it as one
+translucent egui mesh over the 3D view, so, like the pink squares, they show through
+walls.
 
 In the scene, a brush with displacements shows only them, as VBSP turns its other faces into
 nodraw. Its `SceneFace`s are the displacement faces, each carrying its `Surface`; its edges
@@ -1371,7 +1376,7 @@ Tools:
 | `create_displacement`, `destroy_displacement`, `get_displacement` | Hammer's Create and Destroy on brush faces, and a displacement's power, corners, bounds, collapsed vertices and, on request, every vertex's position, alpha and blend weights |
 | `paint_displacement` | Paint Geometry and Paint Alpha: a stroke of brush dabs at world points, one undo step |
 | `sculpt_displacement` | Hammer's Sculpt tool: Push, Carve, Smooth or Blend along points of the camera viewport, one undo step |
-| `edit_displacements` | Sew, Subdivide, Noise, Invert Alpha, and the elevation and scale attributes |
+| `edit_displacements` | Sew, Subdivide, Noise, Invert Alpha, the elevation, scale and power attributes, collision flags, Reset Shape, Reset Alpha, Smooth and Blend by slope or height |
 | `undo`, `redo` | Step the shared history |
 | `set_grid`, `center_views` | Grid size, Snap to Grid and Show Grid, and framing |
 | `set_viewport_type` | Switch a viewport slot between 3D (textured, wireframe, lighting preview) and 2D types |
