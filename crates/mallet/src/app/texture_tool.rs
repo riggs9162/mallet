@@ -256,9 +256,9 @@ fn swatch(ui: &mut egui::Ui, preview: Option<&(egui::TextureHandle, [u32; 2])>, 
 }
 
 /// A number field with spin arrows. Dragging, typing, the arrows and the mouse wheel all
-/// change it; a held arrow repeats starting at `repeat` steps a second. An orange dot shows
-/// that the selected faces disagree. Returns whether the value changed.
-fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usize, mixed: bool, repeat: f64) -> bool {
+/// change it; a held arrow repeats as `repeat` says. An orange dot shows that the selected
+/// faces disagree. Returns whether the value changed.
+fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usize, mixed: bool, repeat: Repeat) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
@@ -278,7 +278,11 @@ fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usi
         }
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let arrow = |glyph| egui::Button::new(RichText::new(glyph).size(8.0)).min_size(egui::vec2(14.0, 10.0));
+            let arrow = |glyph| {
+                egui::Button::new(RichText::new(glyph).size(8.0))
+                    .min_size(egui::vec2(14.0, 10.0))
+                    .sense(egui::Sense::click_and_drag())
+            };
             let up = ui.add(arrow(icon::CARET_UP));
             let up = held_steps(ui, &up, repeat);
             let down = ui.add(arrow(icon::CARET_DOWN));
@@ -292,13 +296,19 @@ fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usi
     changed
 }
 
-/// Seconds a spin arrow has to be held before it starts repeating.
-const REPEAT_DELAY: f64 = 0.4;
+/// How a held spin arrow repeats.
+#[derive(Clone, Copy)]
+struct Repeat {
+    /// Seconds the arrow has to be held before it starts repeating.
+    delay: f64,
+    /// Steps a second when it starts repeating.
+    rate: f64,
+}
 
 /// How many steps a spin arrow takes this frame. Pressing it takes one step at once; holding
-/// it past [`REPEAT_DELAY`] keeps stepping, starting at `rate` steps a second and speeding up
-/// to five times that after a few seconds.
-fn held_steps(ui: &egui::Ui, response: &egui::Response, rate: f64) -> u32 {
+/// it past the repeat delay keeps stepping, starting at the repeat rate and speeding up to
+/// five times that after a few seconds.
+fn held_steps(ui: &egui::Ui, response: &egui::Response, repeat: Repeat) -> u32 {
     let id = response.id.with("held_steps");
     if !response.is_pointer_button_down_on() {
         ui.data_mut(|data| data.remove::<(f64, u32)>(id));
@@ -307,10 +317,10 @@ fn held_steps(ui: &egui::Ui, response: &egui::Response, rate: f64) -> u32 {
     let now = ui.input(|input| input.time);
     ui.ctx().request_repaint();
     let Some((start, taken)) = ui.data(|data| data.get_temp::<(f64, u32)>(id)) else {
-        ui.data_mut(|data| data.insert_temp(id, (now, 1)));
+        ui.data_mut(|data| data.insert_temp(id, (now, 1_u32)));
         return 1;
     };
-    let total = 1 + repeats_after(now - start - REPEAT_DELAY, rate);
+    let total = 1 + repeats_after(now - start - repeat.delay, repeat.rate);
     ui.data_mut(|data| data.insert_temp(id, (start, total)));
     total.saturating_sub(taken)
 }
@@ -343,7 +353,11 @@ fn small(ui: &mut egui::Ui, text: &str, hint: &str) -> bool {
 /// Texture scale (with halve and double), texture shift (with random shift), luxel scale
 /// and rotation.
 fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
-    let repeat = editor.config.interface.spin_repeat_rate();
+    let interface = &editor.config.interface;
+    let repeat = Repeat {
+        delay: interface.spin_delay_seconds(),
+        rate: interface.spin_repeat_rate(),
+    };
     let selected: BTreeSet<u32> = faces.iter().map(|face| face.side.id).collect();
     let side = faces.first().map_or_else(empty_side, |face| face.side.clone());
     let mut values = FaceValues::default();
@@ -757,3 +771,5 @@ fn empty_side() -> Side {
         extra_slots: Vec::new(),
     }
 }
+
+

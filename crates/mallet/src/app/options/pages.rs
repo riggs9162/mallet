@@ -1458,6 +1458,15 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
     form.card(ui, "Controls", |ui, form| {
         form.row(
             ui,
+            "Spin arrow hold delay",
+            "How long a spin arrow, such as the Face Edit Sheet's, has to be held before it starts repeating.              A shorter press takes a single step.",
+            |ui| {
+                ui.add(egui::Slider::new(&mut interface.spin_delay, 0.1..=2.0).step_by(0.05).suffix(" s"))
+                    .changed()
+            },
+        );
+        form.row(
+            ui,
             "Spin arrow repeat speed",
             "Steps a second a held spin arrow, such as the Face Edit Sheet's, takes once it starts repeating.              It speeds up to five times this the longer the arrow is held.",
             |ui| {

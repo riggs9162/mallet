@@ -659,6 +659,9 @@ pub struct InterfaceOptions {
     /// Steps a second a held spin arrow takes when it starts repeating. It speeds up to five
     /// times this the longer the arrow is held.
     pub spin_repeat: f64,
+    /// Seconds a spin arrow has to be held before it starts repeating, so a short press
+    /// takes a single step.
+    pub spin_delay: f64,
 }
 
 impl Default for InterfaceOptions {
@@ -667,6 +670,7 @@ impl Default for InterfaceOptions {
             scale: 1.0,
             vsync: true,
             spin_repeat: 4.0,
+            spin_delay: 0.5,
         }
     }
 }
@@ -687,6 +691,15 @@ impl InterfaceOptions {
             self.spin_repeat.clamp(1.0, 20.0)
         } else {
             4.0
+        }
+    }
+
+    /// The spin arrow hold delay in seconds, kept between 0.1 and 2.
+    pub fn spin_delay_seconds(&self) -> f64 {
+        if self.spin_delay.is_finite() {
+            self.spin_delay.clamp(0.1, 2.0)
+        } else {
+            0.5
         }
     }
 }
