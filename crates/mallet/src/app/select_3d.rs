@@ -9,12 +9,13 @@
 //! In a 3D view the left button picks through a ray from the camera. A press on an object
 //! selects it at once (Ctrl toggles, which paint select handles, and Shift adds); holding
 //! the button still steps the selection to the next object behind it along the same ray
-//! every half second; moving the mouse past the drag threshold drags the selection along a
-//! plane through the point pressed. Letting go of a press on an object that was already
-//! selected, without moving, selects only that object when others were selected with it,
-//! and otherwise switches the gizmo between moving and scaling. A press on
-//! empty space draws a rubber band instead, and letting go selects everything whose
-//! bounds reach into the volume the band cuts out of the view.
+//! every half second. A drag that starts on an object moves nothing, so a stray press
+//! and drag cannot shove geometry across the map: in a 3D view only the gizmo's handles
+//! move the selection, and the gizmo is hidden until it is switched on. Letting go of a
+//! press on an object that was already selected, without moving, selects only that object
+//! when others were selected with it, and otherwise switches a shown gizmo between moving
+//! and scaling. A press on empty space draws a rubber band instead, and letting go selects
+//! everything whose bounds reach into the volume the band cuts out of the view.
 
 use std::collections::BTreeSet;
 
@@ -173,8 +174,6 @@ pub(super) enum Press3D {
         hits: Vec<(Owner, f64)>,
         /// Which hit is selected now; holding the button steps it further back.
         index: usize,
-        /// Where the ray meets the selected hit, which a drag's plane goes through.
-        point: DVec3,
         /// Whether the hit was selected before the press.
         was_selected: bool,
         modifiers: Modifiers,
@@ -254,7 +253,7 @@ impl MalletApp {
 
     /// Runs the Selection tool's left button in a 3D view for one frame, outside
     /// mouselook and off the gizmo: picking, stepping through stacked objects, dragging
-    /// the selection and the rubber band.
+    /// the rubber band. A drag from an object ends the press and moves nothing.
     pub(super) fn select_3d(
         &mut self,
         slot: usize,
@@ -279,7 +278,6 @@ impl MalletApp {
             Press3D::Object {
                 hits,
                 index,
-                point,
                 was_selected,
                 modifiers,
                 next_cycle,
@@ -294,24 +292,17 @@ impl MalletApp {
                         let owner = hits[*index].0;
                         if editor.selection.len() > 1 {
                             editor.select_picked([owner], SelectMode::Replace);
-                        } else {
+                        } else if editor.config.transform.gizmo {
                             editor.toggle_gizmo_scale();
                         }
                     }
                     self.press_3d = None;
                 } else if moved {
-                    let (owner, point, clone) = (hits[*index].0, *point, modifiers.shift);
                     self.press_3d = None;
-                    if editor.selection.contains(&owner) {
-                        let plane = TranslationPlane::facing(point, editor.camera.forward());
-                        self.live_move = LiveMove::begin(editor, Site::Slot(slot), plane, Constraint::Free, clone, None);
-                    }
                 } else if hits.len() > 1 && now >= *next_cycle {
                     let previous = hits[*index].0;
                     *index = (*index + 1) % hits.len();
-                    let (next, distance) = hits[*index];
-                    let (origin, direction) = editor.camera.build_ray(rect, press_origin(pointer, rect));
-                    *point = origin + direction * distance;
+                    let next = hits[*index].0;
                     *next_cycle = now + CYCLE_SECONDS;
                     *cycled = true;
                     if plain(*modifiers) {
@@ -360,7 +351,7 @@ impl MalletApp {
         let (start, direction) = editor.camera.build_ray(rect, origin);
         let hits = editor.pick_ray_all_in(slot, start, direction);
         let modifiers = pointer.modifiers;
-        let Some(&(owner, distance)) = hits.first() else {
+        let Some(&(owner, _)) = hits.first() else {
             self.press_3d = Some(Press3D::Empty { slot, origin, modifiers });
             return;
         };
@@ -373,7 +364,6 @@ impl MalletApp {
             origin,
             hits,
             index: 0,
-            point: start + direction * distance,
             was_selected,
             modifiers,
             next_cycle: now + CYCLE_SECONDS,
@@ -381,9 +371,9 @@ impl MalletApp {
         });
     }
 
-    /// The cursor for the Selection tool in a 3D view: a hand over objects, a move cursor
-    /// over selected ones, and the normal arrow over empty space; while dragging, a
-    /// grabbing hand or a crosshair for the rubber band.
+    /// The cursor for the Selection tool in a 3D view: a hand over objects and the normal
+    /// arrow over empty space; while dragging, a grabbing hand for a gizmo move or a
+    /// crosshair for the rubber band.
     pub(super) fn select_cursor_3d(&mut self, slot: usize, rect: Rect, response: &Response, editor: &Editor) {
         if self.live_move.as_ref().is_some_and(|live| live.site == Site::Slot(slot)) {
             response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -407,7 +397,6 @@ impl MalletApp {
             }
         };
         let icon = match hit {
-            Some(owner) if editor.selection.contains(&owner) => egui::CursorIcon::Move,
             Some(_) => egui::CursorIcon::PointingHand,
             None => egui::CursorIcon::Default,
         };
