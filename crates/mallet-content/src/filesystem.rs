@@ -17,6 +17,11 @@ use crate::ContentError;
 /// The `gameinfo.txt` token for the engine's folder, where the base game's content lies.
 const ENGINE_PATHS: &str = "|all_source_engine_paths|";
 
+/// The archive the engines of the Alien Swarm branch and later mount on their own from
+/// every search path folder that has one, without `gameinfo.txt` naming it. Alien Swarm,
+/// Left 4 Dead 2, Portal 2 and the games built on them keep most of their content there.
+const FOLDER_ARCHIVE: &str = "pak01_dir.vpk";
+
 /// One mounted location, and which [`Source`] it belongs to.
 #[derive(Debug)]
 struct Mount {
@@ -598,7 +603,11 @@ impl GameFs {
                 SourceKind::Game
             };
             let source = self.source(&name, kind, &folder);
+            let archive = VpkArchive::open(&folder.join(FOLDER_ARCHIVE));
             self.add(Place::Folder(Folder::new(folder)), source);
+            if let Ok(archive) = archive {
+                self.add(Place::Vpk(archive), source);
+            }
             true
         } else {
             false

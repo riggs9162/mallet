@@ -214,9 +214,10 @@ fn engine_roots(game_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The archives that ship with the game itself, whose files are never packed: those its
-/// `gameinfo.txt` lists, those in the game folder, and those in the engine's
-/// `sourceengine` folder, where Garry's Mod keeps the Half-Life 2 and Counter-Strike:
-/// Source content it comes with.
+/// `gameinfo.txt` lists, those in the game folder, the `pak01_dir.vpk` of every folder
+/// it searches, which the engines of the Alien Swarm branch mount on their own, and those
+/// in the engine's `sourceengine` folder, where Garry's Mod keeps the Half-Life 2 and
+/// Counter-Strike: Source content it comes with.
 fn game_archives(game_dir: &Path) -> Vec<PathBuf> {
     let roots = engine_roots(game_dir);
     let mut archives = Vec::new();
@@ -231,6 +232,12 @@ fn game_archives(game_dir: &Path) -> Vec<PathBuf> {
         );
     }
     archives.extend(archives_in(game_dir));
+    for folder in game_folders(game_dir) {
+        let archive = folder.join("pak01_dir.vpk");
+        if archive.is_file() && !archives.contains(&archive) {
+            archives.push(archive);
+        }
+    }
     archives.extend(archives_in(&roots[0].join("sourceengine")));
     archives
 }
