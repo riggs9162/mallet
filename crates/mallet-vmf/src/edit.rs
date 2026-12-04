@@ -13,7 +13,7 @@ use glam::{DMat4, DVec3};
 use crate::geometry::Bounds;
 use crate::kv::{Block, Item};
 use crate::transform::{self, TextureLock};
-use crate::{Connection, Entity, EntityItem, Solid, SolidItem, TopLevel, Vmf};
+use crate::{Connection, Entity, EntityItem, Solid, SolidItem, TopLevel, Vmf, WORLD_CLASS};
 
 /// One reversible change to a map.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,6 +161,9 @@ pub enum EditError {
     },
     /// The world entity is part of every map and cannot be removed.
     CannotRemoveWorld,
+    /// The world is always `worldspawn`: another class would turn every world brush
+    /// into one brush entity.
+    CannotReclassWorld,
     /// A brush or entity being added has no numeric id, so it could not be undone.
     MissingId,
     /// A resize would flatten or turn a box inside out.
@@ -187,6 +190,10 @@ impl fmt::Display for EditError {
             Self::NoSuchSolid(id) => write!(f, "no brush has id {id}"),
             Self::NoSuchKey { entity, key } => write!(f, "entity {entity} has no key \"{key}\""),
             Self::CannotRemoveWorld => write!(f, "the world cannot be removed"),
+            Self::CannotReclassWorld => write!(
+                f,
+                "the world's class cannot be changed; tie the brushes to an entity instead"
+            ),
             Self::MissingId => write!(f, "the added brush or entity has no id"),
             Self::InvalidResize => write!(
                 f,
@@ -201,6 +208,14 @@ impl fmt::Display for EditError {
 }
 
 impl Error for EditError {}
+
+/// Whether setting `key` of `entity` to `value`, or removing it for `None`, would give
+/// the world a class other than `worldspawn`.
+fn reclasses_world(vmf: &Vmf, entity: u32, key: &str, value: Option<&str>) -> bool {
+    key.eq_ignore_ascii_case("classname")
+        && !value.is_some_and(|value| value.eq_ignore_ascii_case(WORLD_CLASS))
+        && vmf.world().is_some_and(|world| world.id() == Some(entity))
+}
 
 /// The brushes and entities an edit changes where they stand, by id.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -299,6 +314,9 @@ impl Edit {
     pub fn apply(&self, vmf: &mut Vmf) -> Result<Edit, EditError> {
         match self {
             Self::SetKey { entity, key, value } => {
+                if reclasses_world(vmf, *entity, key, Some(value)) {
+                    return Err(EditError::CannotReclassWorld);
+                }
                 let target = entity_mut(vmf, *entity)?;
                 let inverse = match target.get(key) {
                     Some(old) => Self::SetKey {
@@ -315,6 +333,9 @@ impl Edit {
                 Ok(inverse)
             }
             Self::RemoveKey { entity, key } => {
+                if reclasses_world(vmf, *entity, key, None) {
+                    return Err(EditError::CannotReclassWorld);
+                }
                 let target = entity_mut(vmf, *entity)?;
                 let old = target.remove(key).ok_or_else(|| EditError::NoSuchKey {
                     entity: *entity,

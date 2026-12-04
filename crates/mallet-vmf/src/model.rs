@@ -113,6 +113,18 @@ cordons
 }
 "#;
 
+/// The class of the `world` block in every map.
+pub const WORLD_CLASS: &str = "worldspawn";
+
+/// The `world` block as the world: its class is put back to `worldspawn` when a file
+/// gives it another, which would make every world brush part of one brush entity.
+fn as_world(mut world: Entity) -> Entity {
+    if !world.classname().eq_ignore_ascii_case(WORLD_CLASS) {
+        world.set("classname", WORLD_CLASS);
+    }
+    world
+}
+
 impl Vmf {
     /// An empty map with just a world, laid out the way Hammer creates new maps.
     pub fn new_map() -> Self {
@@ -131,7 +143,7 @@ impl Vmf {
             .map(|item| match item {
                 Item::Pair(pair) => Ok(TopLevel::Pair(pair)),
                 Item::Block(block) if block.name.eq_ignore_ascii_case("world") => {
-                    Entity::from_block(block).map(TopLevel::World)
+                    Entity::from_block(block).map(as_world).map(TopLevel::World)
                 }
                 Item::Block(block) if block.name.eq_ignore_ascii_case("entity") => {
                     Entity::from_block(block).map(TopLevel::Entity)
