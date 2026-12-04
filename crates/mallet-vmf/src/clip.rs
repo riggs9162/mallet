@@ -104,6 +104,9 @@ pub fn split_solid(
     let mut back = half(solid, points, material, ids).ok_or(ClipError::Uncut)?;
     let mut front = half(solid, [c, b, a], material, ids).ok_or(ClipError::Uncut)?;
     let displaced = displaced_faces(solid, &faces);
+    if displaced.len() != solid.sides().filter(|side| side.dispinfo().is_some()).count() {
+        return Err(ClipError::Displacement);
+    }
     if !displaced.is_empty() {
         fit_displacements(&mut back, &displaced)?;
         fit_displacements(&mut front, &displaced)?;
