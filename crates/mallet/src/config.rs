@@ -329,7 +329,7 @@ impl Default for TransformOptions {
             texture_scale_lock: false,
             rotation_snap: 15.0,
             snap_rotation: true,
-            gizmo: true,
+            gizmo: false,
             gizmo_mode: crate::transform::GizmoMode::Move,
             arrow_nudge: true,
             half_grid_snap: false,

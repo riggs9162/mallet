@@ -164,6 +164,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::FlipHorizontal,
     Action::FlipVertical,
     Action::ToggleTextureLock,
+    Action::ToggleGizmo,
     Action::CycleGizmoMode,
     Action::ToggleRotationSnap,
 ];
@@ -766,11 +767,8 @@ impl MalletApp {
                         reload_sounds = true;
                         ui.close_menu();
                     }
-                    let mut gizmo = editor.config.transform.gizmo;
-                    if ui.checkbox(&mut gizmo, "3D Transform Gizmo").clicked() {
-                        chosen = Some(Action::ToggleGizmo);
-                        ui.close_menu();
-                    }
+                    let gizmo = editor.config.transform.gizmo;
+                    menu_toggle(ui, &self.keymap, "3D Transform Gizmo", gizmo, Action::ToggleGizmo, &mut chosen);
                     let gizmo_mode = editor.config.transform.gizmo_mode.label();
                     let cycle_label = format!("Next Gizmo Mode (now {gizmo_mode})");
                     menu_item(ui, &self.keymap, &cycle_label, Action::CycleGizmoMode, &mut chosen);

@@ -426,6 +426,7 @@ impl KeyMap {
                 (Action::FlipHorizontal, Chord::ctrl(Key::L)),
                 (Action::FlipVertical, Chord::ctrl(Key::I)),
                 (Action::ToggleTextureLock, Chord::shift(Key::L)),
+                (Action::ToggleGizmo, Chord::key(Key::X)),
                 (Action::CycleGizmoMode, Chord::key(Key::Q)),
                 (Action::ToggleMouseLook, Chord::key(Key::Z)),
                 (Action::MoveForward, Chord::key(Key::W)),
