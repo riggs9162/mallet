@@ -263,7 +263,7 @@ fn parse_tree(tree: &[u8]) -> Option<(Vec<Folder>, Vec<Entry>, String)> {
             let path = if folder == " " {
                 String::new()
             } else {
-                normalize(folder)
+                normalize(&folder)
             };
             let number = match numbers.get(&path) {
                 Some(number) => *number,
@@ -290,10 +290,10 @@ fn parse_tree(tree: &[u8]) -> Option<(Vec<Folder>, Vec<Entry>, String)> {
                 let preload = u32::try_from(cursor.pos).ok()?;
                 cursor.skip(usize::from(preload_length))?;
                 let start = names.len();
-                names.push_str(name);
+                names.push_str(&name);
                 if extension != " " {
                     names.push('.');
-                    names.push_str(extension);
+                    names.push_str(&extension);
                 }
                 names[start..].make_ascii_lowercase();
                 found.push((
@@ -347,11 +347,16 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    fn string(&mut self) -> Option<&'a str> {
+    /// The text up to the next zero byte. Text that is not UTF-8 is read as Latin-1, which
+    /// is what the names in older archives are in.
+    fn string(&mut self) -> Option<Cow<'a, str>> {
         let length = self.data.get(self.pos..)?.iter().position(|&byte| byte == 0)?;
-        let text = std::str::from_utf8(&self.data[self.pos..self.pos + length]).ok()?;
+        let bytes = &self.data[self.pos..self.pos + length];
         self.pos += length + 1;
-        Some(text)
+        Some(match std::str::from_utf8(bytes) {
+            Ok(text) => Cow::Borrowed(text),
+            Err(_) => Cow::Owned(bytes.iter().map(|&byte| char::from(byte)).collect()),
+        })
     }
 
     fn bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
@@ -370,5 +375,21 @@ impl<'a> Cursor<'a> {
 
     fn skip(&mut self, count: usize) -> Option<()> {
         (self.pos + count <= self.data.len()).then(|| self.pos += count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_is_not_utf8_is_read_as_latin1() {
+        let mut tree = b"txt\0docs\0bug\xe9\0".to_vec();
+        tree.extend([0; 16]);
+        tree.extend(ENTRY_TERMINATOR.to_le_bytes());
+        tree.extend([0; 3]);
+        let (folders, files, names) = parse_tree(&tree).unwrap();
+        assert_eq!((folders.len(), files.len()), (1, 1));
+        assert_eq!(names, "bug\u{e9}.txt");
     }
 }
