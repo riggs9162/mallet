@@ -206,6 +206,7 @@ fn packed_material_references(job: &PackJob, folder: &Path, host: &mut dyn Host)
         job.bsp.display().to_string(),
         folder.display().to_string(),
     ]);
+    let _ = fs::remove_dir_all(folder);
     fs::create_dir_all(folder).map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
     let ran = host.run(&command, &[("VPROJECT", &job.game_dir)], job.options.verbose);
     let mut materials = Vec::new();

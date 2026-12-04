@@ -778,7 +778,8 @@ does what CompilePal's PACK step does:
   loading image, the soundscapes, the level sounds, the particle manifest, overviews and
   radar images, and `resource/roundinfo/<map>.res`.
 - Files are looked for loose in the game's content folders, in the order the game mounts
-  them: the search paths of `gameinfo.txt`, the folders in `addons` and `custom`, and the
+  them: the search paths of `gameinfo.txt`, where a path such as `addons/*` gives every folder
+  in it, and the
   folders `cfg/mount.cfg` names. Content that is only in a mounted game's VPK archive is
   taken from there. What the game itself ships is never packed.
 - BSPZip then adds the list to the BSP. BSPZip's path comes from Mallet Options > Compile
