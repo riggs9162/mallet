@@ -143,7 +143,7 @@ impl Vmf {
             .map(|item| match item {
                 Item::Pair(pair) => Ok(TopLevel::Pair(pair)),
                 Item::Block(block) if block.name.eq_ignore_ascii_case("world") => {
-                    Entity::from_block(block).map(as_world).map(TopLevel::World)
+                    Entity::from_block(block).map(TopLevel::World)
                 }
                 Item::Block(block) if block.name.eq_ignore_ascii_case("entity") => {
                     Entity::from_block(block).map(TopLevel::Entity)
@@ -154,8 +154,16 @@ impl Vmf {
         Ok(Self::with_items(items))
     }
 
-    /// A document made of these top-level items, in file order.
+    /// A document made of these top-level items, in file order. The world is always
+    /// `worldspawn`, whatever class the items give it.
     pub fn with_items(items: Vec<TopLevel>) -> Self {
+        let items = items
+            .into_iter()
+            .map(|item| match item {
+                TopLevel::World(world) => TopLevel::World(as_world(world)),
+                other => other,
+            })
+            .collect();
         Self {
             items,
             index: crate::index::IdIndex::default(),
