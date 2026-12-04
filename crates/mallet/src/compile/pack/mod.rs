@@ -387,6 +387,15 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
             &format!("{} files were unpacked from the archives of mounted games", sources.extracted()),
         );
     }
+    if sources.identical() > 0 {
+        host.note(
+            Note::Info,
+            &format!(
+                "{} loose files are the same as the game's own and were left out",
+                sources.identical()
+            ),
+        );
+    }
     let extras: Vec<&str> = [
         (content.nav.is_some(), "nav mesh"),
         (content.soundscape.is_some(), "soundscapes"),
@@ -511,7 +520,7 @@ mod tests {
         let addon = game.join("addons").join("content");
         write(
             &addon.join("materials/custom/wall.vmt"),
-            "LightmappedGeneric\n{\n\t$basetexture custom/wall\n\t$bumpmap shared/normal\n\t$detail stock/tex\n}\n",
+            "LightmappedGeneric\n{\n\t$basetexture custom/wall\n\t$bumpmap shared/normal\n\t$detail stock/tex\n\t$envmapmask stock/changed\n}\n",
         );
         write(&addon.join("materials/custom/wall.vtf"), b"vtf");
         write(
@@ -520,6 +529,8 @@ mod tests {
         );
         write(&game.join("maps").join(format!("{name}.nav")), b"nav");
         write(&mount.join("sound/amb/a.wav"), b"wav");
+        write(&mount.join("materials/stock/tex.vtf"), b"stock");
+        write(&mount.join("materials/stock/changed.vtf"), b"mine!");
         write_archive(
             &mount.join("hl2_pak_dir.vpk"),
             &[
@@ -529,7 +540,10 @@ mod tests {
         );
         write_archive(
             &root.join("sourceengine").join("hl2_misc_dir.vpk"),
-            &[("materials/stock", "tex", "vtf", b"stock")],
+            &[
+                ("materials/stock", "changed", "vtf", b"stock"),
+                ("materials/stock", "tex", "vtf", b"stock"),
+            ],
         );
         let entities = concat!(
             "{\n\"classname\" \"worldspawn\"\n}\n",
@@ -553,8 +567,9 @@ mod tests {
         };
         let mut host = Recorder::default();
         let summary = run(&job, &mut host, &|| false).unwrap().unwrap();
-        assert!(summary.starts_with("Packed 5 files"), "{summary}");
-        let internal: Vec<String> = listed(&job).into_iter().map(|(internal, _)| internal).collect();
+        assert!(summary.starts_with("Packed 6 files"), "{summary}");
+        let mut internal: Vec<String> = listed(&job).into_iter().map(|(internal, _)| internal).collect();
+        internal.sort();
         assert_eq!(
             internal,
             [
@@ -562,23 +577,30 @@ mod tests {
                 "materials/CUSTOM/WALL.vmt".to_owned(),
                 "materials/custom/wall.vtf".to_owned(),
                 "materials/shared/normal.vtf".to_owned(),
+                "materials/stock/changed.vtf".to_owned(),
                 "sound/amb/a.wav".to_owned(),
             ]
         );
-        let unpacked = &listed(&job)[3].1;
+        let files = listed(&job);
+        let unpacked = &files.iter().find(|(internal, _)| internal.ends_with("normal.vtf")).unwrap().1;
         assert!(unpacked.contains("mallet_pack"), "{unpacked}");
         assert_eq!(fs::read(unpacked).unwrap(), b"normal");
         assert_eq!(host.commands.len(), 2);
         assert_eq!(host.commands[0].args[0], "-extractfiles");
         assert_eq!(host.commands[1], job.command());
         assert!(host.notes.iter().all(|(kind, _)| *kind == Note::Info), "{:?}", host.notes);
+        assert!(
+            host.notes.iter().any(|(_, text)| text.starts_with("1 loose files are the same")),
+            "{:?}",
+            host.notes
+        );
 
         job.options.skip_mounted_archives = true;
         job.options.dry_run = true;
         job.options.exclude_folders.clear();
         let mut host = Recorder::default();
         let summary = run(&job, &mut host, &|| false).unwrap().unwrap();
-        assert!(summary.starts_with("Listed 5 files"), "{summary}");
+        assert!(summary.starts_with("Listed 6 files"), "{summary}");
         let internal: Vec<String> = listed(&job).into_iter().map(|(internal, _)| internal).collect();
         assert!(internal.contains(&"materials/custom/other.vmt".to_owned()));
         assert!(!internal.contains(&"materials/shared/normal.vtf".to_owned()));

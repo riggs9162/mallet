@@ -1,9 +1,10 @@
 //! Where the pack step looks for content: the game's loose folders in search order, then
 //! the archives of the games mounted into it.
 //!
-//! A file found loose is packed from where it lies. A file found only in a mounted game's
-//! archive is unpacked into a work folder first, unless the game ships it in an archive
-//! of its own, as every player has those already.
+//! A file found loose is packed from where it lies, unless it is a copy of a file the game
+//! ships in an archive of its own: every player has those already. A file found only in a
+//! mounted game's archive is unpacked into a work folder first, again unless the game
+//! ships it.
 
 use std::collections::HashMap;
 use std::fs;
@@ -54,12 +55,19 @@ impl Root {
     }
 }
 
+/// The archives the game itself ships, opened when the first file is looked for in them.
+#[derive(Debug)]
+struct Shipped {
+    paths: Vec<PathBuf>,
+    archives: Option<Vec<VpkArchive>>,
+    /// Whether a loose file is a copy of the game's own, by the loose file's path.
+    copies: HashMap<String, bool>,
+}
+
 /// The archives of mounted games, opened when the first file is looked for in them.
 #[derive(Debug)]
 struct Mounted {
-    game_paths: Vec<PathBuf>,
     mounted_paths: Vec<PathBuf>,
-    game: Option<Vec<VpkArchive>>,
     mounted: Option<Vec<VpkArchive>>,
     folder: PathBuf,
     lookups: HashMap<String, Option<String>>,
@@ -71,7 +79,9 @@ struct Mounted {
 pub struct Sources {
     game_dir: PathBuf,
     roots: Vec<Root>,
+    shipped: Shipped,
     mounted: Option<Mounted>,
+    identical: usize,
     /// Problems met while looking for content, for the compile log.
     pub warnings: Vec<String>,
 }
@@ -330,8 +340,8 @@ impl Sources {
         }
 
         let _ = fs::remove_dir_all(work_folder);
+        let game_paths = game_archives(game_dir);
         let mounted = options.mounted_archives.then(|| {
-            let game_paths = game_archives(game_dir);
             let is_game = |path: &PathBuf| {
                 game_paths
                     .iter()
@@ -346,9 +356,7 @@ impl Sources {
                 }
             }
             Mounted {
-                game_paths,
                 mounted_paths,
-                game: None,
                 mounted: None,
                 folder: work_folder.to_owned(),
                 lookups: HashMap::new(),
@@ -358,7 +366,13 @@ impl Sources {
         Self {
             game_dir: game_dir.to_owned(),
             roots,
+            shipped: Shipped {
+                paths: game_paths,
+                archives: None,
+                copies: HashMap::new(),
+            },
             mounted,
+            identical: 0,
             warnings,
         }
     }
@@ -382,6 +396,11 @@ impl Sources {
         self.mounted.as_ref().map_or(0, |mounted| mounted.extracted)
     }
 
+    /// How many loose files were left out so far as copies of the game's own.
+    pub fn identical(&self) -> usize {
+        self.identical
+    }
+
     /// Where a game file lies loose: in the first folder that has it.
     pub fn loose(&mut self, path: &str) -> Option<String> {
         let relative = sanitize(path);
@@ -392,20 +411,30 @@ impl Sources {
     }
 
     /// Where a game file can be packed from: the first loose folder that has it, or else a
-    /// copy unpacked from the first mounted game's archive that has it.
+    /// copy unpacked from the first mounted game's archive that has it. A loose file that
+    /// is the same, byte for byte, as the one the game ships is not packed.
     pub fn file(&mut self, path: &str) -> Option<String> {
-        if let Some(file) = self.loose(path) {
-            return Some(file);
-        }
         let relative = normalize(&sanitize(path));
         if relative.is_empty() {
             return None;
+        }
+        if let Some(file) = self.loose(path) {
+            let copy = match self.shipped.copies.get(&file) {
+                Some(&known) => known,
+                None => {
+                    let copy = self.shipped.is_copy(&relative, Path::new(&file), &mut self.warnings);
+                    self.shipped.copies.insert(file.clone(), copy);
+                    self.identical += usize::from(copy);
+                    copy
+                }
+            };
+            return (!copy).then_some(file);
         }
         let mounted = self.mounted.as_mut()?;
         if let Some(known) = mounted.lookups.get(&relative) {
             return known.clone();
         }
-        let found = mounted.unpack(&relative, &mut self.warnings);
+        let found = mounted.unpack(&relative, &mut self.shipped, &mut self.warnings);
         mounted.lookups.insert(relative, found.clone());
         found
     }
@@ -482,15 +511,35 @@ fn open_archives(paths: &[PathBuf], warnings: &mut Vec<String>) -> Vec<VpkArchiv
     archives
 }
 
+impl Shipped {
+    fn archives(&mut self, warnings: &mut Vec<String>) -> &[VpkArchive] {
+        let paths = &self.paths;
+        self.archives.get_or_insert_with(|| open_archives(paths, warnings))
+    }
+
+    fn contains(&mut self, path: &str, warnings: &mut Vec<String>) -> bool {
+        self.archives(warnings).iter().any(|archive| archive.contains(path))
+    }
+
+    /// Whether the loose `file` has the same bytes as the game's own file at `path`. A file
+    /// that cannot be read counts as different, so it is packed.
+    fn is_copy(&mut self, path: &str, file: &Path, warnings: &mut Vec<String>) -> bool {
+        let Some(archive) = self.archives(warnings).iter().find(|archive| archive.contains(path)) else {
+            return false;
+        };
+        let same_size = fs::metadata(file).is_ok_and(|loose| Some(loose.len()) == archive.size(path));
+        same_size
+            && match (fs::read(file), archive.read(path)) {
+                (Ok(loose), Ok(Some(shipped))) => loose == shipped,
+                _ => false,
+            }
+    }
+}
+
 impl Mounted {
     /// Unpacks a file from the first mounted archive that has it, unless the game ships it.
-    fn unpack(&mut self, path: &str, warnings: &mut Vec<String>) -> Option<String> {
-        if self.mounted_paths.is_empty() {
-            return None;
-        }
-        let game_paths = &self.game_paths;
-        let game = self.game.get_or_insert_with(|| open_archives(game_paths, warnings));
-        if game.iter().any(|archive| archive.contains(path)) {
+    fn unpack(&mut self, path: &str, shipped: &mut Shipped, warnings: &mut Vec<String>) -> Option<String> {
+        if self.mounted_paths.is_empty() || shipped.contains(path, warnings) {
             return None;
         }
         let mounted_paths = &self.mounted_paths;

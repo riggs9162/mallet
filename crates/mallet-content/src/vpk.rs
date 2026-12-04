@@ -143,6 +143,12 @@ impl VpkArchive {
         self.find(path).is_some()
     }
 
+    /// How many bytes a file has, or `None` when the archive does not hold it.
+    pub fn size(&self, path: &str) -> Option<u64> {
+        self.find(path)
+            .map(|entry| u64::from(entry.preload_length) + u64::from(entry.length))
+    }
+
     /// Reads a file, or returns `None` when the archive does not hold it.
     pub fn read(&self, path: &str) -> Result<Option<Vec<u8>>, ContentError> {
         self.read_range(path, 0, u64::MAX)

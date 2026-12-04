@@ -770,7 +770,8 @@ models, sounds, scripts and files they name, using the key lists in `pack/keys`;
 `pack::map` adds the files that go with a map by name; `pack::assets` reads what a model,
 material, particle file, soundscape or script refers to; `pack::sources` finds a file
 loose in the game's content folders or unpacks it from a mounted game's VPK, and knows
-which files the game itself ships; and `pack::pak` follows every file to what it needs
+which files the game itself ships, leaving out a loose file that has the same bytes as
+the game's own; and `pack::pak` follows every file to what it needs
 and writes BSPZip's list, two lines per file. Work files go to `mallet_pack/<map>` in the
 temporary folder. BSPZip runs from its own folder with `VPROJECT` set to the game folder,
 first with `-extractfiles`, so materials already in the BSP are followed too, then with

@@ -781,7 +781,9 @@ does what CompilePal's PACK step does:
   them: the search paths of `gameinfo.txt`, where a path such as `addons/*` gives every folder
   in it, and the
   folders `cfg/mount.cfg` names. Content that is only in a mounted game's VPK archive is
-  taken from there. What the game itself ships is never packed.
+  taken from there. What the game itself ships is never packed, and neither is a loose
+  file that is a byte-for-byte copy of it, such as game content unpacked into a mounted
+  folder. A loose file that differs from the game's own is packed, as it replaces it.
 - BSPZip then adds the list to the BSP. BSPZip's path comes from Mallet Options > Compile
   tools; both the game's `bspzip` and `bspzipplusplus` work.
 
