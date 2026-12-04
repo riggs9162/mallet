@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use glam::DVec3;
+use glam::{DQuat, DVec3};
 
 use crate::geometry::Bounds;
 use crate::kv::{Block, Item, Pair};
@@ -1290,9 +1290,16 @@ fn grid_normals(grid: &Grid, points: &[DVec3], facing: DVec3) -> Vec<DVec3> {
 /// patches that meet move alike where they meet. `rockiness`, from 0 to 1, makes the
 /// bumps smaller and rougher; `seed` picks the pattern. Returns the indices of the
 /// patches that changed.
+///
+/// Gradient noise is zero on its own lattice, and a map's vertices sit on a grid of
+/// powers of two, as the noise's octaves do. Read straight, every vertex of a coarse
+/// displacement on the grid would land on the lattice and rise by exactly half the range.
+/// So each octave reads the noise turned by [`NOISE_TURN`] and shifted by a fraction of a
+/// cell, which no grid lines up with.
 pub fn noise(patches: &mut [Patch], min: f64, max: f64, rockiness: f64, seed: u32) -> Vec<usize> {
     let rockiness = rockiness.clamp(0.0, 1.0);
     let field = Perlin::new(seed);
+    let turn = DQuat::from_axis_angle(NOISE_AXIS.normalize(), NOISE_TURN);
     let base = 1.0 / (32.0 + 480.0 * (1.0 - rockiness));
     let persistence = 0.3 + 0.4 * rockiness;
     let mut changed = Vec::new();
@@ -1303,8 +1310,9 @@ pub fn noise(patches: &mut [Patch], min: f64, max: f64, rockiness: f64, seed: u3
             let mut weight = 1.0;
             let mut frequency = base;
             let mut weights = 0.0;
-            for _ in 0..4 {
-                total += field.sample(surface.flat[vertex] * frequency) * weight;
+            for octave in 0..4 {
+                let shift = NOISE_SHIFT * (octave + 1) as f64;
+                total += field.sample(turn * (surface.flat[vertex] * frequency) + shift) * weight;
                 weights += weight;
                 weight *= persistence;
                 frequency *= 2.0;
@@ -1319,6 +1327,14 @@ pub fn noise(patches: &mut [Patch], min: f64, max: f64, rockiness: f64, seed: u3
     }
     changed
 }
+
+/// The axis Noise turns its noise about, so its lattice never lines up with the map grid.
+const NOISE_AXIS: DVec3 = DVec3::new(1.0, 2.0, 3.0);
+/// How far, in radians, Noise turns its noise.
+const NOISE_TURN: f64 = 0.61;
+/// How far, in noise cells, each octave of Noise is shifted off the lattice, times the
+/// octave's number from 1.
+const NOISE_SHIFT: DVec3 = DVec3::new(0.318, 0.577, 0.141);
 
 /// Ken Perlin's improved gradient noise, with a permutation picked by a seed.
 struct Perlin {
