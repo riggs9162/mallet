@@ -2587,13 +2587,15 @@ impl LitState {
     }
 
     /// Draws the lit map into the camera's pass: faces, props, the selection's tint,
-    /// translucent faces and props, then glows.
+    /// translucent faces and props, then glows. Chunks in the cells of `occluded` are
+    /// left out.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw<'a>(
         &'a self,
         renderer: &'a Renderer3D,
         pass: &mut wgpu::RenderPass<'a>,
         planes: &[Vec4; 6],
+        occluded: &HashSet<[i32; 3]>,
         hidden: &dyn Fn(&str) -> bool,
         tinted: &[&'a FaceMesh],
         translucent: Option<&'a Translucent>,
@@ -2612,6 +2614,7 @@ impl LitState {
                 for chunk in mesh.chunks.iter().filter(|chunk| {
                     skipped.is_none_or(|cells| !cells.contains(&chunk.cell))
                         && box_visible(planes, chunk.min, chunk.max)
+                        && !occluded.contains(&chunk.cell)
                 }) {
                     pass.set_vertex_buffer(0, mesh.buffer_of(chunk).slice(..));
                     stats.chunks_drawn += 1;

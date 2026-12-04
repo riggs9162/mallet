@@ -2747,6 +2747,7 @@ impl Editor {
             skybox_3d: self.config.view.skybox_3d,
             prop_fades: self.config.view.prop_fades,
             model_lods: self.config.view.model_lods,
+            occlusion: self.config.view.occlusion_culling,
         }
     }
 
@@ -2774,8 +2775,11 @@ impl Editor {
             filter,
         );
         let mut rounds = 0;
-        while (gpu.textures_loading() > 0 || gpu.lighting_pending()) && rounds < SCREENSHOT_ROUNDS {
+        while (gpu.textures_loading() > 0 || gpu.lighting_pending() || gpu.occlusion_pending(slot))
+            && rounds < SCREENSHOT_ROUNDS
+        {
             gpu.finish_loading();
+            gpu.finish_occlusion();
             gpu.render(
                 slot,
                 style,

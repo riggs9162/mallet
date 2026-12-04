@@ -1129,6 +1129,9 @@ pub struct ViewOptions {
     /// Draw props with the simpler level-of-detail meshes their models carry as they get
     /// smaller on screen, at the distances the game switches them.
     pub model_lods: bool,
+    /// Leave out brush faces and props in the 3D views that are wholly hidden behind
+    /// what is in front of them.
+    pub occlusion_culling: bool,
     /// Draw editor-only helpers in the 3D views: point entity boxes, editor sprites and
     /// the editor models some classes show.
     pub helpers: bool,
@@ -1193,6 +1196,7 @@ impl Default for ViewOptions {
             skybox_3d: true,
             prop_fades: true,
             model_lods: true,
+            occlusion_culling: true,
             draw_distance: crate::view3d::DEFAULT_DRAW_DISTANCE,
             fov: crate::view3d::DEFAULT_FOV,
             camera_preview: true,

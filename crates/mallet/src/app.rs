@@ -1449,6 +1449,9 @@ impl MalletApp {
                 if editor.gpu.as_ref().is_some_and(|gpu| gpu.textures_loading() > 0) {
                     ctx.request_repaint_after(Duration::from_millis(50));
                 }
+                if editor.gpu.as_ref().is_some_and(|gpu| gpu.occlusion_pending(slot)) {
+                    ctx.request_repaint();
+                }
                 if editor.gpu.as_ref().is_some_and(|gpu| gpu.sprites_animating(slot)) {
                     ctx.request_repaint_after(Duration::from_millis(33));
                 }

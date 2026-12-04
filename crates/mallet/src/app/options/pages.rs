@@ -419,6 +419,12 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             "Draw models' simpler levels of detail as they get small on screen, at the distances the game switches them.",
             &mut view.model_lods,
         );
+        form.toggle(
+            ui,
+            "Occlusion culling",
+            "Skip brushes and props hidden behind what is in front of them. They can show a frame late as the camera moves.",
+            &mut view.occlusion_culling,
+        );
         form.toggle(ui, "Net graph", "Show frame timings in the 3D view.", &mut view.net_graph);
     });
     form.card(ui, "Camera", |ui, form| {

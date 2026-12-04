@@ -12,6 +12,7 @@
 
 mod glow;
 mod lit;
+mod occlusion;
 mod sky;
 mod skybox3d;
 mod smoke;
@@ -125,6 +126,10 @@ pub struct ViewFilter {
     pub prop_fades: bool,
     /// Draw props with their models' lower levels of detail as they get small on screen.
     pub model_lods: bool,
+    /// Leave out chunks of brush faces and props that sit wholly behind what the view
+    /// already drew. Their return lags a frame or more behind the camera, so only views
+    /// that are drawn again until [`Renderer3D::occlusion_pending`] clears may set it.
+    pub occlusion: bool,
 }
 
 /// One corner of a brush face on the GPU. The textured view shades it by its normal, as
@@ -676,6 +681,10 @@ pub struct RenderStats {
     pub triangles_drawn: usize,
     pub models: usize,
     pub models_drawn: usize,
+    /// Chunks in view that occlusion culling left out.
+    pub chunks_occluded: usize,
+    /// Props in view that occlusion culling left out.
+    pub models_occluded: usize,
 }
 
 /// A material loaded on a worker thread, by its key: its texture ready to upload and what
@@ -705,6 +714,10 @@ pub struct Renderer3D {
     started: Instant,
     /// Which slots drew sprites that change over time in their latest draw.
     animating: [bool; 4],
+    /// The queries occlusion culling asks the graphics card, shared by every slot.
+    occlusion_queries: occlusion::Queries,
+    /// What each slot's view is known to hide.
+    occlusion: [occlusion::SlotOcclusion; 4],
     /// The running smoke of each `func_smokevolume`, by entity id.
     smoke: HashMap<u32, smoke::SmokeSim>,
     /// The time, in seconds since [`Self::started`], the smoke was last run to.
@@ -956,6 +969,8 @@ impl Renderer3D {
             skybox: None,
             started: Instant::now(),
             animating: [false; 4],
+            occlusion_queries: occlusion::Queries::new(device, &uniform_layout),
+            occlusion: Default::default(),
             smoke: HashMap::new(),
             smoke_time: 0.0,
             gpu_models: HashMap::new(),
@@ -1047,6 +1062,18 @@ impl Renderer3D {
     /// shadow maps to draw or luxels to bake.
     pub fn lighting_pending(&self) -> bool {
         self.lit.as_ref().is_some_and(lit::LitState::pending)
+    }
+
+    /// Whether slot `slot` is still waiting to hear what its latest draw hid, so it
+    /// should be looked at again soon.
+    pub fn occlusion_pending(&self, slot: usize) -> bool {
+        self.occlusion.get(slot).is_some_and(occlusion::SlotOcclusion::pending)
+    }
+
+    /// Waits for the graphics card to answer every occlusion query asked so far, so a
+    /// screenshot's next draw knows what is hidden.
+    pub fn finish_occlusion(&self) {
+        self.device.poll(wgpu::Maintain::Wait);
     }
 
     /// Whether slot `slot` showed sprites that change over time in its latest draw, so it
@@ -1217,9 +1244,16 @@ impl Renderer3D {
             .as_ref()
             .filter(|_| lit)
             .map(|state| state.fingerprint(scene, lighting));
+        let culling = textured && filter.occlusion;
+        if culling {
+            self.occlusion[slot].poll(&self.device);
+        } else {
+            self.occlusion[slot].reset();
+        }
         let look = view_style::current();
         let signature = signature(|hasher| {
             (slot, style, size, filter).hash(hasher);
+            self.occlusion[slot].version().hash(hasher);
             look.hash(hasher);
             (
                 scene.geometry_generation,
@@ -1324,6 +1358,14 @@ impl Renderer3D {
         let aspect = size[0] as f32 / size[1] as f32;
         let matrix = view_projection(camera, aspect);
         let planes = frustum_planes(matrix);
+        let mut occlusion_frame =
+            culling.then(|| self.occlusion[slot].frame(matrix, crate::view3d::NEAR as f32));
+        let occlusion_view = self::signature(|hasher| {
+            (style, size, filter, scene.geometry_generation, scene.selection_generation, self.textures_version)
+                .hash(hasher);
+            matrix.to_cols_array().map(f32::to_bits).hash(hasher);
+            format!("{overlay:?}").hash(hasher);
+        });
         let helpers = filter.helpers;
         let sprites = if textured && helpers {
             let mut faces = self.sprite_faces(scene, overlay, camera);
@@ -1348,13 +1390,22 @@ impl Renderer3D {
         };
         let skybox_drawn = skybox.as_ref().map(|view| {
             let (instances, see_through) =
-                self.model_instances(scene, overlay, &view.planes, false, Some(&view.bounds), &detail.from(view.eye), &mut stats);
+                self.model_instances(
+                    scene,
+                    overlay,
+                    &view.planes,
+                    false,
+                    Some(&view.bounds),
+                    &detail.from(view.eye),
+                    None,
+                    &mut stats,
+                );
             let faces = self.skybox.as_ref().map_or(&[][..], |faces| &faces.translucent[..]);
             let translucent = self.sorted_translucent(faces.iter(), &see_through, view.eye, &view.planes);
             (instances, translucent)
         });
         let (instances, see_through_props) = if textured {
-            self.model_instances(scene, overlay, &planes, helpers, None, &detail, &mut stats)
+            self.model_instances(scene, overlay, &planes, helpers, None, &detail, occlusion_frame.as_mut(), &mut stats)
         } else {
             (None, Vec::new())
         };
@@ -1475,6 +1526,7 @@ impl Renderer3D {
                 }
             }
         }
+        let occluded_chunks = self.occluded_chunks(&planes, occlusion_frame.as_mut(), &mut stats);
         {
             let mut pass = if skybox_drawn.is_some() {
                 over_skybox_pass(&mut encoder, target)
@@ -1501,6 +1553,7 @@ impl Renderer3D {
                         for chunk in mesh.chunks.iter().filter(|chunk| {
                             skipped.is_none_or(|cells| !cells.contains(&chunk.cell))
                                 && box_visible(&planes, chunk.min, chunk.max)
+                                && !occluded_chunks.contains(&chunk.cell)
                         }) {
                             pass.set_vertex_buffer(0, mesh.buffer_of(chunk).slice(..));
                             stats.chunks_drawn += 1;
@@ -1542,6 +1595,7 @@ impl Renderer3D {
                             self,
                             &mut pass,
                             &planes,
+                            &occluded_chunks,
                             &hidden,
                             &tinted_meshes,
                             translucent.as_ref(),
@@ -1589,7 +1643,14 @@ impl Renderer3D {
         if let Some(props) = &glow_props {
             self.draw_selection_glow(&mut encoder, slot, props, look.selection_3d);
         }
+        let asked = occlusion_frame.map(|frame| {
+            let target = self.targets[slot].as_ref().expect("target was just created");
+            self.occlusion_queries.ask(&self.device, &mut encoder, target, frame.boxes())
+        });
         self.queue.submit([encoder.finish()]);
+        if let Some(asked) = asked {
+            self.occlusion[slot].submitted(asked, occlusion_view);
+        }
         if textured {
             self.stats = stats;
         }
@@ -1930,7 +1991,8 @@ impl Renderer3D {
     /// see-through meshes, to be sorted with the see-through faces.
     ///
     /// `detail` leaves out props past their fade distance and picks each prop's level of
-    /// detail by how far it is from the eye.
+    /// detail by how far it is from the eye. `culling` leaves out props that occlusion
+    /// culling found hidden.
     #[allow(clippy::too_many_arguments)]
     fn model_instances(
         &self,
@@ -1940,6 +2002,7 @@ impl Renderer3D {
         helpers: bool,
         within: Option<&mallet_vmf::geometry::Bounds>,
         detail: &PropDetail,
+        mut culling: Option<&mut occlusion::Frame>,
         stats: &mut RenderStats,
     ) -> (Option<Batches>, Vec<PropInView>) {
         let mut by_model: HashMap<&str, Vec<(ModelInstanceData, Vec3)>> = HashMap::new();
@@ -1979,6 +2042,13 @@ impl Renderer3D {
             let Some(key) = detail.key(&instance.key, model, instance.fade_max, origin) else {
                 continue;
             };
+            let occluded = culling
+                .as_deref_mut()
+                .is_some_and(|frame| frame.prop_hidden(bounds.min.as_vec3(), bounds.max.as_vec3(), mesh.selected));
+            if occluded {
+                stats.models_occluded += 1;
+                continue;
+            }
             stats.models_drawn += 1;
             let [red, green, blue] = if mesh.instanced { INSTANCE_TINT } else { [1.0; 3] };
             by_model.entry(key).or_default().push((
@@ -2779,6 +2849,32 @@ impl Renderer3D {
         let rebuilt = self.cell_faces(kept, None, 0.0, true);
         let mesh = self.upload_cells(&rebuilt);
         self.drag_faces = Some(DragFaces { key, cells, mesh });
+    }
+
+    /// The cells of the chunks in view that occlusion culling leaves out of this frame;
+    /// none without `frame`. Every chunk in view is asked about again once it is drawn.
+    fn occluded_chunks(
+        &self,
+        planes: &[Vec4; 6],
+        frame: Option<&mut occlusion::Frame>,
+        stats: &mut RenderStats,
+    ) -> HashSet<[i32; 3]> {
+        let mut occluded = HashSet::new();
+        let Some(frame) = frame else {
+            return occluded;
+        };
+        for (mesh, skipped) in self.opaque_faces() {
+            let in_view = mesh.chunks.iter().filter(|chunk| {
+                skipped.is_none_or(|cells| !cells.contains(&chunk.cell)) && box_visible(planes, chunk.min, chunk.max)
+            });
+            for chunk in in_view {
+                if frame.chunk_hidden(chunk.cell, chunk.min, chunk.max) {
+                    occluded.insert(chunk.cell);
+                    stats.chunks_occluded += 1;
+                }
+            }
+        }
+        occluded
     }
 
     /// The opaque map faces to draw, each with the chunks of it to leave out: all of

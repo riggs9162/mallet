@@ -20,7 +20,7 @@ use super::model_browser::Pick;
 use super::soundscape_browser::list_steps;
 use super::MalletApp;
 use crate::editor::{Editor, Tool};
-use crate::render3d::{CameraStyle, LightingInput, Renderer3D};
+use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{Overlay, Scene};
 use crate::view3d::Camera3D;
 
@@ -1213,7 +1213,10 @@ fn render_preview(
         options: &editor.config.lighting,
         texture_lights: &editor.texture_lights,
     };
-    let filter = editor.view_filter();
+    let filter = ViewFilter {
+        occlusion: false,
+        ..editor.view_filter()
+    };
     let renderer = target
         .gpu
         .get_or_insert_with(|| super::new_renderer(target.render_state));

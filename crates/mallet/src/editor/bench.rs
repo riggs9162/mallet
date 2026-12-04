@@ -7,7 +7,8 @@
 //! It mounts the game folder from the saved settings, opens the map, renders the 3D view
 //! and the three 2D views on the first graphics card wgpu finds, and prints how long each
 //! frame took with the GPU work finished. The camera moves a little every frame, as it
-//! does while flying, so no frame is served from the renderer's cache.
+//! does while flying, so no frame is served from the renderer's cache. Setting
+//! `MALLET_BENCH_OCCLUSION` turns occlusion culling on for the 3D view.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -17,7 +18,7 @@ use glam::DVec3;
 
 use super::Editor;
 use crate::config::Config;
-use crate::render3d::{CameraStyle, LightingInput, Renderer3D};
+use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::ModelWires;
 
 /// Runs a future that wgpu completes without needing an executor.
@@ -123,7 +124,10 @@ fn bench_renderer() {
     editor.camera.far = editor.config.view.draw_distance;
 
     let overlay = editor.display_overlay();
-    let filter = editor.view_filter();
+    let filter = ViewFilter {
+        occlusion: std::env::var_os("MALLET_BENCH_OCCLUSION").is_some(),
+        ..editor.view_filter()
+    };
     let lighting_options = editor.config.lighting.clone();
     let texture_lights = editor.texture_lights.clone();
     let lighting = LightingInput {
