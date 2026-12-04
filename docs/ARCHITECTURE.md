@@ -755,6 +755,23 @@ fixed, so each face becomes its displacement's vertex grid; the result goes into
 and offset normals, under any painted distances. `noise` adds fractal Perlin noise read at
 each vertex's flat spot, so patches still meet where they share an edge.
 
+`displacement::resample` fits a displacement onto a four-cornered face inside its old one,
+or the same one, at any power: each new vertex is placed on the old grid by inverse
+bilinear and takes the position, alpha and blend of the old triangle covering it. The
+clipping tool uses it for cut faces and `Editor::set_displacement_power` for the Power
+attribute, so a power change keeps the shape; going up keeps every old vertex exactly.
+
+`displacement::terrain` holds the tools that treat the selection as one stretch of
+terrain. `relax` is Laplacian smoothing along each face's normal: every pass moves each
+vertex towards the average of its eight neighbours, and vertices on an edge two patches
+share (found by the weld keys of their flat spots) average over both. Edges no other patch
+shares are locked, so the selection's outer edge stays put, and the patches are sewn
+afterwards. `blend_by_rule` paints a `BlendRule`: a measure (slope in degrees from the
+vertex normal, or world height), a from and to range read through smoothstep, and a
+strength, mixed into the alpha of a two-texture blend or the weights of a four-texture one
+so that rules layer. `Displacement::reset_shape` and `reset_alpha` put a displacement back
+as Create leaves it, one half at a time.
+
 `displacement::sculpt` is Hammer's Sculpt tool, whose brush is a circle on the screen: it
 takes a `project` function from world points to the screen, so it is tested without a
 camera. Push weighs each vertex by how far its projection is from the brush's centre, full

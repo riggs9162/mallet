@@ -668,6 +668,25 @@ Displacement tab:
   3 or 4, for 5, 9 or 17 vertices a side. **Destroy** turns displacements back into plain
   faces. Elevation lifts a whole displacement off its face, and Scale multiplies how far
   every vertex is moved.
+- **Power** under Attributes changes the power of displacements you have already made:
+  click 2, 3 or 4. Each keeps its shape, alpha and blend. Going up loses nothing; going down
+  keeps what the coarser grid can hold. Below it, **No physics**, **No hull** and **No ray**
+  set Hammer's collision flags: physics objects, players and NPCs, or bullets pass through
+  the displacement.
+- **Reset shape** flattens the selected displacements onto their faces and keeps their
+  alpha; **Reset alpha** shows the first texture all over them again and keeps their shape.
+- **Smooth** evens out the selected displacements as one surface, across the edges they
+  share, so a sculpted hillside loses its lumps without its overall shape. Strength sets
+  how far each vertex moves towards its neighbours each pass, and Passes how many passes
+  run. The outer edge of the selection stays where it is, so terrain keeps meeting the
+  walls around it.
+- **Blend by** paints a texture where the surface is steep (Slope, in degrees from level
+  ground) or high (Height, in world units): nothing below From, full strength from To on,
+  fading in between, times Strength. Paint picks the texture: First or Second of a
+  two-texture blend, or Texture 1 to 4 of a four-texture blend such as
+  Lightmapped_4WayBlend. Each Apply mixes into what is painted already, so rules layer:
+  Reset alpha, rock on slopes from 30° to 45°, then snow above a height. Set To below From
+  to paint low or level ground instead.
 - **Paint Geometry** sculpts the selected displacements: drag over them in the 3D view, the
   left button raising and the right lowering, with the yellow circle showing the brush.
   Raise To moves vertices to the distance from their face, and Smooth evens them out. The
@@ -697,7 +716,9 @@ Displacement tab:
 
 View > Displacement Edge Collapse marks in pink the vertices the compiler will leave out
 where a displacement meets a neighbour of a lower power, so no cracks open there, as
-Hammer's toolbar button of that name does.
+Hammer's toolbar button of that name does. View > Walkable Displacement Triangles tints
+the triangles of displacements near the camera red where they are too steep to walk on and
+yellow where they are too steep to build on, as Hammer tags them.
 
 Displacements move, rotate, copy and paste with their brushes and keep their painted
 shape and alpha. The Clipping tool cuts displacement brushes too: a displaced face the cut
