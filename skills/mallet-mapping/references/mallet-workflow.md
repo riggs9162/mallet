@@ -139,8 +139,12 @@ Never leave a prop floating or sunk: always derive Z from a trace, never from a 
    (`power: 3` by default; 2 for flat ground, 4 only where the shape needs it).
 2. Shape with `paint_displacement` (world-space points, good for programmatic terrain),
    `sculpt_displacement` (screen-space strokes on the camera view) and
-   `edit_displacements` (`noise`, `subdivide`, `sew`).
-3. Blend textures with `paint_displacement` `mode: "alpha"` on a blend material.
+   `edit_displacements` (`noise`, `subdivide`, `sew`, `smooth` to take the lumps out of a
+   whole hillside, `reset_shape` to start over, `power` to change the grid without losing
+   the shape).
+3. Blend textures with `edit_displacements` `action: "blend"` first: rock `by: "slope"`
+   from about 30 to 45 degrees, then dirt or snow `by: "height"`, layered after a
+   `reset_alpha`. Touch up by hand with `paint_displacement` `mode: "alpha"`.
 4. Always `edit_displacements` `action: "sew"` across neighbours when done.
 5. Displacements do not seal the map and do not block visibility: keep a nodraw world
    brush under them.
