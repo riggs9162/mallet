@@ -83,6 +83,9 @@ const PAN_PIXELS: f64 = 64.0;
 pub const DRAG_THRESHOLD_PIXELS: f32 = 2.0;
 /// How long `send_input` waits for the window to handle its input.
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The invite to Mallet's Discord server, which never expires. The menu bar's Discord
+/// button and Help > Join the Discord open it in the browser.
+const DISCORD_INVITE: &str = "https://discord.gg/b5a8QB9A4p";
 
 /// Actions checked against the keyboard every frame.
 const KEY_ACTIONS: &[Action] = &[
@@ -602,6 +605,7 @@ impl MalletApp {
         let mut reload_sounds = false;
         let mut draw_distance = editor.config.view.draw_distance;
         let mut check_updates = false;
+        let mut join_discord = false;
         egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 let logo = self.logo.get_or_insert_with(|| branding::logo_texture(ctx)).id();
@@ -906,12 +910,32 @@ impl MalletApp {
                         check_updates = true;
                         ui.close_menu();
                     }
+                    if ui
+                        .button("Join the Discord")
+                        .on_hover_text(DISCORD_INVITE)
+                        .clicked()
+                    {
+                        join_discord = true;
+                        ui.close_menu();
+                    }
                     if ui.button("About Mallet").clicked() {
                         editor.about_open = true;
                         ui.close_menu();
                     }
                 });
                 self.update_notice(ui, editor);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = format!("{} Discord", egui_phosphor::regular::DISCORD_LOGO);
+                    if ui
+                        .button(label)
+                        .on_hover_text(format!(
+                            "Join Mallet's Discord server to ask questions, share maps and report problems.\n{DISCORD_INVITE}"
+                        ))
+                        .clicked()
+                    {
+                        join_discord = true;
+                    }
+                });
             });
         });
         if let Some(action) = chosen {
@@ -919,6 +943,9 @@ impl MalletApp {
         }
         if check_updates {
             self.check_for_updates(ctx);
+        }
+        if join_discord {
+            ctx.open_url(egui::OpenUrl::new_tab(DISCORD_INVITE));
         }
         if save_as {
             save_as_dialog(editor);
