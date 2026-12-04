@@ -94,6 +94,7 @@ The tools a mapper reaches for every few minutes.
 - [ ] Selection size information and selected brush numbers in the status bar. Hammer
 - [ ] Local or global gizmo space (Ctrl+J), gizmo axis locks, and a box mode for X to cycle to. H++
 - [x] X shows and hides the 3D gizmo, which starts hidden; dragging an object in the 3D view never moves it. H++
+- [x] Resize handles on the selection's box in the 3D view: drag a face or a corner, as in the 2D views.
 
 ## Milestone 2: displacements
 

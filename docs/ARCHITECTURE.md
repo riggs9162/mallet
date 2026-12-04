@@ -123,7 +123,7 @@ of the selection (the pivot in rotate mode), hit-tests its parts in screen space
 6-pixel margin, and turns a rotate or scale drag into a matrix: a rotation is the mouse's
 angle around the gizmo's centre on screen, and stretching along an axis holds the
 opposite face of the selection still. The result goes through the same commands as the
-2D handles.
+2D handles. In move and scale modes the gizmo also carries `BoxHandle`s: one on the middle of each of the six faces of the selection's bounds and one on each of the eight corners. A face handle follows the mouse ray along its axis, and a corner follows it on the plane across the two axes that face the view, which is the plane perpendicular to the world axis the camera looks along most. `BoxHandle::resize` snaps the way the 2D `Handle::resize` does, the drag previews through `Remap::boxes`, and it ends in `Editor::resize_selection`, the same command the 2D handles use.
 
 Moves are not previewed but applied as they are dragged. Every move drag, from the gizmo or
 from the selection's body in a 2D view, goes through one `TranslationPlane`
