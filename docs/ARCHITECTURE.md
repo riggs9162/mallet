@@ -753,7 +753,10 @@ to the average, and lays the in-between vertices of a finer edge on the coarser 
 Catmull-Clark subdivision once per power, with boundary edges as creases and lone corners
 fixed, so each face becomes its displacement's vertex grid; the result goes into the offsets
 and offset normals, under any painted distances. `noise` adds fractal Perlin noise read at
-each vertex's flat spot, so patches still meet where they share an edge.
+each vertex's flat spot, so patches still meet where they share an edge. Each octave reads
+the noise turned about a skew axis and shifted by a fraction of a cell: gradient noise is
+zero on its lattice, and without that a coarse displacement on the map grid put every
+vertex on the lattice and rose flat by half the range.
 
 `displacement::resample` fits a displacement onto a four-cornered face inside its old one,
 or the same one, at any power: each new vertex is placed on the old grid by inverse
