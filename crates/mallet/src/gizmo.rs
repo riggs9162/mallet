@@ -1,5 +1,7 @@
 //! The 3D transform gizmo Hammer++ draws on the selection: arrows and squares that move
-//! it, rings that rotate it and cubes that scale it, depending on its mode.
+//! it, rings that rotate it and cubes that scale it, depending on its mode. In the move
+//! and scale modes it also puts the 2D views' white resize handles on the selection's
+//! box: one in the middle of each face and one on each corner.
 //!
 //! The gizmo keeps the same size on screen wherever the selection is. It is drawn with
 //! egui on top of the 3D view's image. Moves are dragged live along a translation plane by
@@ -13,6 +15,7 @@ use glam::{DMat3, DMat4, DVec3};
 use mallet_vmf::geometry::Bounds;
 use mallet_vmf::transform::around;
 
+use crate::scene::{Remap, HANDLE_GRAB_PIXELS, HANDLE_HALF_SIZE};
 use crate::transform::{snap_angle, GizmoMode};
 use crate::view3d::Camera3D;
 
@@ -38,6 +41,10 @@ const MIN_ARM_PIXELS: f32 = 12.0;
 /// Pixels of vertical mouse movement that double or halve the size in an even scale.
 const UNIFORM_PIXELS: f64 = 150.0;
 
+/// The least a mouse ray may lean out of a resize handle's drag plane, as the cosine of
+/// its angle to the plane's normal, for the handle to be dragged from this angle.
+const MIN_PLANE_FACING: f64 = 0.05;
+
 const AXIS_COLORS: [Color32; 3] = [
     Color32::from_rgb(230, 70, 70),
     Color32::from_rgb(90, 205, 90),
@@ -58,6 +65,69 @@ pub enum Part {
     Plane(usize),
     /// The ring for rotating around a world axis.
     Ring(usize),
+    /// A resize handle on the selection's box.
+    Box(BoxHandle),
+}
+
+/// One of the resize handles on the selection's box in a 3D view: -1, 0 or 1 along each
+/// world axis, where -1 is the minimum face and 1 the maximum. A handle in the middle of
+/// a face has one side set, and a corner has all three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxHandle {
+    pub sides: [i8; 3],
+}
+
+impl BoxHandle {
+    /// The six face middles and the eight corners.
+    pub fn all() -> impl Iterator<Item = BoxHandle> {
+        (0..27_i8)
+            .map(|index| BoxHandle {
+                sides: [index % 3 - 1, index / 3 % 3 - 1, index / 9 - 1],
+            })
+            .filter(|handle| matches!(handle.sides.iter().filter(|side| **side != 0).count(), 1 | 3))
+    }
+
+    /// Where the handle sits on a box.
+    pub fn position(self, bounds: &Bounds) -> DVec3 {
+        let center = bounds.center();
+        DVec3::from_array(std::array::from_fn(|axis| match self.sides[axis] {
+            -1 => bounds.min[axis],
+            1 => bounds.max[axis],
+            _ => center[axis],
+        }))
+    }
+
+    /// Where a mouse ray carries the handle from `position`. A face handle slides along
+    /// its axis. A corner slides on the plane through it across the world axis most along
+    /// `forward`, so it resizes the two axes that face the view. `None` when the ray runs
+    /// along that axis or plane.
+    fn follow(self, position: DVec3, forward: DVec3, origin: DVec3, direction: DVec3) -> Option<DVec3> {
+        let mut active = (0..3).filter(|axis| self.sides[*axis] != 0);
+        if let (Some(axis), None) = (active.next(), active.next()) {
+            let along = along_axis(position, AXES[axis], origin, direction)?;
+            return Some(position + AXES[axis] * along);
+        }
+        let across = (0..3).max_by(|a, b| forward[*a].abs().total_cmp(&forward[*b].abs()))?;
+        if direction[across].abs() < MIN_PLANE_FACING {
+            return None;
+        }
+        let distance = (position[across] - origin[across]) / direction[across];
+        (distance > 0.0).then(|| origin + direction * distance)
+    }
+
+    /// The box after dragging this handle by `delta`. Moved faces snap to the grid and
+    /// stop one grid step short of the opposite face, as the 2D handles do.
+    pub fn resize(self, bounds: &Bounds, delta: DVec3, grid: f64) -> Bounds {
+        let mut resized = *bounds;
+        for axis in 0..3 {
+            match self.sides[axis] {
+                -1 => resized.min[axis] = snap(bounds.min[axis] + delta[axis], grid).min(bounds.max[axis] - grid),
+                1 => resized.max[axis] = snap(bounds.max[axis] + delta[axis], grid).max(bounds.min[axis] + grid),
+                _ => {}
+            }
+        }
+        resized
+    }
 }
 
 /// The gizmo as placed for one frame of one 3D view.
@@ -67,6 +137,8 @@ pub struct Gizmo {
     pub mode: GizmoMode,
     /// Length of an arm in world units at the centre's distance.
     arm: f64,
+    /// The selection's box, which carries the resize handles, when there is one to resize.
+    bounds: Option<Bounds>,
 }
 
 /// The two world axes across the one given.
@@ -109,7 +181,37 @@ impl Gizmo {
             center,
             mode,
             arm: depth * ARM_PIXELS / camera.focal(rect),
+            bounds: None,
         })
+    }
+
+    /// The gizmo with resize handles on `bounds`, the selection's box. The rotate mode
+    /// has none, like the 2D views' rotate handles.
+    pub fn with_box(mut self, bounds: Bounds) -> Self {
+        self.bounds = (self.mode != GizmoMode::Rotate).then_some(bounds);
+        self
+    }
+
+    /// The resize handles with where they are on screen, leaving out those behind the
+    /// camera.
+    fn box_handles(&self, camera: &Camera3D, rect: Rect) -> Vec<(BoxHandle, Pos2)> {
+        let Some(bounds) = self.bounds else {
+            return Vec::new();
+        };
+        BoxHandle::all()
+            .filter_map(|handle| Some((handle, camera.project(rect, handle.position(&bounds))?)))
+            .collect()
+    }
+
+    /// The resize handle nearest a screen point, within reach of it.
+    fn box_hit(&self, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<Part> {
+        let reach = HANDLE_HALF_SIZE + HANDLE_GRAB_PIXELS;
+        self.box_handles(camera, rect)
+            .into_iter()
+            .map(|(handle, at)| (handle, (at - pointer).abs().max_elem()))
+            .filter(|(_, distance)| *distance <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(handle, _)| Part::Box(handle))
     }
 
     fn tip(&self, axis: usize) -> DVec3 {
@@ -148,8 +250,14 @@ impl Gizmo {
             .collect()
     }
 
-    /// The part under a screen point, if any.
+    /// The part under a screen point, if any. The gizmo's own parts come before the
+    /// resize handles on the selection's box.
     pub fn hit(&self, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<Part> {
+        self.own_hit(camera, rect, pointer)
+            .or_else(|| self.box_hit(camera, rect, pointer))
+    }
+
+    fn own_hit(&self, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<Part> {
         let center = camera.project(rect, self.center)?;
         if center.distance(pointer) <= CENTER_PIXELS * 0.8 + GRAB_PIXELS {
             return Some(Part::Center);
@@ -207,6 +315,20 @@ impl Gizmo {
 
     /// Draws the gizmo, with the hovered or dragged part highlighted.
     pub fn draw(&self, painter: &egui::Painter, camera: &Camera3D, rect: Rect, hot: Option<Part>) {
+        for (handle, at) in self.box_handles(camera, rect) {
+            let fill = if hot == Some(Part::Box(handle)) {
+                HOT_COLOR
+            } else {
+                crate::style::current().handles
+            };
+            painter.rect(
+                Rect::from_center_size(at, egui::Vec2::splat(HANDLE_HALF_SIZE * 2.0)),
+                0.0,
+                fill,
+                Stroke::new(1.0_f32, Color32::from_black_alpha(160)),
+                egui::StrokeKind::Outside,
+            );
+        }
         let Some(center) = camera.project(rect, self.center) else {
             return;
         };
@@ -319,13 +441,16 @@ pub enum Change {
     Rotate(DMat4),
     /// A scale: entity angles stay.
     Scale(DMat4),
+    /// A resize from a handle on the selection's box, to the box given.
+    Resize(Bounds),
 }
 
 impl Change {
-    /// The transform to preview while dragging.
-    pub fn matrix(&self) -> DMat4 {
+    /// The transform to preview while dragging a selection whose box is `bounds`.
+    pub fn matrix(&self, bounds: &Bounds) -> DMat4 {
         match *self {
             Self::Rotate(matrix) | Self::Scale(matrix) => matrix,
+            Self::Resize(to) => Remap::boxes(bounds, &to).matrix(),
         }
     }
 }
@@ -337,10 +462,12 @@ pub struct GizmoDrag {
     pub part: Part,
     pub gizmo: Gizmo,
     /// The selection's bounds when the drag started.
-    bounds: Bounds,
+    pub bounds: Bounds,
     start_pointer: Pos2,
     /// Where the press landed on the dragged axis, in units from the centre.
     start_along: f64,
+    /// Where the press carried a resize handle to, which later positions are measured from.
+    start_point: DVec3,
 }
 
 /// Where along the line `center + t * axis` the mouse ray passes closest. `None` when
@@ -357,7 +484,7 @@ fn snap(value: f64, grid: f64) -> f64 {
 }
 
 impl GizmoDrag {
-    /// Starts a rotate or scale drag of a part; moves are dragged along a
+    /// Starts a rotate, scale or resize drag of a part; moves are dragged along a
     /// [`crate::translation_plane::TranslationPlane`] instead. `None` when the part cannot
     /// be dragged from this angle.
     #[allow(clippy::too_many_arguments)]
@@ -371,10 +498,14 @@ impl GizmoDrag {
         bounds: Bounds,
     ) -> Option<Self> {
         let (origin, direction) = camera.build_ray(rect, pointer);
-        let start_along = match (gizmo.mode, part) {
+        let (start_along, start_point) = match (gizmo.mode, part) {
+            (_, Part::Box(handle)) => {
+                let position = handle.position(&bounds);
+                (0.0, handle.follow(position, camera.forward(), origin, direction)?)
+            }
             (GizmoMode::Move, _) | (GizmoMode::Rotate, Part::Center) => return None,
-            (_, Part::Axis(axis)) => along_axis(gizmo.center, AXES[axis], origin, direction)?,
-            _ => 0.0,
+            (_, Part::Axis(axis)) => (along_axis(gizmo.center, AXES[axis], origin, direction)?, DVec3::ZERO),
+            _ => (0.0, DVec3::ZERO),
         };
         Some(Self {
             slot,
@@ -383,6 +514,7 @@ impl GizmoDrag {
             bounds,
             start_pointer: pointer,
             start_along,
+            start_point,
         })
     }
 
@@ -410,6 +542,11 @@ impl GizmoDrag {
         let (origin, direction) = camera.build_ray(rect, pointer);
         let center = self.gizmo.center;
         match (self.gizmo.mode, self.part) {
+            (_, Part::Box(handle)) => {
+                let position = handle.position(&self.bounds);
+                let point = handle.follow(position, camera.forward(), origin, direction)?;
+                Some(Change::Resize(handle.resize(&self.bounds, point - self.start_point, grid)))
+            }
             (GizmoMode::Rotate, Part::Ring(axis)) => {
                 let middle = camera.project(rect, center)?;
                 let angle = |at: Pos2| f64::from(-(at.y - middle.y)).atan2(f64::from(at.x - middle.x));

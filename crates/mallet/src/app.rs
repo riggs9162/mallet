@@ -1557,14 +1557,19 @@ impl MalletApp {
                 .overlay
                 .transform
                 .map_or(drag.gizmo.center, |remap| remap.apply(drag.gizmo.center));
-            return Gizmo::new(&editor.camera, rect, center, drag.gizmo.mode);
+            let bounds = editor
+                .overlay
+                .transform
+                .map_or(drag.bounds, |remap| remap.map_bounds(&drag.bounds));
+            return Gizmo::new(&editor.camera, rect, center, drag.gizmo.mode).map(|gizmo| gizmo.with_box(bounds));
         }
         let mode = editor.config.transform.gizmo_mode;
+        let bounds = editor.scene.selection_bounds();
         let center = match mode {
             transform::GizmoMode::Rotate => editor.pivot(),
-            transform::GizmoMode::Move | transform::GizmoMode::Scale => editor.scene.selection_bounds().center(),
+            transform::GizmoMode::Move | transform::GizmoMode::Scale => bounds.center(),
         };
-        Gizmo::new(&editor.camera, rect, center, mode)
+        Gizmo::new(&editor.camera, rect, center, mode).map(|gizmo| gizmo.with_box(bounds))
     }
 
     /// Runs the gizmo for one frame of a 3D view: a press on one of its parts becomes a
@@ -1637,7 +1642,7 @@ impl MalletApp {
             .and_then(|position| drag.change(&editor.camera, rect, position, editor.snap_step(), angle_step));
         if let Some(change) = change {
             editor.overlay.transform = Some(Remap {
-                matrix: change.matrix(),
+                matrix: change.matrix(&drag.bounds),
             });
             editor.overlay.cloning = cloning;
             if let GizmoChange::Rotate(matrix) = change {
@@ -1666,6 +1671,10 @@ impl MalletApp {
                 Some(GizmoChange::Scale(matrix)) if matrix != glam::DMat4::IDENTITY => editor
                     .transform_selection(matrix, false, pivot)
                     .map(|()| editor.message = "Scaled selection".to_owned()),
+                Some(GizmoChange::Resize(to)) if to != drag.bounds && cloning => {
+                    editor.clone_selection_and("resized", |editor| editor.resize_selection(to))
+                }
+                Some(GizmoChange::Resize(to)) if to != drag.bounds => editor.resize_selection(to),
                 _ => Ok(()),
             };
             if let Err(error) = result {
@@ -1689,7 +1698,7 @@ impl MalletApp {
         pointer: &PointerState,
     ) {
         self.clone_drag = pointer.modifiers.shift;
-        if gizmo.mode != transform::GizmoMode::Move {
+        if gizmo.mode != transform::GizmoMode::Move || matches!(part, GizmoPart::Box(_)) {
             let bounds = editor.scene.selection_bounds();
             self.gizmo_drag = GizmoDrag::begin(slot, gizmo, part, &editor.camera, rect, origin, bounds);
             return;
@@ -1698,7 +1707,9 @@ impl MalletApp {
         let (plane, constraint) = match part {
             GizmoPart::Axis(axis) => TranslationPlane::along_axis(gizmo.center, axis, forward),
             GizmoPart::Plane(axis) => (TranslationPlane::across_axis(gizmo.center, axis), Constraint::Free),
-            GizmoPart::Center | GizmoPart::Ring(_) => (TranslationPlane::facing(gizmo.center, forward), Constraint::Free),
+            GizmoPart::Center | GizmoPart::Ring(_) | GizmoPart::Box(_) => {
+                (TranslationPlane::facing(gizmo.center, forward), Constraint::Free)
+            }
         };
         let (start, direction) = editor.camera.build_ray(rect, origin);
         let Some(plane) = plane.anchored(start, direction) else {
