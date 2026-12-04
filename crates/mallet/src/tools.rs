@@ -33,6 +33,7 @@ mod batch;
 mod materials;
 mod models;
 mod objects;
+mod sounds;
 mod soundscapes;
 
 /// How many entities `list_entities` returns when no limit is given.
@@ -43,13 +44,14 @@ const NO_GAME: &str = "choose a game folder first, with set_game_dir or in Malle
 
 /// The tools that read and draw the game's content, which takes a while. Each gathers
 /// what it needs from the editor and hands back a [`Job`] that does the rest.
-const CONTENT_TOOLS: [&str; 6] = [
+const CONTENT_TOOLS: [&str; 7] = [
     "preview_materials",
     "describe_material",
     "preview_models",
     "describe_model",
     "list_soundscapes",
     "describe_soundscape",
+    "list_sounds",
 ];
 
 /// The slow part of a content tool, which runs without the editor: it has taken what it
@@ -73,6 +75,7 @@ pub fn definitions() -> Value {
         list.extend(models::definitions());
         list.extend(objects::definitions());
         list.extend(soundscapes::definitions());
+        list.extend(sounds::definitions());
     }
     tools
 }
@@ -1016,6 +1019,12 @@ fn editor_definitions() -> Value {
             &[],
         ),
         tool(
+            "show_sound_browser",
+            "Open or close the sound browser, optionally searching for something. It lists the game's sound              files and game sounds and plays them; a sound picked there goes on the selected ambient_generic              entities, or on new ones when none is selected.",
+            json!({ "open": { "type": "boolean" }, "filter": { "type": "string" } }),
+            &[],
+        ),
+        tool(
             "show_soundscape_browser",
             "Open or close the soundscape browser, optionally searching for something. A soundscape picked \
              there goes on the selected env_soundscape entities, or on new ones when none is selected.",
@@ -1295,6 +1304,7 @@ fn content_job(editor: &mut Editor, name: &str, args: &Value) -> Result<Job, Str
         "describe_model" => models::describe(editor, args),
         "list_soundscapes" => soundscapes::list(editor, args),
         "describe_soundscape" => soundscapes::describe(editor, args),
+        "list_sounds" => sounds::list(editor, args),
         _ => Err(format!("unknown tool \"{name}\"")),
     }
 }
@@ -1323,7 +1333,7 @@ pub fn run(editor: &mut Editor, name: &str, args: &Value) -> ToolResult {
 }
 
 /// Tools that drive the window, which an agent in its own view may not use.
-const WINDOW_TOOLS: [&str; 10] = [
+const WINDOW_TOOLS: [&str; 11] = [
     "send_input",
     "show_compile",
     "show_options",
@@ -1332,6 +1342,7 @@ const WINDOW_TOOLS: [&str; 10] = [
     "show_texture_browser",
     "show_model_browser",
     "show_soundscape_browser",
+    "show_sound_browser",
     "show_sky_browser",
     "show_instance_browser",
 ];
@@ -1935,6 +1946,15 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 "The soundscape browser is open."
             } else {
                 "The soundscape browser is closed."
+            }))
+        }
+        "show_sound_browser" => {
+            editor.sound_browser_open = args.get("open").and_then(Value::as_bool).unwrap_or(true);
+            editor.sound_browser_filter = optional_string(args, "filter")?.map(str::to_owned);
+            Ok(ToolResult::text(if editor.sound_browser_open {
+                "The sound browser is open."
+            } else {
+                "The sound browser is closed."
             }))
         }
         "show_sky_browser" => {
