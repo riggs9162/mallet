@@ -34,6 +34,13 @@ goes into the active entry of the `cameras` block (other cameras are kept) and t
 size, Snap to Grid and Show Grid into `viewsettings`. Opening a map puts the camera and grid back, in Mallet and in
 Hammer. This is not an edit, so it neither dirties the map nor enters the undo history.
 
+Saving also writes the keyvalues Hammer works out as it saves. `breakable::with_breakable_corners`
+gives every `func_breakable_surf` the `lowerleft`, `lowerright`, `upperleft` and `upperright`
+corners of its one face that is not nodraw, and `error` 0, or `error` 1 when it does not
+have exactly one such face and 2 when that face does not have four corners. The game needs
+the corners to shatter the glass pane by pane. Only the written file gets them; the open
+map is not changed.
+
 ## The .mallet format
 
 `mallet-format` writes the `Vmf` model straight to bytes, without going through KeyValues

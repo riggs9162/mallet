@@ -3,6 +3,7 @@
 //! [`Vmf`] keeps every block it does not understand verbatim, so loading and saving a
 //! map changes nothing except number formatting that parses back to the same value.
 
+pub mod breakable;
 pub mod build;
 pub mod carve;
 pub mod clip;

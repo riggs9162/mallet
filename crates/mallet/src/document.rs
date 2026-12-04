@@ -288,8 +288,10 @@ fn text_encoding(meta: Option<&str>) -> TextEncoding {
         .text_encoding
 }
 
-/// A map as the bytes of a file in `format`.
+/// A map as the bytes of a file in `format`, with the keyvalues Hammer works out as it
+/// saves: the glass corners of every `func_breakable_surf`.
 fn encode(vmf: &Vmf, encoding: TextEncoding, format: MapFormat) -> Vec<u8> {
+    let vmf = &*mallet_vmf::breakable::with_breakable_corners(vmf);
     match format {
         MapFormat::Mallet => {
             let meta = MalletMeta {
