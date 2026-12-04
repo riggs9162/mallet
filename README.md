@@ -44,7 +44,7 @@ The 3D view shows textures from a Source game. On first start Mallet looks for G
 Mod, Half-Life 2, the Source SDK Base 2013 games or Counter-Strike: Source in your Steam
 libraries; choose another with Tools > Game Folder... (the folder that contains
 `gameinfo.txt`). Steam itself is found at `C:\Program Files (x86)\Steam` on Windows, or
-`~/.steam/steam` (then `~/.local/share/Steam`) on Linux, together with every library in
+`~/.steam/steam` (then `~/.local/share/Steam`, then the Flatpak and Snap folders) on Linux, together with every library in
 its `libraryfolders.vdf`. The choice is saved in `%APPDATA%\Mallet\config.json` on
 Windows and `~/.config/Mallet/config.json` on Linux.
 
@@ -52,8 +52,15 @@ Compiling uses the game's own tools: on Windows the usual `bin/win64` exes (and 
 Hammer++ builds). On Linux, Source games ship few or none of these (GMod and the
 Source SDK bases have none; CSS only `bspzip`), so install the Tools++ compilers that
 accompany Hammer++: their Linux builds are native binaries, and Mallet finds
-`vbsp++`, `vvis++` and `vrad++` on PATH (typically `~/.local/bin`) or in the game's
-`bin` folders automatically. To test a map, the Run game step starts the game's
+`vbsp++`, `vvis++`, `vrad++` and `bspzip++` on PATH (typically `~/.local/bin`) or in the game's
+`bin` folders automatically. They can also stay in any folder: choose one of them in
+Edit > Mallet Options > Compile tools (Browse lists every file on Linux) and the others
+are found beside it. A tool unpacked without its executable bit is marked executable
+when it first runs, the compile window offers the Hammer++ options for the `++` names,
+and the tools are given your Steam folder as `STEAM_PATH` unless you set that yourself.
+Tools++ has no VBSPInfo for Linux, so a VBSPInfo step, like any step set to continue
+on error whose program is missing, is skipped with a warning instead of stopping the
+compile. To test a map, the Run game step starts the game's
 Linux start script (`hl2.sh`) when the game has one. When the game is the Windows build
 that Steam runs through Proton (such as `gmod.exe`), Mallet asks Steam to start it with
 `steam -applaunch` (or the Flatpak Steam), so the Proton version picked in Steam is used.

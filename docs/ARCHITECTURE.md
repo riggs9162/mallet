@@ -749,6 +749,16 @@ planned instead as `env STEAM_COMPAT_DATA_PATH=… [<runtime>/_v2-entry-point --
 runtime its `toolmanifest.vdf` requires, so the new process can reach the running game's
 Wine server. Flatpak Steam installs always go through Steam.
 
+A step that continues on error and whose tool is not found is planned as `Action::Skip`
+with the reason, which the runner logs as a warning and marks skipped; the Linux Tools++
+have no VBSPInfo, so presets with that step still compile there. Tools are found by
+`ToolKind::candidates`: the game's `bin` folders, `PATH` for the `++` names off Windows,
+then the folders of the tools chosen by hand (`ToolPaths::folders`), so one chosen
+program finds the rest of its set. `Build::of` reads both `vbspplusplus.exe` and `vbsp++`
+as Hammer++ builds. Off Windows the runner marks a program without an executable bit as
+executable before starting it, and the job passes the Steam folder as `STEAM_PATH`, which
+the Tools++ read to resolve app id mounts.
+
 `CompileJob` runs a plan on its own thread. Each program runs without a console window
 (below normal priority when the option is on), its stdout and stderr are read on two more
 threads, and lines go into a shared `JobState` that the window, the status bar and MCP
