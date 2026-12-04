@@ -173,7 +173,8 @@ fn archives_in(folder: &Path) -> Vec<PathBuf> {
 /// archive are left out, and so are those that start from the engine's other folders, as
 /// what lies there ships with the game.
 fn game_folders(game_dir: &Path) -> Vec<PathBuf> {
-    let root = game_dir.parent().unwrap_or(game_dir);
+    let roots = engine_roots(game_dir);
+    let root = roots[0].as_path();
     let mut folders = Vec::new();
     for value in search_paths(game_dir) {
         let own = value.contains("|gameinfo_path|");
@@ -195,10 +196,21 @@ fn game_folders(game_dir: &Path) -> Vec<PathBuf> {
         } else if Path::new(&relative).is_absolute() {
             folders.push(PathBuf::from(relative));
         } else {
-            folders.push(root.join(relative.trim_end_matches(['/', '\\'])));
+            let relative = relative.trim_end_matches(['/', '\\']);
+            let found = roots
+                .iter()
+                .map(|root| root.join(relative))
+                .find(|folder| folder.is_dir());
+            folders.push(found.unwrap_or_else(|| root.join(relative)));
         }
     }
     folders
+}
+
+/// The folders the engine's own search paths of the game in `game_dir` start from: the
+/// folder it sits in, then the install of the game a mod builds on.
+fn engine_roots(game_dir: &Path) -> Vec<PathBuf> {
+    mallet_content::steam::engine_roots(game_dir, &crate::config::default_steam_dirs())
 }
 
 /// The archives that ship with the game itself, whose files are never packed: those its
@@ -206,31 +218,39 @@ fn game_folders(game_dir: &Path) -> Vec<PathBuf> {
 /// `sourceengine` folder, where Garry's Mod keeps the Half-Life 2 and Counter-Strike:
 /// Source content it comes with.
 fn game_archives(game_dir: &Path) -> Vec<PathBuf> {
-    let root = game_dir.parent().unwrap_or(game_dir);
+    let roots = engine_roots(game_dir);
     let mut archives = Vec::new();
     for value in search_paths(game_dir) {
         let Some(stem) = value.to_ascii_lowercase().strip_suffix(".vpk").map(str::len) else {
             continue;
         };
-        let path = value[..stem]
-            .replace("|all_source_engine_paths|", &format!("{}/", root.display()))
-            .replace("|gameinfo_path|", &format!("{}/", game_dir.display()));
-        if path.contains('|') {
-            continue;
-        }
-        let path = if Path::new(&path).is_absolute() {
-            PathBuf::from(path)
-        } else {
-            root.join(path)
-        };
-        let index = PathBuf::from(format!("{}_dir.vpk", path.display()));
-        if index.is_file() {
-            archives.push(index);
-        }
+        archives.extend(
+            roots
+                .iter()
+                .find_map(|root| archive_index(&value[..stem], game_dir, root)),
+        );
     }
     archives.extend(archives_in(game_dir));
-    archives.extend(archives_in(&root.join("sourceengine")));
+    archives.extend(archives_in(&roots[0].join("sourceengine")));
     archives
+}
+
+/// The `_dir.vpk` file of the archive a search path names, less its `.vpk`, taking `root`
+/// as the engine's folder; `None` when it is not there.
+fn archive_index(stem: &str, game_dir: &Path, root: &Path) -> Option<PathBuf> {
+    let path = stem
+        .replace("|all_source_engine_paths|", &format!("{}/", root.display()))
+        .replace("|gameinfo_path|", &format!("{}/", game_dir.display()));
+    if path.contains('|') {
+        return None;
+    }
+    let path = if Path::new(&path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        root.join(path)
+    };
+    let index = PathBuf::from(format!("{}_dir.vpk", path.display()));
+    index.is_file().then_some(index)
 }
 
 /// The folders matching a pattern in which `*` and `?` stand for parts of a folder name
