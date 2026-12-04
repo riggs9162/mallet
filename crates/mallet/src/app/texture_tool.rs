@@ -118,7 +118,12 @@ impl MalletApp {
                         );
                     }
                     FaceTab::Displacement => {
-                        super::displacement_tool::displacement_tab(ui, editor, &faces, &mut state.displacement)
+                        egui::ScrollArea::vertical()
+                            .max_height(ctx.screen_rect().height() * 0.75)
+                            .auto_shrink([true, true])
+                            .show(ui, |ui| {
+                                super::displacement_tool::displacement_tab(ui, editor, &faces, &mut state.displacement)
+                            });
                     }
                 }
             });
