@@ -59,7 +59,8 @@ In order. Later steps depend on earlier ones.
 
 - [ ] Cubemaps built on this exact `.bsp` (LDR and HDR), and reflections checked.
 - [ ] Navigation mesh generated and saved, if bots or nextbots are expected.
-- [ ] Custom content packed into the `.bsp` or collected for the addon.
+- [ ] Custom content packed into the `.bsp` (Mallet's Pack content compile step) or
+      collected for the addon, and the log's "Could not find" warnings read.
 - [ ] `.bsp` compressed or repacked last.
 - [ ] Do not recompile after this without repeating every step in this section.
 
