@@ -654,6 +654,9 @@ pub struct InterfaceOptions {
     /// Wait for the screen's refresh before showing each frame. Takes effect on restart;
     /// `MALLET_PRESENT` overrides it.
     pub vsync: bool,
+    /// Steps a second a held spin arrow takes when it starts repeating. It speeds up to five
+    /// times this the longer the arrow is held.
+    pub spin_repeat: f64,
 }
 
 impl Default for InterfaceOptions {
@@ -661,6 +664,7 @@ impl Default for InterfaceOptions {
         Self {
             scale: 1.0,
             vsync: true,
+            spin_repeat: 4.0,
         }
     }
 }
@@ -672,6 +676,15 @@ impl InterfaceOptions {
             self.scale.clamp(0.5, 3.0)
         } else {
             1.0
+        }
+    }
+
+    /// The spin arrow repeat rate in steps a second, kept between 1 and 20.
+    pub fn spin_repeat_rate(&self) -> f64 {
+        if self.spin_repeat.is_finite() {
+            self.spin_repeat.clamp(1.0, 20.0)
+        } else {
+            4.0
         }
     }
 }

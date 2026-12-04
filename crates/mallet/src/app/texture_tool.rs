@@ -256,9 +256,9 @@ fn swatch(ui: &mut egui::Ui, preview: Option<&(egui::TextureHandle, [u32; 2])>, 
 }
 
 /// A number field with spin arrows. Dragging, typing, the arrows and the mouse wheel all
-/// change it. An orange dot shows that the selected faces disagree. Returns whether the
-/// value changed.
-fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usize, mixed: bool) -> bool {
+/// change it; a held arrow repeats starting at `repeat` steps a second. An orange dot shows
+/// that the selected faces disagree. Returns whether the value changed.
+fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usize, mixed: bool, repeat: f64) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
@@ -280,9 +280,9 @@ fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usi
             ui.spacing_mut().item_spacing.y = 0.0;
             let arrow = |glyph| egui::Button::new(RichText::new(glyph).size(8.0)).min_size(egui::vec2(14.0, 10.0));
             let up = ui.add(arrow(icon::CARET_UP));
-            let up = held_steps(ui, &up);
+            let up = held_steps(ui, &up, repeat);
             let down = ui.add(arrow(icon::CARET_DOWN));
-            let down = held_steps(ui, &down);
+            let down = held_steps(ui, &down, repeat);
             if up != down {
                 *value += step * (f64::from(up) - f64::from(down));
                 changed = true;
@@ -296,9 +296,9 @@ fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usi
 const REPEAT_DELAY: f64 = 0.4;
 
 /// How many steps a spin arrow takes this frame. Pressing it takes one step at once; holding
-/// it past [`REPEAT_DELAY`] keeps stepping, starting at 8 steps a second and speeding up to
-/// 40 a second after a few seconds.
-fn held_steps(ui: &egui::Ui, response: &egui::Response) -> u32 {
+/// it past [`REPEAT_DELAY`] keeps stepping, starting at `rate` steps a second and speeding up
+/// to five times that after a few seconds.
+fn held_steps(ui: &egui::Ui, response: &egui::Response, rate: f64) -> u32 {
     let id = response.id.with("held_steps");
     if !response.is_pointer_button_down_on() {
         ui.data_mut(|data| data.remove::<(f64, u32)>(id));
@@ -310,19 +310,19 @@ fn held_steps(ui: &egui::Ui, response: &egui::Response) -> u32 {
         ui.data_mut(|data| data.insert_temp(id, (now, 1)));
         return 1;
     };
-    let total = 1 + repeats_after(now - start - REPEAT_DELAY);
+    let total = 1 + repeats_after(now - start - REPEAT_DELAY, rate);
     ui.data_mut(|data| data.insert_temp(id, (start, total)));
     total.saturating_sub(taken)
 }
 
-/// Repeated steps taken in `held` seconds of repeating, at a rate that climbs from 8 to 40
-/// steps a second over the first four seconds.
-fn repeats_after(held: f64) -> u32 {
+/// Repeated steps taken in `held` seconds of repeating, at a rate that climbs from `rate`
+/// to five times `rate` steps a second over the first four seconds.
+fn repeats_after(held: f64, rate: f64) -> u32 {
     if held <= 0.0 {
         return 0;
     }
     let ramp = held.min(4.0);
-    let steps = 8.0 * ramp + 4.0 * ramp * ramp + 40.0 * (held - 4.0).max(0.0);
+    let steps = rate * (ramp + ramp * ramp / 2.0) + 5.0 * rate * (held - 4.0).max(0.0);
     steps as u32
 }
 
@@ -343,6 +343,7 @@ fn small(ui: &mut egui::Ui, text: &str, hint: &str) -> bool {
 /// Texture scale (with halve and double), texture shift (with random shift), luxel scale
 /// and rotation.
 fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
+    let repeat = editor.config.interface.spin_repeat_rate();
     let selected: BTreeSet<u32> = faces.iter().map(|face| face.side.id).collect();
     let side = faces.first().map_or_else(empty_side, |face| face.side.clone());
     let mut values = FaceValues::default();
@@ -358,7 +359,7 @@ fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
                         ui.label(name);
                         let mut scale = [side.uaxis.scale, side.vaxis.scale][index];
                         let differ = mixed(faces, |face| [face.side.uaxis.scale, face.side.vaxis.scale][index]);
-                        if spin(ui, &mut scale, 0.05, 0.005, 4, differ) {
+                        if spin(ui, &mut scale, 0.05, 0.005, 4, differ, repeat) {
                             values.scale[index] = Some(scale);
                             group = Some(["scale_x", "scale_y"][index]);
                         }
@@ -392,7 +393,7 @@ fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
                         ui.label(name);
                         let mut shift = [side.uaxis.offset, side.vaxis.offset][index];
                         let differ = mixed(faces, |face| [face.side.uaxis.offset, face.side.vaxis.offset][index]);
-                        if spin(ui, &mut shift, 1.0, 1.0, 2, differ) {
+                        if spin(ui, &mut shift, 1.0, 1.0, 2, differ, repeat) {
                             values.shift[index] = Some(shift);
                             group = Some(["shift_x", "shift_y"][index]);
                         }
@@ -411,14 +412,14 @@ fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
                 ui.label("Luxel scale:");
                 let mut luxels = f64::from(side.lightmap_scale.unwrap_or(16));
                 let differ = mixed(faces, |face| f64::from(face.side.lightmap_scale.unwrap_or(16)));
-                if spin(ui, &mut luxels, 1.0, 0.2, 0, differ) {
+                if spin(ui, &mut luxels, 1.0, 0.2, 0, differ, repeat) {
                     values.lightmap_scale = Some(luxels.round().clamp(1.0, 1024.0) as u32);
                     group = Some("lightmap");
                 }
                 ui.label("Rotation:");
                 let mut rotation = side.rotation.unwrap_or(0.0);
                 let differ = mixed(faces, |face| face.side.rotation.unwrap_or(0.0));
-                if spin(ui, &mut rotation, 1.0, 1.0, 2, differ) {
+                if spin(ui, &mut rotation, 1.0, 1.0, 2, differ, repeat) {
                     values.rotation = Some(rotation);
                     group = Some("rotation");
                 }

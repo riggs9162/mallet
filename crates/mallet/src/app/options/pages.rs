@@ -1445,6 +1445,17 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             &mut interface.vsync,
         );
     });
+    form.card(ui, "Controls", |ui, form| {
+        form.row(
+            ui,
+            "Spin arrow repeat speed",
+            "Steps a second a held spin arrow, such as the Face Edit Sheet's, takes once it starts repeating.              It speeds up to five times this the longer the arrow is held.",
+            |ui| {
+                ui.add(egui::Slider::new(&mut interface.spin_repeat, 1.0..=20.0).step_by(0.5).suffix("/s"))
+                    .changed()
+            },
+        );
+    });
     let discord = &mut editor.config.discord;
     form.card(ui, "Discord", |ui, form| {
         form.toggle(
