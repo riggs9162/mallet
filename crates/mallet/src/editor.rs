@@ -548,6 +548,9 @@ pub struct Editor {
     /// Whether the soundscape browser is showing, and a filter an MCP tool asked for.
     pub soundscape_browser_open: bool,
     pub soundscape_browser_filter: Option<String>,
+    /// Whether the sound browser is showing, and a search an agent asked it to open with.
+    pub sound_browser_open: bool,
+    pub sound_browser_filter: Option<String>,
     /// How often another game was chosen. The browsers drop their search text and
     /// folder when it changes, as those were picked among the last game's content.
     pub game_changes: u32,
@@ -562,6 +565,9 @@ pub struct Editor {
     /// The soundscape the entity tool gives new soundscape entities; empty to keep the
     /// class's own default.
     pub new_soundscape: String,
+    /// The sound the entity tool gives new `ambient_generic` entities as their `message`:
+    /// a file under `sound/` or a game sound's name; empty to leave it blank.
+    pub new_sound: String,
     /// The model the entity tool gives new entities of a class that takes one, such as
     /// `models/props_c17/oildrum001.mdl`; empty to keep the class's own default.
     pub prop_model: String,
@@ -677,6 +683,8 @@ impl Default for Editor {
             model_browser_filter: None,
             soundscape_browser_open: false,
             soundscape_browser_filter: None,
+            sound_browser_open: false,
+            sound_browser_filter: None,
             game_changes: 0,
             sky_browser_open: false,
             sky_browser_filter: None,
@@ -684,6 +692,7 @@ impl Default for Editor {
             instance_browser_filter: None,
             new_instance: String::new(),
             new_soundscape: String::new(),
+            new_sound: String::new(),
             prop_model: String::new(),
             model_list: None,
             window_shot: WindowShot::Idle,
@@ -715,6 +724,11 @@ pub fn class_plays_soundscape(classname: &str) -> bool {
     let classname = classname.trim();
     classname.eq_ignore_ascii_case("env_soundscape") || classname.eq_ignore_ascii_case("env_soundscape_triggerable")
 }
+
+/// The class whose sound the sound browser picks for new entities, and the key that
+/// names it: a file under `sound/` or a game sound.
+pub const AMBIENT_CLASS: &str = "ambient_generic";
+pub const AMBIENT_SOUND_KEY: &str = "message";
 
 /// Locks shared editor state, recovering it if a previous holder panicked.
 pub fn lock(editor: &Mutex<Editor>) -> MutexGuard<'_, Editor> {
@@ -1135,6 +1149,7 @@ impl Editor {
             tab: self.tab_ids[self.active_tab],
             open: self.document.is_some(),
             browsing: self.soundscape_browser_open,
+            browsing_sounds: self.sound_browser_open,
         };
         self.sound.update(frame);
         self.sound.running()
@@ -1360,8 +1375,9 @@ impl Editor {
 
     /// The keys the entity tool adds to a new entity of the current class: the model
     /// picked in the model browser, when the class takes one, and the soundscape picked
-    /// in the soundscape browser, when the class plays one, and the map picked in the
-    /// instance browser, when the class is `func_instance`.
+    /// in the soundscape browser, when the class plays one, the sound picked in the sound
+    /// browser, when the class is `ambient_generic`, and the map picked in the instance
+    /// browser, when the class is `func_instance`.
     pub fn entity_tool_keys(&self) -> Vec<(String, String)> {
         let mut keys = Vec::new();
         let model = self.prop_model.trim();
@@ -1371,6 +1387,10 @@ impl Editor {
         let soundscape = self.new_soundscape.trim();
         if !soundscape.is_empty() && class_plays_soundscape(&self.entity_class) {
             keys.push(("soundscape".to_owned(), soundscape.to_owned()));
+        }
+        let sound = self.new_sound.trim();
+        if !sound.is_empty() && self.entity_class.trim().eq_ignore_ascii_case(AMBIENT_CLASS) {
+            keys.push((AMBIENT_SOUND_KEY.to_owned(), sound.to_owned()));
         }
         let instance = self.new_instance.trim();
         if !instance.is_empty() && self.entity_class.trim().eq_ignore_ascii_case(mallet_vmf::instance::INSTANCE_CLASS) {
@@ -1388,6 +1408,21 @@ impl Editor {
                 Owner::Solid(_) => None,
             })
             .filter(|id| self.entity(*id).is_some_and(mallet_vmf::instance::is_instance))
+            .collect()
+    }
+
+    /// The selected `ambient_generic` entities, whose `message` the sound browser sets.
+    pub fn sound_targets(&self) -> Vec<u32> {
+        self.selection
+            .iter()
+            .filter_map(|owner| match owner {
+                Owner::Entity(id) => Some(*id),
+                Owner::Solid(_) => None,
+            })
+            .filter(|id| {
+                self.entity(*id)
+                    .is_some_and(|entity| entity.classname().eq_ignore_ascii_case(AMBIENT_CLASS))
+            })
             .collect()
     }
 
@@ -2319,6 +2354,7 @@ impl Editor {
             self.config.texture_browser_view.clear_search();
             self.config.model_browser_view.clear_search();
             self.config.soundscape_browser_view.clear_search();
+            self.config.sound_browser_view.clear_search();
         }
         self.save_config();
         Ok(mounts)

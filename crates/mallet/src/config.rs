@@ -96,6 +96,8 @@ pub struct Config {
     pub model_browser_view: ModelBrowserView,
     /// What the soundscape browser shows, as it was last left.
     pub soundscape_browser_view: SoundscapeBrowserView,
+    /// The sound browser's filters, kept between runs.
+    pub sound_browser_view: SoundBrowserView,
     pub interface: InterfaceOptions,
     pub agents: AgentOptions,
     pub discord: DiscordOptions,
@@ -598,6 +600,81 @@ pub struct SoundscapeBrowserView {
     /// Listen.
     #[serde(alias = "follow_selection")]
     pub listen_on_select: bool,
+}
+
+/// Which of the game's sounds the sound browser lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundKinds {
+    /// The sound files under `sound/`.
+    #[default]
+    Files,
+    /// The game sounds the sound scripts and Lua files define.
+    Scripts,
+}
+
+/// The sound browser's filters, kept between runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundBrowserView {
+    pub kinds: SoundKinds,
+    /// Show only sounds the map's entities use.
+    pub used_only: bool,
+    /// Show only starred sounds.
+    pub starred_only: bool,
+    /// Text the search box held.
+    pub filter: String,
+    /// Earlier searches, the latest first.
+    pub filter_history: Vec<String>,
+    /// The folder under `sound/` the files are narrowed to, if any, such as
+    /// `ambient/atmosphere`.
+    pub folder: Option<String>,
+    /// The script or Lua file the game sounds are narrowed to, if any, such as
+    /// `scripts/game_sounds_ambient_generic.txt`.
+    pub script: Option<String>,
+    /// Folders and archives whose sound files are hidden, by path.
+    pub hidden_sources: Vec<PathBuf>,
+    /// Sounds used last, the latest first.
+    pub recent: Vec<String>,
+    /// Sounds starred to keep at hand.
+    pub favourites: Vec<String>,
+    /// Play each sound as soon as it is picked in the list, without pressing Play.
+    pub listen_on_select: bool,
+    /// Which kinds of file show.
+    pub show_wav: bool,
+    pub show_mp3: bool,
+    pub show_ogg: bool,
+}
+
+impl Default for SoundBrowserView {
+    fn default() -> Self {
+        Self {
+            kinds: SoundKinds::Files,
+            used_only: false,
+            starred_only: false,
+            filter: String::new(),
+            filter_history: Vec::new(),
+            folder: None,
+            script: None,
+            hidden_sources: Vec::new(),
+            recent: Vec::new(),
+            favourites: Vec::new(),
+            listen_on_select: true,
+            show_wav: true,
+            show_mp3: true,
+            show_ogg: true,
+        }
+    }
+}
+
+impl SoundBrowserView {
+    /// Drops what narrows the list to part of a game's sounds: the search text, the
+    /// folder and the script file.
+    pub fn clear_search(&mut self) {
+        self.filter.clear();
+        self.folder = None;
+        self.script = None;
+    }
 }
 
 impl TextureBrowserView {

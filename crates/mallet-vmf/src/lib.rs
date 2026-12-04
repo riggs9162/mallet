@@ -22,6 +22,7 @@ pub mod primitive;
 pub mod sides;
 pub mod smoke;
 pub mod sound;
+pub mod sound_lua;
 pub mod texture;
 pub mod transform;
 pub mod vertex;

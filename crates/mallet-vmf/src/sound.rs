@@ -191,7 +191,7 @@ pub fn text_to_soundlevel(text: &str) -> i32 {
 }
 
 /// The attenuation an `ATTN_` name stands for in a game sound script.
-fn text_to_attenuation(text: &str) -> Option<f64> {
+pub fn text_to_attenuation(text: &str) -> Option<f64> {
     Some(match text.trim().to_ascii_uppercase().as_str() {
         "ATTN_NONE" => 0.0,
         "ATTN_NORM" => 0.8,
@@ -668,6 +668,11 @@ pub struct ScriptSound {
     pub soundlevel: i32,
     /// The files it picks from at random, as written, with their leading characters.
     pub waves: Vec<String>,
+    /// The channel it plays on as written, such as `CHAN_STATIC`; empty when the entry
+    /// names none.
+    pub channel: String,
+    /// The script file that defines it.
+    pub file: String,
 }
 
 /// The game's sound scripts: the names `ambient_generic` and other entities play.
@@ -682,9 +687,10 @@ impl SoundScripts {
         manifest_values(text, &["precache_file", "preload_file", "autocache_file"])
     }
 
-    /// Adds a script file's sounds. A name already known is kept, as the engine keeps
-    /// the first, unless `replace` is set, as it is for a map's own `_level_sounds` file.
-    pub fn add_file(&mut self, text: &str, replace: bool) -> Result<usize, String> {
+    /// Adds the sounds of the script `file`. A name already known is kept, as the engine
+    /// keeps the first, unless `replace` is set, as it is for a map's own `_level_sounds`
+    /// file.
+    pub fn add_file(&mut self, file: &str, text: &str, replace: bool) -> Result<usize, String> {
         let items = mallet_kv::parse(text).map_err(|error| error.to_string())?;
         let mut added = 0;
         for item in items {
@@ -695,7 +701,9 @@ impl SoundScripts {
             if !replace && self.sounds.contains_key(&key) {
                 continue;
             }
-            self.sounds.insert(key, script_sound(&block));
+            let mut sound = script_sound(&block);
+            sound.file = file.to_owned();
+            self.sounds.insert(key, sound);
             added += 1;
         }
         Ok(added)
@@ -704,6 +712,22 @@ impl SoundScripts {
     /// The sound of that name, ignoring case.
     pub fn get(&self, name: &str) -> Option<&ScriptSound> {
         self.sounds.get(&name.trim().to_ascii_lowercase())
+    }
+
+    /// Adds one sound, such as one a Lua file registers. A name already known is kept
+    /// unless `replace` is set. Returns whether the sound was added.
+    pub fn add(&mut self, sound: ScriptSound, replace: bool) -> bool {
+        let key = sound.name.trim().to_ascii_lowercase();
+        if key.is_empty() || (!replace && self.sounds.contains_key(&key)) {
+            return false;
+        }
+        self.sounds.insert(key, sound);
+        true
+    }
+
+    /// Every sound, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = &ScriptSound> {
+        self.sounds.values()
     }
 
     pub fn len(&self) -> usize {
@@ -722,6 +746,8 @@ fn script_sound(block: &Block) -> ScriptSound {
         pitch: Interval::fixed(f64::from(PITCH_NORM)),
         soundlevel: SOUNDLEVEL_NORM,
         waves: Vec::new(),
+        channel: String::new(),
+        file: String::new(),
     };
     for item in &block.items {
         match item {
@@ -755,6 +781,7 @@ fn script_sound(block: &Block) -> ScriptSound {
                         sound.soundlevel = attenuation_to_soundlevel(attenuation);
                     }
                     "wave" => sound.waves.push(pair.value.clone()),
+                    "channel" => sound.channel = value.to_owned(),
                     _ => {}
                 }
             }
@@ -869,7 +896,7 @@ impl AmbientGeneric {
     /// engine's own test.
     pub fn is_file(&self) -> bool {
         let lower = self.sound.to_ascii_lowercase();
-        lower.contains(".wav") || lower.contains(".mp3") || lower.starts_with('!')
+        lower.contains(".wav") || lower.contains(".mp3") || lower.contains(".ogg") || lower.starts_with('!')
     }
 }
 

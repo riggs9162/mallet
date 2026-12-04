@@ -9,7 +9,7 @@
 mod mixer;
 mod output;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -20,9 +20,10 @@ use glam::DVec3;
 use mallet_content::{load_sound, GameFs, Materials, SoundData, Surface};
 use mallet_vmf::sound::{
     distance_gain, distant_variant_mix, obscured_gain, pan, split_sound_name, AmbientGeneric, AudioParams, Emit,
-    Listener, MapSounds, Random, SoundCharacters, SoundScripts, SoundSink, SoundscapeChooser, SoundscapeLibrary,
-    SoundscapePlayer, PITCH_NORM,
+    Listener, MapSounds, Random, ScriptSound, SoundCharacters, SoundScripts, SoundSink, SoundscapeChooser,
+    SoundscapeLibrary, SoundscapePlayer, PITCH_NORM,
 };
+use mallet_vmf::sound_lua::{lua_sounds, mentions_sounds};
 use serde::Serialize;
 
 use crate::config::SoundOptions;
@@ -77,7 +78,9 @@ enum SoundFile {
     Failed(String),
 }
 
-/// The game's sound files decoded so far, read by one worker thread.
+/// The game's sound files decoded so far, read by one worker thread, which reads the
+/// file asked for last first, so the sound just picked in a browser never waits behind
+/// the ones passed over on the way to it.
 #[derive(Default)]
 struct SoundFiles {
     filesystem: Option<Arc<GameFs>>,
@@ -107,7 +110,18 @@ impl SoundFiles {
         let (done, results) = mpsc::channel();
         let reader = Arc::clone(&filesystem);
         let spawned = thread::Builder::new().name("sound files".to_owned()).spawn(move || {
-            for file in wanted {
+            let mut waiting: Vec<String> = Vec::new();
+            loop {
+                if waiting.is_empty() {
+                    match wanted.recv() {
+                        Ok(file) => waiting.push(file),
+                        Err(_) => break,
+                    }
+                }
+                waiting.extend(wanted.try_iter());
+                let Some(file) = waiting.pop() else {
+                    continue;
+                };
                 let sound = load_sound(&reader, &file);
                 if done.send((file, sound)).is_err() {
                     break;
@@ -194,6 +208,11 @@ struct Scripts {
     /// start over.
     generation: u64,
     errors: Vec<String>,
+    /// The game folder the Lua files were scanned for, the scan in progress, and the
+    /// sounds they register with `sound.Add`.
+    lua_key: Option<PathBuf>,
+    lua_loading: Option<Receiver<Vec<ScriptSound>>>,
+    lua_sounds: Option<Vec<ScriptSound>>,
 }
 
 impl Scripts {
@@ -241,15 +260,87 @@ impl Scripts {
         }
     }
 
+    /// Scans the game's Lua files for the sounds they register, once per game and only
+    /// when `wanted`, since it reads every Lua file. Returns whether a scan finished.
+    fn update_lua(&mut self, filesystem: Option<&Arc<GameFs>>, wanted: bool) -> bool {
+        let Some(filesystem) = filesystem else {
+            return false;
+        };
+        if wanted && self.lua_key.as_deref() != Some(filesystem.game_dir()) {
+            let (done, loading) = mpsc::channel();
+            let reader = Arc::clone(filesystem);
+            let spawned = thread::Builder::new().name("lua sounds".to_owned()).spawn(move || {
+                let _ = done.send(load_lua_sounds(&reader));
+            });
+            self.lua_loading = spawned.is_ok().then_some(loading);
+            self.lua_key = Some(filesystem.game_dir().to_owned());
+        }
+        let Some(loading) = &self.lua_loading else {
+            return false;
+        };
+        match loading.try_recv() {
+            Ok(sounds) => {
+                self.lua_sounds = Some(sounds);
+                self.lua_loading = None;
+                self.generation += 1;
+                true
+            }
+            Err(mpsc::TryRecvError::Empty) => false,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.lua_loading = None;
+                false
+            }
+        }
+    }
+
+    /// The game sound or Lua sound of that name, ignoring case; a script's wins.
+    fn sound(&self, name: &str) -> Option<&ScriptSound> {
+        let scripted = self.game_sounds.as_ref().and_then(|sounds| sounds.get(name));
+        scripted.or_else(|| {
+            self.lua_sounds
+                .iter()
+                .flatten()
+                .find(|sound| sound.name.eq_ignore_ascii_case(name.trim()))
+        })
+    }
+
     /// Forgets what was read, so the next update reads the scripts again.
     fn reload(&mut self) {
         self.key = None;
+        self.lua_key = None;
     }
+}
+
+/// The sounds the game's Lua files register with `sound.Add`, from every file under
+/// `lua/` and `gamemodes/` that mentions it. The files are read as text and never run,
+/// so only calls written out with plain values are found, and the first of a name is
+/// kept.
+pub(crate) fn load_lua_sounds(filesystem: &GameFs) -> Vec<ScriptSound> {
+    let mut sounds = Vec::new();
+    let mut seen = HashSet::new();
+    for folder in ["lua/", "gamemodes/"] {
+        for file in filesystem.list(folder, ".lua") {
+            let Some(bytes) = filesystem.read(&file) else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            if !mentions_sounds(&text) {
+                continue;
+            }
+            for sound in lua_sounds(&file, &text) {
+                if seen.insert(sound.name.to_ascii_lowercase()) {
+                    sounds.push(sound);
+                }
+            }
+        }
+    }
+    sounds
 }
 
 /// Reads the soundscape scripts the way the client does: every file the manifest lists,
 /// then the map's own `scripts/soundscapes_<map>.txt` unless the manifest listed it.
-/// With `game_sounds`, also the game sound scripts and the map's `_level_sounds` file.
+/// With `game_sounds`, also the game sound scripts, the scripts in `scripts/sounds/` that
+/// Garry's Mod reads without a manifest, and the map's `_level_sounds` file.
 pub(crate) fn load_scripts(filesystem: &GameFs, map_name: &str, game_sounds: bool) -> LoadedScripts {
     let mut scripts = LoadedScripts {
         soundscapes: SoundscapeLibrary::default(),
@@ -296,7 +387,7 @@ pub(crate) fn load_scripts(filesystem: &GameFs, map_name: &str, game_sounds: boo
                 Ok(listed) => {
                     for file in listed {
                         if let Some(content) = text(&file) {
-                            if let Err(error) = sounds.add_file(&content, false) {
+                            if let Err(error) = sounds.add_file(&file, &content, false) {
                                 scripts.errors.push(format!("{file}: {error}"));
                             }
                         }
@@ -307,10 +398,17 @@ pub(crate) fn load_scripts(filesystem: &GameFs, map_name: &str, game_sounds: boo
                     .push(format!("scripts/game_sounds_manifest.txt: {error}")),
             }
         }
+        for file in filesystem.list("scripts/sounds/", ".txt") {
+            if let Some(content) = text(&file) {
+                if let Err(error) = sounds.add_file(&file, &content, false) {
+                    scripts.errors.push(format!("{file}: {error}"));
+                }
+            }
+        }
         if !map_name.is_empty() {
             let file = format!("maps/{map_name}_level_sounds.txt");
             if let Some(content) = text(&file) {
-                if let Err(error) = sounds.add_file(&content, true) {
+                if let Err(error) = sounds.add_file(&file, &content, true) {
                     scripts.errors.push(format!("{file}: {error}"));
                 }
             }
@@ -417,6 +515,46 @@ struct Ambient {
     problem: Option<String>,
 }
 
+/// A sound played by itself from the sound browser, in both speakers.
+struct Audition {
+    /// The file or game sound asked for.
+    name: String,
+    /// The file playing as scripted, and its path under `sound/`.
+    wave: String,
+    file: String,
+    volume: f64,
+    pitch: f64,
+    mixer_id: Option<u64>,
+    /// The file once it is read.
+    sound: Option<Arc<SoundData>>,
+    ended: bool,
+    /// Why it cannot be played.
+    problem: Option<String>,
+}
+
+/// The sound the sound browser is playing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct AuditionStatus {
+    /// The file or game sound asked for, and the file playing for it.
+    pub name: String,
+    pub wave: String,
+    /// `playing`, `loading`, `missing` or `ended`.
+    pub state: &'static str,
+    pub volume: f64,
+    pub pitch: f64,
+    /// How far into the file playback is and how long the file is, in seconds.
+    pub position: f64,
+    pub seconds: f64,
+    pub note: Option<String>,
+}
+
+/// A sound file asked about by a browser.
+pub enum SoundLookup {
+    Loading,
+    Ready(Arc<SoundData>),
+    Failed(String),
+}
+
 /// What the preview is doing, for the viewport's notice and the `sound_preview` tool.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SoundStatus {
@@ -433,6 +571,8 @@ pub struct SoundStatus {
     /// The soundscape being listened to from the soundscape browser, which plays in
     /// place of the map's.
     pub listening: Option<String>,
+    /// The sound the sound browser is playing, in place of what the map plays.
+    pub audition: Option<AuditionStatus>,
     /// The soundscape entity in charge, when one is.
     pub soundscape: Option<SoundscapeStatus>,
     pub voices: Vec<VoiceStatus>,
@@ -453,6 +593,10 @@ impl SoundStatus {
         let ambients = self.ambient_generics.iter().filter(|ambient| ambient.playing).count();
         let mut warning = missing > 0;
         let mut text = match &self.soundscape {
+            _ if self.audition.is_some() => {
+                let name = self.audition.as_ref().map(|audition| audition.name.as_str());
+                format!("Playing {} from the sound browser", name.unwrap_or_default())
+            }
             _ if self.listening.is_some() => {
                 format!("Listening to {}", self.listening.as_deref().unwrap_or_default())
             }
@@ -502,6 +646,9 @@ pub struct ScriptStatus {
     pub soundscapes: usize,
     /// How many game sounds the sound scripts define; `None` until a map needs them.
     pub game_sounds: Option<usize>,
+    /// How many sounds the game's Lua files register; `None` until the sound browser
+    /// asks for them.
+    pub lua_sounds: Option<usize>,
     pub errors: Vec<String>,
 }
 
@@ -575,6 +722,9 @@ pub struct SoundFrame<'a> {
     /// Whether the soundscape browser is showing, which needs the scripts read even
     /// while the preview is off.
     pub browsing: bool,
+    /// Whether the sound browser is showing, which needs the game sound scripts and the
+    /// Lua files read as well.
+    pub browsing_sounds: bool,
 }
 
 /// The sound preview's state.
@@ -606,6 +756,8 @@ pub struct SoundPreview {
     /// The soundscape the browser is listening to, and the sound positions it got
     /// around the listener once it started.
     listening: Option<(String, Option<[Option<DVec3>; 8]>)>,
+    /// The sound the sound browser is playing by itself.
+    audition: Option<Audition>,
     status: SoundStatus,
 }
 
@@ -636,6 +788,7 @@ impl Default for SoundPreview {
             restart: false,
             ambients_on: false,
             listening: None,
+            audition: None,
             status: SoundStatus::default(),
         }
     }
@@ -680,7 +833,176 @@ impl SoundPreview {
             return;
         }
         self.stop_player();
+        if name.is_some() {
+            self.stop_audition();
+        }
         self.listening = name.map(|name| (name.to_owned(), None));
+    }
+
+    /// The game's sound scripts, once something asked for them.
+    pub fn game_sounds(&self) -> Option<&SoundScripts> {
+        self.scripts.game_sounds.as_ref()
+    }
+
+    /// The sounds the game's Lua files register, once the sound browser asked for them.
+    pub fn lua_sounds(&self) -> Option<&[ScriptSound]> {
+        self.scripts.lua_sounds.as_deref()
+    }
+
+    /// The game sound or Lua sound of that name, ignoring case.
+    pub fn script_sound(&self, name: &str) -> Option<&ScriptSound> {
+        self.scripts.sound(name)
+    }
+
+    /// A sound file under `sound/`, read in the background the first time it is asked
+    /// for. The name may carry the characters scripts put in front of it.
+    pub fn sound_file(&mut self, wave: &str) -> SoundLookup {
+        let (_, file) = split_sound_name(wave);
+        self.files.request(&file);
+        match self.files.get(&file) {
+            Some(SoundFile::Ready(sound)) => SoundLookup::Ready(Arc::clone(sound)),
+            Some(SoundFile::Failed(error)) => SoundLookup::Failed(error.clone()),
+            _ => SoundLookup::Loading,
+        }
+    }
+
+    /// Plays one sound file by itself in both speakers, in place of what the map and
+    /// any soundscape listened to play, whether or not the preview is on. It repeats
+    /// only when the file has a loop point, as it would in the game.
+    pub fn audition_file(&mut self, wave: &str) {
+        let (_, file) = split_sound_name(wave);
+        self.start_audition(Audition {
+            name: wave.trim().to_owned(),
+            wave: wave.trim().to_owned(),
+            file,
+            volume: 1.0,
+            pitch: f64::from(PITCH_NORM),
+            mixer_id: None,
+            sound: None,
+            ended: false,
+            problem: None,
+        });
+    }
+
+    /// Plays a game sound or Lua sound by name the way the game would start it: one of
+    /// its files picked at random, or the file numbered `wave`, at a volume and pitch
+    /// from the ranges the script gives.
+    pub fn audition_sound(&mut self, name: &str, wave: Option<usize>) {
+        let name = name.trim();
+        let mut audition = Audition {
+            name: name.to_owned(),
+            wave: String::new(),
+            file: String::new(),
+            volume: 1.0,
+            pitch: f64::from(PITCH_NORM),
+            mixer_id: None,
+            sound: None,
+            ended: false,
+            problem: None,
+        };
+        match self.scripts.sound(name) {
+            Some(sound) if sound.waves.is_empty() => {
+                audition.problem = Some(format!("The game sound \"{name}\" names no file."));
+            }
+            Some(sound) => {
+                let index = wave
+                    .filter(|index| *index < sound.waves.len())
+                    .unwrap_or_else(|| self.random.index(sound.waves.len()));
+                audition.wave = sound.waves[index].clone();
+                audition.file = split_sound_name(&audition.wave).1;
+                audition.volume = sound.volume.pick(&mut self.random).clamp(0.0, 1.0);
+                audition.pitch = sound.pitch.pick(&mut self.random).clamp(1.0, 255.0);
+            }
+            None => audition.problem = Some(format!("No sound script defines \"{name}\".")),
+        }
+        self.start_audition(audition);
+    }
+
+    /// Stops the sound the sound browser is playing, so the map is heard again.
+    pub fn stop_audition(&mut self) {
+        if let Some(id) = self.audition.take().and_then(|audition| audition.mixer_id) {
+            self.mixer.stop(id);
+        }
+    }
+
+    /// The sound the sound browser is playing, with where playback is right now.
+    pub fn audition(&self) -> Option<AuditionStatus> {
+        let audition = self.audition.as_ref()?;
+        let rate = audition.sound.as_ref().map_or(1.0, |sound| f64::from(sound.rate.max(1)));
+        let position = audition
+            .mixer_id
+            .and_then(|id| self.mixer.position(id))
+            .map_or(0.0, |frame| frame / rate);
+        let state = if audition.problem.is_some() {
+            "missing"
+        } else if audition.ended {
+            "ended"
+        } else if audition.mixer_id.is_some() {
+            "playing"
+        } else {
+            "loading"
+        };
+        Some(AuditionStatus {
+            name: audition.name.clone(),
+            wave: audition.wave.clone(),
+            state,
+            volume: audition.volume,
+            pitch: audition.pitch,
+            position,
+            seconds: audition.sound.as_ref().map_or(0.0, |sound| sound.seconds()),
+            note: audition.problem.clone(),
+        })
+    }
+
+    /// Moves the sound the sound browser is playing to `seconds` into its file.
+    pub fn seek_audition(&mut self, seconds: f64) {
+        let Some(audition) = &self.audition else {
+            return;
+        };
+        if let (Some(id), Some(sound)) = (audition.mixer_id, &audition.sound) {
+            self.mixer.seek(id, seconds.max(0.0) * f64::from(sound.rate));
+        }
+    }
+
+    fn start_audition(&mut self, mut audition: Audition) {
+        self.stop_audition();
+        self.listen(None);
+        if audition.problem.is_none() && audition.wave.starts_with('!') {
+            audition.problem = Some("Sentences are not previewed.".to_owned());
+        }
+        self.audition = Some(audition);
+    }
+
+    /// Starts the browser's sound once its file is read and notices when it ends.
+    fn update_audition(&mut self) {
+        let Some(audition) = &mut self.audition else {
+            return;
+        };
+        if audition.ended || audition.problem.is_some() {
+            return;
+        }
+        if let Some(id) = audition.mixer_id {
+            if !self.mixer.is_playing(id) {
+                audition.mixer_id = None;
+                audition.ended = true;
+            }
+            return;
+        }
+        self.files.request(&audition.file);
+        match self.files.get(&audition.file) {
+            Some(SoundFile::Ready(sound)) => {
+                let levels = VoiceLevels {
+                    volume: audition.volume as f32,
+                    pan: None,
+                    speed: (audition.pitch / f64::from(PITCH_NORM)) as f32,
+                    blend: None,
+                };
+                audition.mixer_id = Some(self.mixer.play(Arc::clone(sound), levels));
+                audition.sound = Some(Arc::clone(sound));
+            }
+            Some(SoundFile::Failed(error)) => audition.problem = Some(error.clone()),
+            _ => {}
+        }
     }
 
     /// The soundscape being listened to, if any.
@@ -698,7 +1020,7 @@ impl SoundPreview {
     /// Whether the preview is running or reading scripts, and should be updated again
     /// soon.
     pub fn running(&self) -> bool {
-        self.status.running || self.scripts.loading.is_some()
+        self.status.running || self.scripts.loading.is_some() || self.scripts.lua_loading.is_some()
     }
 
     /// Reads the game's sound scripts again and starts the soundscape over, after a
@@ -711,8 +1033,8 @@ impl SoundPreview {
     /// One update: follows the camera and the map, starts and stops sounds, and sets
     /// every playing sound's volume for each speaker.
     pub fn update(&mut self, mut frame: SoundFrame<'_>) {
-        let playing = self.listening.is_some() || (frame.options.preview && frame.open);
-        if !playing && !frame.browsing {
+        let playing = self.listening.is_some() || self.audition.is_some() || (frame.options.preview && frame.open);
+        if !playing && !frame.browsing && !frame.browsing_sounds {
             self.shut_down();
             return;
         }
@@ -734,9 +1056,13 @@ impl SoundPreview {
 
         let map = &frame.scene.sounds;
         if !playing {
-            if self.scripts.update(filesystem.as_ref(), &frame.map_name, false) {
+            if self
+                .scripts
+                .update(filesystem.as_ref(), &frame.map_name, frame.browsing_sounds)
+            {
                 self.restart = true;
             }
+            self.scripts.update_lua(filesystem.as_ref(), frame.browsing_sounds);
             self.go_quiet();
             self.status = SoundStatus {
                 scripts: self.script_status(),
@@ -757,18 +1083,20 @@ impl SoundPreview {
             self.last_choice = f64::NEG_INFINITY;
             self.learn_materials(frame.scene, frame.materials.as_deref_mut());
         }
-        let want_game_sounds = self.listening.is_none()
-            && frame.options.ambient_generics
-            && map
-                .ambients
-                .iter()
-                .any(|ambient| ambient.plays_at_start() && !ambient.is_file());
+        let want_game_sounds = frame.browsing_sounds
+            || (self.listening.is_none()
+                && frame.options.ambient_generics
+                && map
+                    .ambients
+                    .iter()
+                    .any(|ambient| ambient.plays_at_start() && !ambient.is_file()));
         if self
             .scripts
             .update(filesystem.as_ref(), &frame.map_name, want_game_sounds)
         {
             self.restart = true;
         }
+        self.scripts.update_lua(filesystem.as_ref(), frame.browsing_sounds);
 
         let solid = std::mem::take(&mut self.solid_materials);
         let scene = frame.scene;
@@ -817,6 +1145,8 @@ impl SoundPreview {
                 );
             }
             self.player.update(self.time, step, listener, &mut channels);
+        } else if self.audition.is_some() {
+            self.stop_soundscape();
         } else if frame.options.soundscapes && frame.options.preview {
             if self.time - self.last_choice >= CHOOSE_INTERVAL {
                 self.last_choice = self.time;
@@ -844,9 +1174,13 @@ impl SoundPreview {
             self.stop_soundscape();
         }
 
-        let ambients = frame.options.ambient_generics && frame.options.preview && self.listening.is_none();
+        let ambients = frame.options.ambient_generics
+            && frame.options.preview
+            && self.listening.is_none()
+            && self.audition.is_none();
         self.ambients_on = ambients;
         self.update_ambients(map, ambients, step);
+        self.update_audition();
         self.update_voices(&frame.listener, frame.options.occlusion, step, &world_blocked);
         self.status = self.describe(&frame);
         self.solid_materials = solid;
@@ -928,6 +1262,7 @@ impl SoundPreview {
             soundscape_files: self.scripts.soundscape_files,
             soundscapes: self.scripts.soundscapes.soundscapes.len(),
             game_sounds: self.scripts.game_sounds.as_ref().map(SoundScripts::len),
+            lua_sounds: self.scripts.lua_sounds.as_ref().map(Vec::len),
             errors: self.scripts.errors.clone(),
         }
     }
@@ -1043,10 +1378,10 @@ impl SoundPreview {
             }
             (spec.sound.clone(), spec.soundlevel)
         } else {
-            let Some(sounds) = &self.scripts.game_sounds else {
+            if self.scripts.game_sounds.is_none() {
                 return;
-            };
-            match sounds.get(&spec.sound) {
+            }
+            match self.scripts.sound(&spec.sound) {
                 Some(sound) if !sound.waves.is_empty() => (
                     sound.waves[self.random.index(sound.waves.len())].clone(),
                     sound.soundlevel,
@@ -1221,6 +1556,7 @@ impl SoundPreview {
             peak: self.mixer.take_peak(),
             scripts: self.script_status(),
             listening: self.listening.as_ref().map(|(name, _)| name.clone()),
+            audition: self.audition(),
             soundscape,
             voices,
             ambient_generics,

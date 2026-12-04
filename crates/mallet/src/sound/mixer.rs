@@ -126,6 +126,28 @@ impl Mixer {
         self.lock().voices.iter().any(|voice| voice.id == id && !voice.stopping)
     }
 
+    /// Where a playing sound is, in frames of its file; `None` once it ended or stopped.
+    pub fn position(&self, id: u64) -> Option<f64> {
+        self.lock()
+            .voices
+            .iter()
+            .find(|voice| voice.id == id && !voice.stopping)
+            .map(|voice| voice.cursor.max(0.0))
+    }
+
+    /// Moves a playing sound to `frame` of its file.
+    pub fn seek(&self, id: u64, frame: f64) {
+        if let Some(voice) = self
+            .lock()
+            .voices
+            .iter_mut()
+            .find(|voice| voice.id == id && !voice.stopping)
+        {
+            let last = voice.sound.frames().saturating_sub(1) as f64;
+            voice.cursor = frame.clamp(0.0, last);
+        }
+    }
+
     /// Sets the overall volume and tells the mixer the preview is still running.
     pub fn keep_alive(&self, master: f32) {
         let mut state = self.lock();
