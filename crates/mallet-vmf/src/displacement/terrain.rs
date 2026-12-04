@@ -189,16 +189,42 @@ impl BlendRule {
 
 /// Paints `rule`'s texture on every vertex of the patches by how strongly the rule holds
 /// there, mixing it into what was painted before, so rules can be layered: rock on the
-/// slopes, then snow on the peaks. Returns the indices of the patches that changed.
+/// slopes, then snow on the peaks. A vertex two patches share takes the average of what
+/// the rule gives it in each, so no line shows along their seam. Returns the indices of
+/// the patches that changed.
 pub fn blend_by_rule(patches: &mut [Patch], rule: &BlendRule) -> Vec<usize> {
+    let own: Vec<Vec<f64>> = patches
+        .iter()
+        .map(|patch| {
+            let surface = &patch.surface;
+            surface
+                .positions
+                .iter()
+                .zip(&surface.normals)
+                .map(|(position, normal)| rule.weight(*position, *normal))
+                .collect()
+        })
+        .collect();
+    let mut shared: HashMap<[i64; 3], (f64, f64)> = HashMap::new();
+    for (patch, weights) in patches.iter().zip(&own) {
+        for (position, weight) in patch.surface.positions.iter().zip(weights) {
+            let entry = shared.entry(weld_key(*position)).or_default();
+            entry.0 += weight;
+            entry.1 += 1.0;
+        }
+    }
     let mut changed = Vec::new();
     for (index, patch) in patches.iter_mut().enumerate() {
-        let surface = &patch.surface;
-        let weights: Vec<f64> = surface
+        let weights: Vec<f64> = patch
+            .surface
             .positions
             .iter()
-            .zip(&surface.normals)
-            .map(|(position, normal)| rule.weight(*position, *normal))
+            .zip(&own[index])
+            .map(|(position, weight)| {
+                shared
+                    .get(&weld_key(*position))
+                    .map_or(*weight, |(sum, count)| sum / count)
+            })
             .collect();
         if weights.iter().all(|weight| *weight <= 0.0) {
             continue;
