@@ -595,9 +595,13 @@ reload button lists the files and reads the scripts and Lua files again.
 
 ## Texturing
 
-Shift+A opens the Face Edit Sheet, laid out like Hammer++'s. In the 3D view, click a face
-to select it and pick up its texture (Lift+Select, as in Hammer; the Mode menu has Lift,
-Select, Apply and Align to View too), Ctrl+click to add or remove faces and double-click for
+Shift+A opens the Face Edit Sheet. It has Hammer++'s controls, grouped into cards like
+the Options window's: Texture (the current texture with Browse, Mark, Replace, Apply and
+Apply nodraw), Scale and shift (with rotation and luxel scale), and Justify and align. The
+UV vectors, click mode and smoothing groups are folded away in a card of their own; click
+its title to open it. When the sheet is taller than the window, it scrolls. In the 3D view,
+click a face to select it and pick up its texture (Lift+Select, as in Hammer; Click mode
+has Lift, Select, Apply and Align to View too), Ctrl+click to add or remove faces and double-click for
 the whole brush (Ctrl+double-click adds it). Alt+click always picks a face's texture up
 and selects the face, whatever the mode, and works in mouselook too. Switching to the texture tool with brushes selected lets go of the brushes and
 selects all of their faces instead. Selecting brushes while the sheet is open, by clicking in
@@ -620,8 +624,8 @@ short delay keeps stepping, faster the longer it is held (Options > Interface > 
 hold delay and Spin arrow repeat speed set both). A drag or a held arrow is one undo step. The ½ and ×2 buttons halve
 or double the scale of one axis while keeping the texture pinned at the face's corner, and
 the dice buttons shift each face randomly, for stairs. Justify (Fit, L, R, T, B, C, and
-Fit width and Fit height, which keep the texture's proportions, with Treat as one), World and Face alignment, Apply Nodraw, smoothing groups, Hide mask and
-Replace Textures work as in Hammer.
+Fit width and Fit height, which keep the texture's proportions, with Treat as one), World and Face alignment, Apply nodraw, smoothing groups, Hide tint (Hammer's Hide mask)
+and Replace Textures work as in Hammer.
 
 Hotspot textures work as in Hammer++. A hotspot texture is a trim sheet whose VMT names a
 `.rect` file of rectangles with `%rectanglemap`; the sheet says so under the current texture.
@@ -662,7 +666,10 @@ snapped to the grid by the brush's own box, so a raised or sculpted surface can 
 the selection box while the brush's corner still lands on the grid.
 
 Open the Face Edit Sheet (Shift+A), select faces in the 3D view and switch to its
-Displacement tab:
+Displacement tab. Across the top, Select, Paint geometry, Paint alpha and Sculpt pick what
+clicks in the 3D view do. In Select, the tools sit in four cards: Create, Attributes, Shape
+(Subdivide, Sew, Reset shape, Noise and Smooth) and Blend (Invert alpha, Reset alpha and
+Blend by rule); the paint and sculpt tools show their settings in a card of their own.
 
 - **Create** makes each selected four-sided face a flat displacement of the chosen power: 2,
   3 or 4, for 5, 9 or 17 vertices a side. **Destroy** turns displacements back into plain

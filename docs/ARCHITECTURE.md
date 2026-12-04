@@ -826,7 +826,12 @@ share. They read the target faces' patches from the map, change them and write t
 back with `Edit::ReplaceSolids`. `Scene::retexture` then rebuilds only those brushes' meshes
 and records their old bounds, so the renderer rebuilds the chunks a reshaped brush left as
 well as the ones it is in. `app/displacement_tool.rs` is the Displacement tab and the 3D
-view's strokes: a stroke applies the brush when the button goes down, whenever the brush has
+view's strokes. Both tabs of the Face Edit Sheet are laid out with `app/sheet_ui.rs`: titled
+cards drawn like the Options window's, rows of a muted label column and their controls,
+segmented buttons and wrapped hints. The sheet is an auto-sized window holding a scroll
+area capped below the screen's height; a non-resizable egui window keeps last frame's size,
+so a scroll area inside one never grows, and the window's id was renamed so the size saved
+by older versions is dropped. Strokes: a stroke applies the brush when the button goes down, whenever the brush has
 moved a quarter of its radius, and every 60 ms while it is held still, all in one undo group.
 `editor/sculpt.rs` holds the Sculpt panel's settings and `Editor::sculpt_step`, one step of a
 sculpt stroke from a point of a 3D view, which works out the direction (the normal under the
