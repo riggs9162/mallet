@@ -762,6 +762,21 @@ and runs a one-step preset of VBSP alone on it, using the last preset's VBSP ste
 has one; Compile Again does not remember it. When it ends, the copy's pointfile is moved
 to `<map>.lin` and the copy's VMF, BSP, portal file and log are deleted.
 
+A Pack content step is not one program but `Action::Pack(pack::PackJob)`, which the
+runner hands to `compile::pack::run` with a `pack::Host` that writes to the log and runs
+BSPZip. `pack::bsp` reads the entity lump, the material names and the static and detail
+props of the BSP; `pack::entities` turns entities and their outputs into the materials,
+models, sounds, scripts and files they name, using the key lists in `pack/keys`;
+`pack::map` adds the files that go with a map by name; `pack::assets` reads what a model,
+material, particle file, soundscape or script refers to; `pack::sources` finds a file
+loose in the game's content folders or unpacks it from a mounted game's VPK, and knows
+which files the game itself ships; and `pack::pak` follows every file to what it needs
+and writes BSPZip's list, two lines per file. Work files go to `mallet_pack/<map>` in the
+temporary folder. BSPZip runs from its own folder with `VPROJECT` set to the game folder,
+first with `-extractfiles`, so materials already in the BSP are followed too, then with
+`-addlist`. Planning does no file work, as the plan is made again every frame for the
+preview.
+
 `leak::Leak` turns VBSP's line, which runs from the void to the entity, round so it runs
 the way the leak goes, finds the entity at its start and estimates the hole without the
 BSP. The world brushes that seal (not displacements, and not made only of tool materials

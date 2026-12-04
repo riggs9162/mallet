@@ -11,7 +11,7 @@ map format, and shows maps in Hammer's four-viewport layout, with textured brush
 Selection, Block and Entity tools with scale, rotate and skew handles and a Hammer++-style
 3D transform gizmo, Overlay and Decal tools that show posters, stains and graffiti where the
 game will, Object Properties driven by the game's FGD, map tabs,
-a CompilePal-style compile window with presets, SourceCubemap and leak lines,
+a CompilePal-style compile window with presets, content packing, SourceCubemap and leak lines,
 Hammer's texture tool with a texture browser that loads every mounted game's materials,
 Hammer's displacements with painting, sewing and blended textures, a
 model browser with thumbnails and a preview you can turn, and
@@ -714,7 +714,7 @@ copies the map into the game and starts it there, with the choices saved as the 
 preset. Expert... opens the compile window, and F9 keeps opening it until its Normal...
 button goes back, as Hammer remembers its expert mode.
 
-The compile window works like CompilePal. A preset is a list of steps: VBSP, VVIS, VRAD, SourceCubemap, BSPZip repack,
+The compile window works like CompilePal. A preset is a list of steps: VBSP, VVIS, VRAD, Pack content, SourceCubemap, BSPZip repack,
 VBSPInfo, copying the BSP to the game, starting the game, or any program you add. Tick
 each tool's options, add extra arguments, reorder steps, and keep as many presets as
 you like; Fast, Normal, Final, Entities only and Cubemaps come built in. Custom steps
@@ -761,6 +761,36 @@ Mallet estimates the hole without the BSP: walking out from the entity, it is wh
 number of rays that get past the map's sealing world brushes jumps most, which happens
 where the line crosses a wall through a gap. Treat it as a pointer and follow the line
 to confirm. It looks at the map itself, not the brushes that instances place.
+
+### Packing content
+
+The Pack content step puts the custom content a map uses into the BSP itself, so the map
+can be released alone, without the addons its materials, models and sounds came from. It
+does what CompilePal's PACK step does:
+
+- It reads the compiled BSP and collects what the map names: the materials of brushes,
+  overlays, decals and the sky, the models of props and entities, sounds, particle
+  systems, VScripts, and what entity inputs and outputs name.
+- It follows each file to what that file needs: a model's materials, physics gibs and
+  included models, a material's textures and the materials it includes, the particle
+  files of the map's particle manifest, the sounds of its soundscapes and sound scripts.
+- It adds the files that go with a map by name: the nav mesh, `maps/<map>.txt` and the
+  loading image, the soundscapes, the level sounds, the particle manifest, overviews and
+  radar images, and `resource/roundinfo/<map>.res`.
+- Files are looked for loose in the game's content folders, in the order the game mounts
+  them: the search paths of `gameinfo.txt`, the folders in `addons` and `custom`, and the
+  folders `cfg/mount.cfg` names. Content that is only in a mounted game's VPK archive is
+  taken from there. What the game itself ships is never packed.
+- BSPZip then adds the list to the BSP. BSPZip's path comes from Mallet Options > Compile
+  tools; both the game's `bspzip` and `bspzipplusplus` work.
+
+The step's options leave out `.sw.vtx` files, add or leave out files, folders, file lists
+and whole VPK archives, name more content folders (`*` stands for any folder name), list
+every packed file, or do a dry run that only writes the list. The log says how many
+files of each kind were packed and warns about each file the map names that was not
+found. The Final preset has the step, switched off: tick it when the map is ready to
+release. Put it after VRAD and before SourceCubemap and the BSPZip repack, so the
+cubemaps and the compression come last.
 
 [SourceCubemap](https://github.com/riggs9162/SourceCubemap) builds cubemaps without
 starting the game; Mallet runs it in place on the compiled BSP so the cubemaps keep the
