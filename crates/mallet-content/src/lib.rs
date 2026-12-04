@@ -13,6 +13,7 @@ pub mod model;
 pub mod physics;
 pub mod pose;
 pub mod sound;
+pub mod steam;
 pub mod vpk;
 pub mod vtf;
 

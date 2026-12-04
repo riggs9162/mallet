@@ -14,6 +14,9 @@ use mallet_kv::{Block, Item};
 use crate::vpk::{normalize, VpkArchive};
 use crate::ContentError;
 
+/// The `gameinfo.txt` token for the engine's folder, where the base game's content lies.
+const ENGINE_PATHS: &str = "|all_source_engine_paths|";
+
 /// One mounted location, and which [`Source`] it belongs to.
 #[derive(Debug)]
 struct Mount {
@@ -139,6 +142,8 @@ pub struct GameFs {
     /// Every loose file read so far, so [`GameFs::changed_files`] can tell when one is
     /// saved again while Mallet runs.
     watched: Mutex<HashMap<PathBuf, Watched>>,
+    /// Whether none of the search paths in the engine's folders was found.
+    engine_missing: bool,
 }
 
 /// A mounted folder's root, as given and as the file system resolves it; `None` when it
@@ -208,6 +213,20 @@ impl GameFs {
 
     /// Like [`GameFs::from_gameinfo`], mounting only the `mount.cfg` games `mount` lets in.
     pub fn with_mounts(game_dir: &Path, mount: &dyn Fn(&str) -> bool) -> Result<Self, ContentError> {
+        Self::with_steam(game_dir, &[], mount)
+    }
+
+    /// Like [`GameFs::with_mounts`], also looking in the Steam installs in `steam_dirs`
+    /// for the game a mod builds on. A mod in `steamapps/sourcemods` names that game by
+    /// the `SteamAppId` of its `gameinfo.txt`, and its `|all_source_engine_paths|` and
+    /// relative search paths start from that game's install, as the folder the mod sits
+    /// in holds none of them. The Steam library the game folder itself is in is always
+    /// looked in.
+    pub fn with_steam(
+        game_dir: &Path,
+        steam_dirs: &[PathBuf],
+        mount: &dyn Fn(&str) -> bool,
+    ) -> Result<Self, ContentError> {
         let gameinfo_path = game_dir.join("gameinfo.txt");
         if !gameinfo_path.is_file() {
             return Err(ContentError::NoGameInfo(game_dir.to_owned()));
@@ -226,10 +245,21 @@ impl GameFs {
             wildcards: Vec::new(),
             roots: Vec::new(),
             watched: Mutex::default(),
+            engine_missing: false,
         };
+        let roots = crate::steam::engine_roots(game_dir, steam_dirs);
+        let mut engine_paths = 0;
+        let mut engine_mounted = 0;
         for value in search_paths(&items) {
-            filesystem.mount_search_path(&value, game_dir, &base_dir);
+            let mounted = roots
+                .iter()
+                .any(|root| filesystem.mount_search_path(&value, game_dir, root));
+            if value.contains(ENGINE_PATHS) {
+                engine_paths += 1;
+                engine_mounted += usize::from(mounted);
+            }
         }
+        filesystem.engine_missing = engine_paths > 0 && engine_mounted == 0;
         filesystem.mount_built_in_content(&base_dir);
         for (name, folder) in mounted_games(game_dir) {
             if mount(&name) {
@@ -237,6 +267,13 @@ impl GameFs {
             }
         }
         Ok(filesystem)
+    }
+
+    /// Whether `gameinfo.txt` has search paths in the engine's folders and none of them
+    /// was found, as for a mod whose base game is not installed or lies in a Steam
+    /// library that was not looked in.
+    pub fn engine_missing(&self) -> bool {
+        self.engine_missing
     }
 
     /// The folder holding `gameinfo.txt`.
@@ -499,10 +536,12 @@ impl GameFs {
         added
     }
 
-    fn mount_search_path(&mut self, value: &str, game_dir: &Path, base_dir: &Path) {
+    /// Mounts one search path, taking `base_dir` as the engine's folder. Returns whether
+    /// it named something that is there.
+    fn mount_search_path(&mut self, value: &str, game_dir: &Path, base_dir: &Path) -> bool {
         let expanded = value
             .replace("|gameinfo_path|", &format!("{}/", game_dir.display()))
-            .replace("|all_source_engine_paths|", &format!("{}/", base_dir.display()));
+            .replace(ENGINE_PATHS, &format!("{}/", base_dir.display()));
         let path = Path::new(&expanded);
         let path = if path.is_absolute() {
             path.to_owned()
@@ -513,7 +552,7 @@ impl GameFs {
 
         if let Some(parent) = text.strip_suffix("/*") {
             let Ok(children) = fs::read_dir(parent) else {
-                return;
+                return false;
             };
             let mut folders: Vec<PathBuf> = children
                 .filter_map(Result::ok)
@@ -536,15 +575,18 @@ impl GameFs {
                 let source = self.source(&name, kind, &folder);
                 self.add(Place::Folder(Folder::new(folder)), source);
             }
+            true
         } else if let Some(stem) = text.strip_suffix(".vpk") {
             let dir_file = PathBuf::from(format!("{stem}_dir.vpk"));
-            if let Ok(archive) = VpkArchive::open(&dir_file) {
-                let name = Path::new(stem)
-                    .file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                let source = self.source(&name, SourceKind::Game, &dir_file);
-                self.add(Place::Vpk(archive), source);
-            }
+            let Ok(archive) = VpkArchive::open(&dir_file) else {
+                return false;
+            };
+            let name = Path::new(stem)
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            let source = self.source(&name, SourceKind::Game, &dir_file);
+            self.add(Place::Vpk(archive), source);
+            true
         } else if path.is_dir() {
             let folder: PathBuf = path.components().collect();
             let name = folder
@@ -557,6 +599,9 @@ impl GameFs {
             };
             let source = self.source(&name, kind, &folder);
             self.add(Place::Folder(Folder::new(folder)), source);
+            true
+        } else {
+            false
         }
     }
 

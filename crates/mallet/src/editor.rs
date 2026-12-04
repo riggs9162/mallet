@@ -96,6 +96,11 @@ fn is_sound_script(path: &str) -> bool {
         .is_some_and(|name| name.ends_with(".txt") && name.contains("sound"))
 }
 
+/// Added to the message of a newly set game folder when the game it builds on was not
+/// found, so only the mod's own content shows.
+const BASE_GAME_MISSING: &str =
+    ". The game this one builds on was not found: set the Steam folder in Mallet Options, or install the game named by SteamAppId in gameinfo.txt";
+
 /// The extensions of the files a model is made of, longest first, so `.dx90.vtx` is
 /// taken off whole.
 const MODEL_FILE_EXTENSIONS: [&str; 8] = [".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".vtx", ".mdl", ".vvd", ".phy", ".ani"];
@@ -2132,13 +2137,17 @@ impl Editor {
         self.reload_texture_lights();
         self.rebuild_scene();
         self.message = format!("Using game content from {} ({mounts} search paths)", game_dir.display());
+        let filesystem = self.materials.as_ref().map(Materials::shared_filesystem);
+        if filesystem.is_some_and(|filesystem| filesystem.engine_missing()) {
+            self.message.push_str(BASE_GAME_MISSING);
+        }
         Ok(mounts)
     }
 
     /// Builds the game's file system and drops everything loaded from the one before.
     fn mount_game(&mut self, game_dir: &Path) -> Result<usize, String> {
         let skipped = self.config.unmounted_games.clone();
-        let filesystem = GameFs::with_mounts(game_dir, &|name| {
+        let filesystem = GameFs::with_steam(game_dir, &self.config.steam_dirs(), &|name| {
             !skipped.iter().any(|skip| skip.eq_ignore_ascii_case(name))
         })
         .map_err(|error| error.to_string())?;

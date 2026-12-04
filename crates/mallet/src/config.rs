@@ -1410,6 +1410,15 @@ impl ToolKind {
     }
 }
 
+impl Config {
+    /// The Steam installs to look in, in order: the one chosen in Mallet Options, then
+    /// the usual places.
+    pub fn steam_dirs(&self) -> Vec<PathBuf> {
+        let chosen = self.steam_dir.clone().into_iter();
+        chosen.chain(default_steam_dirs()).collect()
+    }
+}
+
 /// Looks for an installed Source game: the first known game folder found in the Steam
 /// libraries listed by the Steam install at `steam_dir`, or in the usual place, in the
 /// order Steam lists them.
