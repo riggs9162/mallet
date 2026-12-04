@@ -121,7 +121,8 @@ impl StepKind {
 }
 
 /// Which builds of a compile tool understand an option. The Hammer++ tools
-/// (`vbspplusplus.exe` and friends) add many options and drop a few of the game's own.
+/// (`vbspplusplus.exe` and friends, or `vbsp++` on Linux) add many options and drop a few
+/// of the game's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Build {
     /// Every build.
@@ -135,9 +136,10 @@ pub enum Build {
 impl Build {
     /// The build a program is, judged by its file name.
     pub fn of(program: &Path) -> Build {
-        let is_plusplus = program
-            .file_stem()
-            .is_some_and(|stem| stem.to_string_lossy().to_ascii_lowercase().ends_with("plusplus"));
+        let is_plusplus = program.file_stem().is_some_and(|stem| {
+            let stem = stem.to_string_lossy().to_ascii_lowercase();
+            stem.ends_with("plusplus") || stem.ends_with("++")
+        });
         if is_plusplus {
             Build::PlusPlus
         } else {
@@ -2003,6 +2005,8 @@ mod tests {
     fn hammer_plusplus_builds_are_recognised() {
         let plusplus = Build::of(Path::new("C:/GarrysMod/bin/win64/vradplusplus.exe"));
         let stock = Build::of(Path::new("C:/GarrysMod/bin/win64/vrad.exe"));
+        assert_eq!(Build::of(Path::new("/home/me/tools/vrad++")), Build::PlusPlus);
+        assert_eq!(Build::of(Path::new("/games/GarrysMod/bin/linux64/vrad")), Build::Stock);
         assert_eq!(plusplus, Build::PlusPlus);
         assert_eq!(stock, Build::Stock);
         assert!(plusplus.supports(Build::Any) && plusplus.supports(Build::PlusPlus));
