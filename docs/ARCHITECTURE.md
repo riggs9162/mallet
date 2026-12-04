@@ -964,6 +964,24 @@ changes, never for selection changes or camera moves:
   wait for the loads to finish.
 - The camera has a draw distance (default 5000 units) that sets the projection's far
   plane, so frustum culling also drops everything beyond it. Chunks are 1024 units.
+- Occlusion culling (`render3d/occlusion.rs`, `ViewFilter::occlusion`) leaves out chunks
+  and props hidden behind what the view drew. After a frame's passes, the box around every
+  chunk in view and around the props in view of every 256-unit cell is drawn against that
+  frame's depth buffer, each inside a GPU occlusion query, grown by 4 units and with no
+  colour or depth written. The counts are resolved and copied to a buffer that is mapped
+  without waiting, so they arrive a frame or more later; `SlotOcclusion::poll` takes in
+  the newest at the start of the slot's next `render` and keeps the boxes that showed no
+  pixel as hidden. Hidden boxes are still asked about every frame, which is how they come
+  back. The depth buffer holds everything that hides anything (displacements, props and
+  alpha-tested faces included), so an answer is exact for the view it was measured in and
+  only lags while the camera moves. A box with a corner nearer than the near plane is
+  never asked about and always counts as showing, selected props are never left out, and
+  boxes past the 4096 queries of one set count as showing. What is hidden has a version
+  in the slot's reuse signature, so an answer that changes it draws the slot again, and
+  `Renderer3D::occlusion_pending` has the window repaint until the answer for the latest
+  view has come back the same as what its frame left out. Views drawn once never set the
+  flag, as stale answers would stay in their picture: the instance browser turns it off,
+  and screenshots draw until nothing is pending.
 - Point entities whose class has `iconsprite()` show that icon facing the camera in
   place of their box. Classes with `sprite()`, such as env_sprite, show their own sprite
   as the game draws it, rebuilt every frame in `render3d::sprites`, which follows the

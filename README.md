@@ -310,8 +310,13 @@ These follow Hammer++'s default keybindings.
 | Alt (in mouselook) | Crouch: fly at a third of the camera speed. Alt with W A S D moves instead of starting a shortcut |
 
 View > Net Graph toggles a frame timing overlay in the 3D view's bottom-right corner:
-frame rate, CPU time per frame, how many chunks and props culling left to draw, how many viewports
-reused their last image, and how many textures are still loading. View > 3D draw distance
+frame rate, CPU time per frame, how many chunks and props culling left to draw, how many of
+them were left out for being hidden behind something, how many viewports
+reused their last image, and how many textures are still loading. The textured and lighting
+views skip brushes and props that sit wholly behind what is in front of them, so a room
+costs no more to draw for the city outside it. What comes out from behind a wall can show
+a frame or two late while the camera moves; a view at rest always shows everything it
+should. Options > Viewports > Occlusion culling turns it off. View > 3D draw distance
 sets how far the 3D view draws, like Hammer's back clipping plane. For the best
 speed on large maps, run the release build (`cargo build --release -p mallet`).
 
@@ -886,7 +891,7 @@ by action or by key.
 - **Compiling**: how compiles run, the folder `.mallet` maps compile in and how much
   compiler output the compile window keeps.
 - **Viewports**: draw distance (5000 units at first), field of view, hiding props past their
-  fade distance, lower levels of detail for distant props, the 3D camera's preview in the 2D views
+  fade distance, lower levels of detail for distant props, occlusion culling, the 3D camera's preview in the 2D views
   and how far it reaches, where the map border shows (the 2D views, the 3D views, and
   whether brushes and props in front of it hide it in 3D, which they do at first) and
   whether the 2D grid ends at it, camera speed, crouch speed and acceleration,
