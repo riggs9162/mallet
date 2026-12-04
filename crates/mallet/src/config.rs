@@ -600,6 +600,34 @@ pub struct SoundscapeBrowserView {
     pub listen_on_select: bool,
 }
 
+impl TextureBrowserView {
+    /// Drops what narrows the list to part of a game's materials: the search text, the
+    /// keywords and the folder.
+    pub fn clear_search(&mut self) {
+        self.filter.clear();
+        self.keywords.clear();
+        self.folder = None;
+    }
+}
+
+impl ModelBrowserView {
+    /// Drops what narrows the list to part of a game's models: the search text and the
+    /// folder.
+    pub fn clear_search(&mut self) {
+        self.filter.clear();
+        self.folder = None;
+    }
+}
+
+impl SoundscapeBrowserView {
+    /// Drops what narrows the list to part of a game's soundscapes: the search text and
+    /// the script file.
+    pub fn clear_search(&mut self) {
+        self.filter.clear();
+        self.file = None;
+    }
+}
+
 /// The model browser's filters and layout, kept between runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

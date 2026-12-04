@@ -304,6 +304,8 @@ pub(super) struct ModelBrowserState {
     view: ModelBrowserView,
     /// Whether `view` has been read from the settings yet.
     view_loaded: bool,
+    /// The editor's count of game changes when the search was last dropped for one.
+    game_changes: u32,
     catalog: Catalog<HashSet<String>>,
     hidden_sources: HashSet<usize>,
     loaders: Option<Loaders<Drawn>>,
@@ -339,6 +341,7 @@ impl Default for ModelBrowserState {
             was_open: false,
             view: ModelBrowserView::default(),
             view_loaded: false,
+            game_changes: 0,
             catalog: Catalog::default(),
             hidden_sources: HashSet::new(),
             loaders: None,
@@ -391,6 +394,11 @@ impl MalletApp {
         if !self.model_browser.view_loaded {
             self.model_browser.view = editor.config.model_browser_view.clone();
             self.model_browser.view_loaded = true;
+            self.model_browser.game_changes = editor.game_changes;
+        }
+        if self.model_browser.game_changes != editor.game_changes {
+            self.model_browser.game_changes = editor.game_changes;
+            self.model_browser.view.clear_search();
         }
         if let Some(filter) = editor.model_browser_filter.take() {
             self.model_browser.view.filter = filter;

@@ -62,6 +62,8 @@ pub(super) struct SoundscapeBrowserState {
     view: SoundscapeBrowserView,
     /// Whether `view` has been read from the settings yet.
     view_loaded: bool,
+    /// The editor's count of game changes when the search was last dropped for one.
+    game_changes: u32,
     listing: Option<Listing>,
     /// The soundscape clicked last, shown in the details pane.
     selected: Option<String>,
@@ -106,6 +108,11 @@ impl MalletApp {
         if !self.soundscape_browser.view_loaded {
             self.soundscape_browser.view = editor.config.soundscape_browser_view.clone();
             self.soundscape_browser.view_loaded = true;
+            self.soundscape_browser.game_changes = editor.game_changes;
+        }
+        if self.soundscape_browser.game_changes != editor.game_changes {
+            self.soundscape_browser.game_changes = editor.game_changes;
+            self.soundscape_browser.view.clear_search();
         }
         if let Some(filter) = editor.soundscape_browser_filter.take() {
             self.soundscape_browser.view.filter = filter;

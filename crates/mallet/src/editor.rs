@@ -548,6 +548,9 @@ pub struct Editor {
     /// Whether the soundscape browser is showing, and a filter an MCP tool asked for.
     pub soundscape_browser_open: bool,
     pub soundscape_browser_filter: Option<String>,
+    /// How often another game was chosen. The browsers drop their search text and
+    /// folder when it changes, as those were picked among the last game's content.
+    pub game_changes: u32,
     pub sky_browser_open: bool,
     pub sky_browser_filter: Option<String>,
     /// Whether the instance browser is showing, and a filter an MCP tool asked for.
@@ -674,6 +677,7 @@ impl Default for Editor {
             model_browser_filter: None,
             soundscape_browser_open: false,
             soundscape_browser_filter: None,
+            game_changes: 0,
             sky_browser_open: false,
             sky_browser_filter: None,
             instance_browser_open: false,
@@ -2306,9 +2310,16 @@ impl Editor {
     /// Mounts a game folder and remembers it. Another game's FGD choice would not fit,
     /// so the new game uses its own FGD.
     pub fn choose_game(&mut self, game_dir: &Path) -> Result<usize, String> {
+        let another = self.config.game_dir.as_deref().is_some_and(|chosen| chosen != game_dir);
         let mounts = self.set_game_dir(game_dir)?;
         self.config.game_dir = Some(game_dir.to_owned());
         self.config.fgds.clear();
+        if another {
+            self.game_changes += 1;
+            self.config.texture_browser_view.clear_search();
+            self.config.model_browser_view.clear_search();
+            self.config.soundscape_browser_view.clear_search();
+        }
         self.save_config();
         Ok(mounts)
     }

@@ -831,7 +831,9 @@ folder is set yet, and Keyboard lists every shortcut as key caps, which the sear
 by action or by key.
 
 - **Game**: the game folder, the Steam folder searched for an installed game, mounted
-  games and FGD files. Add FGD files... reads your own FGDs after the game's, so their
+  games and FGD files. Choosing another game clears the search text and folder of the
+  texture, model and soundscape browsers, as they were picked among the last game's
+  content. Add FGD files... reads your own FGDs after the game's, so their
   classes join the game's ones and a class of the same name replaces the game's, as in
   Hammer's Game Data files list. Each added file has a remove button, and Use only the
   game's own FGD goes back to the default. An `@include` is looked for beside the FGD and

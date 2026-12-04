@@ -76,6 +76,8 @@ pub(super) struct TextureBrowserState {
     view: TextureBrowserView,
     /// Whether `view` has been read from the settings yet.
     view_loaded: bool,
+    /// The editor's count of game changes when the search was last dropped for one.
+    game_changes: u32,
     catalog: Catalog<()>,
     hidden_sources: HashSet<usize>,
     loaders: Option<Loaders<Option<Image>>>,
@@ -111,6 +113,7 @@ impl Default for TextureBrowserState {
             pick: Pick::Current,
             view: TextureBrowserView::default(),
             view_loaded: false,
+            game_changes: 0,
             catalog: Catalog::default(),
             hidden_sources: HashSet::new(),
             loaders: None,
@@ -163,6 +166,11 @@ impl MalletApp {
         if !self.texture_browser.view_loaded {
             self.texture_browser.view = editor.config.texture_browser_view.clone();
             self.texture_browser.view_loaded = true;
+            self.texture_browser.game_changes = editor.game_changes;
+        }
+        if self.texture_browser.game_changes != editor.game_changes {
+            self.texture_browser.game_changes = editor.game_changes;
+            self.texture_browser.view.clear_search();
         }
         if let Some(filter) = editor.texture_browser_filter.take() {
             self.texture_browser.view.filter = filter;
