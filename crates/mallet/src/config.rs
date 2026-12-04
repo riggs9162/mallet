@@ -8,13 +8,15 @@ use serde::{Deserialize, Serialize};
 
 /// Game folders tried, in order, inside each Steam library when no game is configured.
 /// `hl2_complete` comes before `hl2`, as it mounts Episode One and Episode Two as well.
-const KNOWN_GAMES: [&str; 6] = [
+const KNOWN_GAMES: [&str; 8] = [
     "GarrysMod/garrysmod",
     "Half-Life 2/hl2_complete",
     "Half-Life 2/hl2",
     "Source SDK Base 2013 Singleplayer/hl2",
     "Source SDK Base 2013 Multiplayer/hl2mp",
     "Counter-Strike Source/cstrike",
+    "Alien Swarm/swarm",
+    "Lambda Wars/lambdawars",
 ];
 
 /// Where Steam is installed unless Mallet Options says otherwise.
