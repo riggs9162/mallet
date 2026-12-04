@@ -3,6 +3,7 @@
 //! picked from a catalog and free extra arguments. Steps can use variables such as
 //! `{bsp}` and `{gamedir}`, so custom tools fit into the same chain.
 
+pub mod pack;
 mod run_map;
 pub mod runner;
 mod session;

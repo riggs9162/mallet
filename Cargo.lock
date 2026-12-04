@@ -1906,6 +1906,7 @@ dependencies = [
  "libc",
  "mallet-content",
  "mallet-format",
+ "mallet-kv",
  "mallet-vmf",
  "notify",
  "rfd",
