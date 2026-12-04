@@ -541,7 +541,7 @@ them; letting go ends the stroke, and the whole stroke is one undo step. In mous
 crosshair paints: with mouselook toggled on, Shift+right button paints while the button is
 held, and while the right button holds mouselook, holding Shift paints. Scale, shift, luxel scale, rotation and the UV vectors apply as you drag,
 type, scroll or click their arrows; holding an arrow keeps stepping, faster the longer it is
-held. A drag or a held arrow is one undo step. The ½ and ×2 buttons halve
+held (Options > Interface > Spin arrow repeat speed sets how fast). A drag or a held arrow is one undo step. The ½ and ×2 buttons halve
 or double the scale of one axis while keeping the texture pinned at the face's corner, and
 the dice buttons shift each face randomly, for stairs. Justify (Fit, L, R, T, B, C, and
 Fit width and Fit height, which keep the texture's proportions, with Treat as one), World and Face alignment, Apply Nodraw, smoothing groups, Hide mask and
