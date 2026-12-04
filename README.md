@@ -299,7 +299,7 @@ These follow Hammer++'s default keybindings.
 | 1 to 9 and 0 over a 2D view | Preset zooms: 5 is one pixel per unit, each key below halves it and each above doubles it |
 | 1 / 2 over the 3D view | Draw less / more of the map, like Hammer's far clipping plane |
 | Ctrl+Shift+F | Find Entities: the Entity Report with its name filter ready. Map > Entity Report lists the map's entities by class, name or keyvalue (a trailing `*` matches the start), each suggesting the classes, names, keys and values the map uses as you type, with Go to, Select All, Properties and Delete. Ctrl and Shift pick several rows, which follow the editor's selection. With one picked, it lists the entity's outputs and the outputs that fire into it, each a link to the other end. Rows with problems carry a warning, and Only with problems lists just those |
-| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, unused keyvalues, lightmap scales of 0, duplicate ids, brushes that touch or cross the map border at ±16384, props whose class loses their model and the leak a loaded leak line shows, with Go to Error, Fix and Fix All (Map menu) |
+| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, unused keyvalues, lightmap scales of 0, displacements whose lightmaps are more than 125 luxels a side, duplicate ids, brushes that touch or cross the map border at ±16384, props whose class loses their model and the leak a loaded leak line shows, with Go to Error, Fix and Fix All (Map menu) |
 | Ctrl+Shift+G | Go to Brush Number: select a brush by its number and centre the views on it; View > Go to Coordinates centres them on a point |
 | Ctrl+Shift+S | Sound Browser: list, play and pick the game's sound files and game sounds |
 | Mouse wheel | Zoom a 2D view around the cursor (with Ctrl, every 2D view zooms to match), or move the 3D camera along its view, 60 units a notch |
@@ -700,8 +700,23 @@ where a displacement meets a neighbour of a lower power, so no cracks open there
 Hammer's toolbar button of that name does.
 
 Displacements move, rotate, copy and paste with their brushes and keep their painted
-shape and alpha. Clipping, Carve, Make Hollow and the vertex tool refuse displacement
-brushes.
+shape and alpha. The Clipping tool cuts displacement brushes too: a displaced face the cut
+runs through keeps its power and is fitted to each half, keeping the shape, alpha and blend
+it had there, and the two halves meet without a seam. A displacement keeps four corners
+only when the cut runs straight across it from one edge to the opposite one; a cut that
+would leave it with three or five is refused, and the status bar says so. Where a cut
+displacement meets a neighbour that was not cut, the vertices along their shared edge no
+longer line up, so Sew them again. Carve, Make Hollow and the vertex tool refuse
+displacement brushes.
+
+A displacement's lightmap has at most 125 luxels a side. VBSP squeezes a bigger one down to
+fit, which stretches its luxels and blurs its shadows. As in Hammer, Create and a luxel
+scale set in Face Edit never go finer than the finest scale at which the lightmap fits: a
+2048-unit displacement gets at least 17, and the status bar says when a face was raised.
+Under the luxel scale, Face Edit shows how many luxels the selected displacement's lightmap
+has each way and turns it into a warning when it is too big, for instance after the brush
+was stretched. Check for Problems lists those displacements, and Fix gives each the finest
+scale that fits.
 
 ## Models
 

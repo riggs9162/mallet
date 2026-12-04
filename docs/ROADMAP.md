@@ -110,6 +110,8 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Sew, Subdivide and Noise. Hammer
 - [x] Displacement Edge Collapse. Hammer
 - [x] Elevation and Scale attributes. Hammer
+- [x] Clip displacement brushes, fitting each cut displacement to its half. H++
+- [x] Keep displacement luxel scales coarse enough for their lightmaps to fit, show the lightmap size in Face Edit and report displacements whose lightmaps are too big. Hammer
 - [ ] Collision masks: no physics, no hull, no ray collision, and showing walkable surfaces. Hammer
 - [ ] Toggle displacements on and off and a displacement selection mask on the toolbar. Hammer
 - [ ] Discard power 0 and 1 displacements on load, with a warning. H++

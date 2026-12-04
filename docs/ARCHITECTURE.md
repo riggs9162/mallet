@@ -595,6 +595,28 @@ are kept, the front one is renumbered and added next to the back one in the same
 brush entities stay whole. Entities that list faces in `sides` (overlays, cube maps) are
 pointed at the faces the cut ones became. The whole clip is one `Edit::Batch`.
 
+Displaced faces are fitted to the cut rather than refused. Before cutting, `split_solid`
+builds the `Surface` of every displaced side; after it, each displaced side of each half is
+compared with its old polygon. A face the cut left whole keeps its `dispinfo` as it was. A
+face left with four corners gets a new displacement from
+`mallet_vmf::displacement::resample`: same power, flags and elevation, rows starting at
+the corner nearest the old start, and each vertex of the new flat grid placed on the old
+grid by inverse bilinear (`Surface::grid_place`), then given the position, alpha and
+four-texture blend of the old triangle covering that place (`Surface::weights_at`, which
+follows the diamond diagonals VBSP draws). Offsets from Subdivide are folded into the
+positions. The halves of a cut sample the same places along the cut, so they meet exactly.
+A face left with three or five corners makes the brush's clip fail with
+`ClipError::Displacement`. Carve still refuses displacement brushes.
+
+`mallet_vmf::lightmap` also holds the displacement lightmap limit. VBSP sizes a
+displacement's lightmap by its edges, not its texture axes (`CalcLuxelCoords` in the SDK's
+`builddisp.cpp`): along each direction, the longer of the two opposite edges divided by the
+lightmap scale, rounded down, plus one, squeezed to `MAX_DISP_LIGHTMAP_DIM_WITHOUT_BORDER`
+(125). `displacement_luxels` counts them and `smallest_displacement_scale` finds the finest
+whole scale that fits. `Side::fit_displacement_lightmap` raises a displaced face's scale to
+that, as Hammer does; Create and Face Edit's luxel scale call it, Face Edit shows the count,
+and Check for Problems reports displacements over the limit with a fix.
+
 `crates/mallet/src/clipper.rs` holds the tool. Two-point clipping drags a line in a 2D view
 and runs the plane along that view's depth; three-point clipping (C) takes three points from
 the 2D views or from faces in the 3D view. As in Hammer, a click away from the points,
