@@ -1113,7 +1113,9 @@ fn problems_tab(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
         });
 }
 
-/// A path field with a browse button. Returns whether the path changed.
+/// A path field with a browse button. Returns whether the path changed. The file dialog
+/// lists only `extension` files on Windows; elsewhere programs have no extension, so it
+/// lists every file.
 pub(super) fn path_field(ui: &mut egui::Ui, path: &mut Option<PathBuf>, width: f32, extension: &str) -> bool {
     let mut text = path.as_ref().map(|path| path.display().to_string()).unwrap_or_default();
     let mut changed = false;
@@ -1130,7 +1132,10 @@ pub(super) fn path_field(ui: &mut egui::Ui, path: &mut Option<PathBuf>, width: f
             changed = true;
         }
         if ui.button(icon::FOLDER_OPEN).on_hover_text("Browse").clicked() {
-            let mut dialog = rfd::FileDialog::new().add_filter("Program", &[extension]);
+            let mut dialog = rfd::FileDialog::new();
+            if cfg!(windows) {
+                dialog = dialog.add_filter("Program", &[extension]);
+            }
             if let Some(folder) = path.as_ref().and_then(|path| path.parent()) {
                 dialog = dialog.set_directory(folder);
             }
