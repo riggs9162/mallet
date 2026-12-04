@@ -125,11 +125,11 @@ angle around the gizmo's centre on screen, and stretching along an axis holds th
 opposite face of the selection still. The result goes through the same commands as the
 2D handles.
 
-Moves are not previewed but applied as they are dragged. Every move drag, from the gizmo,
-from a selected object in the 3D view or from the selection's body in a 2D view, goes
-through one `TranslationPlane` (`translation_plane.rs`): a plane fixed when the drag
-starts, through the point it started on and spanned by two world axes. A free 3D drag
-uses the two axes most square to the view direction, so the mouse ray always meets it
+Moves are not previewed but applied as they are dragged. Every move drag, from the gizmo or
+from the selection's body in a 2D view, goes through one `TranslationPlane`
+(`translation_plane.rs`): a plane fixed when the drag
+starts, through the point it started on and spanned by two world axes. A drag of the gizmo's
+centre uses the two axes most square to the view direction, so the mouse ray always meets it
 steeply; a gizmo arrow uses its axis and the other axis most square to the view, with a
 `Constraint` that drops the second; a 2D view uses its own two axes. Each frame the mouse
 ray meets the plane, the two in-plane coordinates of the difference from the start are
@@ -137,7 +137,8 @@ snapped to `Editor::snap_step` (the grid, half of it with half-grid snapping, wh
 without a grid, or 1/64 while Alt is held), and `app/select_3d.rs`'s `LiveMove` applies
 the change since the last frame with `move_selection`. Letting go joins those undo steps
 into one with `History::join_latest`; Escape undoes them. A Shift drag clones first, and
-a clone that ends where it started is taken back.
+a clone that ends where it started is taken back. A drag that starts on an object in the
+3D view deliberately moves nothing.
 
 Brushes and entities are found by id through `mallet_vmf::index`: a map remembers where
 each one was (`Vmf::entity_by_id`, `solid_by_id`, `solid_with_owner`, `world_solid`),
