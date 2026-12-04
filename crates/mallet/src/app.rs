@@ -2493,9 +2493,12 @@ impl MalletApp {
         self.finish_compile(ctx, editor);
         apply_view_options(editor);
         self.apply_interface_options(ctx, editor);
-        egui::CentralPanel::default()
+        let viewports = egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(egui::Color32::from_gray(30)))
-            .show(ctx, |ui| self.viewports(ui, editor, frame));
+            .show(ctx, |ui| self.viewports(ui, editor, frame))
+            .response
+            .rect;
+        draw_festive(ctx, editor, viewports);
         if editor.update_sound(ctx.input(|input| input.focused)) {
             ctx.request_repaint_after(SOUND_UPDATE_INTERVAL);
         }
@@ -2686,6 +2689,15 @@ fn apply_view_options(editor: &mut Editor) {
     editor.camera.wheel_step = view.wheel_step;
     editor.camera.crouch_speed = view.crouch_speed;
     crate::style::set(crate::style::ViewStyle::from_options(&editor.config.colors, view));
+}
+
+/// Draws the Christmas decorations when Mallet Options has them showing now. A
+/// screenshot of the window taken for an agent is left without them.
+fn draw_festive(ctx: &egui::Context, editor: &Editor, viewports: egui::Rect) {
+    let shooting = !matches!(editor.window_shot, WindowShot::Idle);
+    if !shooting && editor.config.interface.festive.active(std::time::SystemTime::now()) {
+        crate::festive::draw(ctx, viewports);
+    }
 }
 
 /// How close, in pixels, a 2D click must be to a brush's outline to select it.

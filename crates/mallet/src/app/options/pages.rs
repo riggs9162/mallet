@@ -12,6 +12,7 @@ use crate::app::compile_window::{open_folder, path_field};
 use crate::compile::default_presets;
 use crate::config::{self, ToolKind};
 use crate::editor::Editor;
+use crate::festive::FestiveMode;
 use crate::keymap::KeyMap;
 use crate::lighting::{HelperMode, LightingDetail, Tonemap};
 #[cfg(windows)]
@@ -1456,6 +1457,24 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             "Wait for the screen's refresh. Off draws as fast as the computer can, for the lowest input delay. \
              Takes effect when Mallet next starts; MALLET_PRESENT overrides it.",
             &mut interface.vsync,
+        );
+        form.row(
+            ui,
+            "Christmas decorations",
+            "Snow falling over the window and a garland of lights along the top of the viewports.              During the holidays shows them from 1 December to 6 January.",
+            |ui| {
+                let mut changed = false;
+                egui::ComboBox::from_id_salt("festive")
+                    .selected_text(interface.festive.label())
+                    .show_ui(ui, |ui| {
+                        for mode in FestiveMode::ALL {
+                            changed |= ui
+                                .selectable_value(&mut interface.festive, mode, mode.label())
+                                .changed();
+                        }
+                    });
+                changed
+            },
         );
     });
     form.card(ui, "Controls", |ui, form| {

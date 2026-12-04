@@ -28,6 +28,7 @@ mod document;
 mod editor;
 mod face_pick;
 mod faces;
+mod festive;
 mod gizmo;
 mod handoff;
 mod input;

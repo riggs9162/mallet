@@ -765,6 +765,9 @@ pub struct InterfaceOptions {
     /// Wait for the screen's refresh before showing each frame. Takes effect on restart;
     /// `MALLET_PRESENT` overrides it.
     pub vsync: bool,
+    /// When the Christmas look shows: snow over the window and a garland along the top
+    /// of the viewports.
+    pub festive: crate::festive::FestiveMode,
     /// Steps a second a held spin arrow takes when it starts repeating. It speeds up to five
     /// times this the longer the arrow is held.
     pub spin_repeat: f64,
@@ -778,6 +781,7 @@ impl Default for InterfaceOptions {
         Self {
             scale: 1.0,
             vsync: true,
+            festive: crate::festive::FestiveMode::default(),
             spin_repeat: 4.0,
             spin_delay: 0.5,
         }
