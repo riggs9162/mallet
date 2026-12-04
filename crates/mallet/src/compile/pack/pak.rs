@@ -327,7 +327,7 @@ impl<'a> PakList<'a> {
             "vmt" => self.add_material(internal),
             "pcf" => self.add_particle(internal),
             "mdl" => self.add_model(internal, None),
-            "wav" | "mp3" => self.add_sound(internal),
+            "wav" | "mp3" | "ogg" => self.add_sound(internal),
             "nut" => self.add_script(internal),
             "res" => {
                 if self.add(internal, Some(external), Category::Resource) {
