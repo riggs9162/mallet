@@ -1,6 +1,8 @@
-//! The texture tool's Face Edit Sheet, laid out like Hammer++'s: the selected faces'
-//! scale, shift, luxel scale, rotation and UV vectors, justify and alignment, the click
-//! mode, and Hammer's Replace Textures dialog. Values apply as you change them.
+//! The texture tool's Face Edit Sheet, with Hammer++'s controls laid out in the cards of
+//! the Options window: the current texture, the selected faces' scale, shift, rotation
+//! and luxel scale, justify and alignment, then the UV vectors, click mode and smoothing
+//! groups folded away; and Hammer's Replace Textures dialog. Values apply as you change
+//! them.
 
 use std::collections::BTreeSet;
 
@@ -13,13 +15,15 @@ use mallet_vmf::texture::Justify;
 use mallet_vmf::{Side, TexAxis};
 
 use super::chrome::material_preview;
+use super::sheet_ui::{card, folding_card, hint, icon_button, muted, row, segmented, LABEL_WIDTH};
 use super::texture_browser::Pick;
 use super::MalletApp;
 use crate::editor::{Editor, Tool};
 use crate::faces::{FaceInfo, FaceValues, ReplaceAction, ReplaceOptions, TextureMode};
 
-const MUTED: Color32 = Color32::from_gray(140);
 const MIXED: Color32 = Color32::from_rgb(230, 170, 60);
+/// How wide the Face Edit Sheet's contents are, in points.
+const SHEET_WIDTH: f32 = 430.0;
 
 /// What Face Edit remembers between frames.
 #[derive(Default)]
@@ -72,60 +76,47 @@ impl MalletApp {
         let mut open = true;
         let mut browse = false;
         egui::Window::new(format!("{} Face Edit Sheet", icon::PAINT_BRUSH))
-            .id(egui::Id::new("face_edit"))
+            .id(egui::Id::new("face_edit_sheet"))
             .open(&mut open)
             .default_pos(ctx.screen_rect().right_top() + egui::vec2(-600.0, 110.0))
-            .resizable(false)
+            .auto_sized()
             .collapsible(true)
             .show(ctx, |ui| {
+                ui.set_width(SHEET_WIDTH);
                 let state = &mut self.face_edit;
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut state.tab, FaceTab::Material, "Material");
-                    ui.selectable_value(&mut state.tab, FaceTab::Displacement, "Displacement");
-                });
+                let tabs = [
+                    (FaceTab::Material, "Material", "Texture, scale, shift, justify and alignment"),
+                    (FaceTab::Displacement, "Displacement", "Create, sculpt and blend displacements"),
+                ];
+                if let Some(tab) = segmented(ui, Some(state.tab), &tabs) {
+                    state.tab = tab;
+                }
                 if state.tab != FaceTab::Displacement {
                     editor.displacement.mode = crate::editor::DisplacementMode::Select;
                 }
-                ui.separator();
-                match state.tab {
+                ui.add_space(6.0);
+                let tallest = ctx.screen_rect().height() - 220.0;
+                egui::ScrollArea::vertical().max_height(tallest).show(ui, |ui| match state.tab {
                     FaceTab::Material => {
-                        values_section(ui, editor, &faces);
-                        ui.add_space(4.0);
-                        uv_section(ui, editor, &faces);
+                        browse = texture_card(ui, editor, state, &faces, preview.as_ref(), hotspots);
                         ui.add_space(6.0);
-                        browse = actions_section(ui, editor, state, &faces, preview.as_ref());
+                        values_card(ui, editor, &faces);
+                        ui.add_space(6.0);
+                        justify_card(ui, editor, state, &faces);
+                        ui.add_space(6.0);
+                        more_card(ui, editor, &faces);
                         ui.add_space(4.0);
-                        current_texture_row(ui, editor, preview.as_ref());
-                        if hotspots > 0 {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} Hotspot texture with {hotspots} rectangles: apply it, then press Fit.",
-                                    icon::SQUARES_FOUR
-                                ))
-                                .small(),
-                            );
-                        }
-                        ui.add_space(2.0);
-                        ui.label(
-                            RichText::new(
-                                "Right-click applies the current texture with every value of the lifted face; \
-                                 Alt+right-click wraps the lifted texture on around the edge, turned to the face; \
-                                 Shift+right-click keeps the face's own alignment. Ctrl+click adds faces, double-click takes the whole \
-                                 brush, Alt+click lifts and selects.",
-                            )
-                            .small()
-                            .color(MUTED),
+                        hint(
+                            ui,
+                            "Right-click a face to apply the texture with the lifted face's values, Alt+right-click \
+                             to wrap it on around the edge, Shift+right-click to keep the face's own alignment. \
+                             Ctrl+click adds faces, double-click takes the whole brush, Alt+click lifts.",
                         );
                     }
                     FaceTab::Displacement => {
-                        egui::ScrollArea::vertical()
-                            .max_height(ctx.screen_rect().height() * 0.75)
-                            .auto_shrink([true, true])
-                            .show(ui, |ui| {
-                                super::displacement_tool::displacement_tab(ui, editor, &faces, &mut state.displacement)
-                            });
+                        super::displacement_tool::displacement_tab(ui, editor, &faces, &mut state.displacement);
                     }
-                }
+                });
             });
         if browse {
             self.open_texture_browser(editor, Pick::Current);
@@ -286,7 +277,8 @@ fn spin(ui: &mut egui::Ui, value: &mut f64, step: f64, speed: f64, decimals: usi
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let arrow = |glyph| {
-                egui::Button::new(RichText::new(glyph).size(8.0))
+                egui::Button::new(RichText::new(glyph).size(9.0))
+                    .frame(false)
                     .min_size(egui::vec2(14.0, 10.0))
                     .sense(egui::Sense::click_and_drag())
             };
@@ -384,9 +376,103 @@ fn displacement_luxels_label(ui: &mut egui::Ui, face: &FaceInfo) {
     ));
 }
 
-/// Texture scale (with halve and double), texture shift (with random shift), luxel scale
-/// and rotation.
-fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
+/// The current texture: its preview, name and size, the field to type or pick a recent
+/// one, Browse, Mark and Replace, and Apply. Returns whether the texture browser should
+/// open.
+fn texture_card(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    state: &mut FaceEditState,
+    faces: &[FaceInfo],
+    preview: Option<&(egui::TextureHandle, [u32; 2])>,
+    hotspots: usize,
+) -> bool {
+    let mut browse = false;
+    let selected: BTreeSet<u32> = faces.iter().map(|face| face.side.id).collect();
+    card(ui, icon::IMAGE, "Texture", |ui| {
+        ui.horizontal_top(|ui| {
+            if swatch(ui, preview, 72.0).on_hover_text("Browse materials").clicked() {
+                browse = true;
+            }
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let width = ui.available_width() - 26.0;
+                    ui.add(egui::TextEdit::singleline(&mut editor.material).desired_width(width));
+                    ui.add_enabled_ui(!editor.recent_materials.is_empty(), |ui| {
+                        ui.menu_button(icon::CARET_DOWN, |ui| {
+                            for material in editor.recent_materials.clone() {
+                                if ui
+                                    .selectable_label(material.eq_ignore_ascii_case(&editor.material), &material)
+                                    .clicked()
+                                {
+                                    editor.material = material;
+                                    ui.close_menu();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text("Recently used textures");
+                    });
+                });
+                let size = preview.map_or_else(String::new, |(_, [width, height])| format!("{width} × {height}"));
+                let details = match hotspots {
+                    0 => size,
+                    count => format!("{size}  ·  hotspot texture, {count} rectangles: apply it, then Fit"),
+                };
+                if !details.is_empty() {
+                    hint(ui, &details);
+                }
+                ui.horizontal(|ui| {
+                    if icon_button(ui, icon::MAGNIFYING_GLASS, "Browse", "Pick a texture in the texture browser") {
+                        browse = true;
+                    }
+                    if icon_button(ui, icon::CHECK_SQUARE, "Mark", "Select every face that uses this texture") {
+                        let material = editor.material.clone();
+                        editor.mark_material(&material);
+                    }
+                    if icon_button(ui, icon::SWAP, "Replace", "Replace one texture with another across the map") {
+                        state.replace_open = true;
+                        if let Some(face) = faces.first() {
+                            state.find = face.side.material.clone();
+                        }
+                    }
+                });
+            });
+        });
+        ui.add_space(2.0);
+        ui.add_enabled_ui(!faces.is_empty(), |ui| {
+            ui.horizontal(|ui| {
+                let apply = egui::Button::new(RichText::new(format!("{} Apply", icon::PAINT_ROLLER)).strong());
+                if ui
+                    .add(apply)
+                    .on_hover_text("Put this texture on the selected faces")
+                    .clicked()
+                {
+                    let material = editor.material.clone();
+                    if let Err(error) = editor.apply_material(&selected, &material) {
+                        editor.message = error;
+                    }
+                }
+                if icon_button(
+                    ui,
+                    icon::EYE_SLASH,
+                    "Apply nodraw",
+                    "Put tools/toolsnodraw on the selected faces, keeping the current texture",
+                ) {
+                    if let Err(error) = editor.apply_material(&selected, "TOOLS/TOOLSNODRAW") {
+                        editor.message = error;
+                    }
+                }
+            });
+        });
+    });
+    browse
+}
+
+/// Texture scale (with halve and double), shift (with random shift), rotation and luxel
+/// scale, which apply as they change.
+fn values_card(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
     let interface = &editor.config.interface;
     let repeat = Repeat {
         delay: interface.spin_delay_seconds(),
@@ -398,83 +484,91 @@ fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
     let mut group = None;
     let mut random = None;
     let mut rescale = None;
-    ui.add_enabled_ui(!faces.is_empty(), |ui| {
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.label("Texture scale:");
-                for (index, name) in ["X", "Y"].into_iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(name);
-                        let mut scale = [side.uaxis.scale, side.vaxis.scale][index];
-                        let differ = mixed(faces, |face| [face.side.uaxis.scale, face.side.vaxis.scale][index]);
-                        if spin(ui, &mut scale, 0.05, 0.005, 4, differ, repeat) {
-                            values.scale[index] = Some(scale);
-                            group = Some(["scale_x", "scale_y"][index]);
+    card(ui, icon::ARROWS_OUT, "Scale and shift", |ui| {
+        ui.add_enabled_ui(!faces.is_empty(), |ui| {
+            egui::Grid::new("face_values")
+                .num_columns(3)
+                .spacing([10.0, 6.0])
+                .min_col_width(0.0)
+                .show(ui, |ui| {
+                    ui.label("");
+                    ui.label(RichText::new("X").color(muted(ui)));
+                    ui.label(RichText::new("Y").color(muted(ui)));
+                    ui.end_row();
+                    ui.label(RichText::new("Scale").color(muted(ui)));
+                    for index in 0..2 {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let mut scale = [side.uaxis.scale, side.vaxis.scale][index];
+                            let differ = mixed(faces, |face| [face.side.uaxis.scale, face.side.vaxis.scale][index]);
+                            if spin(ui, &mut scale, 0.05, 0.005, 4, differ, repeat) {
+                                values.scale[index] = Some(scale);
+                                group = Some(["scale_x", "scale_y"][index]);
+                            }
+                            let axis = if index == 0 { "width" } else { "height" };
+                            if small(
+                                ui,
+                                "½",
+                                &format!("Halve the {axis}: the texture repeats twice as often, pinned at the face's corner"),
+                            ) {
+                                rescale = Some((index == 0, 0.5));
+                            }
+                            if small(
+                                ui,
+                                "×2",
+                                &format!("Double the {axis}: the texture repeats half as often, pinned at the face's corner"),
+                            ) {
+                                rescale = Some((index == 0, 2.0));
+                            }
+                        });
+                    }
+                    ui.end_row();
+                    ui.label(RichText::new("Shift").color(muted(ui)));
+                    for index in 0..2 {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let mut shift = [side.uaxis.offset, side.vaxis.offset][index];
+                            let differ = mixed(faces, |face| [face.side.uaxis.offset, face.side.vaxis.offset][index]);
+                            if spin(ui, &mut shift, 1.0, 1.0, 2, differ, repeat) {
+                                values.shift[index] = Some(shift);
+                                group = Some(["shift_x", "shift_y"][index]);
+                            }
+                            if small(
+                                ui,
+                                icon::DICE_FIVE,
+                                "Shift each selected face by a random amount, so repeated faces such as stair steps differ",
+                            ) {
+                                random = Some(index == 0);
+                            }
+                        });
+                    }
+                    ui.end_row();
+                    ui.label(RichText::new("Rotation").color(muted(ui)));
+                    let mut rotation = side.rotation.unwrap_or(0.0);
+                    let differ = mixed(faces, |face| face.side.rotation.unwrap_or(0.0));
+                    if spin(ui, &mut rotation, 1.0, 1.0, 2, differ, repeat) {
+                        values.rotation = Some(rotation);
+                        group = Some("rotation");
+                    }
+                    ui.label("");
+                    ui.end_row();
+                    ui.label(RichText::new("Luxel scale").color(muted(ui))).on_hover_text(
+                        "World units per luxel of the lightmap: lower is sharper shadows and a bigger lightmap",
+                    );
+                    let mut luxels = f64::from(side.lightmap_scale.unwrap_or(DEFAULT_LIGHTMAP_SCALE));
+                    let differ = mixed(faces, |face| f64::from(face.side.lightmap_scale.unwrap_or(DEFAULT_LIGHTMAP_SCALE)));
+                    if spin(ui, &mut luxels, 1.0, 0.2, 0, differ, repeat) {
+                        values.lightmap_scale = Some(luxels.round().clamp(1.0, 1024.0) as u32);
+                        group = Some("lightmap");
+                    }
+                    match faces.first() {
+                        Some(face) => displacement_luxels_label(ui, face),
+                        None => {
+                            ui.label("");
                         }
-                        let axis = if index == 0 { "width" } else { "height" };
-                        if small(
-                            ui,
-                            "½",
-                            &format!(
-                                "Halve the {axis}: the texture repeats twice as often, pinned at the face's corner"
-                            ),
-                        ) {
-                            rescale = Some((index == 0, 0.5));
-                        }
-                        if small(
-                            ui,
-                            "×2",
-                            &format!(
-                                "Double the {axis}: the texture repeats half as often, pinned at the face's corner"
-                            ),
-                        ) {
-                            rescale = Some((index == 0, 2.0));
-                        }
-                    });
-                }
-            });
-            ui.add_space(4.0);
-            ui.vertical(|ui| {
-                ui.label("Texture shift:");
-                for (index, name) in ["X", "Y"].into_iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(name);
-                        let mut shift = [side.uaxis.offset, side.vaxis.offset][index];
-                        let differ = mixed(faces, |face| [face.side.uaxis.offset, face.side.vaxis.offset][index]);
-                        if spin(ui, &mut shift, 1.0, 1.0, 2, differ, repeat) {
-                            values.shift[index] = Some(shift);
-                            group = Some(["shift_x", "shift_y"][index]);
-                        }
-                        if small(
-                            ui,
-                            icon::DICE_FIVE,
-                            "Shift each selected face by a random amount, so repeated faces such as stair steps differ",
-                        ) {
-                            random = Some(index == 0);
-                        }
-                    });
-                }
-            });
-            ui.add_space(4.0);
-            ui.vertical(|ui| {
-                ui.label("Luxel scale:");
-                let mut luxels = f64::from(side.lightmap_scale.unwrap_or(16));
-                let differ = mixed(faces, |face| f64::from(face.side.lightmap_scale.unwrap_or(16)));
-                if spin(ui, &mut luxels, 1.0, 0.2, 0, differ, repeat) {
-                    values.lightmap_scale = Some(luxels.round().clamp(1.0, 1024.0) as u32);
-                    group = Some("lightmap");
-                }
-                if let Some(face) = faces.first() {
-                    displacement_luxels_label(ui, face);
-                }
-                ui.label("Rotation:");
-                let mut rotation = side.rotation.unwrap_or(0.0);
-                let differ = mixed(faces, |face| face.side.rotation.unwrap_or(0.0));
-                if spin(ui, &mut rotation, 1.0, 1.0, 2, differ, repeat) {
-                    values.rotation = Some(rotation);
-                    group = Some("rotation");
-                }
-            });
+                    }
+                    ui.end_row();
+                });
         });
     });
     if let Some(group) = group {
@@ -494,127 +588,77 @@ fn values_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
     }
 }
 
-/// The U and V axis vectors, which can skew or turn a texture freely.
-fn uv_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
-    let Some(first) = faces.first() else { return };
+/// The justify pad, alignment to the world or the face, and Treat as one.
+fn justify_card(ui: &mut egui::Ui, editor: &mut Editor, state: &mut FaceEditState, faces: &[FaceInfo]) {
     let selected: BTreeSet<u32> = faces.iter().map(|face| face.side.id).collect();
-    let mut values = FaceValues::default();
-    let mut group = None;
-    ui.label("UV vectors (X Y Z):");
-    egui::Grid::new("uv_vectors")
-        .num_columns(3)
-        .spacing([4.0, 4.0])
-        .show(ui, |ui| {
-            for (row, axis) in [first.side.uaxis.axis, first.side.vaxis.axis].into_iter().enumerate() {
-                let mut vector = axis.to_array();
-                let mut row_changed = false;
-                for component in &mut vector {
-                    let drag = egui::DragValue::new(component).speed(0.01).max_decimals(4);
-                    row_changed |= ui.add_sized([84.0, 20.0], drag).changed();
-                }
-                if row_changed {
-                    values.axes[row] = Some(DVec3::from_array(vector));
-                    group = Some(["u_vector", "v_vector"][row]);
-                }
-                ui.end_row();
-            }
-        });
-    if let Some(group) = group {
-        if let Err(error) = editor.set_face_values(&selected, values, Some(group)) {
-            editor.message = error;
-        }
-    }
-}
-
-/// The thumbnail with Mark, Browse and Replace, the justify cross, alignment, Apply
-/// Nodraw and Apply, Treat as one, the click mode, smoothing groups and Hide mask.
-/// Returns whether the texture browser should open.
-fn actions_section(
-    ui: &mut egui::Ui,
-    editor: &mut Editor,
-    state: &mut FaceEditState,
-    faces: &[FaceInfo],
-    preview: Option<&(egui::TextureHandle, [u32; 2])>,
-) -> bool {
-    let mut browse = false;
-    let selected: BTreeSet<u32> = faces.iter().map(|face| face.side.id).collect();
-    let any = !faces.is_empty();
-    ui.horizontal_top(|ui| {
-        if swatch(ui, preview, 88.0).on_hover_text("Browse materials").clicked() {
-            browse = true;
-        }
-        ui.vertical(|ui| {
-            let wide = |text: &str| egui::Button::new(text).min_size(egui::vec2(78.0, 22.0));
-            if ui
-                .add(wide("Mark..."))
-                .on_hover_text("Select every face that uses the current texture")
-                .clicked()
-            {
-                let material = editor.material.clone();
-                editor.mark_material(&material);
-            }
-            if ui.add(wide("Browse...")).clicked() {
-                browse = true;
-            }
-            if ui.add(wide("Replace...")).clicked() {
-                state.replace_open = true;
-                if let Some(face) = faces.first() {
-                    state.find = face.side.material.clone();
-                }
-            }
-        });
-        ui.add_space(4.0);
-        // The justify cross, as in Hammer.
-        ui.add_enabled_ui(any, |ui| {
-            ui.vertical(|ui| {
-                ui.label("Justify");
+    card(ui, icon::ALIGN_CENTER_HORIZONTAL, "Justify and align", |ui| {
+        ui.add_enabled_ui(!faces.is_empty(), |ui| {
+            ui.horizontal_top(|ui| {
                 let mut justify = None;
-                ui.horizontal(|ui| {
-                    if small(
-                        ui,
-                        "Fit",
-                        "Fit the texture once across the face. On a hotspot texture, each face gets the \
-                         rectangle that suits it best; press again for another pick, or hold Alt for the \
-                         alternate rectangles",
-                    ) {
-                        justify = Some(Justify::Fit);
-                    }
-                    if small(ui, "T", "Top") {
-                        justify = Some(Justify::Top);
+                egui::Grid::new("justify_pad").spacing([2.0, 2.0]).show(ui, |ui| {
+                    let pad = [
+                        [
+                            Some((Justify::Fit, "Fit", "Fit the texture once across the face. On a hotspot texture, \
+                                each face gets the rectangle that suits it best; press again for another pick, or hold \
+                                Alt for the alternate rectangles")),
+                            Some((Justify::Top, icon::ARROW_UP, "Top")),
+                            None,
+                        ],
+                        [
+                            Some((Justify::Left, icon::ARROW_LEFT, "Left")),
+                            Some((Justify::Center, icon::CROSSHAIR_SIMPLE, "Center")),
+                            Some((Justify::Right, icon::ARROW_RIGHT, "Right")),
+                        ],
+                        [None, Some((Justify::Bottom, icon::ARROW_DOWN, "Bottom")), None],
+                    ];
+                    for line in pad {
+                        for cell in line {
+                            match cell {
+                                Some((how, text, hint)) => {
+                                    if square(ui, text, hint) {
+                                        justify = Some(how);
+                                    }
+                                }
+                                None => {
+                                    ui.label("");
+                                }
+                            }
+                        }
+                        ui.end_row();
                     }
                 });
-                ui.horizontal(|ui| {
-                    if small(ui, "L", "Left") {
-                        justify = Some(Justify::Left);
-                    }
-                    if small(ui, "C", "Center") {
-                        justify = Some(Justify::Center);
-                    }
-                    if small(ui, "R", "Right") {
-                        justify = Some(Justify::Right);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(26.0);
-                    if small(ui, "B", "Bottom") {
-                        justify = Some(Justify::Bottom);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if small(
-                        ui,
-                        "Fit W",
-                        "Fit the texture once across the width, keeping its proportions",
-                    ) {
-                        justify = Some(Justify::FitWidth);
-                    }
-                    if small(
-                        ui,
-                        "Fit H",
-                        "Fit the texture once down the height, keeping its proportions",
-                    ) {
-                        justify = Some(Justify::FitHeight);
-                    }
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        if icon_button(ui, icon::ARROWS_HORIZONTAL, "Fit width", "Fit the texture once across the width, keeping its proportions") {
+                            justify = Some(Justify::FitWidth);
+                        }
+                        if icon_button(ui, icon::ARROWS_VERTICAL, "Fit height", "Fit the texture once down the height, keeping its proportions") {
+                            justify = Some(Justify::FitHeight);
+                        }
+                    });
+                    ui.checkbox(&mut state.treat_as_one, "Treat as one")
+                        .on_hover_text("Justify the selected faces together, so the texture runs across them");
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Align to").color(muted(ui)));
+                        let (world, face) = alignment_of(faces);
+                        let current = if world {
+                            Some(false)
+                        } else if face {
+                            Some(true)
+                        } else {
+                            None
+                        };
+                        let options = [
+                            (false, "World", "Line the texture up with the world axes, as walls and floors usually are"),
+                            (true, "Face", "Line the texture up with the face, so it follows a slope or a turned brush"),
+                        ];
+                        if let Some(to_face) = segmented(ui, current, &options) {
+                            if let Err(error) = editor.align_faces(&selected, to_face) {
+                                editor.message = error;
+                            }
+                        }
+                    });
                 });
                 if let Some(how) = justify {
                     let alternates = ui.input(|input| input.modifiers.alt);
@@ -624,73 +668,75 @@ fn actions_section(
                 }
             });
         });
+    });
+}
+
+/// A square button of the justify pad.
+fn square(ui: &mut egui::Ui, text: &str, hint: &str) -> bool {
+    ui.add(egui::Button::new(text).min_size(egui::vec2(28.0, 24.0)))
+        .on_hover_text(hint)
+        .clicked()
+}
+
+/// What is used less often, folded away: the UV vectors, the click mode, smoothing
+/// groups and the selection tint.
+fn more_card(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
+    folding_card(ui, icon::DOTS_THREE, "UV vectors, click mode and smoothing", |ui| {
+        uv_section(ui, editor, faces);
         ui.add_space(4.0);
-        // Alignment checkboxes show how the faces are aligned now.
-        ui.add_enabled_ui(any, |ui| {
-            ui.vertical(|ui| {
-                ui.label("Align");
-                let (world, face) = alignment_of(faces);
-                let mut world_checked = world;
-                if ui.checkbox(&mut world_checked, "World").changed() {
-                    if let Err(error) = editor.align_faces(&selected, false) {
-                        editor.message = error;
+        row(ui, "Click mode", |ui| {
+            egui::ComboBox::from_id_salt("texture_mode")
+                .selected_text(editor.texture_mode.label())
+                .width(170.0)
+                .show_ui(ui, |ui| {
+                    for mode in TextureMode::ALL {
+                        ui.selectable_value(&mut editor.texture_mode, mode, mode.label())
+                            .on_hover_text(mode.description());
                     }
-                }
-                let mut face_checked = face && !world;
-                if ui.checkbox(&mut face_checked, "Face").changed() {
-                    if let Err(error) = editor.align_faces(&selected, true) {
-                        editor.message = error;
-                    }
-                }
-            });
+                })
+                .response
+                .on_hover_text(editor.texture_mode.description());
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
+            ui.add_enabled_ui(!faces.is_empty(), |ui| smoothing_groups(ui, editor, faces));
+            ui.toggle_value(&mut editor.overlay.hide_face_mask, "Hide tint")
+                .on_hover_text("Draw the selected faces without their red tint");
         });
     });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.add_enabled_ui(any, |ui| {
-            if ui
-                .button("Apply Nodraw")
-                .on_hover_text("Put tools/toolsnodraw on the selected faces, keeping the current texture")
-                .clicked()
-            {
-                if let Err(error) = editor.apply_material(&selected, "TOOLS/TOOLSNODRAW") {
-                    editor.message = error;
-                }
+}
+
+/// The U and V axis vectors, which can skew or turn a texture freely.
+fn uv_section(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
+    let Some(first) = faces.first() else {
+        hint(ui, "Select a face to see its UV vectors.");
+        return;
+    };
+    let selected: BTreeSet<u32> = faces.iter().map(|face| face.side.id).collect();
+    let mut values = FaceValues::default();
+    let mut group = None;
+    for (row_index, (name, axis)) in [("U vector", first.side.uaxis.axis), ("V vector", first.side.vaxis.axis)]
+        .into_iter()
+        .enumerate()
+    {
+        row(ui, name, |ui| {
+            let mut vector = axis.to_array();
+            let mut row_changed = false;
+            for component in &mut vector {
+                let drag = egui::DragValue::new(component).speed(0.01).max_decimals(4);
+                row_changed |= ui.add_sized([70.0, 20.0], drag).changed();
             }
-            if ui
-                .button(RichText::new("Apply").strong())
-                .on_hover_text("Put the current texture on the selected faces")
-                .clicked()
-            {
-                let material = editor.material.clone();
-                if let Err(error) = editor.apply_material(&selected, &material) {
-                    editor.message = error;
-                }
+            if row_changed {
+                values.axes[row_index] = Some(DVec3::from_array(vector));
+                group = Some(["u_vector", "v_vector"][row_index]);
             }
         });
-        ui.checkbox(&mut state.treat_as_one, "Treat as one")
-            .on_hover_text("Justify the selected faces together, so the texture runs across them");
-    });
-    ui.horizontal(|ui| {
-        ui.label("Mode:");
-        egui::ComboBox::from_id_salt("texture_mode")
-            .selected_text(editor.texture_mode.label())
-            .width(170.0)
-            .show_ui(ui, |ui| {
-                for mode in TextureMode::ALL {
-                    ui.selectable_value(&mut editor.texture_mode, mode, mode.label())
-                        .on_hover_text(mode.description());
-                }
-            })
-            .response
-            .on_hover_text(editor.texture_mode.description());
-    });
-    ui.horizontal(|ui| {
-        ui.add_enabled_ui(any, |ui| smoothing_groups(ui, editor, faces));
-        ui.toggle_value(&mut editor.overlay.hide_face_mask, "Hide mask")
-            .on_hover_text("Draw the selected faces without their red tint");
-    });
-    browse
+    }
+    if let Some(group) = group {
+        if let Err(error) = editor.set_face_values(&selected, values, Some(group)) {
+            editor.message = error;
+        }
+    }
 }
 
 /// Which alignments the faces have now: (all world aligned, all face aligned).
@@ -720,12 +766,8 @@ fn alignment_of(faces: &[FaceInfo]) -> (bool, bool) {
 fn smoothing_groups(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) {
     let groups = faces.first().and_then(|face| face.side.smoothing_groups).unwrap_or(0);
     let mut changed = None;
-    ui.menu_button("Smoothing Groups", |ui| {
-        ui.label(
-            RichText::new("Faces in a shared group get smooth lighting across their edges.")
-                .small()
-                .color(MUTED),
-        );
+    ui.menu_button("Smoothing groups", |ui| {
+        hint(ui, "Faces in a shared group get smooth lighting across their edges.");
         egui::Grid::new("smoothing_groups")
             .num_columns(6)
             .spacing([6.0, 4.0])
@@ -758,34 +800,6 @@ fn smoothing_groups(ui: &mut egui::Ui, editor: &mut Editor, faces: &[FaceInfo]) 
             editor.message = error;
         }
     }
-}
-
-/// The current texture: its size, and a field with the recently used ones.
-fn current_texture_row(ui: &mut egui::Ui, editor: &mut Editor, preview: Option<&(egui::TextureHandle, [u32; 2])>) {
-    ui.horizontal(|ui| {
-        ui.label("Current texture:");
-        if let Some((_, [width, height])) = preview {
-            ui.label(RichText::new(format!("{width}x{height}")).color(MUTED));
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut editor.material).desired_width(300.0));
-        ui.add_enabled_ui(!editor.recent_materials.is_empty(), |ui| {
-            ui.menu_button(icon::CARET_DOWN, |ui| {
-                for material in editor.recent_materials.clone() {
-                    if ui
-                        .selectable_label(material.eq_ignore_ascii_case(&editor.material), &material)
-                        .clicked()
-                    {
-                        editor.material = material;
-                        ui.close_menu();
-                    }
-                }
-            })
-            .response
-            .on_hover_text("Recently used textures");
-        });
-    });
 }
 
 /// A side with default values, so the fields can show while no face is selected.

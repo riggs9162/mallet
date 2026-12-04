@@ -32,6 +32,7 @@ mod sound_browser;
 mod soundscape_browser;
 mod texture_browser;
 mod texture_paint;
+mod sheet_ui;
 mod texture_tool;
 mod thumbnail_cache;
 mod transform_window;
