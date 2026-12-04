@@ -1214,7 +1214,7 @@ fn editor_definitions() -> Value {
             "screenshot",
             "Render viewports to a PNG at their on-screen size, or smaller with scale. Works while the window \
              is covered or minimized. With viewport all, the layout is camera top-left, top top-right, front \
-             bottom-left, side bottom-right; viewport labels are not drawn.",
+             bottom-left, side bottom-right; viewport labels are not drawn. While view.only_seen_2d is set \n             (Map > Only What the Camera Sees in 2D), the top, front and side viewports show only what the 3D \n             camera sees; clear it with set_settings to see the whole map.",
             json!({
                 "viewport": {
                     "type": "string",
@@ -2618,6 +2618,8 @@ fn status_json(editor: &Editor) -> Value {
             "props_drawn": gpu.stats.models_drawn,
             "chunks_occluded": gpu.stats.chunks_occluded,
             "props_occluded": gpu.stats.models_occluded,
+            "occlusion_boxes_asked": gpu.stats.occlusion_asked,
+            "occlusion_boxes_unasked": gpu.stats.occlusion_unasked,
         })),
         "lighting_preview": editor.gpu.as_ref().and_then(|gpu| gpu.lighting_stats()).map(|stats| lighting_stats_json(&stats)),
         "models": {

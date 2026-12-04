@@ -20,6 +20,7 @@ mod sprites;
 
 pub use lit::{LightingInput, LightingStats};
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -678,9 +679,6 @@ struct Target {
 
 /// What a camera slot's latest draw saw.
 struct Seen3D {
-    /// The camera's matrix, to tell whether the camera has moved since.
-    matrix: Mat4,
-    planes: [Vec4; 6],
     /// What occlusion culling knew to be hidden when the slot was drawn.
     hidden: Arc<HashSet<occlusion::Occludee>>,
     /// The geometry generation of the scene drawn.
@@ -705,6 +703,10 @@ pub struct RenderStats {
     pub chunks_occluded: usize,
     /// Props in view that occlusion culling left out.
     pub models_occluded: usize,
+    /// Boxes occlusion culling asked the graphics card about.
+    pub occlusion_asked: usize,
+    /// Boxes it could not ask about, the farthest, which count as showing.
+    pub occlusion_unasked: usize,
 }
 
 /// A material loaded on a worker thread, by its key: its texture ready to upload and what
@@ -740,6 +742,9 @@ pub struct Renderer3D {
     occlusion: [occlusion::SlotOcclusion; 4],
     /// What each camera slot's latest draw saw, for the 2D views to show only that.
     seen: [Option<Seen3D>; 4],
+    /// Whether each camera slot has been shown since [`Self::seen_mask`] last asked. A
+    /// slot that is not being shown learns nothing new about what is hidden.
+    seen_fresh: [Cell<bool>; 4],
     /// The box around the brushes and point entities of every 256-unit cell, with the
     /// geometry generation they were made from.
     brush_cells: Option<(u64, Vec<BrushCell>)>,
@@ -1000,6 +1005,7 @@ impl Renderer3D {
             occlusion_queries: occlusion::Queries::new(device, &uniform_layout),
             occlusion: Default::default(),
             seen: Default::default(),
+            seen_fresh: Default::default(),
             brush_cells: None,
             seen_edges: None,
             smoke: HashMap::new(),
@@ -1107,15 +1113,19 @@ impl Renderer3D {
     /// mesh near something seen can count as seen too. Selected meshes and meshes that
     /// belong to nothing always count.
     ///
-    /// What is hidden is taken from the slot's latest draw while that showed this scene
-    /// through `camera` at `size` pixels; otherwise only the camera's view decides.
+    /// The view is `camera`'s at `size` pixels. What is hidden is taken from the slot's
+    /// latest draw, while that was of this scene and the slot has been shown since this
+    /// was last asked; it lags the camera by a frame or two, as it does in the 3D view.
+    /// Otherwise only the camera's view decides.
     pub fn seen_mask(&self, slot: usize, scene: &Scene, camera: &Camera3D, size: [u32; 2]) -> Vec<bool> {
         let size = [size[0].max(1), size[1].max(1)];
-        let matrix = view_projection(camera, size[0] as f32 / size[1] as f32);
-        let drawn = self.seen.get(slot).and_then(Option::as_ref).filter(|seen| {
-            seen.matrix == matrix && seen.generation == scene.geometry_generation
-        });
-        let planes = drawn.map_or_else(|| frustum_planes(matrix), |seen| seen.planes);
+        let planes = frustum_planes(view_projection(camera, size[0] as f32 / size[1] as f32));
+        let fresh = self.seen_fresh.get(slot).is_some_and(|fresh| fresh.replace(false));
+        let drawn = self
+            .seen
+            .get(slot)
+            .and_then(Option::as_ref)
+            .filter(|seen| fresh && seen.generation == scene.geometry_generation);
         let hidden = drawn.map(|seen| &*seen.hidden).filter(|hidden| !hidden.is_empty());
         scene
             .meshes
@@ -1293,6 +1303,7 @@ impl Renderer3D {
         filter: ViewFilter,
     ) -> (&wgpu::TextureView, bool) {
         let size = [size[0].max(1), size[1].max(1)];
+        self.seen_fresh[slot].set(true);
         let gamma_view = self.sprite_pipelines.gamma_view();
         let recreated = ensure_target(
             &self.device,
@@ -1439,15 +1450,13 @@ impl Renderer3D {
         let matrix = view_projection(camera, aspect);
         let planes = frustum_planes(matrix);
         let mut occlusion_frame =
-            culling.then(|| self.occlusion[slot].frame(matrix, crate::view3d::NEAR as f32));
+            culling.then(|| self.occlusion[slot].frame(matrix, crate::view3d::NEAR as f32, camera.position.as_vec3()));
         if let (Some(frame), Some((_, cells)), true) = (&mut occlusion_frame, &self.brush_cells, filter.brush_cells) {
             for (cell, min, max) in cells.iter().filter(|(_, min, max)| box_visible(&planes, *min, *max)) {
                 frame.ask_brushes(*cell, *min, *max);
             }
         }
         self.seen[slot] = Some(Seen3D {
-            matrix,
-            planes,
             hidden: if culling { self.occlusion[slot].hidden() } else { Arc::default() },
             generation: scene.geometry_generation,
             stamp: self::signature(|hasher| {
@@ -1741,8 +1750,11 @@ impl Renderer3D {
         let asked = occlusion_frame.map(|frame| {
             let target = self.targets[slot].as_ref().expect("target was just created");
             let counts = self.occlusion[slot].counts_buffer(&self.device);
+            let (boxes, left_out) = frame.boxes();
+            stats.occlusion_asked = boxes.len();
+            stats.occlusion_unasked = left_out;
             self.occlusion_queries
-                .ask((&self.device, &self.queue), &mut encoder, target, frame.boxes(), counts)
+                .ask((&self.device, &self.queue), &mut encoder, target, boxes, counts)
         });
         self.queue.submit([encoder.finish()]);
         if let Some(asked) = asked {

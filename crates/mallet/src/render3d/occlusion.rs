@@ -26,6 +26,8 @@ use super::{Target, DEPTH_FORMAT};
 /// Side length of the world cubes props are grouped into, each asked about as one box,
 /// and of the finer cubes brushes are asked about in for the 2D views.
 const CELL: f32 = 256.0;
+/// How many [`CELL`] cubes span one chunk, which is 1024 units.
+const CELLS_PER_CHUNK: i32 = 4;
 /// How far a box is grown past what it holds before it is asked about, so a face lying
 /// on the box's own side cannot hide the box.
 const MARGIN: f32 = 4.0;
@@ -54,7 +56,7 @@ fn vs_box(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
 ";
 
 /// Something occlusion culling can leave out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum Occludee {
     /// The brush faces of one chunk, by its cell.
     Chunk([i32; 3]),
@@ -381,12 +383,13 @@ impl SlotOcclusion {
     }
 
     /// Starts a frame's culling with what is known to be hidden, for a view seen through
-    /// `matrix` with its near plane `near` units from the eye.
-    pub(super) fn frame(&self, matrix: Mat4, near: f32) -> Frame {
+    /// `matrix` from `eye`, with its near plane `near` units away.
+    pub(super) fn frame(&self, matrix: Mat4, near: f32, eye: Vec3) -> Frame {
         Frame {
             hidden: Arc::clone(&self.hidden),
             matrix,
             near,
+            eye,
             chunks: Vec::new(),
             prop_cells: HashMap::new(),
             brushes: Vec::new(),
@@ -400,6 +403,7 @@ pub(super) struct Frame {
     hidden: Arc<HashSet<Occludee>>,
     matrix: Mat4,
     near: f32,
+    eye: Vec3,
     chunks: Vec<(Occludee, Vec3, Vec3)>,
     /// The box around every prop in view in each cell, hidden ones included, so a hidden
     /// cell keeps being asked about and can come back.
@@ -431,9 +435,13 @@ impl Frame {
     }
 
     /// Asks after this frame about the brushes of `cell`, which are inside `min` to
-    /// `max` and in view.
+    /// `max` and in view. A cell of a chunk already known to be hidden is not asked
+    /// about, as the chunk speaks for it; that leaves the queries for cells in doubt.
     pub(super) fn ask_brushes(&mut self, cell: [i32; 3], min: Vec3, max: Vec3) {
-        self.brushes.push((Occludee::Brushes(cell), min, max));
+        let chunk = cell.map(|axis| axis.div_euclid(CELLS_PER_CHUNK));
+        if !self.hidden.contains(&Occludee::Chunk(chunk)) {
+            self.brushes.push((Occludee::Brushes(cell), min, max));
+        }
     }
 
     /// Whether any of a box, grown by [`MARGIN`], is nearer than the near plane. Such a
@@ -445,21 +453,32 @@ impl Frame {
             .any(|corner| (self.matrix * Vec4::from((*corner, 1.0))).w < self.near)
     }
 
-    /// The boxes to ask about, grown by [`MARGIN`]: chunks first, then cells of props,
-    /// then cells of brushes, as many as one set of queries holds. Anything left out counts as showing.
-    pub(super) fn boxes(self) -> Vec<(Occludee, Vec3, Vec3)> {
+    /// The boxes to ask about, grown by [`MARGIN`], and how many were left out because
+    /// one set of queries holds no more. The nearest are asked about, in an order that
+    /// does not change from frame to frame: asking about a different few each frame
+    /// would change what is hidden every frame, and the view would never rest. Anything
+    /// left out counts as showing.
+    pub(super) fn boxes(self) -> (Vec<(Occludee, Vec3, Vec3)>, usize) {
         let props = self
             .prop_cells
             .iter()
             .map(|(cell, (min, max))| (Occludee::Props(*cell), *min, *max));
-        self.chunks
+        let mut boxes: Vec<(f32, Occludee, Vec3, Vec3)> = self
+            .chunks
             .iter()
             .copied()
             .chain(props)
             .chain(self.brushes.iter().copied())
             .filter(|(_, min, max)| !self.crosses_near(*min, *max))
-            .take(wgpu::QUERY_SET_MAX_QUERIES as usize)
-            .map(|(occludee, min, max)| (occludee, min - MARGIN, max + MARGIN))
-            .collect()
+            .map(|(occludee, min, max)| (((min + max) * 0.5).distance_squared(self.eye), occludee, min, max))
+            .collect();
+        boxes.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let left_out = boxes.len().saturating_sub(wgpu::QUERY_SET_MAX_QUERIES as usize);
+        boxes.truncate(wgpu::QUERY_SET_MAX_QUERIES as usize);
+        let boxes = boxes
+            .into_iter()
+            .map(|(_, occludee, min, max)| (occludee, min - MARGIN, max + MARGIN))
+            .collect();
+        (boxes, left_out)
     }
 }
