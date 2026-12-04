@@ -1467,7 +1467,7 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
         form.row(
             ui,
             "Christmas decorations",
-            "Snow falling over the window and a garland of lights along the top of the viewports.              During the holidays shows them from 1 December to 6 January.",
+            "Snow falling over the window and a garland of lights along the top of the viewports. During the holidays shows them from 1 December to 6 January.",
             |ui| {
                 let mut changed = false;
                 egui::ComboBox::from_id_salt("festive")

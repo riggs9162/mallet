@@ -1,6 +1,8 @@
 //! The Christmas look: snow falling across the whole window and a garland of lights
-//! hung along the top of the viewports. It is drawn on a layer above everything else
-//! that takes no input, so the editor underneath works exactly as it does without it.
+//! hung along the top of the viewports. Both are drawn on layers that take no input, so
+//! the editor underneath works exactly as it does without them. The snow falls in front
+//! of everything; the garland hangs over the panels but behind windows and menus, so it
+//! never crosses what is being read.
 
 use std::f32::consts::TAU;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -75,10 +77,11 @@ const BULB_COLORS: [Color32; 4] = [
 /// the window is focused so the snow keeps falling. `viewports` is the part of the
 /// window the viewports fill, whose top edge the garland hangs from.
 pub fn draw(ctx: &egui::Context, viewports: Rect) {
-    let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("festive")));
+    let behind_windows = ctx.layer_painter(LayerId::new(Order::Background, Id::new("festive_garland")));
+    let in_front = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("festive_snow")));
     let (time, focused) = ctx.input(|input| (input.time as f32, input.focused));
-    garland(&painter, viewports, time);
-    snow(&painter, ctx.screen_rect(), time);
+    garland(&behind_windows, viewports, time);
+    snow(&in_front, ctx.screen_rect(), time);
     if focused {
         ctx.request_repaint_after(FRAME_INTERVAL);
     }
