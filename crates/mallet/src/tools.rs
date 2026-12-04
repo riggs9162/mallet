@@ -2616,6 +2616,8 @@ fn status_json(editor: &Editor) -> Value {
             "triangles_drawn": gpu.stats.triangles_drawn,
             "props": gpu.stats.models,
             "props_drawn": gpu.stats.models_drawn,
+            "chunks_occluded": gpu.stats.chunks_occluded,
+            "props_occluded": gpu.stats.models_occluded,
         })),
         "lighting_preview": editor.gpu.as_ref().and_then(|gpu| gpu.lighting_stats()).map(|stats| lighting_stats_json(&stats)),
         "models": {

@@ -20,7 +20,7 @@ pub struct NetGraphExtra {
 
 /// How many recent frames the graph shows.
 const HISTORY: usize = 120;
-const PANEL_SIZE: Vec2 = Vec2::new(236.0, 124.0);
+const PANEL_SIZE: Vec2 = Vec2::new(236.0, 138.0);
 const MARGIN: f32 = 6.0;
 const GRAPH_HEIGHT: f32 = 40.0;
 /// Frame time the graph's full height stands for, in milliseconds.
@@ -97,6 +97,10 @@ impl NetGraph {
             format!(
                 "chunks {}/{}   props {}/{}",
                 stats.chunks_drawn, stats.chunks, stats.models_drawn, stats.models
+            ),
+            format!(
+                "occluded {} chunks   {} props",
+                stats.chunks_occluded, stats.models_occluded
             ),
             format!("tris {}", thousands(stats.triangles_drawn)),
             if extra.loading > 0 {
