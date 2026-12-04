@@ -8,11 +8,15 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, PointerButton, Pos2, Rect, Response, RichText, Stroke};
 use glam::{DVec2, DVec3};
-use mallet_vmf::displacement::{Effect, Falloff, StrokeMemory, CARVE_PROFILE, MAX_POWER, MIN_POWER};
+use mallet_vmf::displacement::{
+    BlendMeasure, BlendTarget, Effect, Falloff, StrokeMemory, CARVE_PROFILE, FLAG_NO_HULL, FLAG_NO_PHYSICS,
+    FLAG_NO_RAY, MAX_POWER, MIN_POWER,
+};
 
 use super::{MalletApp, PointerState};
 use crate::editor::{
     effect_label, AxisChoice, DisplacementMode, Editor, SculptDirection, SculptSettings, SculptTool, Tool,
+    MAX_SMOOTH_PASSES,
 };
 use crate::faces::FaceInfo;
 use crate::scene::next_generation;
@@ -221,6 +225,8 @@ pub(super) fn displacement_tab(
             create_and_noise(ui, editor);
             ui.add_space(4.0);
             attributes(ui, editor, &sides, &displaced, drafts);
+            ui.add_space(4.0);
+            shape_and_blend(ui, editor, &sides, any_displacement);
         }
         DisplacementMode::PaintGeometry => paint_settings(ui, editor, false),
         DisplacementMode::PaintAlpha => paint_settings(ui, editor, true),
@@ -264,7 +270,8 @@ fn create_and_noise(ui: &mut egui::Ui, editor: &mut Editor) {
     });
 }
 
-/// Hammer's attributes: the selection's power, and its elevation and scale with Apply.
+/// Hammer's attributes: the selection's power, which a click changes, its elevation and
+/// scale with Apply, and its collision flags.
 fn attributes(
     ui: &mut egui::Ui,
     editor: &mut Editor,
@@ -272,15 +279,15 @@ fn attributes(
     displaced: &[&FaceInfo],
     drafts: &mut DisplacementDrafts,
 ) {
-    let powers: BTreeSet<String> = displaced
-        .iter()
-        .filter_map(|face| face.side.dispinfo()?.get("power").map(str::to_owned))
-        .collect();
-    let power = match powers.len() {
-        0 => "none".to_owned(),
-        1 => powers.into_iter().next().unwrap_or_default(),
-        _ => "mixed".to_owned(),
+    let key = |name: &str| -> BTreeSet<u32> {
+        displaced
+            .iter()
+            .filter_map(|face| face.side.dispinfo()?.get(name)?.trim().parse().ok())
+            .collect()
     };
+    let powers = key("power");
+    let flag_sets = key("flags");
+    let mut result = None;
     ui.label(RichText::new("Attributes").strong());
     ui.add_enabled_ui(!displaced.is_empty(), |ui| {
         egui::Grid::new("displacement_attributes")
@@ -288,7 +295,22 @@ fn attributes(
             .spacing([8.0, 4.0])
             .show(ui, |ui| {
                 ui.label("Power");
-                ui.label(power);
+                ui.horizontal(|ui| {
+                    for power in MIN_POWER..=MAX_POWER {
+                        let size = (1 << power) + 1;
+                        let on = powers.len() == 1 && powers.contains(&power);
+                        let hint = format!(
+                            "Give the selected displacements power {power}, {size} by {size} vertices, keeping their \
+                             shape; a lower power keeps only what its coarser grid can hold"
+                        );
+                        if ui.selectable_label(on, power.to_string()).on_hover_text(hint).clicked() && !on {
+                            result = Some(editor.set_displacement_power(sides, power));
+                        }
+                    }
+                    if powers.len() > 1 {
+                        ui.weak("mixed");
+                    }
+                });
                 ui.end_row();
                 ui.label("Elevation");
                 ui.add(egui::DragValue::new(&mut drafts.elevation).speed(0.5));
@@ -314,8 +336,153 @@ fn attributes(
                     }
                 }
                 ui.end_row();
+                for (flag, name, hint) in [
+                    (FLAG_NO_PHYSICS, "No physics", "Physics objects fall through the selected displacements"),
+                    (FLAG_NO_HULL, "No hull", "Players and NPCs walk through the selected displacements"),
+                    (FLAG_NO_RAY, "No ray", "Bullets and other traces pass through the selected displacements"),
+                ] {
+                    ui.label("");
+                    let all = !flag_sets.is_empty() && flag_sets.iter().all(|flags| flags & flag != 0);
+                    let some = flag_sets.iter().any(|flags| flags & flag != 0);
+                    let mut on = all;
+                    let checkbox = egui::Checkbox::new(&mut on, name).indeterminate(some && !all);
+                    if ui.add(checkbox).on_hover_text(hint).changed() {
+                        result = Some(editor.set_displacement_flag(sides, flag, on));
+                    }
+                    ui.end_row();
+                }
             });
     });
+    if let Some(Err(error)) = result {
+        editor.message = error;
+    }
+}
+
+/// Reset Shape, Reset Alpha, Smooth over the whole selection, and Blend by Rule, which
+/// paints a texture where the displacements are steep or high enough.
+fn shape_and_blend(ui: &mut egui::Ui, editor: &mut Editor, sides: &BTreeSet<u32>, enabled: bool) {
+    let mut result = None;
+    ui.label(RichText::new("Shape and blend").strong());
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.horizontal(|ui| {
+            if ui
+                .button("Reset shape")
+                .on_hover_text("Flatten the selected displacements onto their faces, keeping their alpha")
+                .clicked()
+            {
+                result = Some(editor.reset_displacement_shape(sides));
+            }
+            if ui
+                .button("Reset alpha")
+                .on_hover_text("Show the first texture all over the selected displacements again, keeping their shape")
+                .clicked()
+            {
+                result = Some(editor.reset_displacement_alpha(sides));
+            }
+        });
+        ui.horizontal(|ui| {
+            let tool = &mut editor.displacement;
+            ui.label("Smooth: strength");
+            ui.add(
+                egui::DragValue::new(&mut tool.smooth_strength)
+                    .speed(0.01)
+                    .range(0.0..=1.0),
+            )
+            .on_hover_text("How far each vertex moves towards its neighbours each pass, from 0 to 1");
+            ui.label("passes");
+            ui.add(egui::DragValue::new(&mut tool.smooth_passes).speed(0.2).range(1..=MAX_SMOOTH_PASSES));
+            let (strength, passes) = (tool.smooth_strength, tool.smooth_passes);
+            if ui
+                .button("Smooth")
+                .on_hover_text(
+                    "Smooth the selected displacements as one surface, across the edges they share, keeping the \
+                     outer edge of the selection where it is",
+                )
+                .clicked()
+            {
+                result = Some(editor.smooth_displacements(sides, strength, passes));
+            }
+        });
+        blend_rule(ui, editor, sides, &mut result);
+    });
+    if let Some(Err(error)) = result {
+        editor.message = error;
+    }
+}
+
+/// Blend by Rule's settings and its Apply button.
+fn blend_rule(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    sides: &BTreeSet<u32>,
+    result: &mut Option<Result<usize, String>>,
+) {
+    let rule = &mut editor.displacement.blend_rule;
+    let mut apply = false;
+    ui.horizontal(|ui| {
+        ui.label("Blend by");
+        ui.selectable_value(&mut rule.measure, BlendMeasure::Slope, "Slope")
+            .on_hover_text("Paint where the surface is steep, in degrees from level ground");
+        ui.selectable_value(&mut rule.measure, BlendMeasure::Height, "Height")
+            .on_hover_text("Paint where the surface is high, in world units");
+    });
+    let unit = match rule.measure {
+        BlendMeasure::Slope => "°",
+        BlendMeasure::Height => " units",
+    };
+    ui.horizontal(|ui| {
+        ui.label("from");
+        ui.add(egui::DragValue::new(&mut rule.from).speed(0.5).suffix(unit))
+            .on_hover_text("Nothing is painted below this");
+        ui.label("to");
+        ui.add(egui::DragValue::new(&mut rule.to).speed(0.5).suffix(unit))
+            .on_hover_text(
+                "Full strength from here on, fading in between; set it below From to paint low or level ground instead",
+            );
+        ui.label("strength");
+        ui.add(
+            egui::DragValue::new(&mut rule.strength)
+                .speed(0.01)
+                .range(0.0..=1.0),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("Paint");
+        let mut choice = match rule.target {
+            BlendTarget::Alpha { second: false } => 0,
+            BlendTarget::Alpha { second: true } => 1,
+            BlendTarget::FourWay(texture) => 2 + texture.min(3),
+        };
+        let names = ["First", "Second", "Texture 1", "Texture 2", "Texture 3", "Texture 4"];
+        egui::ComboBox::from_id_salt("blend_rule_target")
+            .selected_text(names[choice])
+            .show_ui(ui, |ui| {
+                for (index, name) in names.iter().enumerate() {
+                    let hint = if index < 2 {
+                        "A texture of a two-texture blend material, painted with alpha"
+                    } else {
+                        "A texture of a four-texture blend material such as Lightmapped_4WayBlend"
+                    };
+                    ui.selectable_value(&mut choice, index, *name).on_hover_text(hint);
+                }
+            });
+        rule.target = match choice {
+            0 => BlendTarget::Alpha { second: false },
+            1 => BlendTarget::Alpha { second: true },
+            texture => BlendTarget::FourWay(texture - 2),
+        };
+        apply = ui
+            .button("Apply")
+            .on_hover_text(
+                "Paint the texture on the selected displacements where the rule holds, over what is painted \
+                 already, so rules can be layered: rock on the slopes, then snow up high",
+            )
+            .clicked();
+    });
+    if apply {
+        let rule = *rule;
+        *result = Some(editor.blend_displacements(sides, &rule));
+    }
 }
 
 /// The settings of Paint Geometry, or of Paint Alpha with `alpha`, as Hammer's dialogs

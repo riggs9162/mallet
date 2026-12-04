@@ -983,15 +983,43 @@ fn editor_definitions() -> Value {
              noise raises every vertex by a smooth random amount from min (default 0) to max (default 16), \
              rougher as rockiness goes from 0 to 1 (default 0.5); invert_alpha swaps the two textures of a \
              blended material; elevation lifts them that far off their faces; scale multiplies how far every \
-             vertex moves by factor.",
+             vertex moves by factor; power gives them power 2, 3 or 4, keeping their shape; flags turns the \
+             collision flags no_physics, no_hull and no_ray on (true) or off (false), leaving those not given \
+             alone; reset_shape flattens them onto their faces, keeping their alpha; reset_alpha shows the \
+             first texture all over again, keeping their shape; smooth smooths them as one surface across \
+             the edges they share, strength 0 to 1 (default 0.5) a pass for passes passes (default 4), \
+             keeping the outer edge of the selection in place; blend paints a texture where the surface is \
+             steep (by slope, in degrees from level ground) or high (by height, in world units): nothing \
+             below from, full strength from to on (to below from paints low or level ground instead), times \
+             strength 0 to 1 (default 1), mixed into what is painted already. texture is first or second for \
+             a two-texture blend material, or 1 to 4 for a four-texture blend such as Lightmapped_4WayBlend.",
             json!({
-                "action": { "type": "string", "enum": ["sew", "subdivide", "noise", "invert_alpha", "elevation", "scale"] },
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "sew", "subdivide", "noise", "invert_alpha", "elevation", "scale", "power", "flags",
+                        "reset_shape", "reset_alpha", "smooth", "blend"
+                    ]
+                },
                 "sides": { "type": "array", "items": { "type": "integer" } },
                 "min": { "type": "number" },
                 "max": { "type": "number" },
                 "rockiness": { "type": "number", "minimum": 0, "maximum": 1 },
                 "elevation": { "type": "number" },
-                "factor": { "type": "number" }
+                "factor": { "type": "number" },
+                "power": { "type": "integer", "minimum": 2, "maximum": 4 },
+                "no_physics": { "type": "boolean" },
+                "no_hull": { "type": "boolean" },
+                "no_ray": { "type": "boolean" },
+                "strength": { "type": "number", "minimum": 0, "maximum": 1 },
+                "passes": { "type": "integer", "minimum": 1, "maximum": 64 },
+                "by": { "type": "string", "enum": ["slope", "height"] },
+                "from": { "type": "number" },
+                "to": { "type": "number" },
+                "texture": {
+                    "description": "first or second for a two-texture blend, 1 to 4 for a four-texture blend; default second",
+                    "type": ["string", "integer"]
+                }
             }),
             &["action"],
         ),
@@ -3694,6 +3722,36 @@ fn displacement_tool(editor: &mut Editor, name: &str, args: &Value) -> Result<To
                     &sides,
                     optional_number(args, "factor")?.ok_or("\"factor\" is required")?,
                 )?,
+                "power" => editor.set_displacement_power(
+                    &sides,
+                    optional_number(args, "power")?.ok_or("\"power\" is required")? as u32,
+                )?,
+                "flags" => {
+                    let mut changed = 0;
+                    let mut given = false;
+                    for (key, flag) in [
+                        ("no_physics", mallet_vmf::displacement::FLAG_NO_PHYSICS),
+                        ("no_hull", mallet_vmf::displacement::FLAG_NO_HULL),
+                        ("no_ray", mallet_vmf::displacement::FLAG_NO_RAY),
+                    ] {
+                        if let Some(on) = args.get(key).and_then(Value::as_bool) {
+                            given = true;
+                            changed = changed.max(editor.set_displacement_flag(&sides, flag, on)?);
+                        }
+                    }
+                    if !given {
+                        return Err("pass no_physics, no_hull or no_ray as true or false".to_owned());
+                    }
+                    changed
+                }
+                "reset_shape" => editor.reset_displacement_shape(&sides)?,
+                "reset_alpha" => editor.reset_displacement_alpha(&sides)?,
+                "smooth" => editor.smooth_displacements(
+                    &sides,
+                    optional_number(args, "strength")?.unwrap_or(0.5),
+                    optional_number(args, "passes")?.map_or(4, |passes| passes.max(1.0) as usize),
+                )?,
+                "blend" => editor.blend_displacements(&sides, &blend_rule_of(args)?)?,
                 other => return Err(format!("unknown action \"{other}\"")),
             };
             let mut result = report(editor, false);
@@ -3705,6 +3763,38 @@ fn displacement_tool(editor: &mut Editor, name: &str, args: &Value) -> Result<To
         }
         other => Err(format!("unknown displacement tool \"{other}\"")),
     }
+}
+
+/// The rule the edit_displacements tool's blend action paints with.
+fn blend_rule_of(args: &Value) -> Result<mallet_vmf::displacement::BlendRule, String> {
+    use mallet_vmf::displacement::{BlendMeasure, BlendRule, BlendTarget};
+    let measure = match args.get("by").and_then(Value::as_str).unwrap_or("slope") {
+        "slope" => BlendMeasure::Slope,
+        "height" => BlendMeasure::Height,
+        other => return Err(format!("by must be slope or height, not \"{other}\"")),
+    };
+    let target = match args.get("texture") {
+        None => BlendTarget::Alpha { second: true },
+        Some(Value::String(name)) => match name.as_str() {
+            "first" => BlendTarget::Alpha { second: false },
+            "second" => BlendTarget::Alpha { second: true },
+            other => match other.parse::<usize>() {
+                Ok(texture @ 1..=4) => BlendTarget::FourWay(texture - 1),
+                _ => return Err(format!("texture must be first, second or 1 to 4, not \"{other}\"")),
+            },
+        },
+        Some(value) => match value.as_u64() {
+            Some(texture @ 1..=4) => BlendTarget::FourWay(texture as usize - 1),
+            _ => return Err("texture must be first, second or 1 to 4".to_owned()),
+        },
+    };
+    Ok(BlendRule {
+        measure,
+        from: optional_number(args, "from")?.ok_or("\"from\" is required")?,
+        to: optional_number(args, "to")?.ok_or("\"to\" is required")?,
+        target,
+        strength: optional_number(args, "strength")?.unwrap_or(1.0),
+    })
 }
 
 /// A displacement as the MCP tools report it, with every vertex when `vertices` is set.

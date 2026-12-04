@@ -9,7 +9,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use glam::DVec3;
 use mallet_vmf::displacement::{
-    self, Channel, Dab, Displacement, Effect, Falloff, PaintAxis, Patch, MAX_POWER, MIN_POWER,
+    self, BlendMeasure, BlendRule, BlendTarget, Channel, Dab, Displacement, Effect, Falloff, PaintAxis, Patch,
+    MAX_POWER, MIN_POWER,
 };
 use mallet_vmf::edit::Edit;
 use mallet_vmf::geometry::solid_faces;
@@ -18,6 +19,8 @@ use mallet_vmf::{Side, Solid};
 use super::Editor;
 use crate::faces::raised_lightmap_message;
 
+/// The most passes Smooth makes in one go.
+pub const MAX_SMOOTH_PASSES: usize = 64;
 /// The power Create uses until another is chosen, as in Hammer.
 pub const DEFAULT_POWER: u32 = 3;
 /// How far the paint brush reaches until another radius is chosen.
@@ -108,6 +111,12 @@ pub struct DisplacementTool {
     pub noise_min: f64,
     pub noise_max: f64,
     pub rockiness: f64,
+    /// How far Smooth moves each vertex towards its neighbours each pass, from 0 to 1.
+    pub smooth_strength: f64,
+    /// How many passes Smooth makes.
+    pub smooth_passes: usize,
+    /// The rule Blend by Rule paints with.
+    pub blend_rule: BlendRule,
     /// The Sculpt panel's settings.
     pub sculpt: super::SculptSettings,
 }
@@ -127,6 +136,15 @@ impl Default for DisplacementTool {
             noise_min: 0.0,
             noise_max: 16.0,
             rockiness: 0.5,
+            smooth_strength: 0.5,
+            smooth_passes: 4,
+            blend_rule: BlendRule {
+                measure: BlendMeasure::Slope,
+                from: 30.0,
+                to: 45.0,
+                target: BlendTarget::Alpha { second: true },
+                strength: 1.0,
+            },
             sculpt: super::SculptSettings::default(),
         }
     }
@@ -401,6 +419,108 @@ impl Editor {
             }
             Ok((0..patches.len()).collect())
         })
+    }
+
+    /// Gives the displacements among `sides` a new power, from 2 to 4, as Hammer's Power
+    /// attribute does. Each keeps its shape, alpha and blend, read off the old surface at
+    /// the new vertices, so going up loses nothing and going down keeps what the coarser
+    /// grid can hold. Returns how many changed.
+    pub fn set_displacement_power(&mut self, sides: &BTreeSet<u32>, power: u32) -> Result<usize, String> {
+        if !(MIN_POWER..=MAX_POWER).contains(&power) {
+            return Err(format!("the power must be from {MIN_POWER} to {MAX_POWER}"));
+        }
+        self.edit_patches(sides, |patches| {
+            let mut changed = Vec::new();
+            for (index, patch) in patches.iter_mut().enumerate() {
+                if patch.displacement.power == power {
+                    continue;
+                }
+                let corners = patch.surface.corners;
+                let normal = patch.surface.normal;
+                let resampled = displacement::resample(&patch.displacement, &patch.surface, &corners, normal, power)
+                    .ok_or("a displacement could not be fitted to its face")?;
+                let surface = displacement::Surface::new(&resampled, &corners, normal)
+                    .ok_or("a displacement could not be fitted to its face")?;
+                patch.displacement = resampled;
+                patch.surface = surface;
+                patch.refresh();
+                changed.push(index);
+            }
+            Ok(changed)
+        })
+        .inspect(|count| {
+            self.message = match count {
+                0 => format!("The selected displacements already have power {power}"),
+                count => format!("Gave {} power {power}", displacement_count(*count)),
+            }
+        })
+    }
+
+    /// Turns a collision flag ([`displacement::FLAG_NO_PHYSICS`], [`displacement::FLAG_NO_HULL`]
+    /// or [`displacement::FLAG_NO_RAY`]) on or off for the displacements among `sides`.
+    /// Returns how many changed.
+    pub fn set_displacement_flag(&mut self, sides: &BTreeSet<u32>, flag: u32, on: bool) -> Result<usize, String> {
+        self.edit_patches(sides, |patches| {
+            let mut changed = Vec::new();
+            for (index, patch) in patches.iter_mut().enumerate() {
+                let flags = if on {
+                    patch.displacement.flags | flag
+                } else {
+                    patch.displacement.flags & !flag
+                };
+                if flags != patch.displacement.flags {
+                    patch.displacement.flags = flags;
+                    changed.push(index);
+                }
+            }
+            Ok(changed)
+        })
+    }
+
+    /// Flattens the displacements among `sides` onto their faces, keeping their alpha
+    /// and blend. Returns how many changed.
+    pub fn reset_displacement_shape(&mut self, sides: &BTreeSet<u32>) -> Result<usize, String> {
+        self.edit_patches(sides, |patches| {
+            for patch in patches.iter_mut() {
+                patch.displacement.reset_shape(patch.surface.normal);
+                patch.refresh();
+            }
+            Ok((0..patches.len()).collect())
+        })
+        .inspect(|count| self.message = format!("Flattened {}", displacement_count(*count)))
+    }
+
+    /// Shows the first texture on all of the displacements among `sides` again,
+    /// keeping their shape. Returns how many changed.
+    pub fn reset_displacement_alpha(&mut self, sides: &BTreeSet<u32>) -> Result<usize, String> {
+        self.edit_patches(sides, |patches| {
+            for patch in patches.iter_mut() {
+                patch.displacement.reset_alpha();
+                patch.refresh();
+            }
+            Ok((0..patches.len()).collect())
+        })
+        .inspect(|count| self.message = format!("Reset the alpha of {}", displacement_count(*count)))
+    }
+
+    /// Smooths the displacements among `sides` as one surface, keeping the outer edge
+    /// of the selection in place; see [`displacement::relax`]. Returns how many changed.
+    pub fn smooth_displacements(&mut self, sides: &BTreeSet<u32>, strength: f64, passes: usize) -> Result<usize, String> {
+        if !strength.is_finite() {
+            return Err("the strength must be a number".to_owned());
+        }
+        self.edit_patches(sides, |patches| Ok(displacement::relax(patches, strength, passes.min(MAX_SMOOTH_PASSES))))
+            .inspect(|count| self.message = format!("Smoothed {}", displacement_count(*count)))
+    }
+
+    /// Paints a texture on the displacements among `sides` where `rule` holds; see
+    /// [`displacement::blend_by_rule`]. Returns how many changed.
+    pub fn blend_displacements(&mut self, sides: &BTreeSet<u32>, rule: &BlendRule) -> Result<usize, String> {
+        if ![rule.from, rule.to, rule.strength].iter().all(|value| value.is_finite()) {
+            return Err("the rule's range and strength must be numbers".to_owned());
+        }
+        self.edit_patches(sides, |patches| Ok(displacement::blend_by_rule(patches, rule)))
+            .inspect(|count| self.message = format!("Blended {}", displacement_count(*count)))
     }
 
     /// Runs `change` on the displacements among `sides` and stores the patches it says

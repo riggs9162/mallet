@@ -22,10 +22,12 @@ use crate::{parse_numbers, parse_vec3, Side};
 mod collapse;
 mod resample;
 mod sculpt;
+mod terrain;
 
 pub use collapse::collapsed_vertices;
 pub use resample::{polygon_corners, resample, same_corners};
 pub use sculpt::{sculpt, SculptBrush, SculptMode, StrokeMemory, CARVE_PROFILE};
+pub use terrain::{blend_by_rule, relax, BlendMeasure, BlendRule, BlendTarget};
 
 /// The name of the block a displacement face keeps its data in.
 pub const BLOCK: &str = "dispinfo";
@@ -35,6 +37,12 @@ pub const DEFAULT_LIGHTMAP_SCALE: u32 = 16;
 pub const MIN_POWER: u32 = 2;
 /// The largest power the compilers accept.
 pub const MAX_POWER: u32 = 4;
+/// A collision flag: physics objects pass through the displacement.
+pub const FLAG_NO_PHYSICS: u32 = 2;
+/// A collision flag: players and NPCs pass through the displacement.
+pub const FLAG_NO_HULL: u32 = 4;
+/// A collision flag: bullets and other traces pass through the displacement.
+pub const FLAG_NO_RAY: u32 = 8;
 /// A triangle tag bit: the triangle is flat enough to walk on.
 pub const TAG_WALKABLE: u32 = 1;
 /// A triangle tag bit: the triangle is flat enough to build on.
@@ -87,8 +95,8 @@ pub struct Displacement {
     pub power: u32,
     /// The corner of the face the first row starts at, or a point nearest it.
     pub start: DVec3,
-    /// Hammer's collision flags: 2 for no physics, 4 for no hull and 8 for no ray
-    /// collision.
+    /// Hammer's collision flags: [`FLAG_NO_PHYSICS`], [`FLAG_NO_HULL`] and
+    /// [`FLAG_NO_RAY`].
     pub flags: u32,
     /// How far the whole surface sits off its face, along the face's normal.
     pub elevation: f64,
@@ -362,6 +370,23 @@ impl Displacement {
     pub fn move_vertex(&mut self, surface: &Surface, index: usize, position: DVec3) {
         let base = surface.flat[index] + surface.normal * self.elevation + self.offsets[index];
         self.set_vector(index, position - base, surface.normal);
+    }
+
+    /// Flattens the surface onto its face, as Create leaves it, keeping the elevation,
+    /// the alphas and the four-texture blend.
+    pub fn reset_shape(&mut self, normal: DVec3) {
+        self.distances.fill(0.0);
+        self.normals.fill(normal);
+        self.offsets.fill(DVec3::ZERO);
+        self.offset_normals.fill(normal);
+        self.subdivided = false;
+    }
+
+    /// Shows the first texture everywhere again, as Create leaves it: every alpha 0 and
+    /// no four-texture blend. The shape stays.
+    pub fn reset_alpha(&mut self) {
+        self.alphas.fill(0.0);
+        self.multiblend = None;
     }
 
     /// Hammer's Invert Alpha: what showed the first texture shows the second, and the

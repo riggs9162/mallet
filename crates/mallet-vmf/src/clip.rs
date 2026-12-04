@@ -154,7 +154,8 @@ fn fit_displacements(piece: &mut Solid, displaced: &[DisplacedFace]) -> Result<(
         if same_corners(&face.vertices, &old.polygon) {
             continue;
         }
-        let fitted = resample(&old.displacement, &old.surface, &face.vertices, face.plane.normal)
+        let power = old.displacement.power;
+        let fitted = resample(&old.displacement, &old.surface, &face.vertices, face.plane.normal, power)
             .ok_or(ClipError::Displacement)?;
         side.set_displacement(Some(&fitted));
     }

@@ -53,13 +53,19 @@ pub fn same_corners(a: &[DVec3], b: &[DVec3]) -> bool {
     a.len() == b.len() && a.iter().all(|corner| b.iter().any(|other| other.distance(*corner) <= WELD))
 }
 
-/// `displacement`, which makes `surface` on its old face, fitted to a face with this
-/// polygon and outward normal that lies inside the old one. The new displacement keeps
-/// the power, flags, elevation and unknown keys; its vertices take the positions, alphas
-/// and four-texture blend the old surface has at their places, with no Subdivide
-/// offsets. Its rows start at the corner nearest the old start. `None` unless the polygon
-/// has four corners.
-pub fn resample(displacement: &Displacement, surface: &Surface, polygon: &[DVec3], normal: DVec3) -> Option<Displacement> {
+/// `displacement`, which makes `surface` on its old face, fitted at `power` to a face with
+/// this polygon and outward normal that lies inside the old one, or is the old one. The
+/// new displacement keeps the flags, elevation and unknown keys; its vertices take the
+/// positions, alphas and four-texture blend the old surface has at their places, with no
+/// Subdivide offsets. Its rows start at the corner nearest the old start. `None` unless
+/// the polygon has four corners.
+pub fn resample(
+    displacement: &Displacement,
+    surface: &Surface,
+    polygon: &[DVec3],
+    normal: DVec3,
+    power: u32,
+) -> Option<Displacement> {
     let corners = polygon_corners(polygon);
     if corners.len() != 4 {
         return None;
@@ -68,7 +74,7 @@ pub fn resample(displacement: &Displacement, surface: &Surface, polygon: &[DVec3
         .iter()
         .copied()
         .min_by(|a, b| a.distance_squared(displacement.start).total_cmp(&b.distance_squared(displacement.start)))?;
-    let mut fitted = Displacement::new(displacement.power, start, normal);
+    let mut fitted = Displacement::new(power, start, normal);
     fitted.flags = displacement.flags;
     fitted.elevation = displacement.elevation;
     fitted.extra.clone_from(&displacement.extra);

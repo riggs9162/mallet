@@ -67,7 +67,7 @@ pub use autosave::{AutosaveState, Rescued};
 pub use brush_entities::DEFAULT_SOLID_ENTITY;
 pub use displacements::{
     displacement_count, effect_label, AxisChoice, DisplacementMode, DisplacementTool, DEFAULT_ALPHA,
-    DEFAULT_DISTANCE, DEFAULT_POWER, DEFAULT_RADIUS,
+    DEFAULT_DISTANCE, DEFAULT_POWER, DEFAULT_RADIUS, MAX_SMOOTH_PASSES,
 };
 pub use hollow::DEFAULT_HOLLOW_WIDTH;
 pub use primitives::DEFAULT_FACES;
