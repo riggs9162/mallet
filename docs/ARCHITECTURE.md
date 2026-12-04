@@ -332,7 +332,12 @@ or minimized, because Windows sends no repaints to a minimized window.
 
 `GameFs` mounts the `game` search paths of a game's `gameinfo.txt` in priority order:
 loose folders, `folder/*` wildcards such as GMod's addons, and VPK archives (only their
-directory trees are read up front). Next come the `sourceengine/content_*_dir.vpk`
+directory trees are read up front). `|all_source_engine_paths|` and relative paths start
+from the folder the game folder sits in, and when nothing is there, from the install of
+the Steam app the `SteamAppId` of `gameinfo.txt` names, found through the app manifests
+of the Steam libraries (`mallet_content::steam`). That is how a mod in
+`steamapps/sourcemods` mounts the Half-Life 2 content of Source SDK Base 2013. The pack
+step resolves archives the same way, so that content is never packed. Next come the `sourceengine/content_*_dir.vpk`
 archives Garry's Mod ships in its install, such as `content_cstrike` for Counter-Strike:
 Source: the engine mounts them itself, so `gameinfo.txt` does not list them. After them
 come the games Garry's Mod lists in

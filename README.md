@@ -45,7 +45,11 @@ Mod, Half-Life 2, the Source SDK Base 2013 games or Counter-Strike: Source in yo
 libraries; choose another with Tools > Game Folder... (the folder that contains
 `gameinfo.txt`). Steam itself is found at `C:\Program Files (x86)\Steam` on Windows, or
 `~/.steam/steam` (then `~/.local/share/Steam`, then the Flatpak and Snap folders) on Linux, together with every library in
-its `libraryfolders.vdf`. The choice is saved in `%APPDATA%\Mallet\config.json` on
+its `libraryfolders.vdf`. A mod that lives outside its base game, such as a Mapbase mod
+in `steamapps/sourcemods`, works too: Mallet reads the `SteamAppId` in its `gameinfo.txt`,
+finds that game (Source SDK Base 2013, say) in your Steam libraries and mounts the
+Half-Life 2 content the mod lists from there. If the status bar says the base game was
+not found, install it or set the Steam folder in Mallet Options. The choice is saved in `%APPDATA%\Mallet\config.json` on
 Windows and `~/.config/Mallet/config.json` on Linux.
 
 Compiling uses the game's own tools: on Windows the usual `bin/win64` exes (and the
