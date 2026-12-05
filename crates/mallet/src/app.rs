@@ -12,6 +12,7 @@ mod displacement_tool;
 mod entity_report;
 mod entity_tools;
 pub(crate) use compile_window::count;
+mod cordon_window;
 mod leak_panel;
 mod logic_graph;
 mod logic_lines;
@@ -390,6 +391,7 @@ pub struct MalletApp {
     /// The Entity Report's filters.
     entity_report: entity_report::EntityReport,
     logic_window: logic_window::LogicWindow,
+    cordon_window: cordon_window::CordonWindow,
     /// The connection lines of the selection, kept until the map or selection changes.
     logic_lines: logic_lines::LineCache,
     /// What Discord shows about this Mallet.
@@ -481,6 +483,7 @@ impl MalletApp {
             problems: problems_window::ProblemsDialog::default(),
             entity_report: entity_report::EntityReport::default(),
             logic_window: Default::default(),
+            cordon_window: Default::default(),
             logic_lines: Default::default(),
             presence: Presence::start(),
             updates: update_window::Updates::default(),
@@ -701,6 +704,7 @@ impl MalletApp {
                     menu_toggle(ui, keymap, "Show Grid", editor.show_grid, Action::ToggleShowGrid, &mut chosen);
                     let cordoned = editor.cordons().enabled;
                     menu_toggle(ui, keymap, "Cordon", cordoned, Action::ToggleCordon, &mut chosen);
+                    menu_item(ui, keymap, "Cordons...", Action::ShowCordons, &mut chosen);
                     let wires = editor.config.view.model_wireframes;
                     menu_toggle(ui, keymap, "Model Wireframes in 2D", wires, Action::ToggleModelWireframes, &mut chosen);
                     let seen_only = editor.config.view.only_seen_2d;
@@ -2614,6 +2618,7 @@ impl MalletApp {
         self.leak_window(ctx, editor);
         self.entity_report_window(ctx, editor);
         self.logic_window(ctx, editor);
+        self.cordon_window(ctx, editor);
         self.properties_window(ctx, editor);
         self.run_map_window(ctx, editor);
         self.compile_window(ctx, editor);

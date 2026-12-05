@@ -176,6 +176,8 @@ pub enum Action {
     EntityReport,
     /// List every output in the map, with what each reaches and what is wrong with it.
     MapLogic,
+    /// List the map's cordons, to add, rename, remove and switch them.
+    ShowCordons,
     /// Show or hide the lines between the selected entities and the entities their
     /// outputs reach, as Hammer's Show Connections does.
     ToggleConnections,

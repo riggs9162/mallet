@@ -826,6 +826,7 @@ impl MalletApp {
             Action::CheckForProblems => self.check_for_problems(editor),
             Action::EntityReport => self.open_entity_report(),
             Action::MapLogic => self.open_logic_window(),
+            Action::ShowCordons => self.open_cordon_window(),
             Action::FindEntities => self.open_find_entities(),
             Action::CreateBlock if editor.tool == Tool::Block && editor.block_shape == Shape::Arch => {
                 self.open_arch_dialog(editor)
