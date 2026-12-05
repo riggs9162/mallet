@@ -118,6 +118,8 @@ const KEY_ACTIONS: &[Action] = &[
     Action::SelectionTool,
     Action::CameraTool,
     Action::MagnifyTool,
+    Action::CordonTool,
+    Action::ToggleCordon,
     Action::PreviousCamera,
     Action::NextCamera,
     Action::BlockTool,
@@ -215,6 +217,17 @@ enum Drag {
         bounds: Bounds,
         handle: Handle,
     },
+    /// Drawing a new cordon, from a grid-snapped corner.
+    NewCordon { view: usize, start: DVec2 },
+    /// Moving the cordon.
+    MoveCordon { view: usize, start: DVec2, bounds: Bounds },
+    /// Resizing the cordon with one of its handles.
+    ResizeCordon {
+        view: usize,
+        start: DVec2,
+        bounds: Bounds,
+        handle: Handle,
+    },
     /// Placing or moving one of the clipping tool's points. With `grabbed` the drag began
     /// on a point that was already placed, so holding Ctrl moves all
     /// of them together by the grabbed one.
@@ -242,6 +255,9 @@ impl Drag {
             | Self::NewBlock { view, .. }
             | Self::MoveBlock { view, .. }
             | Self::ResizeBlock { view, .. }
+            | Self::NewCordon { view, .. }
+            | Self::MoveCordon { view, .. }
+            | Self::ResizeCordon { view, .. }
             | Self::ClipPoint { view, .. } => view,
         }
     }
@@ -675,6 +691,8 @@ impl MalletApp {
                     let half = editor.config.transform.half_grid_snap;
                     menu_toggle(ui, keymap, "Snap to Half Grid", half, Action::ToggleHalfGridSnap, &mut chosen);
                     menu_toggle(ui, keymap, "Show Grid", editor.show_grid, Action::ToggleShowGrid, &mut chosen);
+                    let cordoned = editor.cordon().is_some_and(|cordon| cordon.active);
+                    menu_toggle(ui, keymap, "Cordon", cordoned, Action::ToggleCordon, &mut chosen);
                     let wires = editor.config.view.model_wireframes;
                     menu_toggle(ui, keymap, "Model Wireframes in 2D", wires, Action::ToggleModelWireframes, &mut chosen);
                     let seen_only = editor.config.view.only_seen_2d;
@@ -824,6 +842,7 @@ impl MalletApp {
                     menu_item(ui, &self.keymap, "Vertex Tool", Action::VertexTool, &mut chosen);
                     menu_item(ui, &self.keymap, "Overlay Tool", Action::OverlayTool, &mut chosen);
                     menu_item(ui, &self.keymap, "Decal Tool", Action::DecalTool, &mut chosen);
+                    menu_item(ui, &self.keymap, "Cordon Tool", Action::CordonTool, &mut chosen);
                     menu_item(ui, &self.keymap, "Split Face", Action::SplitFace, &mut chosen);
                     menu_item(ui, &self.keymap, "Create Block", Action::CreateBlock, &mut chosen);
                     ui.separator();
@@ -1395,7 +1414,7 @@ impl MalletApp {
                 }
                 Tool::Overlay => editor.overlay_tool_click(origin, direction, pointer.modifiers.ctrl),
                 Tool::Decal => editor.decal_tool_click(origin, direction),
-                Tool::Block | Tool::Camera | Tool::Magnify => {}
+                Tool::Block | Tool::Camera | Tool::Magnify | Tool::Cordon => {}
             }
         }
         if editor.tool == Tool::Camera && !looking {
@@ -1990,6 +2009,21 @@ impl MalletApp {
                 start,
                 mode: select,
             },
+            (Tool::Cordon, Some(bounds), Some(handle), _) => Drag::ResizeCordon {
+                view: index,
+                start,
+                bounds,
+                handle,
+            },
+            (Tool::Cordon, Some(bounds), None, true) => Drag::MoveCordon {
+                view: index,
+                start,
+                bounds,
+            },
+            (Tool::Cordon, ..) => Drag::NewCordon {
+                view: index,
+                start: snap(start, editor.snap_step()),
+            },
             (Tool::Block, Some(bounds), Some(handle), _) => Drag::ResizeBlock {
                 view: index,
                 start,
@@ -2037,10 +2071,12 @@ impl MalletApp {
             return None;
         }
         match self.drag.filter(|drag| drag.view() == index) {
-            Some(Drag::Resize { handle, .. } | Drag::ResizeBlock { handle, .. }) => return Some(handle.cursor()),
+            Some(Drag::Resize { handle, .. } | Drag::ResizeBlock { handle, .. } | Drag::ResizeCordon { handle, .. }) => {
+                return Some(handle.cursor())
+            }
             Some(Drag::Skew { handle, .. }) => return Some(handle.skew_cursor()),
             Some(Drag::Rotate { .. }) => return Some(egui::CursorIcon::Grabbing),
-            Some(Drag::Move { .. } | Drag::MoveBlock { .. } | Drag::Pivot { .. }) => {
+            Some(Drag::Move { .. } | Drag::MoveBlock { .. } | Drag::MoveCordon { .. } | Drag::Pivot { .. }) => {
                 return Some(egui::CursorIcon::Move)
             }
             Some(_) => return None,
@@ -2294,6 +2330,18 @@ impl MalletApp {
                 } => {
                     editor.overlay.block = Some(handle.resize(view.axis, &bounds, world - start, grid));
                 }
+                Drag::NewCordon { start, .. } => {
+                    editor.cordon_preview = editor.cordon_from_drag(view.axis, start, snap(world, grid));
+                }
+                Drag::MoveCordon { start, bounds, .. } => {
+                    let offset = snapped_offset(view.axis, bounds.min, world - start, grid);
+                    editor.cordon_preview = Some(Remap::translate(offset).map_bounds(&bounds));
+                }
+                Drag::ResizeCordon {
+                    start, bounds, handle, ..
+                } => {
+                    editor.cordon_preview = Some(handle.resize(view.axis, &bounds, world - start, grid));
+                }
             }
         }
 
@@ -2401,6 +2449,7 @@ fn finish_drag(drag: Drag, editor: &mut Editor, cloning: bool) -> Result<(), Str
             _ => Ok(()),
         },
         Drag::Pivot { .. } | Drag::ClipPoint { .. } => Ok(()),
+        Drag::NewCordon { .. } | Drag::MoveCordon { .. } | Drag::ResizeCordon { .. } => editor.commit_cordon_preview(),
         Drag::Marquee { mode, .. } => {
             if let Some((axis, a, b)) = editor.overlay.marquee.take() {
                 let owners = editor.scene.owners_touching(axis, a, b, editor.solid_picks());
@@ -3439,6 +3488,12 @@ fn run(action: Action, editor: &mut Editor) {
             editor.set_tool(Tool::Magnify);
             editor.message = "Magnify tool: click a 2D view to zoom in, right-click to zoom out".to_owned();
         }
+        Action::CordonTool => {
+            editor.set_tool(Tool::Cordon);
+            editor.message = "Cordon tool: drag in a 2D view to draw the cordon, drag its handles to resize it or its inside to move it"
+                .to_owned();
+        }
+        Action::ToggleCordon => report(editor.toggle_cordon(), editor),
         Action::PreviousCamera | Action::NextCamera if editor.tool == Tool::Camera => {
             editor.step_camera(action == Action::NextCamera);
         }
@@ -3491,7 +3546,7 @@ fn run(action: Action, editor: &mut Editor) {
             if editor.tool == Tool::Texture {
                 editor.clear_face_selection();
             } else if editor.tool == Tool::Vertex && (editor.vertex.merge_prompt || editor.clear_vertex_selection()) {
-            } else if editor.tool == Tool::Clip && !pending {
+            } else if matches!(editor.tool, Tool::Clip | Tool::Cordon) && !pending {
                 editor.set_tool(Tool::Select);
                 editor.message = "Selection tool".to_owned();
             } else if !pending {
@@ -3525,7 +3580,7 @@ fn run(action: Action, editor: &mut Editor) {
                 Tool::Clip => editor.apply_clip().map(|_| ()),
                 Tool::Select
                 | Tool::Texture
-                | Tool::Vertex | Tool::Overlay | Tool::Decal | Tool::Camera | Tool::Magnify => Ok(()),
+                | Tool::Vertex | Tool::Overlay | Tool::Decal | Tool::Camera | Tool::Magnify | Tool::Cordon => Ok(()),
             };
             if let Err(error) = result {
                 editor.message = error;

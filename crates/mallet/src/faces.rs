@@ -297,6 +297,7 @@ impl Editor {
         self.tool = tool;
         self.overlay.block = None;
         self.overlay.entity = None;
+        self.cordon_preview = None;
         if let Some(sides) = sides {
             self.select_faces(sides, SelectMode::Replace);
         }

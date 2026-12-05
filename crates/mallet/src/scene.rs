@@ -307,6 +307,8 @@ pub struct Overlay {
     pub cloning: bool,
     /// The block tool's box, waiting for Enter.
     pub block: Option<Bounds>,
+    /// The map's cordon, while it is switched on or the Cordon tool is editing it.
+    pub cordon: Option<mallet_vmf::cordon::Cordon>,
     /// A selection rectangle being dragged in one 2D view, as two world corners.
     pub marquee: Option<(Axis2D, DVec2, DVec2)>,
     /// The box that gets resize handles in the 2D views: the selection or the pending block.
@@ -2892,6 +2894,20 @@ fn decal_mesh(
         first_face: None,
         decal: true,
         instanced: false,
+    }
+}
+
+/// The colour of a cordon that is switched on.
+pub const CORDON_COLOR: Color32 = Color32::from_rgb(255, 64, 32);
+/// The colour of a cordon that is switched off, shown while the Cordon tool edits it.
+pub const CORDON_OFF_COLOR: Color32 = Color32::from_rgb(140, 70, 56);
+
+/// The colour the views draw a cordon in.
+pub fn cordon_color(cordon: &mallet_vmf::cordon::Cordon) -> Color32 {
+    if cordon.active {
+        CORDON_COLOR
+    } else {
+        CORDON_OFF_COLOR
     }
 }
 

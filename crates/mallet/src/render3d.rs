@@ -39,7 +39,7 @@ use mallet_vmf::displacement::Surface as DisplacementSurface;
 
 use crate::lighting::TextureLights;
 use crate::scene::{
-    box_edges, entity_marker_edges, model_origin_edges, ModelCache, Overlay, Owner, Remap, Scene, SceneFace, WireMesh,
+    box_edges, cordon_color, entity_marker_edges, model_origin_edges, ModelCache, Overlay, Owner, Remap, Scene, SceneFace, WireMesh,
     AGENT_CAMERA_COLOR, MODEL_ORIGIN_COLOR, MODEL_ORIGIN_LENGTH,
 };
 use crate::scene::{ModelWires, WireGroups, MODEL_WIRE_COLOR};
@@ -1427,6 +1427,9 @@ impl Renderer3D {
         if let Some(block) = &overlay.block {
             push_edges(&mut outline, &box_edges(block), None, look.tool);
         }
+        if let Some(cordon) = &overlay.cordon {
+            push_edges(&mut outline, &box_edges(&cordon.bounds), None, cordon_color(cordon));
+        }
         if let Some(point) = overlay.entity {
             push_edges(&mut outline, &entity_marker_edges(point), None, look.tool);
         }
@@ -2376,6 +2379,9 @@ impl Renderer3D {
         let mut tools = Vec::new();
         if let Some(block) = &overlay.block {
             push_edges(&mut tools, &box_edges(block), None, look.tool);
+        }
+        if let Some(cordon) = &overlay.cordon {
+            push_edges(&mut tools, &box_edges(&cordon.bounds), None, cordon_color(cordon));
         }
         if let Some(point) = overlay.entity {
             push_edges(&mut tools, &entity_marker_edges(point), None, look.tool);

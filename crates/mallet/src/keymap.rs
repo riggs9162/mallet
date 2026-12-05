@@ -61,6 +61,10 @@ pub enum Action {
     CameraTool,
     /// Switch to the Magnify tool.
     MagnifyTool,
+    /// Switch to the Cordon tool, Hammer's Edit Cordon Bounds.
+    CordonTool,
+    /// Switch the map's cordon on or off, as Hammer's Toggle Cordon State does.
+    ToggleCordon,
     /// With the Camera tool, show the previous camera.
     PreviousCamera,
     /// With the Camera tool, show the next camera.
@@ -375,6 +379,8 @@ impl KeyMap {
                 (Action::ToggleShowGrid, Chord::shift(Key::R)),
                 (Action::SelectionTool, Chord::shift(Key::S)),
                 (Action::CameraTool, Chord::shift(Key::C)),
+                (Action::CordonTool, Chord::shift(Key::K)),
+                (Action::ToggleCordon, Chord::ctrl_shift(Key::K)),
                 (Action::MagnifyTool, Chord::shift(Key::G)),
                 (Action::PreviousCamera, Chord::key(Key::PageUp)),
                 (Action::NextCamera, Chord::key(Key::PageDown)),

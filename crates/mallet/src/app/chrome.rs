@@ -255,7 +255,21 @@ impl MalletApp {
                         editor.config.view.only_seen_2d,
                     ),
                 ];
-                for (glyph, name, action, on) in grid_toggles {
+                let cordon_toggles = [
+                    (
+                        icon::BOUNDING_BOX,
+                        "Cordon: compile only what reaches inside the cordon box",
+                        Action::ToggleCordon,
+                        editor.cordon().is_some_and(|cordon| cordon.active),
+                    ),
+                    (
+                        icon::CROP,
+                        "Cordon tool: draw, move and resize the cordon box in the 2D views",
+                        Action::CordonTool,
+                        editor.tool == Tool::Cordon,
+                    ),
+                ];
+                for (glyph, name, action, on) in grid_toggles.into_iter().chain(cordon_toggles) {
                     if self
                         .icon_button(ui, glyph, name, Some(action), on, TOOLBAR_ICON_SIZE)
                         .clicked()

@@ -48,6 +48,7 @@ mod brush_entities;
 mod cameras;
 mod carve;
 mod clipboard;
+mod cordon;
 mod displacements;
 mod groups;
 mod hollow;
@@ -161,6 +162,9 @@ pub enum Tool {
     Overlay,
     /// Hammer's Decal tool (Shift+D): place decals on brush faces.
     Decal,
+    /// Hammer's Edit Cordon Bounds (Shift+K): draw, move and resize the map's cordon in
+    /// the 2D views.
+    Cordon,
 }
 
 /// Point entity classes offered by the entity tool's class list. Any other class name
@@ -451,6 +455,9 @@ pub struct Editor {
     pub pick_mode: PickMode,
     /// Tool previews drawn over the map.
     pub overlay: Overlay,
+    /// The box a Cordon tool drag is making, until the drag ends and it becomes the
+    /// map's cordon.
+    pub cordon_preview: Option<Bounds>,
     /// Material applied to new brushes.
     pub material: String,
     /// Synthetic input waiting to be fed to the window, one entry per frame.
@@ -646,6 +653,7 @@ impl Default for Editor {
             snap_suspended: false,
             message: "Open a map with File > Open or drop a .vmf or .mallet onto the window.".to_owned(),
             tool: Tool::Select,
+            cordon_preview: None,
             entity_class: ENTITY_CLASSES[0].to_owned(),
             block_shape: mallet_vmf::primitive::Shape::Block,
             block_faces: DEFAULT_FACES,
@@ -1758,6 +1766,7 @@ impl Editor {
     pub fn handle_box(&self) -> Option<Bounds> {
         match self.tool {
             Tool::Block => self.overlay.block,
+            Tool::Cordon => self.shown_cordon().map(|cordon| cordon.bounds),
             Tool::Entity
             | Tool::Texture
             | Tool::Clip
@@ -1794,6 +1803,7 @@ impl Editor {
         };
         Overlay {
             handles: self.handle_box(),
+            cordon: self.shown_cordon(),
             handle_mode,
             agent_camera: self.agent_camera_marker(),
             view_camera: self.view_camera_preview(),

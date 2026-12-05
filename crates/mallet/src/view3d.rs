@@ -9,7 +9,7 @@ use mallet_vmf::geometry::Bounds;
 
 use crate::canvas::Canvas;
 use crate::keymap::{Action, KeyMap};
-use crate::scene::{box_edges, Overlay, Remap, Scene, AGENT_CAMERA_COLOR};
+use crate::scene::{box_edges, cordon_color, Overlay, Remap, Scene, AGENT_CAMERA_COLOR};
 use crate::style;
 
 /// The fastest the movement keys fly, in world units per second, matching Hammer's
@@ -617,6 +617,9 @@ impl Camera3D {
         }
         if let Some(block) = &overlay.block {
             draw_edges(canvas, &box_edges(block), None, style.tool);
+        }
+        if let Some(cordon) = &overlay.cordon {
+            draw_edges(canvas, &box_edges(&cordon.bounds), None, cordon_color(cordon));
         }
         draw_edges(canvas, &overlay.agent_camera, None, AGENT_CAMERA_COLOR);
         if let Some(clip) = &overlay.clip {

@@ -1164,6 +1164,16 @@ fn editor_definitions() -> Value {
             &[],
         ),
         tool(
+            "set_cordon",
+            "Set the map's cordon, Hammer's box that limits a compile to the brushes and entities that reach              inside it, sealed by six skybox brushes so the cut does not leak. Give \"min\" and \"max\" to place the              box and \"active\" to switch it on or off; a map without a cordon starts with a 2048 unit cube around              the origin. Undoable. get_status reports the cordon. Finish a map with the cordon off: a cordoned              compile hides leaks outside the box.",
+            json!({
+                "active": { "type": "boolean", "description": "Whether compiles are limited to the cordon." },
+                "min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "The box's smallest corner, [x, y, z]." },
+                "max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "The box's largest corner, [x, y, z]." }
+            }),
+            &[],
+        ),
+        tool(
             "center_views",
             "Fit the whole map into the three 2D views and move the 3D camera back until the map is in view.",
             json!({}),
@@ -2495,6 +2505,34 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 if editor.show_grid { "shown" } else { "hidden" }
             )))
         }
+        "set_cordon" => {
+            let active = optional_flag(args, "active")?;
+            let min = optional_numbers::<3>(args, "min")?;
+            let max = optional_numbers::<3>(args, "max")?;
+            if active.is_none() && min.is_none() && max.is_none() {
+                return Err("give \"active\", or \"min\" and \"max\"".to_owned());
+            }
+            if min.is_some() != max.is_some() {
+                return Err("give both \"min\" and \"max\"".to_owned());
+            }
+            let mut cordon = editor.cordon().unwrap_or_default();
+            if let (Some(min), Some(max)) = (min, max) {
+                let (a, b) = (DVec3::from_array(min), DVec3::from_array(max));
+                cordon.bounds = Bounds {
+                    min: a.min(b),
+                    max: a.max(b),
+                };
+            }
+            if let Some(active) = active {
+                cordon.active = active;
+            }
+            editor.set_cordon(cordon)?;
+            Ok(ToolResult::json(&json!({
+                "active": cordon.active,
+                "min": cordon.bounds.min.to_array(),
+                "max": cordon.bounds.max.to_array(),
+            })))
+        }
         "center_views" => {
             editor.fit_2d();
             editor.fit_3d();
@@ -2671,7 +2709,13 @@ fn status_json(editor: &Editor) -> Value {
             Tool::Vertex => "vertex",
             Tool::Overlay => "overlay",
             Tool::Decal => "decal",
+            Tool::Cordon => "cordon",
         },
+        "cordon": editor.cordon().map(|cordon| json!({
+            "active": cordon.active,
+            "min": cordon.bounds.min.to_array(),
+            "max": cordon.bounds.max.to_array(),
+        })),
         "clip": {
             "points": editor.clipper.points.iter().map(|point| point.to_array()).collect::<Vec<_>>(),
             "keep": match editor.clipper.keep {
