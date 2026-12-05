@@ -519,7 +519,10 @@ Browse... button, and for angles a compass with Up and Down) and SmartEdit, whic
 off shows every key as plain text; Outputs and Inputs (`app/properties/io.rs`), rows
 from the logic index with an editor for the picked output, where several entities show
 the outputs they share and an edit becomes one `Edit::Batch`; and Flags. Map > Map Logic
-(`app/logic_window.rs`) lists every wire with the same rows, and View > Show Connections
+(`app/logic_window.rs`) lists every wire with the same rows, or draws them as a graph
+(`app/logic_graph.rs`: one card to an entity, one arrow for all the wires between two
+cards, columns from the longest path once arrows that point back are set aside, rows
+ordered by where their neighbours are, and unconnected chains stacked), and View > Show Connections
 (`app/logic_lines.rs`) draws the selection's wires in the views. Help for the hovered key shows at the bottom. Text fields commit
 when they lose focus, and every change is an undoable edit; Apply commits whatever is
 still being typed, as Hammer's Apply does.

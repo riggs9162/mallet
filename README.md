@@ -381,6 +381,18 @@ and marks. Filter by entity, output, target, input or value, show only the outpu
 problems, or only those the selection fires or receives. Click a row to select the
 entity that fires it, and double-click to edit the output.
 
+Graph, beside List at the top of the window, draws the same outputs as a picture. Every
+entity that takes part is a card with its name, its class and how many outputs it fires
+and receives, and every output is an arrow from the entity that fires it to the entities
+it reaches. Cards stand in columns so a chain reads from left to right, from what starts
+it to what it ends in, and chains that have nothing to do with each other sit one under
+the other. A card with a problem has a yellow or red edge, a target nothing is called is
+a red card, and a target only the game knows (`!activator`) is a grey one. Hover a card
+to light up its arrows and dim the rest, or an arrow to read its outputs in words. Click
+a card to select the entity and double-click to edit its outputs; drag to pan, scroll to
+zoom, and double-click empty space to fit everything. The filters above apply to the
+graph too, so Selection only draws just what the selected entities fire and receive.
+
 **View > Show Connections** draws a line from each selected entity to every entity its
 outputs reach, in orange, and from every entity whose outputs reach it, in blue, in the
 2D and 3D views. Arrows point the way the input travels, a line with a problem is red,

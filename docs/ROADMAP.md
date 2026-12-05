@@ -181,7 +181,8 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Outputs tab as a list with marks, an editor that says the output in words, typed parameters, copy and paste between entities, and outputs shared by several entities
 - [x] Map Logic: every output in the map in one window, with filters
 - [ ] Show Connections for every entity at once, and for keyvalues that name entities
-- [ ] A graph view of a map's logic
+- [x] Graph view in Map Logic: entities as cards in columns, outputs as arrows, with pan, zoom and the list's filters
+- [ ] Move cards by hand in the logic graph and keep where they were put
 - [ ] Overlays on displacements following the displaced surface. Hammer
 - [ ] Overlay handles in the 2D views, and rotating an overlay from a handle. Hammer
 - [ ] Path tool: place and chain path entities such as `path_track` and `path_corner`. Hammer
