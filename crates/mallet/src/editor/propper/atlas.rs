@@ -17,10 +17,9 @@ use glam::{DVec2, DVec3, Vec3};
 use mallet_content::vtf::Image;
 use mallet_content::{AlphaMode, Material, MaterialLoader, Surface};
 use mallet_vmf::displacement::Surface as Displacement;
-use mallet_vmf::lightmap::pack_rows;
 
 use super::ao::Tree;
-use super::{flat_material, smooth_normals, PropperOptions};
+use super::{flat_material, model_look, smooth_normals, PropperOptions};
 use crate::editor::Editor;
 use crate::gltf_export::{add_face, add_model, material_name, textured, Primitive, Space};
 use crate::scene::Owner;
@@ -28,14 +27,14 @@ use crate::scene::Owner;
 /// The longest side, in pixels, of a texture the atlas is painted from.
 const MAX_SOURCE_SIDE: u32 = 2048;
 
-/// The share of the atlas the charts are first sized to fill, before the fit is tried.
-const FIRST_FILL: f64 = 0.85;
-
 /// How much smaller the charts get each time they do not fit.
 const SHRINK: f64 = 0.94;
 
 /// How often the charts are shrunk before the atlas is called too small.
 const MAX_FITS: usize = 120;
+
+/// How often the scale is then refined between one that fits and one that does not.
+const FINE_FITS: usize = 10;
 
 /// How far outside a triangle, in pixels, a texel's middle may lie and still be painted
 /// by it, so neighbouring triangles leave no unpainted seam between them.
@@ -95,6 +94,12 @@ pub(super) struct Baked {
 }
 
 impl Atlas {
+    /// The share of the atlas its pieces cover, from 0 to 1.
+    pub(super) fn filled(&self) -> f64 {
+        let painted = self.canvas.cover.iter().filter(|cover| **cover != Cover::Empty).count();
+        painted as f64 / self.canvas.cover.len().max(1) as f64
+    }
+
     /// Finishes the texture: bakes ambient occlusion onto it when asked, then fills the
     /// padding between its pieces. `progress` counts up to 1000 as the baking goes, and
     /// setting `cancel` stops it.
@@ -334,14 +339,24 @@ impl Paint {
             .flatten()
             .and_then(|texture| loader.texture_image(texture, MAX_SOURCE_SIDE))
             .map(|image| Mips::new(&image));
+        let shown_instead = key("%tooltexture").is_some();
+        let base = shown_instead
+            .then(|| key("$basetexture"))
+            .flatten()
+            .and_then(|texture| loader.texture_image(texture, MAX_SOURCE_SIDE));
+        let size = match &base {
+            Some(image) => Some([image.width, image.height]),
+            None => look.size,
+        };
         Self {
-            first: look.texture.as_deref().map(Mips::new),
+            first: match &base {
+                Some(image) => Some(Mips::new(image)),
+                None => look.texture.as_deref().map(Mips::new),
+            },
             second,
             tint: key("$color2").or_else(|| key("$color")).and_then(parse_tint).unwrap_or([1.0; 3]),
             alpha: look.alpha,
-            size: look
-                .size
-                .map_or(DVec2::splat(128.0), |[width, height]| DVec2::new(f64::from(width.max(1)), f64::from(height.max(1)))),
+            size: size.map_or(DVec2::splat(128.0), |[width, height]| DVec2::new(f64::from(width.max(1)), f64::from(height.max(1)))),
         }
     }
 
@@ -420,7 +435,7 @@ impl Editor {
             }
             for face in mesh.faces.iter().filter(|face| textured(face)) {
                 let name = material_name(face.material.as_deref().unwrap_or_default());
-                let look = looks.entry(name.clone()).or_insert_with(|| loader.measure(&name));
+                let look = looks.entry(name.clone()).or_insert_with(|| model_look(loader, &name));
                 if options.skip_nodraw && look.surface != Surface::Normal {
                     continue;
                 }
@@ -529,14 +544,14 @@ impl Editor {
             return Err("the selection has nothing to bake into an atlas".to_owned());
         }
         let padding = options.atlas_padding.min(64);
-        let (places, scale) = fit(&charts, width, height, padding)?;
+        let (spots, scale) = fit(&charts, width, height, padding)?;
         let mut canvas = Canvas::new(width as usize, height as usize);
         let mut primitive = Primitive::default();
         let mut placed = Vec::new();
         let texel = DVec2::new(1.0 / f64::from(width), 1.0 / f64::from(height));
-        for (chart, place) in charts.iter().zip(&places) {
+        for (chart, spot) in charts.iter().zip(&spots) {
             for triangle in &chart.triangles {
-                let pixels = triangle.corners.map(|corner| *place + (corner.place - chart.min) * scale + DVec2::splat(0.5));
+                let pixels = triangle.corners.map(|corner| spot.pixel((corner.place - chart.min) * scale));
                 canvas.paint(triangle, pixels, &paints[triangle.material], options.atlas_bilinear);
                 placed.push(Placed {
                     pixels,
@@ -653,38 +668,120 @@ fn islands(triangles: Vec<Triangle>, paints: &[Paint], even: bool) -> Vec<Chart>
         .collect()
 }
 
-/// Finds the largest scale at which every chart fits the atlas with `padding` pixels
-/// between them, and where each chart goes: its top left corner in pixels.
-fn fit(charts: &[Chart], width: u32, height: u32, padding: u32) -> Result<(Vec<DVec2>, f64), String> {
-    let area: f64 = charts.iter().map(|chart| chart.size.x.max(1e-6) * chart.size.y.max(1e-6)).sum();
-    let mut scale = (f64::from(width) * f64::from(height) * FIRST_FILL / area).sqrt();
-    let widest = charts.iter().map(|chart| chart.size.x).fold(0.0, f64::max);
-    if widest > 0.0 {
-        scale = scale.min(f64::from(width.saturating_sub(padding + 2)) / widest);
+/// Where a chart goes in the atlas: its top left corner in pixels, and whether it lies on
+/// its side there, across and down swapped.
+#[derive(Clone, Copy)]
+struct Spot {
+    corner: DVec2,
+    turned: bool,
+}
+
+impl Spot {
+    /// Where a point of the chart, `along` from the chart's own corner, is in the atlas.
+    fn pixel(self, along: DVec2) -> DVec2 {
+        self.corner + if self.turned { DVec2::new(along.y, along.x) } else { along } + DVec2::splat(0.5)
     }
+}
+
+/// Finds the largest scale at which every chart fits the atlas with `padding` pixels
+/// between them, and where each chart goes.
+fn fit(charts: &[Chart], width: u32, height: u32, padding: u32) -> Result<(Vec<Spot>, f64), String> {
     let margin = padding / 2;
-    let strip = width.saturating_sub(2 * margin).max(1);
-    for _ in 0..MAX_FITS {
+    let room = (width.saturating_sub(2 * margin).max(1), height.saturating_sub(2 * margin).max(1));
+    let at = |scale: f64| {
         let sizes: Vec<(u32, u32)> = charts
             .iter()
             .map(|chart| ((chart.size.x * scale).ceil() as u32 + 1, (chart.size.y * scale).ceil() as u32 + 1))
             .collect();
-        let (places, rows) = pack_rows(&sizes, strip, padding);
-        if rows + 2 * margin <= height && places.iter().all(Option::is_some) {
-            let places = places
-                .into_iter()
-                .flatten()
-                .map(|(x, y)| DVec2::new(f64::from(x + margin), f64::from(y + margin)))
-                .collect();
-            return Ok((places, scale));
+        pack(&sizes, room, padding)
+    };
+    let area: f64 = charts.iter().map(|chart| chart.size.x.max(1e-6) * chart.size.y.max(1e-6)).sum();
+    let mut high = (f64::from(width) * f64::from(height) / area).sqrt();
+    let mut low = high;
+    let mut best = None;
+    for _ in 0..MAX_FITS {
+        if let Some(spots) = at(low) {
+            best = Some((spots, low));
+            break;
         }
-        scale *= SHRINK;
+        high = low;
+        low *= SHRINK;
     }
-    Err(format!(
-        "the {} pieces of the model do not fit an atlas of {width} by {height} with {padding} pixels of padding; \
-         make the atlas larger or the padding smaller",
-        charts.len()
-    ))
+    let (mut spots, mut scale) = best.ok_or_else(|| {
+        format!(
+            "the {} pieces of the model do not fit an atlas of {width} by {height} with {padding} pixels of padding;              make the atlas larger or the padding smaller",
+            charts.len()
+        )
+    })?;
+    for _ in 0..FINE_FITS {
+        let middle = (low + high) * 0.5;
+        match at(middle) {
+            Some(fitted) => {
+                (spots, scale) = (fitted, middle);
+                low = middle;
+            }
+            None => high = middle,
+        }
+    }
+    let offset = DVec2::splat(f64::from(margin));
+    for spot in &mut spots {
+        spot.corner += offset;
+    }
+    Ok((spots, scale))
+}
+
+/// Packs rectangles of `(width, height)` into `room` with `gap` between them, each where
+/// it ends up lowest, upright or on its side: the skyline of what is already placed is
+/// followed from the left. `None` when they do not all fit.
+fn pack(sizes: &[(u32, u32)], room: (u32, u32), gap: u32) -> Option<Vec<Spot>> {
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    order.sort_by_key(|index| std::cmp::Reverse(sizes[*index].0.max(sizes[*index].1)));
+    let mut skyline: Vec<(u32, u32, u32)> = vec![(0, 0, room.0 + gap)];
+    let mut spots = vec![None; sizes.len()];
+    for index in order {
+        let (width, height) = sizes[index];
+        let mut best: Option<(u32, u32, usize, u32, bool)> = None;
+        for (turned, (width, height)) in [(false, (width + gap, height + gap)), (true, (height + gap, width + gap))] {
+            for first in 0..skyline.len() {
+                let left = skyline[first].0;
+                if left + width > room.0 + gap {
+                    break;
+                }
+                let mut top = 0;
+                let mut covered = 0;
+                for (_, level, span) in &skyline[first..] {
+                    top = top.max(*level);
+                    covered += span;
+                    if covered >= width {
+                        break;
+                    }
+                }
+                if covered < width || top + height > room.1 + gap {
+                    continue;
+                }
+                if best.is_none_or(|(low, x, ..)| (top + height, left) < (low, x)) {
+                    best = Some((top + height, left, first, top, turned));
+                }
+            }
+        }
+        let (bottom, left, first, top, turned) = best?;
+        let width = if turned { height } else { width } + gap;
+        spots[index] = Some(Spot {
+            corner: DVec2::new(f64::from(left), f64::from(top)),
+            turned,
+        });
+        let right = left + width;
+        let mut rest: Vec<(u32, u32, u32)> = skyline[..first].to_vec();
+        rest.push((left, bottom, width));
+        for (x, level, span) in &skyline[first..] {
+            if x + span > right {
+                let from = (*x).max(right);
+                rest.push((from, *level, x + span - from));
+            }
+        }
+        skyline = rest;
+    }
+    spots.into_iter().collect()
 }
 
 /// How a texel of the atlas got its colour.

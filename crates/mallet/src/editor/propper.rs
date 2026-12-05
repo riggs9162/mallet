@@ -18,7 +18,7 @@ use std::thread;
 
 use glam::{DMat4, DVec3};
 use mallet_content::vtf::{self, WriteFormat};
-use mallet_content::{load_collision, Material, MaterialLoader, Model, ModelVariant, Surface};
+use mallet_content::{load_collision, Material, MaterialLoader, Model, ModelVariant, Surface, TextureTransform};
 use mallet_kv::{Block, Item};
 use mallet_vmf::geometry::{solid_faces, Bounds};
 use mallet_vmf::hull::{convex_hull, convex_parts};
@@ -181,6 +181,9 @@ pub struct PropperOptions {
     pub ao_opacity: f64,
     /// Save the shading as a texture of its own as well, beside the atlas.
     pub ao_texture: bool,
+    /// The prop data a physics prop is based on, such as `Wooden.Medium`; blank picks one
+    /// by the surface property.
+    pub prop_data: String,
 }
 
 /// The pixel format of an atlas texture.
@@ -280,6 +283,7 @@ impl Default for PropperOptions {
             ao_margin: 2,
             ao_opacity: 0.8,
             ao_texture: false,
+            prop_data: String::new(),
         }
     }
 }
@@ -394,6 +398,22 @@ pub struct PropperState {
     pub log: Vec<String>,
     /// The atlas textures of the build that are baked when the job runs.
     pending: Vec<PendingBake>,
+    /// The atlas last baked for a look at it, without building anything.
+    pub preview: Arc<Mutex<Option<AtlasPicture>>>,
+}
+
+/// A baked atlas to look at.
+#[derive(Clone)]
+pub struct AtlasPicture {
+    pub width: u32,
+    pub height: u32,
+    /// The pixels, row by row from the top.
+    pub rgba: Vec<u8>,
+    /// How many pieces the atlas holds, and how many texels a unit of the model gets.
+    pub charts: usize,
+    pub texels_per_unit: f64,
+    /// The share of the atlas its pieces cover, from 0 to 1.
+    pub filled: f64,
 }
 
 /// What a selection would become as models.
@@ -692,7 +712,10 @@ impl Editor {
             }
             let _ = writeln!(qc, "$sequence \"idle\" \"{}\"", references[0]);
             if physics_prop {
-                let base = prop_data_base(&source.surfaceprop);
+                let base = match options.prop_data.trim() {
+                    "" => prop_data_base(&source.surfaceprop),
+                    chosen => chosen,
+                };
                 let _ = writeln!(qc, "$keyvalues\n{{\n\t\"prop_data\"\n\t{{\n\t\t\"base\" \"{base}\"\n\t}}\n}}");
             }
             if !source.pieces.is_empty() {
@@ -764,6 +787,61 @@ impl Editor {
         self.propper_start(false)
     }
 
+    /// Bakes the atlas the selection's first model would get, ambient occlusion included
+    /// when it is on, into [`PropperState::preview`] for the window to show. Writes no
+    /// files. The window follows the baking with [`Editor::propper_poll`].
+    pub fn propper_preview_atlas(&mut self, options: &PropperOptions) -> Result<(), String> {
+        if self.propper.job.as_ref().is_some_and(PropperJob::running) {
+            return Err("Propper is still working".to_owned());
+        }
+        let units = self.propper_units()?;
+        let unit = units.first().ok_or("select brushes, displacements or props first")?;
+        let loader = self.materials.as_ref().ok_or("choose a game folder first")?.loader();
+        let source = self.unit_source(unit, options, &loader, &mut HashMap::new())?;
+        let atlas = self.propper_atlas(&unit.owners, options, source.space, &loader)?;
+        let settings = options.ao.then(|| atlas::AoSettings {
+            samples: options.ao_samples.clamp(1, 4096),
+            radius: options.ao_radius.max(0.01) as f32,
+            margin: options.ao_margin.min(64),
+            opacity: options.ao_opacity.clamp(0.0, 1.0) as f32,
+        });
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let outcome = Arc::new(Mutex::new(None));
+        let progress = Arc::new(AtomicUsize::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let baking = Arc::new(AtomicBool::new(settings.is_some()));
+        let job = PropperJob {
+            log,
+            outcome: Arc::clone(&outcome),
+            progress: Arc::clone(&progress),
+            cancel: Arc::clone(&cancel),
+            baking: Arc::clone(&baking),
+            compile: false,
+        };
+        let preview = Arc::clone(&self.propper.preview);
+        thread::Builder::new()
+            .name("propper preview".to_owned())
+            .spawn(move || {
+                let (width, height, charts, texels_per_unit) = (atlas.width, atlas.height, atlas.charts, atlas.texels_per_unit);
+                let filled = atlas.filled();
+                let result = atlas.finish(settings, &progress, &cancel).map(|baked| {
+                    *lock(&preview) = Some(AtlasPicture {
+                        width,
+                        height,
+                        rgba: baked.rgba,
+                        charts,
+                        texels_per_unit,
+                        filled,
+                    });
+                });
+                baking.store(false, Ordering::Relaxed);
+                *lock(&outcome) = Some(result);
+            })
+            .map_err(|error| format!("could not start Propper's work: {error}"))?;
+        self.propper.job = Some(job);
+        Ok(())
+    }
+
     fn propper_start(&mut self, compile: bool) -> Result<(), String> {
         if self.propper.job.as_ref().is_some_and(PropperJob::running) {
             return Err("Propper is still working".to_owned());
@@ -830,7 +908,7 @@ impl Editor {
             if compiled {
                 self.propper_finish()
             } else {
-                self.message = "Baked the ambient occlusion".to_owned();
+                self.message = "Propper finished baking".to_owned();
                 Ok(())
             }
         });
@@ -1014,7 +1092,7 @@ impl Editor {
             }
             for face in mesh.faces.iter().filter(|face| textured(face)) {
                 let name = material_name(face.material.as_deref().unwrap_or_default());
-                let look = looks.entry(name.clone()).or_insert_with(|| loader.measure(&name));
+                let look = looks.entry(name.clone()).or_insert_with(|| model_look(loader, &name));
                 if options.skip_nodraw && look.surface != Surface::Normal {
                     continue;
                 }
@@ -1417,6 +1495,25 @@ fn flat_material(loader: &MaterialLoader, material: &str, depth: usize) -> Optio
         }
     }
     Some(base)
+}
+
+/// A material measured as the game measures it: by its `$basetexture`, where the editor
+/// goes by the `%tooltexture` it shows instead, which can be another size.
+fn model_look(loader: &MaterialLoader, material: &str) -> Material {
+    let mut look = loader.measure(material);
+    let Some(block) = flat_material(loader, material, 0) else {
+        return look;
+    };
+    if block.get("%tooltexture").is_none() {
+        return look;
+    }
+    if let Some(image) = block.get("$basetexture").and_then(|texture| loader.texture_image(texture, 1)) {
+        look.size = Some([image.width, image.height]);
+    }
+    if let Some(transform) = block.get("$basetexturetransform").and_then(TextureTransform::parse) {
+        look.base_transform = transform;
+    }
+    look
 }
 
 /// Whether a material's shader is one for brushes, which models cannot be drawn with.

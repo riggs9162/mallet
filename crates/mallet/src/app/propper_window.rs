@@ -11,6 +11,9 @@ use crate::editor::{AtlasFormat, Editor, PropperOptions, PropperOrigin, PropperS
 /// Width of the window's text fields.
 const FIELD_WIDTH: f32 = 300.0;
 
+/// The longest side, in points, the atlas preview is shown at.
+const PREVIEW_SIDE: f32 = 512.0;
+
 /// Height of the compiler output's list.
 const LOG_HEIGHT: f32 = 150.0;
 
@@ -21,6 +24,8 @@ pub(super) struct PropperWindow {
     open: bool,
     /// How the last Build or Compile went.
     status: String,
+    /// The atlas last baked for a look, with what there is to say about it.
+    picture: Option<(egui::TextureHandle, String)>,
 }
 
 /// What a button of the window asks for.
@@ -32,6 +37,7 @@ enum Command {
     Explore,
     Defaults,
     Cancel,
+    Preview,
 }
 
 impl MalletApp {
@@ -104,7 +110,9 @@ impl MalletApp {
                 toggles(ui, options);
                 ui.separator();
                 skins(ui, options, &preview.materials);
-                atlas(ui, options);
+                if atlas(ui, options, models > 0 && !running) {
+                    command = Some(Command::Preview);
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     let ready = models > 0 && !running;
@@ -168,6 +176,37 @@ impl MalletApp {
                 Err(error) => error,
             };
         }
+        let baked = editor.propper.preview.lock().ok().and_then(|mut preview| preview.take());
+        if let Some(picture) = baked {
+            let size = [picture.width as usize, picture.height as usize];
+            let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
+            let caption = format!(
+                "{} by {}, {} pieces, {:.2} texels a unit, {:.0}% of the atlas used",
+                picture.width,
+                picture.height,
+                picture.charts,
+                picture.texels_per_unit,
+                picture.filled * 100.0
+            );
+            let texture = ctx.load_texture("propper atlas preview", image, egui::TextureOptions::LINEAR);
+            self.propper.picture = Some((texture, caption));
+        }
+        let mut keep = true;
+        if let Some((texture, caption)) = &self.propper.picture {
+            egui::Window::new("Atlas preview")
+                .open(&mut keep)
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    let size = texture.size_vec2();
+                    let shown = size * (PREVIEW_SIDE / size.max_elem()).min(1.0);
+                    ui.image((texture.id(), shown));
+                    ui.label(caption.as_str());
+                });
+        }
+        if !keep {
+            self.propper.picture = None;
+        }
         if editor.config.propper != before && !ctx.input(|input| input.pointer.any_down()) {
             editor.save_config();
         }
@@ -198,6 +237,10 @@ fn run(command: Command, editor: &mut Editor) -> Result<String, String> {
             );
             editor.propper_bake()?;
             Ok(status)
+        }
+        Command::Preview => {
+            editor.propper_preview_atlas(&options)?;
+            Ok("Baking a preview...".to_owned())
         }
         Command::Cancel => {
             if let Some(job) = &editor.propper.job {
@@ -268,6 +311,12 @@ fn settings_grid(ui: &mut egui::Ui, options: &mut PropperOptions) {
             "Entity classname",
             &mut options.classname,
             "The class of the entity that takes the selection's place.",
+        );
+        text(
+            ui,
+            "Prop data",
+            &mut options.prop_data,
+            "For a prop_physics class: the prop data the model is based on, such as Wooden.Medium or Metal.Large. Blank              picks one by the surface property.",
         );
         text(
             ui,
@@ -408,7 +457,8 @@ fn skins(ui: &mut egui::Ui, options: &mut PropperOptions, materials: &[String]) 
 
 /// The Lightmap Atlas settings: one texture for the whole model, which lets VRAD give a
 /// static prop a lightmap.
-fn atlas(ui: &mut egui::Ui, options: &mut PropperOptions) {
+fn atlas(ui: &mut egui::Ui, options: &mut PropperOptions, ready: bool) -> bool {
+    let mut preview = false;
     let title = if options.atlas { "Lightmap Atlas (on)" } else { "Lightmap Atlas" };
     egui::CollapsingHeader::new(title).id_salt("propper atlas").show(ui, |ui| {
         ui.checkbox(&mut options.atlas, "Generate atlas").on_hover_text(
@@ -479,6 +529,14 @@ fn atlas(ui: &mut egui::Ui, options: &mut PropperOptions) {
                 ui.checkbox(&mut options.ao_texture, "Also save the AO as a texture of its own")
                     .on_hover_text("Writes the shading beside the atlas as its name with _ao, for use in other materials.");
             });
+            let button = ui.add_enabled(ready, egui::Button::new("Preview atlas"));
+            if button
+                .on_hover_text("Bakes the atlas of the selection's first model, with AO when it is on, and shows it without writing any files.")
+                .clicked()
+            {
+                preview = true;
+            }
         });
     });
+    preview
 }
