@@ -1194,6 +1194,21 @@ changes, never for selection changes or camera moves:
   texture as vertex colour and alpha, which `ParticleSphere` and `SpriteCard` materials
   always take and other shaders take with `$vertexcolor` and `$vertexalpha`. The game tints the particles with the
   light at their place, which the preview does not sample, so they are drawn fully lit.
+- A `move_rope` or `keyframe_rope` hangs its rope to the entity its `NextKey` names
+  (`rope.rs`). The shape is the game's: `CRopeKeyframe`'s node count for the `Type`,
+  springs of `(distance + Slack - 100) / (nodes - 1)` units that only pull, a gravity of
+  1500 and `CSimplePhysics`'s integrator with its three loose spring passes a step, run
+  until the nodes stop moving, then `C_RopeKeyframe::BuildRope`'s Catmull-Rom curve with
+  `Subdiv` points between nodes, or the three overshooting points of a `Barbed` rope.
+  The rope is a mesh of its own in the scene, owned by its entity like an overlay's
+  picture: it is drawn and outlined with the entity but not clicked or measured, and
+  its middle line is its edges, which the 2D views draw. Its faces are a six-sided tube
+  `Width` across, or two crossed strips for a chain material, with the texture's whole
+  width on each half of the tube and `4 / TextureScale` texels a unit along it; the
+  texture's height comes with the decal sizes the editor looks up. The faces are marked
+  as decal faces, so they are lit where they are, cast no shadows and take no luxels.
+  `Scene::patch` hangs a rope again when its entity changes and when the entity at its
+  far end moves, appears or goes. Wind, collisions and breaking are not simulated.
 - An `editor_text`, or an entity whose class has `worldtext()` such as point_worldtext,
   shows its `message` standing in the map (`world_text.rs`). The text is laid out as
   the game's `C_PointWorldText` lays it out: the first line's baseline starts at the

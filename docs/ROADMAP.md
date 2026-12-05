@@ -201,6 +201,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 The lighting preview already shows the skybox, fog, glows and tool texture hiding; these
 items bring the same to the other modes and add Hammer's and Hammer++'s other previews.
 
+- [x] Ropes and cables hanging between `move_rope` and `keyframe_rope` entities as the game hangs them, in the 3D and 2D views. Hammer
 - [ ] Editor sprites for point entities (`iconsprite()`), such as logic and ambient entity icons. Hammer
 - [ ] Show Helpers: spheres, cones, lines and angles the FGD's helpers describe, in every view. Hammer
 - [ ] Toggles for models in 2D and entity names in 2D. Hammer
