@@ -1418,7 +1418,20 @@ impl Scene {
                 stale.push((None, Some(entity)));
             }
         }
-        let ends = (renamed && vmf.entities().any(rope::is_rope)).then(|| rope::Ends::of(vmf));
+        let (ends, read) = std::thread::scope(|scope| {
+            let lighting = reread.then(|| scope.spawn(|| MapLighting::read(vmf)));
+            let sounds = reread.then(|| scope.spawn(|| MapSounds::read(vmf)));
+            let rest = reread.then(|| scope.spawn(|| (SmokeVolume::read_all(vmf), read_entities(vmf))));
+            let ends = (renamed && vmf.entities().any(rope::is_rope)).then(|| rope::Ends::of(vmf));
+            let read = lighting.zip(sounds).zip(rest).map(|((lighting, sounds), rest)| {
+                (
+                    lighting.join().expect("reading the map's lights panicked"),
+                    sounds.join().expect("reading the map's sounds panicked"),
+                    rest.join().expect("reading the map's smoke panicked"),
+                )
+            });
+            (ends, read)
+        });
         if let Some(ends) = &ends {
             let unsettled = vmf.entities().filter(|entity| rope::is_rope(entity)).filter_map(|entity| {
                 let id = entity.id().filter(|id| !touched.entities.contains(id))?;
@@ -1453,16 +1466,11 @@ impl Scene {
             self.entity_count = vmf.entities().count();
             self.solid_count = vmf.all_entities().map(|entity| entity.solids().count()).sum();
         }
-        if reread {
-            let (lighting, sounds) = std::thread::scope(|scope| {
-                let lighting = scope.spawn(|| MapLighting::read(vmf));
-                let sounds = MapSounds::read(vmf);
-                (lighting.join().expect("reading the map's lights panicked"), sounds)
-            });
+        if let Some((lighting, sounds, (smoke, read_entities))) = read {
             self.lighting = lighting;
             self.sounds = sounds;
-            self.smoke = SmokeVolume::read_all(vmf);
-            self.read_entities = read_entities(vmf);
+            self.smoke = smoke;
+            self.read_entities = read_entities;
             self.merge_instance_lighting();
         }
         self.note_changed(step.changed, step.previous);

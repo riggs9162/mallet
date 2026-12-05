@@ -1283,11 +1283,11 @@ fn angle_vectors(angles: DVec3) -> DVec3 {
 }
 
 /// The brushes the engine's traces against the world hit, for where a light_dynamic's
-/// spot lands: world and func_detail brushes, leaving out those made only of tool
-/// textures traces pass through.
+/// spot lands: world and func_detail brushes. Those made only of tool textures that
+/// traces pass through are left out when a trace meets them.
 struct WorldBrushes<'a> {
-    /// Each brush's planes, with the brush itself for its bounds, which are only worked
-    /// out for the few brushes a trace's line passes through.
+    /// Each brush's planes, with the brush itself for its materials and bounds, which
+    /// are only looked at for the few brushes a trace's line passes through.
     brushes: Vec<(Vec<Plane>, &'a Solid)>,
 }
 
@@ -1301,7 +1301,6 @@ impl<'a> WorldBrushes<'a> {
             .into_iter()
             .chain(details)
             .flat_map(|entity| entity.solids())
-            .filter(|solid| solid.sides().any(|side| !passable(&side.material)))
             .map(|solid| {
                 let planes = solid
                     .sides()
@@ -1319,6 +1318,7 @@ impl<'a> WorldBrushes<'a> {
         self.brushes
             .iter()
             .filter_map(|(planes, solid)| Some((enter_convex(from, delta, planes)?, solid)))
+            .filter(|(_, solid)| solid.sides().any(|side| !passable(&side.material)))
             .filter(|(_, solid)| {
                 let bounds = faces_bounds(&solid_faces(solid));
                 !bounds.is_empty() && segment_meets_box(from, delta, &bounds)
