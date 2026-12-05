@@ -26,6 +26,7 @@ use crate::face_pick::PickMode;
 use crate::faces::{FaceChange, FaceInfo, FaceValues};
 use crate::input::{self, InputFrame};
 use crate::mcp::ToolResult;
+use crate::gltf_export::GltfOptions;
 use crate::prop_brushes::{PropBrushOptions, PropShape};
 use mallet_vmf::texture::Justify;
 
@@ -308,6 +309,16 @@ fn editor_definitions() -> Value {
                 "keep_props": { "type": "boolean" }
             }),
             &["shape"],
+        ),
+        tool(
+            "export_selection",
+            "Export Selection: write the selected brushes, displacements and prop models as a glTF 2.0 file for              a modelling program or another engine, as one mesh with a primitive per material, textured as the              3D view shows it. A path ending .glb gives one binary file; .gltf gives text with a .bin and a              folder of PNG textures beside it. Y is up in the file. Textures are written unless textures is              false, and units are scaled to metres (0.01905 a unit) unless metres is false. Changes nothing in              the map.",
+            json!({
+                "path": { "type": "string", "description": "Absolute path of the file, ending .glb or .gltf." },
+                "textures": { "type": "boolean" },
+                "metres": { "type": "boolean" }
+            }),
+            &["path"],
         ),
         tool(
             "copy_selection",
@@ -1507,12 +1518,13 @@ fn check_discard(editor: &Editor, index: usize, args: &Value) -> Result<(), Stri
 
 /// Tools that select objects or work on the selected ones. The texture tool selects faces
 /// in place of objects, so a call to one of these leaves it for the selection tool.
-const OBJECT_TOOLS: [&str; 31] = [
+const OBJECT_TOOLS: [&str; 32] = [
     "select",
     "select_visgroup",
     "move_selection",
     "clone_selection",
     "props_to_brushes",
+    "export_selection",
     "copy_selection",
     "cut_selection",
     "paste",
@@ -2220,6 +2232,22 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 "brushes": brushes,
                 "message": editor.message,
                 "selection": selection_json(editor),
+            })))
+        }
+        "export_selection" => {
+            let path = PathBuf::from(string_arg(args, "path")?);
+            let defaults = GltfOptions::default();
+            let options = GltfOptions {
+                textures: optional_flag(args, "textures")?.unwrap_or(defaults.textures),
+                metres: optional_flag(args, "metres")?.unwrap_or(defaults.metres),
+            };
+            let summary = editor.export_selection_gltf(&path, options)?;
+            Ok(ToolResult::json(&json!({
+                "path": path.display().to_string(),
+                "objects": summary.objects,
+                "triangles": summary.triangles,
+                "materials": summary.materials,
+                "textures": summary.textures,
             })))
         }
         "copy_selection" => {
