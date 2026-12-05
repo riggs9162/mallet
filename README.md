@@ -551,7 +551,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | `light_dynamic` | Without a cone, lights everything out to its maximum distance. With one, lights models in the cone and brushes in a round spot where its middle lands, as the game does. No shadows, as in the game |
 | `env_projectedtexture` | Projects its texture through its field of view out to its far distance, with shadows |
 | Texture lights | Faces whose material `lights.rad` lists give off light, split into patches like VRAD's, and glow; the map's own `.rad` file beside it counts too |
-| `$selfillum` materials | Glow where their texture's alpha says, or where a `$selfillummask` is bright on materials without a bump map. With `$selfillumfresnel` a model's glow changes with the angle it is seen at |
+| `$selfillum` materials | Glow where their texture's alpha says, or where a `$selfillummask` is bright, on materials with `$phong` or without a bump map. With `$selfillumfresnel` a model's glow changes with the angle it is seen at |
 | `$detail` textures | The fine pattern repeated over a base texture shows in both 3D views, on brushes and props, with the material's `$detailscale`, `$detailblendfactor`, `$detailtint` and `$detailblendmode` (modes 0 to 9; the two that read the pattern as a bump map are left out). `WorldTwoTextureBlend` lays its detail over the base by the detail's alpha |
 | `$blendmodulatetexture` | A displacement blend's second texture takes over along the ragged edge the modulate texture draws, in both 3D views |
 | `$halflambert` on models | Light wraps around the model in the lighting preview |

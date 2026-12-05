@@ -12,7 +12,7 @@ use mallet_kv::Block;
 use crate::material::{material_color, material_pair, TextureTransform};
 
 /// The most proxies of one material the editor runs.
-const MAX_STEPS: usize = 32;
+const MAX_STEPS: usize = 256;
 /// The exponent that turns a colour on screen into an amount of light.
 const SCREEN_GAMMA: f64 = 2.2;
 
@@ -139,6 +139,47 @@ enum Step {
     },
 }
 
+impl Step {
+    /// The variables the step reads, and the one it writes.
+    fn variables(self) -> ([Option<usize>; 4], Target) {
+        let slot = |input: Input| match input {
+            Input::Variable(slot, _) => Some(slot),
+            Input::Number(_) => None,
+        };
+        match self {
+            Self::Sine {
+                period,
+                most,
+                least,
+                offset,
+                result,
+            } => ([slot(period), slot(most), slot(least), slot(offset)], result),
+            Self::Ramp { rate, initial, result } => ([slot(rate), slot(initial), None, None], result),
+            Self::Time { result } => ([None; 4], result),
+            Self::Sum {
+                first, second, result, ..
+            } => ([slot(first), slot(second), None, None], result),
+            Self::Copy { source, result } | Self::Absolute { source, result } | Self::Fraction { source, result } => {
+                ([slot(source), None, None, None], result)
+            }
+            Self::Clamp {
+                least,
+                most,
+                source,
+                result,
+            } => ([slot(least), slot(most), slot(source), None], result),
+            Self::Scroll { result, .. } => ([None; 4], (result, None)),
+            Self::Transform {
+                center,
+                scale,
+                rotate,
+                translate,
+                result,
+            } => ([center, scale, rotate, translate], (result, None)),
+        }
+    }
+}
+
 /// The proxies of a material that the editor runs, with the variables they work on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Motion {
@@ -174,6 +215,9 @@ struct Variables<'a> {
     slots: HashMap<String, usize>,
     values: Vec<Value>,
     written: Vec<bool>,
+    /// The variables whose value the editor cannot know: those a proxy it does not run
+    /// writes, and those worked out from them.
+    unknown: Vec<bool>,
 }
 
 impl Variables<'_> {
@@ -191,6 +235,7 @@ impl Variables<'_> {
         });
         self.values.push(value);
         self.written.push(false);
+        self.unknown.push(false);
         self.slots.insert(key, self.values.len() - 1);
         self.values.len() - 1
     }
@@ -237,9 +282,35 @@ impl Variables<'_> {
         self.variable(text).map(|(slot, _)| slot)
     }
 
-    /// The slot of `name` when a proxy writes it.
+    /// The slot of `name` when a proxy writes it and what it writes is known.
     fn driven(&self, name: &str) -> Option<usize> {
-        self.slots.get(name).copied().filter(|slot| self.written[*slot])
+        self.slots
+            .get(name)
+            .copied()
+            .filter(|slot| self.written[*slot] && !self.unknown[*slot])
+    }
+
+    /// Marks what a proxy the editor does not run would have written as unknown.
+    fn skip(&mut self, proxy: &Block) {
+        for key in ["resultvar", "texturescrollvar"] {
+            if let Some((slot, _)) = proxy.get(key).and_then(|text| self.variable(text)) {
+                self.unknown[slot] = true;
+            }
+        }
+    }
+
+    /// Takes in a step: when it reads an unknown variable its result is unknown too and
+    /// the step is dropped, otherwise a step that writes a whole variable makes it known.
+    fn admit(&mut self, step: Step) -> Option<Step> {
+        let (reads, (slot, component)) = step.variables();
+        if reads.iter().flatten().any(|read| self.unknown[*read]) {
+            self.unknown[slot] = true;
+            return None;
+        }
+        if component.is_none() {
+            self.unknown[slot] = false;
+        }
+        (!self.unknown[slot]).then_some(step)
     }
 }
 
@@ -261,19 +332,21 @@ fn initial_value(text: &str) -> Option<Value> {
 impl Motion {
     /// Reads the proxies of a material's block. `None` when none of them drives
     /// something the editor shows. Proxies the editor cannot run, such as those that ask
-    /// the game about a player or an entity, are left out; what they would have written
-    /// keeps the value the VMT gives it.
+    /// the game about a player or an entity, are left out; what they would have written,
+    /// and whatever is worked out from that, keeps the value the VMT gives it.
     pub(crate) fn read(block: &Block) -> Option<Self> {
         let mut variables = Variables {
             block,
             slots: HashMap::new(),
             values: Vec::new(),
             written: Vec::new(),
+            unknown: Vec::new(),
         };
         let mut steps = Vec::new();
         for proxy in block.blocks_named("proxies").flat_map(Block::blocks).take(MAX_STEPS) {
-            if let Some(step) = read_step(proxy, &mut variables) {
-                steps.push(step);
+            match read_step(proxy, &mut variables) {
+                Some(step) => steps.extend(variables.admit(step)),
+                None => variables.skip(proxy),
             }
         }
         let motion = Self {

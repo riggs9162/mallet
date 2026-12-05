@@ -1049,7 +1049,8 @@ changes, never for selection changes or camera moves:
   colour on screen, in the textured view and the lighting preview alike; with
   `$blendtintbybasealpha` only as far as the texture's alpha says. The colour is part of
   the material uniform, which the model shaders read. A `$selfillum` material with a
-  `$selfillummask` and no bump map glows where the mask is bright; the mask is the
+  `$selfillummask` glows where the mask is bright, unless it has a bump map and no
+  `$phong`, whose engine shader never reads the mask; the mask is the
   seventh binding of the material's bind group. `$selfillumfresnel` packs
   `$selfillumfresnelminmaxexp` as the engine does and scales the glow by the angle the
   surface is seen at.
@@ -1068,7 +1069,9 @@ changes, never for selection changes or camera moves:
 - Material proxies play in both 3D views. `mallet_content::Motion` reads a VMT's
   `Proxies` into steps over variable slots and runs those that time alone drives:
   `Sine`, `LinearRamp`, `CurrentTime`, the arithmetic ones, `Equals`, `Clamp`, `Abs`,
-  `Frac`, `TextureScroll` and `TextureTransform`. Each frame
+  `Frac`, `TextureScroll` and `TextureTransform`. A variable that a skipped proxy would
+  have written is unknown, and so is everything worked out from it; a material value
+  that ends up unknown is left as the VMT set it. Each frame
   `Renderer3D::animate_materials` asks it for `$basetexturetransform`,
   `$texture2transform`, `$alpha`, `$color` and `$selfillumtint` and writes them into the
   material uniform: two 2 by 2 matrices and their offsets, which the vertex shaders apply

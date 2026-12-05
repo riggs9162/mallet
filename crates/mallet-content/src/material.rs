@@ -504,8 +504,8 @@ pub struct Material {
     /// `self_illum_mask` is set.
     pub self_illum: Option<[f32; 3]>,
     /// The glow shows where `$selfillummask` is bright rather than by the texture's
-    /// alpha. Materials with a `$bumpmap` keep to the alpha, as the engine's shader for
-    /// them never reads the mask.
+    /// alpha. Materials with a `$bumpmap` and no `$phong` keep to the alpha, as the
+    /// engine's shader for them never reads the mask.
     pub self_illum_mask: bool,
     /// `$selfillumfresnel` on models: the glow changes with the angle it is seen at.
     pub self_illum_fresnel: Option<GlowFresnel>,
@@ -1341,7 +1341,7 @@ impl Properties {
                 .then(|| self.self_illum_tint.unwrap_or([1.0; 3])),
             self_illum_mask: self.self_illum == Some(true)
                 && self.self_illum_mask.is_some()
-                && self.gloss.bump_map.is_none()
+                && (self.gloss.bump_map.is_none() || self.gloss.phong().is_some())
                 && self.glow_fresnel().is_none(),
             self_illum_fresnel: self.glow_fresnel(),
             detail: self.detail(),
