@@ -1289,8 +1289,13 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   tint and mask, and `$phong` materials scatter light by the squared half Lambert term.
   The editor has no cubemaps: a reflection is the light arriving along the mirrored
   direction, as bright as surroundings that reflect two fifths of it, then masked, tinted
-  and given `$envmapcontrast` and `$envmapsaturation` as the shader does. Brushes and
-  baked luxels are left as they were.
+  and given `$envmapcontrast` and `$envmapsaturation` as the shader does.
+- Brushes reflect the same way when their `LightmappedGeneric` material has an `$envmap`,
+  following `lightmappedgeneric_ps2_3_x.h`: the tint as written, the mask from the bump
+  map's alpha, `$envmapmask` or the inverse of the base texture's alpha, and
+  `$fresnelreflection` as the share that shows straight on. A face lit from baked luxels
+  has no light directions left, so its reflection takes the luxels' light as its
+  surroundings. Self-shadowing bump maps (`$ssbump`) hold no normals and tilt nothing.
 - Glows, spotlight beams and light helpers (reach spheres, cones, frusta and sun arrows)
   are built each frame around the camera. Sprites are drawn as in the textured view,
   fogged, exposed and scaled by `HDRColorScale`.
