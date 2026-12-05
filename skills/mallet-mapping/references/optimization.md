@@ -79,12 +79,14 @@ where sight should end: at corners, doors and the ends of corridors.
   thing players see, and step it with the buildings. A flat sky lid far overhead lets
   every area see every other over the rooftops.
 - Cordon compiles box off a region to iterate quickly on one area: `set_cordon` with
-  `min`, `max` and `active` places the box, and every compile then takes only what
-  reaches inside it, sealed with skybox brushes. While it is on, the views and
-  screenshots show only what is inside the box, for you and for the user. Keep the
-  player start and the
-  `light_environment` inside the box. They hide leaks elsewhere, so always finish with
-  `set_cordon` `active: false` and an uncordoned compile.
+  `min`, `max` and `active: true` places the picked cordon's box, switches it on and
+  switches cordons on for the map. Without `index` the call changes the picked cordon, and
+  makes the map's first one when it has none; `add: true` makes a new one instead. Every
+  compile then takes only what reaches inside a cordon that is on, sealed with skybox
+  brushes. While cordons are on, the views and screenshots show only what is inside them,
+  for you and for the user. Keep the player start and the `light_environment` inside one
+  of the boxes. They hide leaks elsewhere, so always finish with `set_cordon` with
+  `enabled: false`, which switches every cordon off, and an uncordoned compile.
 
 ## Tool textures
 
