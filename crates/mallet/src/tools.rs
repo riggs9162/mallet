@@ -2409,7 +2409,12 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             let notes = build.notes.clone();
             let folder = build.folder.display().to_string();
             let compiled = optional_flag(args, "compile")? != Some(false);
-            let log = if compiled { editor.propper_compile_now()? } else { Vec::new() };
+            let log = if compiled {
+                editor.propper_compile_now()?
+            } else {
+                editor.propper_bake_now()?;
+                Vec::new()
+            };
             let tail = log.len().saturating_sub(12);
             Ok(ToolResult::json(&json!({
                 "models": models,

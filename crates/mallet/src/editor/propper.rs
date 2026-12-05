@@ -364,6 +364,9 @@ pub struct PropperJob {
     baking: Arc<AtomicBool>,
     /// Whether the job compiles the models after baking, and so puts them in the map.
     compile: bool,
+    /// Whether the job finishes atlas textures of the remembered build, which is then
+    /// missing them if the job does not get through.
+    owes_textures: bool,
 }
 
 impl PropperJob {
@@ -817,6 +820,7 @@ impl Editor {
             cancel: Arc::clone(&cancel),
             baking: Arc::clone(&baking),
             compile: false,
+            owes_textures: false,
         };
         let preview = Arc::clone(&self.propper.preview);
         thread::Builder::new()
@@ -860,6 +864,7 @@ impl Editor {
             cancel: Arc::clone(&cancel),
             baking: Arc::clone(&baking),
             compile,
+            owes_textures: !bakes.is_empty(),
         };
         thread::Builder::new()
             .name("propper".to_owned())
@@ -887,12 +892,29 @@ impl Editor {
         let (program, game_dir, files) = self.propper_command()?;
         let log = Mutex::new(Vec::new());
         let bakes = std::mem::take(&mut self.propper.pending);
-        let result = run_bakes(bakes, &AtomicUsize::new(0), &AtomicBool::new(false), &log)
-            .and_then(|()| run_compiler(&program, &game_dir, &files, &log));
+        let owed = !bakes.is_empty();
+        let baked = run_bakes(bakes, &AtomicUsize::new(0), &AtomicBool::new(false), &log);
+        if owed && baked.is_err() {
+            self.propper.build = None;
+        }
+        let result = baked.and_then(|()| run_compiler(&program, &game_dir, &files, &log));
         self.propper.log = log.into_inner().unwrap_or_else(PoisonError::into_inner);
         result?;
         self.propper_finish()?;
         Ok(self.propper.log.clone())
+    }
+
+    /// Bakes what [`Editor::propper_build`] left for later and waits for it, without
+    /// compiling. A failed bake forgets the build, as its textures are missing then.
+    pub fn propper_bake_now(&mut self) -> Result<(), String> {
+        let bakes = std::mem::take(&mut self.propper.pending);
+        let log = Mutex::new(Vec::new());
+        let baked = run_bakes(bakes, &AtomicUsize::new(0), &AtomicBool::new(false), &log);
+        self.propper.log = log.into_inner().unwrap_or_else(PoisonError::into_inner);
+        if baked.is_err() {
+            self.propper.build = None;
+        }
+        baked
     }
 
     /// Looks whether the work started by [`Editor::propper_compile`] or
@@ -902,8 +924,12 @@ impl Editor {
         let job = self.propper.job.as_ref()?;
         let outcome = lock(&job.outcome).clone()?;
         let compiled = job.compile;
+        let owed = job.owes_textures;
         self.propper.log = job.log();
         self.propper.job = None;
+        if owed && outcome.is_err() {
+            self.propper.build = None;
+        }
         let outcome = outcome.and_then(|()| {
             if compiled {
                 self.propper_finish()
