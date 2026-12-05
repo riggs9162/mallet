@@ -1355,17 +1355,24 @@ impl Editor {
     /// Drops selected brushes, entities and faces that are no longer in the map, and
     /// marks the rest as selected in the scene.
     fn sync_selection(&mut self) {
-        let selectable = self.scene.selectable();
-        self.selection.retain(|owner| selectable.contains(owner));
+        if self.selection.len() <= FEW_OWNERS {
+            let scene = &self.scene;
+            self.selection.retain(|owner| scene.contains(*owner));
+        } else {
+            let selectable = self.scene.selectable();
+            self.selection.retain(|owner| selectable.contains(owner));
+        }
         self.scene.mark_selected(&self.selection);
-        let sides: BTreeSet<u32> = self
-            .scene
-            .meshes
-            .iter()
-            .flat_map(|mesh| &mesh.faces)
-            .filter_map(|face| face.side)
-            .collect();
-        self.face_selection.retain(|side| sides.contains(side));
+        if !self.face_selection.is_empty() {
+            let sides: HashSet<u32> = self
+                .scene
+                .meshes
+                .iter()
+                .flat_map(|mesh| &mesh.faces)
+                .filter_map(|face| face.side)
+                .collect();
+            self.face_selection.retain(|side| sides.contains(side));
+        }
         self.refresh_face_marks();
         self.refresh_clip_preview();
     }

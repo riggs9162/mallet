@@ -495,11 +495,13 @@ pub type WireGroups = BTreeMap<String, Vec<DMat4>>;
 pub struct ModelWires {
     /// Each loaded model's own edges by model key.
     local: HashMap<String, LocalWires>,
-    /// What [`Self::still`] was built from; changes whenever it does.
+    /// What [`Self::still`] was last worked out from.
+    still_input: u64,
+    /// Changes whenever [`Self::still`] does, and only then.
     pub still_key: u64,
     /// The models drawn where they stand: every one, or every one but the selected ones
     /// while a drag hides the selection.
-    pub still: WireGroups,
+    pub still: Arc<WireGroups>,
     /// What [`Self::moving`] was built from; changes whenever it does.
     pub moving_key: u64,
     /// The selected models where the current drag puts them; empty when nothing is
@@ -519,7 +521,7 @@ impl ModelWires {
             value(&mut hasher);
             hasher.finish()
         };
-        let still_key = key(&|hasher| {
+        let still_input = key(&|hasher| {
             (scene.geometry_generation, loaded, hiding, scene.key_2d()).hash(hasher);
             if scene.key_2d().is_some() {
                 scene.selection_generation.hash(hasher);
@@ -536,10 +538,14 @@ impl ModelWires {
                 }
             }
         });
-        if !self.built || still_key != self.still_key {
+        if !self.built || still_input != self.still_input {
             let standing = scene.meshes_2d().filter(|mesh| !(hiding && mesh.selected));
-            self.still = self.groups(standing, models, |mesh| mesh.model.as_ref().map(|model| model.transform));
-            self.still_key = still_key;
+            let still = self.groups(standing, models, |mesh| mesh.model.as_ref().map(|model| model.transform));
+            if !self.built || still != *self.still {
+                self.still = Arc::new(still);
+                self.still_key = next_generation();
+            }
+            self.still_input = still_input;
         }
         if !self.built || moving_key != self.moving_key {
             self.moving = if overlay.transform.is_some() {
@@ -907,6 +913,9 @@ pub struct Scene {
     /// The lights, glows and beams the map's instances place, each owned by its
     /// instance entity, which [`Scene::lighting`] holds as well.
     instance_lighting: MapLighting,
+    /// The entities the lights, sounds, smoke and ropes were last read with that any of
+    /// them may have read, by id: all but those [`read_by_none`] names.
+    read_entities: HashSet<u32>,
     /// The ids of the instance entities that place meshes in the scene.
     instance_owners: HashSet<u32>,
     /// What each instance entity places, by its id.
@@ -1010,6 +1019,7 @@ impl Scene {
             scene.sounds = sounds.join().expect("reading the map's sounds panicked");
         });
         scene.smoke = SmokeVolume::read_all(vmf);
+        scene.read_entities = read_entities(vmf);
         scene
     }
 
@@ -1310,6 +1320,7 @@ impl Scene {
         let mut planned: HashSet<u32> = HashSet::new();
         let mut claimed: HashSet<usize> = HashSet::new();
         let mut reread = false;
+        let mut renamed = false;
         for id in &touched.solids {
             let at = by_solid.get(id).copied();
             match vmf.solid_with_owner(*id) {
@@ -1331,9 +1342,13 @@ impl Scene {
         }
         let mut leftovers: Vec<usize> = Vec::new();
         for id in &touched.entities {
-            reread = true;
             let body = bodies.get(id).map_or(&[][..], Vec::as_slice);
-            let Some(entity) = vmf.entity_by_id(*id) else {
+            let entity = vmf.entity_by_id(*id);
+            if self.read_entities.contains(id) || entity.is_some_and(|entity| !read_by_none(entity)) {
+                reread = true;
+                renamed = true;
+            }
+            let Some(entity) = entity else {
                 leftovers.extend(body);
                 continue;
             };
@@ -1403,7 +1418,7 @@ impl Scene {
                 stale.push((None, Some(entity)));
             }
         }
-        let ends = (!touched.entities.is_empty() && vmf.entities().any(rope::is_rope)).then(|| rope::Ends::of(vmf));
+        let ends = (renamed && vmf.entities().any(rope::is_rope)).then(|| rope::Ends::of(vmf));
         if let Some(ends) = &ends {
             let unsettled = vmf.entities().filter(|entity| rope::is_rope(entity)).filter_map(|entity| {
                 let id = entity.id().filter(|id| !touched.entities.contains(id))?;
@@ -1434,8 +1449,10 @@ impl Scene {
             });
             self.put(at, picture, &mut step);
         }
-        self.entity_count = vmf.entities().count();
-        self.solid_count = vmf.all_entities().map(|entity| entity.solids().count()).sum();
+        if touched.grouping {
+            self.entity_count = vmf.entities().count();
+            self.solid_count = vmf.all_entities().map(|entity| entity.solids().count()).sum();
+        }
         if reread {
             let (lighting, sounds) = std::thread::scope(|scope| {
                 let lighting = scope.spawn(|| MapLighting::read(vmf));
@@ -1445,6 +1462,7 @@ impl Scene {
             self.lighting = lighting;
             self.sounds = sounds;
             self.smoke = SmokeVolume::read_all(vmf);
+            self.read_entities = read_entities(vmf);
             self.merge_instance_lighting();
         }
         self.note_changed(step.changed, step.previous);
@@ -2504,6 +2522,25 @@ fn map_many<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec
     } else {
         parallel_map(items, work)
     }
+}
+
+/// Whether nothing but the entity's own mesh is read from it: a point entity without a
+/// name that is a prop, an overlay or a decal. The map's lights, sounds, smoke and ropes
+/// read named entities, brush entities and entities of their own classes, so a change
+/// to one of these leaves all of them as they are.
+fn read_by_none(entity: &Entity) -> bool {
+    let class = entity.classname();
+    let prop = class.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("prop_"));
+    let plain = prop || is_overlay(entity) || is_decal(entity);
+    plain && entity.get("targetname").is_none() && entity.solids().next().is_none()
+}
+
+/// The ids of the entities of `vmf` that its lights, sounds, smoke or ropes may read.
+fn read_entities(vmf: &Vmf) -> HashSet<u32> {
+    vmf.entities()
+        .filter(|entity| !read_by_none(entity))
+        .filter_map(Entity::id)
+        .collect()
 }
 
 fn is_worldspawn(entity: &Entity) -> bool {
