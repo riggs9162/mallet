@@ -8,7 +8,7 @@ use eframe::egui::{self, Response};
 
 use super::{menu_item, MalletApp};
 use crate::editor::{Editor, PasteAt, PasteOptions, SelectMode};
-use crate::gltf_export::GltfOptions;
+use crate::gltf_export::{GltfOptions, GltfOrigin};
 use crate::keymap::Action;
 use crate::prop_brushes::{PropBrushOptions, PropShape};
 use crate::scene::Owner;
@@ -93,8 +93,14 @@ impl MalletApp {
                 ui.checkbox(&mut export_options.textures, "Include textures");
                 ui.checkbox(&mut export_options.metres, "Scale to metres")
                     .on_hover_text("Sixteen units to the foot, as in the game. Off keeps one unit as one unit.");
-                ui.checkbox(&mut export_options.centred, "Center on origin")
-                    .on_hover_text("Puts the middle of the selection on the model's origin. Off keeps where it is in the map.");
+                ui.separator();
+                ui.label("Origin");
+                ui.radio_value(&mut export_options.origin, GltfOrigin::Center, "Center")
+                    .on_hover_text("The middle of the selection.");
+                ui.radio_value(&mut export_options.origin, GltfOrigin::Base, "Bottom center")
+                    .on_hover_text("The middle of the selection's underside, so the model stands on the ground.");
+                ui.radio_value(&mut export_options.origin, GltfOrigin::Map, "Map origin")
+                    .on_hover_text("Keeps the selection where it is in the map.");
             };
             ui.add_enabled_ui(editor.can_export_geometry(), |ui| {
                 ui.menu_button("Export Selection", export_menu)

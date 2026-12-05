@@ -1450,7 +1450,7 @@ Tools:
 | `get_selection`, `select`, `clear_selection` | Read or change the selection: by ids, by class, material and box, or everything at once; a large selection comes back as ranges of ids |
 | `trace_line` | The first brush face each of some lines meets, passing through tool brushes: for finding floors and walls and checking lines of sight |
 | `move_selection`, `clone_selection`, `delete_selection` | Undoable selection edits; moves keep textures locked |
-| `export_selection` | Write the selected brushes, displacements and prop models as glTF (`.glb`, or `.gltf` with a `.bin` and PNG textures), one primitive per material, Y up, in metres unless `metres` is false, centered on the origin unless `centred` is false |
+| `export_selection` | Write the selected brushes, displacements and prop models as glTF (`.glb`, or `.gltf` with a `.bin` and PNG textures), one primitive per material, Y up, in metres unless `metres` is false, with `origin` at the geometry's `center` (the default), its `base` or the `map` origin |
 | `copy_selection`, `cut_selection`, `paste` | Hammer's clipboard, shared by every tab; `paste` takes Paste Special's copies, offset, rotation, naming and grouping options |
 | `resize_selection` | Stretch the selection to a new bounding box, like dragging its handles |
 | `transform_selection` | Scale, rotate and move the selection in one step around its centre, the pivot, the origin or a point |

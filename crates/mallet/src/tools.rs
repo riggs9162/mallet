@@ -26,7 +26,7 @@ use crate::face_pick::PickMode;
 use crate::faces::{FaceChange, FaceInfo, FaceValues};
 use crate::input::{self, InputFrame};
 use crate::mcp::ToolResult;
-use crate::gltf_export::GltfOptions;
+use crate::gltf_export::{GltfOptions, GltfOrigin};
 use crate::prop_brushes::{PropBrushOptions, PropShape};
 use mallet_vmf::texture::Justify;
 
@@ -316,11 +316,12 @@ fn editor_definitions() -> Value {
              a modelling program or another engine, as one mesh with a primitive per material, textured as the \
              3D view shows it. A path ending .glb gives one binary file; .gltf gives text with a .bin and a \
              folder of PNG textures beside it. Y is up in the file. Textures are written unless textures is \
-             false, units are scaled to metres (0.01905 a unit) unless metres is false, and the middle of the \
-             geometry's box is put on the file's origin unless centred is false, which keeps map positions. \
-             Changes nothing in the map.",
+             false, units are scaled to metres (0.01905 a unit) unless metres is false, and origin says where \
+             the model's origin is: \"center\", the middle of the geometry's box (the default), \"base\", the \
+             middle of the box's bottom so the model stands on the ground, or \"map\", which keeps map \
+             positions. Changes nothing in the map.",
             json!({
-                "centred": { "type": "boolean" },
+                "origin": { "type": "string", "enum": ["center", "base", "map"] },
                 "path": { "type": "string", "description": "Absolute path of the file, ending .glb or .gltf." },
                 "textures": { "type": "boolean" },
                 "metres": { "type": "boolean" }
@@ -2247,7 +2248,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             let options = GltfOptions {
                 textures: optional_flag(args, "textures")?.unwrap_or(defaults.textures),
                 metres: optional_flag(args, "metres")?.unwrap_or(defaults.metres),
-                centred: optional_flag(args, "centred")?.unwrap_or(defaults.centred),
+                origin: optional_string(args, "origin")?.map_or(Ok(defaults.origin), GltfOrigin::parse)?,
             };
             let summary = editor.export_selection_gltf(&path, options)?;
             Ok(ToolResult::json(&json!({

@@ -35,6 +35,30 @@ const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 const FLOAT: u32 = 5126;
 const UNSIGNED_INT: u32 = 5125;
 
+/// Where an exported model's origin sits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GltfOrigin {
+    /// The map's origin, so the geometry keeps its place in the map.
+    Map,
+    /// The middle of the box around the geometry.
+    #[default]
+    Center,
+    /// The middle of the bottom of the box around the geometry, so the model stands on the
+    /// ground.
+    Base,
+}
+
+impl GltfOrigin {
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "map" => Ok(Self::Map),
+            "center" | "centre" => Ok(Self::Center),
+            "base" | "bottom" => Ok(Self::Base),
+            other => Err(format!("unknown origin \"{other}\"; use map, center or base")),
+        }
+    }
+}
+
 /// How Export Selection writes its file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GltfOptions {
@@ -42,9 +66,8 @@ pub struct GltfOptions {
     pub textures: bool,
     /// Scale Source units to metres, glTF's unit; otherwise one unit stays one unit.
     pub metres: bool,
-    /// Move the geometry so the middle of its box sits on the file's origin; otherwise it
-    /// stays where it is in the map.
-    pub centred: bool,
+    /// Where the model's origin is.
+    pub origin: GltfOrigin,
 }
 
 impl Default for GltfOptions {
@@ -52,7 +75,7 @@ impl Default for GltfOptions {
         Self {
             textures: true,
             metres: true,
-            centred: true,
+            origin: GltfOrigin::Center,
         }
     }
 }
@@ -218,9 +241,7 @@ impl Editor {
         if primitives.is_empty() {
             return Err("select brushes, displacements or props to export first".to_owned());
         }
-        if options.centred {
-            centre(&mut primitives);
-        }
+        place_origin(&mut primitives, options.origin);
         for name in primitives.keys() {
             looks.entry(name.clone()).or_insert_with(|| match &loader {
                 Some(loader) if options.textures => loader.load_small(name, MAX_TEXTURE_SIDE),
@@ -343,8 +364,12 @@ fn add_model(primitives: &mut BTreeMap<String, Primitive>, model: &Model, transf
     }
 }
 
-/// Moves the primitives so the middle of the box around all of them is at the origin.
-fn centre(primitives: &mut BTreeMap<String, Primitive>) {
+/// Moves the primitives so `origin` of the box around all of them is at the file's origin.
+/// Up is Y, as the primitives are in glTF's space already.
+fn place_origin(primitives: &mut BTreeMap<String, Primitive>, origin: GltfOrigin) {
+    if origin == GltfOrigin::Map {
+        return;
+    }
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
     for position in primitives.values().flat_map(|primitive| &primitive.positions) {
@@ -353,9 +378,13 @@ fn centre(primitives: &mut BTreeMap<String, Primitive>) {
             max[axis] = max[axis].max(position[axis]);
         }
     }
+    let mut offset = [0, 1, 2].map(|axis| (min[axis] + max[axis]) * 0.5);
+    if origin == GltfOrigin::Base {
+        offset[1] = min[1];
+    }
     for position in primitives.values_mut().flat_map(|primitive| &mut primitive.positions) {
         for axis in 0..3 {
-            position[axis] -= (min[axis] + max[axis]) * 0.5;
+            position[axis] -= offset[axis];
         }
     }
 }
