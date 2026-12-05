@@ -194,7 +194,7 @@ and save, undo and redo, cut, copy and paste, Carve, Group, Ungroup and Toggle G
 Ignore (which cycles the selection mode), the three QuickHide buttons, toEntity, toWorld
 and Make Hollow, centring the views on the selection and maximising the active view, the
 grid size with Snap to Grid and Show Grid, the texture and rotation locks, the gizmo,
-Check for Problems, Entity Report, Map Properties and Run Map. It wraps onto a second row
+Check for Problems, Entity Report, Map Logic, Map Properties and Run Map. It wraps onto a second row
 when the window is too narrow for one.
 
 As in Hammer++, toolbar toggles (also under View) choose what the 3D views draw besides
