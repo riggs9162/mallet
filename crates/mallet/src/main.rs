@@ -30,6 +30,7 @@ mod face_pick;
 mod faces;
 mod festive;
 mod gizmo;
+mod gltf_export;
 mod handoff;
 mod input;
 mod instances;

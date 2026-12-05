@@ -1,19 +1,23 @@
 //! The menus that open on a right-click in a viewport. With the selection tool, like
 //! Hammer's: what can be done to the selection, the clipboard, plus Mesh to Geometry for
-//! props. With the block tool: creating or cancelling the box being drawn.
+//! props and Export Selection for geometry. With the block tool: creating or cancelling the box being drawn.
+
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Response};
 
 use super::{menu_item, MalletApp};
 use crate::editor::{Editor, PasteAt, PasteOptions, SelectMode};
+use crate::gltf_export::GltfOptions;
 use crate::keymap::Action;
 use crate::prop_brushes::{PropBrushOptions, PropShape};
 use crate::scene::Owner;
 
-/// What the menu's Mesh to Geometry entries remember between uses.
+/// What the menu's Mesh to Geometry and Export Selection entries remember between uses.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ContextMenuState {
     pub options: PropBrushOptions,
+    pub export: GltfOptions,
     /// Where the menu's Paste puts objects: where the menu was opened.
     pub paste_at: Option<PasteAt>,
 }
@@ -32,9 +36,11 @@ impl MalletApp {
         let mut chosen = None;
         let mut convert = None;
         let mut paste = false;
+        let mut export = None;
         let can_paste = !editor.clipboard.is_empty();
         let selected = !editor.selection.is_empty();
         let options = &mut self.context_menu.options;
+        let export_options = &mut self.context_menu.export;
         let keymap = &self.keymap;
         response.context_menu(|ui| {
             ui.set_min_width(180.0);
@@ -67,6 +73,31 @@ impl MalletApp {
                 ui.menu_button(label, mesh_menu)
                     .response
                     .on_disabled_hover_text("Select a prop with a model to rebuild it as brushes.");
+            });
+            let export_menu = |ui: &mut egui::Ui| {
+                let binary = ui
+                    .button("glTF Binary (.glb)...")
+                    .on_hover_text("One file holding the geometry and its textures, for Blender and other modelling programs.");
+                if binary.clicked() {
+                    export = Some("glb");
+                    ui.close_menu();
+                }
+                let text = ui
+                    .button("glTF (.gltf)...")
+                    .on_hover_text("A text file with the geometry in a .bin and the textures as PNG files beside it.");
+                if text.clicked() {
+                    export = Some("gltf");
+                    ui.close_menu();
+                }
+                ui.separator();
+                ui.checkbox(&mut export_options.textures, "Include textures");
+                ui.checkbox(&mut export_options.metres, "Scale to metres")
+                    .on_hover_text("Sixteen units to the foot, as in the game. Off keeps one unit as one unit.");
+            };
+            ui.add_enabled_ui(editor.can_export_geometry(), |ui| {
+                ui.menu_button("Export Selection", export_menu)
+                    .response
+                    .on_disabled_hover_text("Select brushes, displacements or props to export them as a model.");
             });
             ui.separator();
             ui.add_enabled_ui(selected, |ui| {
@@ -103,6 +134,13 @@ impl MalletApp {
                 editor.message = format!("Mesh to Geometry: {error}");
             }
         }
+        if let Some(extension) = export {
+            if let Some(path) = export_dialog(editor, extension) {
+                if let Err(error) = editor.export_selection_gltf(&path, self.context_menu.export) {
+                    editor.message = format!("Export Selection: {error}");
+                }
+            }
+        }
         if paste {
             let at = self.context_menu.paste_at.unwrap_or_else(|| editor.paste_point());
             if let Err(error) = editor.paste(at, &PasteOptions::default()) {
@@ -134,5 +172,25 @@ impl MalletApp {
         if let Some(action) = chosen {
             self.dispatch(action, editor);
         }
+    }
+}
+
+/// Asks where Export Selection writes its file, offering the map's name with `extension`.
+/// A name typed without an extension gets it.
+fn export_dialog(editor: &Editor, extension: &str) -> Option<PathBuf> {
+    let name = editor.document.as_ref()?.file_name();
+    let stem = Path::new(&name)
+        .file_stem()
+        .map_or_else(|| name.clone(), |stem| stem.to_string_lossy().into_owned());
+    let filter = if extension == "glb" { "glTF Binary" } else { "glTF" };
+    let path = rfd::FileDialog::new()
+        .set_title("Export Selection")
+        .add_filter(filter, &[extension])
+        .set_file_name(format!("{stem}.{extension}"))
+        .save_file()?;
+    if path.extension().is_some() {
+        Some(path)
+    } else {
+        Some(path.with_extension(extension))
     }
 }

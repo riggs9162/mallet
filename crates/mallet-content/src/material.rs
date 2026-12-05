@@ -314,7 +314,8 @@ pub struct Material {
 }
 
 impl Material {
-    fn missing() -> Self {
+    /// A material that cannot be found: no texture, no size, drawn as plain and opaque.
+    pub fn missing() -> Self {
         Self {
             texture: None,
             size: None,
