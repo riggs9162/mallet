@@ -12,8 +12,9 @@ struct View {
 // z flags (the FLAG_ constants) and w where reflections show (the MASK_ constants); then
 // the colour models multiply the texture by ($color2), with w 1 when it shows only as
 // much as the texture's alpha says ($blendtintbybasealpha), the self-illum tint and the
-// texture light's colour. The rest is how the material
-// shines on models, as VertexLitGeneric reads $phong and $envmap.
+// texture light's colour. The rest is how the material shines: on models as
+// VertexLitGeneric reads $phong and $envmap, on brushes as LightmappedGeneric reads
+// $envmap.
 struct Material {
     alpha: vec4<f32>,
     color: vec4<f32>,
@@ -29,7 +30,8 @@ struct Material {
     phong_tint: vec4<f32>,
     // rgb: $envmaptint.
     reflection_tint: vec4<f32>,
-    // x: $envmapcontrast; y: $envmapsaturation.
+    // x: $envmapcontrast; y: $envmapsaturation; z: $fresnelreflection, the share of a
+    // brush's reflection that shows straight on.
     reflection_look: vec4<f32>,
 };
 
@@ -588,8 +590,8 @@ fn reflection_mask(base_alpha: f32, bump_alpha: f32, highlight_mask: f32, gloss_
     return mask;
 }
 
-// The highlights and reflections a model's material adds to its colour, as the engine's
-// skin and VertexLitGeneric pixel shaders add them. `facing` is the cosine of the angle
+// The highlights and reflections a material adds to a surface's colour, as the engine's
+// skin, VertexLitGeneric and LightmappedGeneric pixel shaders add them. `facing` is the cosine of the angle
 // the surface is seen at.
 fn glossed(lit: Lit, base: vec4<f32>, bump_alpha: f32, gloss_texel: vec4<f32>, normal: vec3<f32>, facing: f32) -> vec3<f32> {
     let flags = u32(material.alpha.z);
@@ -615,7 +617,10 @@ fn glossed(lit: Lit, base: vec4<f32>, bump_alpha: f32, gloss_texel: vec4<f32>, n
         var reflection = lit.around * SURROUNDINGS * mix(1.0, ranges, material.phong_tint.w) * mask * material.reflection_tint.rgb;
         reflection = mix(reflection, reflection * reflection, material.reflection_look.x);
         let grey = vec3<f32>(dot(reflection, vec3<f32>(0.299, 0.587, 0.114)));
-        added = added + mix(grey, reflection, material.reflection_look.y);
+        let grazing = clamp(1.0 - facing, 0.0, 1.0);
+        let straight_on = material.reflection_look.z;
+        let shown = pow(grazing, 5.0) * (1.0 - straight_on) + straight_on;
+        added = added + mix(grey, reflection, material.reflection_look.y) * shown;
     }
     return added;
 }
@@ -684,7 +689,7 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
         if (!front) {
             normal = -normal;
         }
-        let shiny = input.model > 0.5 && (flags & (FLAG_PHONG | FLAG_REFLECTS)) != 0u;
+        let shiny = (flags & (FLAG_PHONG | FLAG_REFLECTS)) != 0u;
         var gloss = no_gloss();
         var facing = 1.0;
         if (shiny) {
@@ -700,7 +705,8 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
             gloss.rim_exponent = material.phong.z;
         }
         let lightmap = baked(input.face, input.world);
-        let lit = gather(input.world, normal, input.model > 0.5, lightmap.w > 0.5, gloss);
+        var lit = gather(input.world, normal, input.model > 0.5, lightmap.w > 0.5, gloss);
+        lit.around = lit.around + lightmap.rgb;
         color = base * (lit.diffuse + lightmap.rgb);
         if ((flags & FLAG_SELF_ILLUM) != 0u && (frame.options.x & 2u) != 0u) {
             color = mix(color, base * material.self_illum.rgb, texel.a);

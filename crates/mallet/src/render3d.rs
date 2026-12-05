@@ -298,7 +298,7 @@ struct MaterialFacts {
     four_way: bool,
     /// `$basetexturetransform`, applied to face texture coordinates.
     base_transform: TextureTransform,
-    /// How the material shines on models in the lighting preview.
+    /// How the material shines in the lighting preview.
     gloss: Option<Gloss>,
     /// The colour models multiply the texture by, and whether it shows only as much as
     /// the texture's alpha says.
@@ -396,6 +396,7 @@ impl MaterialFacts {
         uniform[28..31].copy_from_slice(&reflection.map_or([0.0; 3], |reflection| reflection.tint));
         uniform[32] = reflection.map_or(0.0, |reflection| reflection.contrast);
         uniform[33] = reflection.map_or(1.0, |reflection| reflection.saturation);
+        uniform[34] = reflection.map_or(1.0, |reflection| reflection.straight_on);
         uniform
     }
 }

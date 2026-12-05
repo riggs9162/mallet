@@ -175,13 +175,15 @@ pub struct Water {
     pub reflectivity: f32,
 }
 
-/// How a model's material shines, as the `VertexLitGeneric` shader reads `$phong` and
-/// `$envmap`: highlights from lights, and reflections of what is around it.
+/// How a material shines: the highlights from lights that `VertexLitGeneric` gives models
+/// with `$phong`, and the reflections of what is around it that `$envmap` gives models
+/// and, through `LightmappedGeneric`, brushes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Gloss {
     pub phong: Option<Phong>,
     pub reflection: Option<Reflection>,
-    /// The material has a `$bumpmap`, whose normals tilt the highlights and reflections.
+    /// The material has a `$bumpmap` whose normals tilt the highlights and reflections.
+    /// Not set for a self-shadowing bump map (`$ssbump`), which holds no normals.
     pub bumped: bool,
 }
 
@@ -232,6 +234,9 @@ pub struct Reflection {
     pub saturation: f32,
     /// `$envmapfresnel`: how much the `$phongfresnelranges` weaken the reflection.
     pub fresnel: f32,
+    /// `$fresnelreflection` on brushes: the share of the reflection that shows when the
+    /// surface is seen straight on, rising to all of it at a grazing angle. 1 for models.
+    pub straight_on: f32,
     pub mask: ReflectionMask,
 }
 
@@ -528,6 +533,8 @@ struct GlossKeys {
     envmap_contrast: Option<f32>,
     envmap_saturation: Option<f32>,
     envmap_fresnel: Option<f32>,
+    fresnel_reflection: Option<f32>,
+    self_shadowed_bump: Option<bool>,
     envmap_mask: Option<String>,
     base_alpha_envmap_mask: Option<bool>,
     bump_alpha_envmap_mask: Option<bool>,
@@ -557,6 +564,8 @@ impl GlossKeys {
             envmap_contrast: number("$envmapcontrast"),
             envmap_saturation: number("$envmapsaturation"),
             envmap_fresnel: number("$envmapfresnel"),
+            fresnel_reflection: number("$fresnelreflection"),
+            self_shadowed_bump: flag("$ssbump"),
             envmap_mask: texture_key(block, "$envmapmask"),
             base_alpha_envmap_mask: flag("$basealphaenvmapmask"),
             bump_alpha_envmap_mask: flag("$normalmapalphaenvmapmask"),
@@ -584,6 +593,8 @@ impl GlossKeys {
             envmap_contrast: other.envmap_contrast.or(self.envmap_contrast),
             envmap_saturation: other.envmap_saturation.or(self.envmap_saturation),
             envmap_fresnel: other.envmap_fresnel.or(self.envmap_fresnel),
+            fresnel_reflection: other.fresnel_reflection.or(self.fresnel_reflection),
+            self_shadowed_bump: other.self_shadowed_bump.or(self.self_shadowed_bump),
             envmap_mask: other.envmap_mask.or(self.envmap_mask),
             base_alpha_envmap_mask: other.base_alpha_envmap_mask.or(self.base_alpha_envmap_mask),
             bump_alpha_envmap_mask: other.bump_alpha_envmap_mask.or(self.bump_alpha_envmap_mask),
@@ -629,6 +640,7 @@ impl GlossKeys {
                 contrast: 0.0,
                 saturation: 1.0,
                 fresnel: self.envmap_fresnel.unwrap_or(0.0),
+                straight_on: 1.0,
                 mask: if bump_alpha {
                     ReflectionMask::Phong
                 } else {
@@ -640,6 +652,7 @@ impl GlossKeys {
                 contrast: self.envmap_contrast.unwrap_or(0.0),
                 saturation: self.envmap_saturation.unwrap_or(1.0),
                 fresnel: 0.0,
+                straight_on: 1.0,
                 mask: if bump_alpha {
                     ReflectionMask::BumpAlpha
                 } else if self.envmap_mask.is_some() {
@@ -651,6 +664,21 @@ impl GlossKeys {
                 },
             },
         }
+    }
+
+    /// The reflections `$envmap` gives a brush, as `LightmappedGeneric` draws them: the
+    /// tint as it is written, and `$fresnelreflection`.
+    fn brush_reflection(&self) -> Reflection {
+        Reflection {
+            tint: self.envmap_tint.unwrap_or([1.0; 3]),
+            straight_on: self.fresnel_reflection.unwrap_or(1.0).clamp(0.0, 1.0),
+            ..self.reflection(None)
+        }
+    }
+
+    /// Whether the bump map holds normals the shaders can tilt a surface by.
+    fn bumped(&self) -> bool {
+        self.bump_map.is_some() && self.self_shadowed_bump != Some(true)
     }
 
     /// The texture [`GlossMaps::mask`] is read from.
@@ -954,10 +982,20 @@ impl Properties {
         std::array::from_fn(|channel| (color[channel] * color2[channel]).max(0.0).powf(SCREEN_GAMMA))
     }
 
-    /// How the material shines on models. Only `VertexLitGeneric` materials do.
+    /// How the material shines: `VertexLitGeneric` materials on models, and
+    /// `LightmappedGeneric` ones with an `$envmap` on brushes.
     fn gloss(&self) -> Option<Gloss> {
-        if self.shader.as_deref() != Some("vertexlitgeneric") {
-            return None;
+        let reflects = self.envmap.unwrap_or(false);
+        match self.shader.as_deref() {
+            Some("vertexlitgeneric") => {}
+            Some("lightmappedgeneric") if reflects => {
+                return Some(Gloss {
+                    phong: None,
+                    reflection: Some(self.gloss.brush_reflection()),
+                    bumped: self.gloss.bumped(),
+                });
+            }
+            _ => return None,
         }
         let phong = self.gloss.phong();
         let reflection = self
@@ -967,7 +1005,7 @@ impl Properties {
         (phong.is_some() || reflection.is_some()).then_some(Gloss {
             phong,
             reflection,
-            bumped: self.gloss.bump_map.is_some(),
+            bumped: self.gloss.bumped(),
         })
     }
 
