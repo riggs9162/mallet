@@ -17,6 +17,7 @@ mod sky;
 mod skybox3d;
 mod smoke;
 mod sprites;
+mod wire_layer;
 
 pub use lit::{LightingInput, LightingStats};
 
@@ -764,6 +765,8 @@ fn line_vertices_per_buffer(device: &wgpu::Device) -> u32 {
 /// model they were made from.
 struct ModelWireEdges {
     address: usize,
+    /// The box around the edges, as its lowest and highest corners.
+    bounds: (Vec3, Vec3),
     vertices: wgpu::Buffer,
     count: u32,
 }
@@ -960,6 +963,9 @@ pub struct Renderer3D {
     /// ones where the drag puts them, each keyed by the [`ModelWires`] key it was built
     /// from.
     model_wires: (KeyedWires, KeyedWires),
+    wire_layer_pipelines: wire_layer::WireLayerPipelines,
+    /// Each 2D view's image of the prop model wireframes that stand still.
+    wire_layers: [Option<wire_layer::WireLayer>; 4],
     /// The pipelines of the glow around selected props.
     glow: glow::GlowPipelines,
     /// Each viewport slot's mask for the glow, made when a prop is first selected there.
@@ -1198,6 +1204,8 @@ impl Renderer3D {
             selection_faces: None,
             selection_edges: None,
             model_wires: (None, None),
+            wire_layer_pipelines: wire_layer::WireLayerPipelines::new(device),
+            wire_layers: [None, None, None, None],
             selection_edges_3d: None,
             glow,
             glow_targets: [None, None, None, None],
@@ -2005,20 +2013,21 @@ impl Renderer3D {
     /// Keeps [`Self::model_wires`] matching `wires`, uploading the edges of any model
     /// not uploaded yet or loaded again since.
     fn update_model_wires(&mut self, wires: &ModelWires) {
+        let tint = egui::Rgba::from(MODEL_WIRE_COLOR).to_array();
         if self.model_wires.0.as_ref().is_none_or(|(built, _)| *built != wires.still_key) {
-            let batch = self.wire_batch(wires, &wires.still);
+            let batch = self.wire_batch(wires, &wires.still, tint);
             self.model_wires.0 = Some((wires.still_key, batch));
         }
         if self.model_wires.1.as_ref().is_none_or(|(built, _)| *built != wires.moving_key) {
-            let batch = self.wire_batch(wires, &wires.moving);
+            let batch = self.wire_batch(wires, &wires.moving, tint);
             self.model_wires.1 = Some((wires.moving_key, batch));
         }
     }
 
-    /// Uploads one placement for every prop in `groups`, and the edges of each model
-    /// among them that is not uploaded yet; `None` when there is nothing to draw.
-    fn wire_batch(&mut self, wires: &ModelWires, groups: &WireGroups) -> Option<WireBatch> {
-        let tint = egui::Rgba::from(MODEL_WIRE_COLOR).to_array();
+    /// Uploads one placement for every prop in `groups`, drawn in `tint`, and the edges
+    /// of each model among them that is not uploaded yet; `None` when there is nothing
+    /// to draw.
+    fn wire_batch(&mut self, wires: &ModelWires, groups: &WireGroups, tint: [f32; 4]) -> Option<WireBatch> {
         let mut instances = Vec::new();
         let mut draws = Vec::new();
         for (key, transforms) in groups {
@@ -2036,8 +2045,14 @@ impl Renderer3D {
                     usage: wgpu::BufferUsages::VERTEX,
                 });
                 let count = points.len() as u32;
-                self.model_wire_edges
-                    .insert(key.clone(), ModelWireEdges { address, vertices, count });
+                let bounds = wire_layer::edge_bounds(edges);
+                let uploaded = ModelWireEdges {
+                    address,
+                    bounds,
+                    vertices,
+                    count,
+                };
+                self.model_wire_edges.insert(key.clone(), uploaded);
             }
             let start = instances.len() as u32;
             instances.extend(transforms.iter().map(|transform| ModelInstanceData {
@@ -2600,15 +2615,6 @@ impl Renderer3D {
         let under = self.line_mesh(&under);
         let over = self.line_mesh(&over);
         let tools = self.line_mesh(&tools);
-        let selection = self.selection_edges.as_ref().and_then(|(_, mesh)| mesh.as_ref());
-        let batches: Vec<&WireBatch> = match wires {
-            Some(_) => [&self.model_wires.0, &self.model_wires.1]
-                .into_iter()
-                .filter_map(|cache| cache.as_ref().and_then(|(_, batch)| batch.as_ref()))
-                .collect(),
-            None => Vec::new(),
-        };
-
         let target = self.targets[slot].as_ref().expect("target was just created");
         let matrix = orthographic(view, points);
         self.queue.write_buffer(
@@ -2619,6 +2625,13 @@ impl Renderer3D {
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("mallet 2d"),
         });
+        let layered = wires.is_some_and(|wires| self.update_wire_layer(slot, wires, matrix, pixels, &mut encoder));
+        let selection = self.selection_edges.as_ref().and_then(|(_, mesh)| mesh.as_ref());
+        let still_wires = self.wire_layers[slot].as_ref().filter(|_| layered);
+        let moving_wires = wires
+            .and(self.model_wires.1.as_ref())
+            .and_then(|(_, batch)| batch.as_ref());
+        let target = self.targets[slot].as_ref().expect("target was just created");
         {
             let mut pass = begin_pass(&mut encoder, target, &look);
             pass.set_pipeline(&self.flat_line_pipeline);
@@ -2631,13 +2644,15 @@ impl Renderer3D {
             for lines in [under.as_ref(), map_edges].into_iter().flatten() {
                 lines.draw(&mut pass);
             }
-            if !batches.is_empty() {
-                pass.set_pipeline(&self.model_line_pipeline);
-                for batch in batches {
-                    self.draw_wires(&mut pass, batch);
-                }
-                pass.set_pipeline(&self.flat_line_pipeline);
+            if let Some(layer) = still_wires {
+                self.wire_layer_pipelines.draw(&mut pass, layer);
+                pass.set_bind_group(0, &target.uniform_group, &[]);
             }
+            if let Some(batch) = moving_wires {
+                pass.set_pipeline(&self.model_line_pipeline);
+                self.draw_wires(&mut pass, batch);
+            }
+            pass.set_pipeline(&self.flat_line_pipeline);
             for lines in [over.as_ref(), selection, tools.as_ref()].into_iter().flatten() {
                 lines.draw(&mut pass);
             }
