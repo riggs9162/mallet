@@ -76,7 +76,10 @@ A wall seen from one room uses the one side facing that room (`north`, `south`, 
 
 **Openings** are made by building around them: wall segment left, wall segment right, lintel
 above (and sill below for a window). Or build the full wall and cut it with
-`clip_selection` (`keep: "both"`), then delete the middle piece. Never carve a door.
+`clip_selection` (`keep: "both"`), then delete the middle piece. Never carve a door with a
+brush. When the door or window is a prop already standing in the wall, select it and call
+`carve_with_props`: it cuts the opening that fits the prop, on the grid, through the wall,
+and leaves three clean pieces around a doorway.
 
 **Stairs**: one `create_block` per step in a `batch`, rise 8 and run 12 by default, or one
 `wedge` for a ramp. Clone a flight with `clone_selection`.
