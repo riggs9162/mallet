@@ -192,7 +192,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Propper: turn selected brushes, displacements and props into a model compiled by StudioMDL with its collision model, and put it in the map as a prop in their place, with Propper++'s settings, Build Only and Compile Only, collision for every model of a mass conversion and a choice of origin. H++
 - [x] Propper prop combine: meshes split at the vertex limit, levels of detail kept when combining props, skins set up in the window, and draw calls shown before building. H++
 - [x] Propper lightmap atlas: one texture for the whole model with its own UVs, baked from the materials with alpha, tints and displacement blends, in DXT1, DXT5, RGB888 or RGBA8888. H++
-- [ ] Propper ambient occlusion baked onto the atlas. H++
+- [x] Propper ambient occlusion baked onto the atlas, in the background with progress and cancel, and saved as its own texture on request. H++
 - [x] `editor_text`: 3D text placed in the map, which only the editor shows. H++
 - [x] Apply Current Texture to selected brushes (Shift+T). Hammer
 
