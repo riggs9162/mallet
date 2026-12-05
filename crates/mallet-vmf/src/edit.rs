@@ -387,9 +387,10 @@ impl Edit {
                 })
             }
             Self::SetConnections { entity, connections } => {
+                let escaped = vmf.all_entities().any(Entity::connections_escaped);
                 let target = entity_mut(vmf, *entity)?;
                 let previous = target.connections();
-                target.set_connections(connections);
+                target.set_connections_as(connections, escaped);
                 Ok(Self::SetConnections {
                     entity: *entity,
                     connections: previous,
@@ -1198,6 +1199,25 @@ entity { "id" "3" "classname" "info_target" }
         assert_eq!(connections[1].delay, 1.5);
         assert_eq!(connections[1].refires, 1);
         assert!(entity(&vmf, 3).connections().is_empty());
+    }
+
+    #[test]
+    fn outputs_with_commas_or_missing_fields_are_kept() {
+        let read = |value: &str| Connection::from_pair(&mallet_kv::Pair::new("OnTrigger", value)).unwrap();
+        let commas = read("text,AddOutput,message Hello, world,1.5,1");
+        assert_eq!(commas.parameter, "message Hello, world");
+        assert_eq!((commas.delay, commas.refires), (1.5, 1));
+        let short = read("door,Open");
+        assert_eq!((short.target.as_str(), short.input.as_str()), ("door", "Open"));
+        assert_eq!((short.parameter.as_str(), short.delay, short.refires), ("", 0.0, -1));
+
+        let mut vmf = Vmf::parse(MAP).unwrap();
+        let mut history = History::default();
+        history
+            .apply(&mut vmf, &Edit::SetConnections { entity: 3, connections: vec![commas.clone()] })
+            .unwrap();
+        let saved = Vmf::parse(&vmf.to_text()).unwrap();
+        assert_eq!(entity(&saved, 3).connections(), [commas]);
     }
 
     #[test]

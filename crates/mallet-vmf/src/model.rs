@@ -379,14 +379,27 @@ impl Entity {
 
     /// Replaces the entity's outputs. The `connections` block keeps its place, or is
     /// added after the last key; it is removed when there are no outputs. The separator
-    /// the map already uses (comma, or the escape character newer Hammers write) is kept.
+    /// the entity already uses (comma, or the escape character newer Hammers write) is kept.
     pub fn set_connections(&mut self, connections: &[Connection]) {
-        let escaped = self
-            .items
+        self.set_connections_as(connections, false);
+    }
+
+    /// Whether the entity's outputs are written with the escape character newer Hammers
+    /// put between their fields.
+    pub fn connections_escaped(&self) -> bool {
+        self.items
             .iter()
             .filter_map(connections_block)
             .flat_map(Block::pairs)
-            .any(|pair| pair.value.contains(CONNECTION_ESCAPE));
+            .any(|pair| pair.value.contains(CONNECTION_ESCAPE))
+    }
+
+    /// Replaces the entity's outputs like [`Entity::set_connections`]. The fields are
+    /// separated by the escape character when the entity's outputs already are, when
+    /// `escaped` says the rest of the map's are, or when a field holds a comma, which
+    /// would otherwise read back as two fields.
+    pub fn set_connections_as(&mut self, connections: &[Connection], escaped: bool) {
+        let escaped = escaped || self.connections_escaped() || connections.iter().any(Connection::has_comma);
         let separator = if escaped { CONNECTION_ESCAPE } else { ',' };
         let position = self.items.iter().position(|item| connections_block(item).is_some());
         self.items.retain(|item| connections_block(item).is_none());
@@ -441,25 +454,36 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Reads a `connections` pair such as `"OnTrigger" "door,Open,,0,-1"`.
+    /// Reads a `connections` pair such as `"OnTrigger" "door,Open,,0,-1"`. Fields left
+    /// off the end get their defaults, as the game reads them. A comma separated value
+    /// with too many fields has commas in its parameter, which takes the fields in the
+    /// middle.
     pub fn from_pair(pair: &Pair) -> Option<Self> {
-        let separator = if pair.value.contains(CONNECTION_ESCAPE) {
-            CONNECTION_ESCAPE
-        } else {
-            ','
-        };
+        let escaped = pair.value.contains(CONNECTION_ESCAPE);
+        let separator = if escaped { CONNECTION_ESCAPE } else { ',' };
         let fields: Vec<&str> = pair.value.split(separator).collect();
-        let [target, input, parameter, delay, refires] = fields.as_slice() else {
-            return None;
+        let field = |index: usize| fields.get(index).copied().unwrap_or("");
+        let extra = fields.len().saturating_sub(5);
+        let parameter = if fields.len() > 2 {
+            fields[2..=(2 + extra).min(fields.len() - 1)].join(&separator.to_string())
+        } else {
+            String::new()
         };
         Some(Self {
             output: pair.key.clone(),
-            target: (*target).to_owned(),
-            input: (*input).to_owned(),
-            parameter: (*parameter).to_owned(),
-            delay: delay.trim().parse().unwrap_or(0.0),
-            refires: refires.trim().parse().unwrap_or(-1),
+            target: field(0).to_owned(),
+            input: field(1).to_owned(),
+            parameter,
+            delay: field(3 + extra).trim().parse().unwrap_or(0.0),
+            refires: field(4 + extra).trim().parse().unwrap_or(-1),
         })
+    }
+
+    /// Whether a field holds a comma, so the fields cannot be separated by commas.
+    pub fn has_comma(&self) -> bool {
+        [&self.target, &self.input, &self.parameter]
+            .iter()
+            .any(|field| field.contains(','))
     }
 
     /// Writes the connection as a `connections` pair with the given field separator.
