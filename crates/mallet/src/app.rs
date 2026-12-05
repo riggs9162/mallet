@@ -2288,7 +2288,7 @@ impl MalletApp {
 
         let Some(drag) = self.drag.filter(|drag| drag.view() == index) else {
             if let (true, Tool::Cordon, Some(position)) = (gesture.clicked, editor.tool, pointer.position) {
-                Self::pick_cordon_under(view, rect, position, editor);
+                editor.pick_cordon_at(view.axis, view.to_world(rect, position));
             }
             if gesture.clicked && editor.tool == Tool::Select {
                 if let Some(position) = pointer.position {
