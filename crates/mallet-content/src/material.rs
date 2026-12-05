@@ -259,10 +259,13 @@ pub enum ReflectionMask {
     Phong,
 }
 
-/// The textures a material's [`Gloss`] reads besides the base texture, ready for a
-/// graphics card.
+/// The textures a material shows besides the first picture of its base texture, ready
+/// for a graphics card: those its [`Gloss`] reads, and its animation's later frames.
 #[derive(Debug, Clone, Default)]
 pub struct GlossMaps {
+    /// The base texture's frames after the first, for a material an `AnimatedTexture`
+    /// proxy plays.
+    pub frames: Vec<Mips>,
     /// `$bumpmap`: normals, with the highlights' mask in its alpha.
     pub bump: Option<Mips>,
     /// `$phongexponenttexture` for materials with `$phong`, `$envmapmask` for the others.
@@ -272,7 +275,9 @@ pub struct GlossMaps {
 impl GlossMaps {
     /// How many bytes the textures take together.
     pub fn bytes(&self) -> usize {
-        self.bump.as_ref().map_or(0, Mips::bytes) + self.mask.as_ref().map_or(0, Mips::bytes)
+        self.bump.as_ref().map_or(0, Mips::bytes)
+            + self.mask.as_ref().map_or(0, Mips::bytes)
+            + self.frames.iter().map(Mips::bytes).sum::<usize>()
     }
 }
 
@@ -421,6 +426,12 @@ pub struct Material {
     pub model_tint: [f32; 3],
     /// `$blendtintbybasealpha`: the tint shows as much as the texture's alpha says.
     pub tint_by_alpha: bool,
+    /// How far a `TextureScroll` proxy moves the base texture each second, in widths
+    /// and heights of the texture; zero for materials that stay put.
+    pub scroll: [f32; 2],
+    /// How many frames of the base texture an `AnimatedTexture` proxy shows each second;
+    /// zero for materials that show the first frame only.
+    pub frame_rate: f32,
 }
 
 impl Material {
@@ -441,6 +452,8 @@ impl Material {
             gloss: None,
             model_tint: [1.0; 3],
             tint_by_alpha: false,
+            scroll: [0.0; 2],
+            frame_rate: 0.0,
         }
     }
 }
@@ -510,6 +523,40 @@ struct Properties {
     /// `$color2`, which only models read.
     color2: Option<[f32; 3]>,
     blend_tint_by_base_alpha: Option<bool>,
+    /// What a `TextureScroll` proxy on `$basetexturetransform` adds to the texture
+    /// coordinates each second.
+    scroll: Option<[f32; 2]>,
+    /// The frame rate of an `AnimatedTexture` proxy on `$basetexture`.
+    frame_rate: Option<f32>,
+}
+
+/// `animatedtextureframerate` when a proxy leaves it out.
+const DEFAULT_FRAME_RATE: f32 = 15.0;
+/// The most frames of an animated material the editor loads.
+const MAX_ANIMATION_FRAMES: u32 = 64;
+
+/// What the material's `Proxies` do to its base texture: the scroll of a `TextureScroll`
+/// and the frame rate of an `AnimatedTexture`. Proxies that drive other values are not
+/// read.
+fn base_texture_proxies(block: &Block) -> (Option<[f32; 2]>, Option<f32>) {
+    let mut scroll = None;
+    let mut frame_rate = None;
+    for proxy in block.blocks_named("proxies").flat_map(Block::blocks) {
+        let number = |key: &str| proxy.get(key).and_then(|value| value.trim().parse::<f32>().ok());
+        let drives = |key: &str, target: &str| proxy.get(key).is_some_and(|name| name.trim().eq_ignore_ascii_case(target));
+        match proxy.name.to_ascii_lowercase().as_str() {
+            "texturescroll" if drives("texturescrollvar", "$basetexturetransform") => {
+                let rate = number("texturescrollrate").unwrap_or(1.0);
+                let angle = number("texturescrollangle").unwrap_or(0.0).to_radians();
+                scroll = Some([rate * angle.cos(), rate * angle.sin()]);
+            }
+            "animatedtexture" if drives("animatedtexturevar", "$basetexture") => {
+                frame_rate = Some(number("animatedtextureframerate").unwrap_or(DEFAULT_FRAME_RATE));
+            }
+            _ => {}
+        }
+    }
+    (scroll, frame_rate)
 }
 
 /// The VMT keys that say how a material shines. `None` means the key was not set.
@@ -863,6 +910,7 @@ impl Properties {
         let number = |key: &str| block.get(key).and_then(|value| value.trim().parse::<f32>().ok());
         let flag = |key: &str| number(key).map(|value| value != 0.0);
         let shader = (!block.name.eq_ignore_ascii_case("patch")).then(|| block.name.to_ascii_lowercase());
+        let (scroll, frame_rate) = base_texture_proxies(block);
         let water = shader.as_deref().is_some_and(|shader| shader.starts_with("water"))
             || ["$abovewater", "$underwater", "$refractamount", "$reflectamount"]
                 .iter()
@@ -911,6 +959,8 @@ impl Properties {
             color: block.get("$color").and_then(material_color),
             color2: block.get("$color2").and_then(material_color),
             blend_tint_by_base_alpha: flag("$blendtintbybasealpha"),
+            scroll,
+            frame_rate,
         }
     }
 
@@ -969,6 +1019,8 @@ impl Properties {
             color: other.color.or(self.color),
             color2: other.color2.or(self.color2),
             blend_tint_by_base_alpha: other.blend_tint_by_base_alpha.or(self.blend_tint_by_base_alpha),
+            scroll: other.scroll.or(self.scroll),
+            frame_rate: other.frame_rate.or(self.frame_rate),
         }
     }
 
@@ -1037,6 +1089,7 @@ impl Properties {
             .shader
             .as_deref()
             .is_some_and(|shader| matches!(shader, "unlitgeneric" | "unlittwotexture" | "sky" | "sprite"));
+        let shows_tool_texture = self.tool_texture == Some(true);
         Material {
             texture: None,
             size: None,
@@ -1068,6 +1121,8 @@ impl Properties {
             gloss: self.gloss(),
             model_tint: self.model_tint(),
             tint_by_alpha: self.blend_tint_by_base_alpha == Some(true),
+            scroll: self.scroll.filter(|_| !shows_tool_texture).unwrap_or([0.0; 2]),
+            frame_rate: self.frame_rate.filter(|_| !shows_tool_texture).unwrap_or(0.0).max(0.0),
         }
     }
 
@@ -1421,22 +1476,38 @@ impl MaterialLoader {
     }
 
     /// The textures a material's [`Gloss`] reads besides its base texture, as
-    /// [`MaterialLoader::load_mips`] loads that one. Empty for materials that do not shine.
+    /// [`MaterialLoader::load_mips`] loads that one, and its animation's later frames.
+    /// Empty for materials that neither shine nor play an animation.
     pub fn load_gloss_maps(&self, material: &str, blocks: bool) -> GlossMaps {
         let Some(properties) = self.properties(&material_key(material), 0) else {
             return GlossMaps::default();
         };
-        if properties.gloss().is_none() {
-            return GlossMaps::default();
-        }
         let load = |name: Option<&String>| {
             let file = self.texture_file(name?)?;
             vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
         };
+        let shines = properties.gloss().is_some();
         GlossMaps {
-            bump: load(properties.gloss.bump_map.as_ref()),
-            mask: load(properties.gloss.mask_texture()),
+            frames: self.animation_frames(&properties, blocks),
+            bump: load(properties.gloss.bump_map.as_ref().filter(|_| shines)),
+            mask: load(properties.gloss.mask_texture().filter(|_| shines)),
         }
+    }
+
+    /// The frames after the first of a material an `AnimatedTexture` proxy plays, up to
+    /// [`MAX_ANIMATION_FRAMES`] in all. Empty for the others.
+    fn animation_frames(&self, properties: &Properties, blocks: bool) -> Vec<Mips> {
+        if properties.material().frame_rate <= 0.0 {
+            return Vec::new();
+        }
+        let Some(file) = properties.texture.as_ref().and_then(|name| self.texture_file(name)) else {
+            return Vec::new();
+        };
+        (1..MAX_ANIMATION_FRAMES)
+            .map_while(|frame| {
+                vtf::load_frame_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks, frame).ok()
+            })
+            .collect()
     }
 
     /// Texture `layer`, from 2 to 4, of a blended material (`$basetexture2` to

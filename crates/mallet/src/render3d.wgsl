@@ -27,6 +27,8 @@ fn facing_shade(normal: vec3<f32>, least: f32) -> f32 {
 struct Material {
     alpha: vec4<f32>,
     color: vec4<f32>,
+    // xy: how far the texture has scrolled, added to the texture coordinates.
+    scroll: vec4<f32>,
 };
 
 @group(1) @binding(2) var<uniform> material: Material;
@@ -64,7 +66,7 @@ fn vs_face(input: FaceIn) -> FaceOut {
     let shade = facing_shade(input.normal, select(0.0, input.water.x, input.water.w == 0.0));
     var out: FaceOut;
     out.clip = uniforms.view_proj * vec4<f32>(input.position, 1.0);
-    out.uv = input.uv;
+    out.uv = input.uv + material.scroll.xy;
     out.color = vec4<f32>(input.color.rgb * shade, input.color.a);
     out.highlight = input.highlight;
     out.alpha = input.alpha;
@@ -153,7 +155,7 @@ fn vs_model(input: ModelIn) -> FaceOut {
     let shade = facing_shade(normal, 0.0);
     var out: FaceOut;
     out.clip = uniforms.view_proj * world;
-    out.uv = input.uv;
+    out.uv = input.uv + material.scroll.xy;
     out.color = vec4<f32>(input.tint.rgb * shade, 1.0);
     out.highlight = input.tint.a;
     out.alpha = material.alpha.xy;

@@ -18,6 +18,8 @@ struct View {
 struct Material {
     alpha: vec4<f32>,
     color: vec4<f32>,
+    // xy: how far the texture has scrolled, added to the texture coordinates.
+    scroll: vec4<f32>,
     self_illum: vec4<f32>,
     emissive: vec4<f32>,
     // x: $phongexponent, below 0 to read it from the gloss mask's red; y: $phongboost;
@@ -193,7 +195,7 @@ struct LitOut {
 fn vs_lit_face(input: FaceIn) -> LitOut {
     var out: LitOut;
     out.clip = view.view_proj * vec4<f32>(input.position, 1.0);
-    out.uv = input.uv;
+    out.uv = input.uv + material.scroll.xy;
     out.tint = input.color;
     out.highlight = input.highlight;
     out.alpha = input.alpha;
@@ -210,7 +212,7 @@ fn vs_lit_model(input: ModelIn) -> LitOut {
     let world = model * vec4<f32>(input.position, 1.0);
     var out: LitOut;
     out.clip = view.view_proj * world;
-    out.uv = input.uv;
+    out.uv = input.uv + material.scroll.xy;
     out.tint = vec4<f32>(input.tint.rgb, 1.0);
     out.highlight = input.tint.a;
     out.alpha = material.alpha.xy;
@@ -824,7 +826,7 @@ struct ShadowOut {
 fn vs_shadow_face(input: FaceIn) -> ShadowOut {
     var out: ShadowOut;
     out.clip = view.view_proj * vec4<f32>(input.position, 1.0);
-    out.uv = input.uv;
+    out.uv = input.uv + material.scroll.xy;
     out.alpha = input.alpha.x;
     return out;
 }
@@ -834,7 +836,7 @@ fn vs_shadow_model(input: ModelIn) -> ShadowOut {
     let model = mat4x4<f32>(input.column0, input.column1, input.column2, input.column3);
     var out: ShadowOut;
     out.clip = view.view_proj * (model * vec4<f32>(input.position, 1.0));
-    out.uv = input.uv;
+    out.uv = input.uv + material.scroll.xy;
     out.alpha = material.alpha.x;
     return out;
 }

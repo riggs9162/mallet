@@ -272,7 +272,12 @@ struct LineVertex {
 /// what its material is: how it uses alpha, what the compilers make of it, and whether it
 /// glows or ignores light.
 struct GpuTexture {
+    /// What the shaders are given to draw the material: for an animated one, the bind
+    /// group of the frame that shows now.
     bind_group: wgpu::BindGroup,
+    /// Every frame of an animated material in order, the first included; empty for the
+    /// others.
+    frames: Vec<wgpu::BindGroup>,
     width: f32,
     height: f32,
     alpha: AlphaMode,
@@ -304,10 +309,16 @@ struct MaterialFacts {
     /// the texture's alpha says.
     model_tint: [f32; 3],
     tint_by_alpha: bool,
+    /// How far the texture scrolls each second, in widths and heights of itself.
+    scroll: [f32; 2],
+    /// How many frames of the texture show each second; zero for one that stands still.
+    frame_rate: f32,
 }
 
 /// Numbers in a material's uniform, as the shaders read it.
-const MATERIAL_UNIFORM_LEN: usize = 36;
+const MATERIAL_UNIFORM_LEN: usize = 40;
+/// Where the scroll, two numbers, starts in a material's uniform, in bytes.
+const SCROLL_UNIFORM_OFFSET: u64 = 32;
 
 const FLAG_SELF_ILLUM: u32 = 1;
 const FLAG_UNLIT: u32 = 4;
@@ -335,12 +346,15 @@ impl MaterialFacts {
             gloss: None,
             model_tint: [1.0; 3],
             tint_by_alpha: false,
+            scroll: [0.0; 2],
+            frame_rate: 0.0,
         }
     }
 
     /// The material uniform the shaders read, four numbers a row: the alpha mode as
     /// [`alpha_uniform`] puts it, the lighting flags and where reflections show; the
-    /// colour models multiply the texture by; the self-illum tint; the colour of the texture light it is, if any; then how it shines
+    /// colour models multiply the texture by; how far the texture has scrolled, which
+    /// [`Renderer3D::animate_materials`] writes each frame; the self-illum tint; the colour of the texture light it is, if any; then how it shines
     /// on models, as `lit.wgsl` lists it. Sky, nodraw and the other tool textures are
     /// unlit, so the lighting preview draws them full bright as Hammer++ does.
     fn uniform(&self, emissive: Option<DVec3>) -> [f32; MATERIAL_UNIFORM_LEN] {
@@ -377,26 +391,26 @@ impl MaterialFacts {
         uniform[..4].copy_from_slice(&[test, blend, flags as f32, mask]);
         uniform[4..7].copy_from_slice(&self.model_tint);
         uniform[7] = f32::from(u8::from(self.tint_by_alpha));
-        uniform[8..11].copy_from_slice(&self.self_illum.unwrap_or([1.0; 3]));
-        uniform[12..15].copy_from_slice(&glow);
-        uniform[16..20].copy_from_slice(&[
+        uniform[12..15].copy_from_slice(&self.self_illum.unwrap_or([1.0; 3]));
+        uniform[16..19].copy_from_slice(&glow);
+        uniform[20..24].copy_from_slice(&[
             phong.and_then(|phong| phong.exponent).unwrap_or(-1.0),
             phong.map_or(0.0, |phong| phong.boost),
             rim.map_or(1.0, |rim| rim.exponent),
             rim.map_or(0.0, |rim| rim.boost),
         ]);
-        uniform[20..24].copy_from_slice(&[
+        uniform[24..28].copy_from_slice(&[
             (middle - low) * 2.0,
             middle,
             (high - middle) * 2.0,
             rim.map_or(0.0, |rim| rim.mask),
         ]);
-        uniform[24..27].copy_from_slice(&phong.map_or([1.0; 3], |phong| phong.tint));
-        uniform[27] = reflection.map_or(0.0, |reflection| reflection.fresnel);
-        uniform[28..31].copy_from_slice(&reflection.map_or([0.0; 3], |reflection| reflection.tint));
-        uniform[32] = reflection.map_or(0.0, |reflection| reflection.contrast);
-        uniform[33] = reflection.map_or(1.0, |reflection| reflection.saturation);
-        uniform[34] = reflection.map_or(1.0, |reflection| reflection.straight_on);
+        uniform[28..31].copy_from_slice(&phong.map_or([1.0; 3], |phong| phong.tint));
+        uniform[31] = reflection.map_or(0.0, |reflection| reflection.fresnel);
+        uniform[32..35].copy_from_slice(&reflection.map_or([0.0; 3], |reflection| reflection.tint));
+        uniform[36] = reflection.map_or(0.0, |reflection| reflection.contrast);
+        uniform[37] = reflection.map_or(1.0, |reflection| reflection.saturation);
+        uniform[38] = reflection.map_or(1.0, |reflection| reflection.straight_on);
         uniform
     }
 }
@@ -810,6 +824,9 @@ pub struct Renderer3D {
     skybox: Option<skybox3d::SkyboxFaces>,
     /// When the renderer was made, which animated sprites count their time from.
     started: Instant,
+    /// Whether a loaded material scrolls or plays an animation, so the 3D views keep
+    /// drawing.
+    materials_animating: bool,
     /// Which slots drew sprites that change over time in their latest draw.
     animating: [bool; 4],
     /// The queries occlusion culling asks the graphics card, shared by every slot.
@@ -1092,6 +1109,7 @@ impl Renderer3D {
             sky,
             skybox: None,
             started: Instant::now(),
+            materials_animating: false,
             animating: [false; 4],
             occlusion_queries: occlusion::Queries::new(device, &uniform_layout),
             occlusion: Default::default(),
@@ -1256,8 +1274,31 @@ impl Renderer3D {
         self.device.poll(wgpu::Maintain::Wait);
     }
 
-    /// Whether slot `slot` showed sprites that change over time in its latest draw, so it
-    /// should be drawn again soon.
+    /// Moves every scrolling material's texture to where it is now and shows every
+    /// animated material's current frame, as the game's `TextureScroll` and
+    /// `AnimatedTexture` proxies do.
+    fn animate_materials(&mut self) {
+        let now = self.started.elapsed().as_secs_f64();
+        let mut animating = false;
+        for texture in self.textures.values_mut().flatten() {
+            let [across, down] = texture.facts.scroll;
+            if across != 0.0 || down != 0.0 {
+                let scrolled = [across, down].map(|rate| (f64::from(rate) * now).fract() as f32);
+                self.queue
+                    .write_buffer(&texture.material, SCROLL_UNIFORM_OFFSET, bytemuck::cast_slice(&scrolled));
+                animating = true;
+            }
+            if texture.frames.len() > 1 {
+                let frame = (now * f64::from(texture.facts.frame_rate)) as usize % texture.frames.len();
+                texture.bind_group = texture.frames[frame].clone();
+                animating = true;
+            }
+        }
+        self.materials_animating = animating;
+    }
+
+    /// Whether slot `slot` showed sprites or materials that change over time in its
+    /// latest draw, so it should be drawn again soon.
     pub fn sprites_animating(&self, slot: usize) -> bool {
         self.animating.get(slot).copied().unwrap_or(false)
     }
@@ -1483,6 +1524,7 @@ impl Renderer3D {
                 self.textures_checked = scene.geometry_generation;
             }
             self.load_sprite_frames(scene, loader.as_ref());
+            self.animate_materials();
             self.update_smoke(scene, overlay, self.started.elapsed().as_secs_f64());
             self.refresh_stale_faces(scene);
             if self
@@ -1629,7 +1671,7 @@ impl Renderer3D {
         } else {
             sprites::FrameSprites::default()
         };
-        self.animating[slot] = game_sprites.animated;
+        self.animating[slot] = game_sprites.animated || self.materials_animating;
         let translucent = match (&self.faces, textured) {
             (Some(faces), true) => {
                 // A selected brush's cached faces give way to its tinted copy, except in a
@@ -2738,7 +2780,8 @@ impl Renderer3D {
                                 .map(|mips| (mips, MaterialFacts::opaque())),
                             None => {
                                 let (material, mips) = loader.load_mips(key, blocks);
-                                if material.gloss.is_some() && mips.is_some() {
+                                let animated = material.frame_rate > 0.0;
+                                if (material.gloss.is_some() || animated) && mips.is_some() {
                                     gloss = loader.load_gloss_maps(key, blocks);
                                 }
                                 let facts = MaterialFacts {
@@ -2754,6 +2797,8 @@ impl Renderer3D {
                                     gloss: material.gloss,
                                     model_tint: material.model_tint,
                                     tint_by_alpha: material.tint_by_alpha,
+                                    scroll: material.scroll,
+                                    frame_rate: material.frame_rate,
                                 };
                                 mips.map(|mips| (mips, facts))
                             }
@@ -3878,34 +3923,45 @@ fn upload(
         contents: bytemuck::cast_slice(&facts.uniform(emissive)),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("mallet material"),
-        layout: binding.layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(binding.sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: material.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(bump.as_ref().unwrap_or(binding.flat_bump)),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(mask.as_ref().unwrap_or(binding.plain_mask)),
-            },
-        ],
-    });
+    let group = |view: &wgpu::TextureView| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mallet material"),
+            layout: binding.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(binding.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: material.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(bump.as_ref().unwrap_or(binding.flat_bump)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(mask.as_ref().unwrap_or(binding.plain_mask)),
+                },
+            ],
+        })
+    };
+    let bind_group = group(&view);
+    let frames = if gloss.frames.is_empty() {
+        Vec::new()
+    } else {
+        std::iter::once(bind_group.clone())
+            .chain(gloss.frames.iter().map(|mips| group(&texture_view(device, queue, mips, true))))
+            .collect()
+    };
     GpuTexture {
         bind_group,
+        frames,
         width,
         height,
         alpha: facts.alpha,
