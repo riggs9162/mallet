@@ -34,7 +34,10 @@ use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use eframe::wgpu::{self, util::DeviceExt};
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use mallet_content::vtf::{Encoding, Level, Mips};
-use mallet_content::{AlphaMode, MaterialLoader, Materials, SpriteLook, Surface, TextureTransform, Water};
+use mallet_content::{
+    AlphaMode, Gloss, GlossMaps, MaterialLoader, Materials, ReflectionMask, SpriteLook, Surface, TextureTransform,
+    Water,
+};
 use mallet_vmf::displacement::Surface as DisplacementSurface;
 
 use crate::lighting::TextureLights;
@@ -292,7 +295,27 @@ struct MaterialFacts {
     four_way: bool,
     /// `$basetexturetransform`, applied to face texture coordinates.
     base_transform: TextureTransform,
+    /// How the material shines on models in the lighting preview.
+    gloss: Option<Gloss>,
+    /// The colour models multiply the texture by, and whether it shows only as much as
+    /// the texture's alpha says.
+    model_tint: [f32; 3],
+    tint_by_alpha: bool,
 }
+
+/// Numbers in a material's uniform, as the shaders read it.
+const MATERIAL_UNIFORM_LEN: usize = 36;
+
+const FLAG_SELF_ILLUM: u32 = 1;
+const FLAG_UNLIT: u32 = 4;
+const FLAG_EMISSIVE: u32 = 8;
+const FLAG_PHONG: u32 = 16;
+const FLAG_REFLECTS: u32 = 32;
+const FLAG_RIM: u32 = 64;
+const FLAG_ALBEDO_TINT: u32 = 128;
+const FLAG_BASE_ALPHA_MASK: u32 = 256;
+const FLAG_INVERT_MASK: u32 = 512;
+const FLAG_BUMPED: u32 = 1024;
 
 impl MaterialFacts {
     fn opaque() -> Self {
@@ -306,37 +329,81 @@ impl MaterialFacts {
             water: None,
             four_way: false,
             base_transform: TextureTransform::IDENTITY,
+            gloss: None,
+            model_tint: [1.0; 3],
+            tint_by_alpha: false,
         }
     }
 
-    /// The material uniform the shaders read: the alpha mode as [`alpha_uniform`] puts it,
-    /// lighting flags (1 self-illum, 4 unlit, 8 texture light), the self-illum tint, and
-    /// the colour of the texture light it is, if any. Sky, nodraw and the other tool
-    /// textures are unlit, so the lighting preview draws them full bright as Hammer++ does.
-    fn uniform(&self, emissive: Option<DVec3>) -> [f32; 12] {
+    /// The material uniform the shaders read, four numbers a row: the alpha mode as
+    /// [`alpha_uniform`] puts it, the lighting flags and where reflections show; the
+    /// colour models multiply the texture by; the self-illum tint; the colour of the texture light it is, if any; then how it shines
+    /// on models, as `lit.wgsl` lists it. Sky, nodraw and the other tool textures are
+    /// unlit, so the lighting preview draws them full bright as Hammer++ does.
+    fn uniform(&self, emissive: Option<DVec3>) -> [f32; MATERIAL_UNIFORM_LEN] {
         let [test, blend] = alpha_uniform(self.alpha);
-        let flags = u32::from(self.self_illum.is_some())
-            | (u32::from(self.unlit || matches!(self.surface, Surface::Sky | Surface::Tool | Surface::Nodraw)) << 2)
-            | (u32::from(emissive.is_some()) << 3);
-        let [r, g, b] = self.self_illum.unwrap_or([1.0; 3]);
+        let unlit = self.unlit || matches!(self.surface, Surface::Sky | Surface::Tool | Surface::Nodraw);
+        let gloss = self.gloss.unwrap_or_default();
+        let phong = gloss.phong;
+        let rim = phong.and_then(|phong| phong.rim);
+        let reflection = gloss.reflection;
+        let flag = |set: bool, flag: u32| if set { flag } else { 0 };
+        let flags = flag(self.self_illum.is_some(), FLAG_SELF_ILLUM)
+            | flag(unlit, FLAG_UNLIT)
+            | flag(emissive.is_some(), FLAG_EMISSIVE)
+            | flag(phong.is_some(), FLAG_PHONG)
+            | flag(reflection.is_some(), FLAG_REFLECTS)
+            | flag(rim.is_some(), FLAG_RIM)
+            | flag(phong.is_some_and(|phong| phong.albedo_tint), FLAG_ALBEDO_TINT)
+            | flag(phong.is_some_and(|phong| phong.base_alpha_mask), FLAG_BASE_ALPHA_MASK)
+            | flag(phong.is_some_and(|phong| phong.invert_mask), FLAG_INVERT_MASK)
+            | flag(gloss.bumped, FLAG_BUMPED);
+        let mask = match reflection.map(|reflection| reflection.mask).unwrap_or_default() {
+            ReflectionMask::None => 0.0,
+            ReflectionMask::Texture => 1.0,
+            ReflectionMask::InverseBaseAlpha => 2.0,
+            ReflectionMask::BaseAlpha => 3.0,
+            ReflectionMask::BumpAlpha => 4.0,
+            ReflectionMask::Phong => 5.0,
+        };
         let glow = emissive.map_or([0.0; 3], |color| {
             (color / color.max_element().max(1e-6)).as_vec3().to_array()
         });
-        [
-            test,
-            blend,
-            flags as f32,
-            0.0,
-            r,
-            g,
-            b,
-            0.0,
-            glow[0],
-            glow[1],
-            glow[2],
-            0.0,
-        ]
+        let [low, middle, high] = phong.map_or([0.0, 0.5, 1.0], |phong| phong.fresnel);
+        let mut uniform = [0.0; MATERIAL_UNIFORM_LEN];
+        uniform[..4].copy_from_slice(&[test, blend, flags as f32, mask]);
+        uniform[4..7].copy_from_slice(&self.model_tint);
+        uniform[7] = f32::from(u8::from(self.tint_by_alpha));
+        uniform[8..11].copy_from_slice(&self.self_illum.unwrap_or([1.0; 3]));
+        uniform[12..15].copy_from_slice(&glow);
+        uniform[16..20].copy_from_slice(&[
+            phong.and_then(|phong| phong.exponent).unwrap_or(-1.0),
+            phong.map_or(0.0, |phong| phong.boost),
+            rim.map_or(1.0, |rim| rim.exponent),
+            rim.map_or(0.0, |rim| rim.boost),
+        ]);
+        uniform[20..24].copy_from_slice(&[
+            (middle - low) * 2.0,
+            middle,
+            (high - middle) * 2.0,
+            rim.map_or(0.0, |rim| rim.mask),
+        ]);
+        uniform[24..27].copy_from_slice(&phong.map_or([1.0; 3], |phong| phong.tint));
+        uniform[27] = reflection.map_or(0.0, |reflection| reflection.fresnel);
+        uniform[28..31].copy_from_slice(&reflection.map_or([0.0; 3], |reflection| reflection.tint));
+        uniform[32] = reflection.map_or(0.0, |reflection| reflection.contrast);
+        uniform[33] = reflection.map_or(1.0, |reflection| reflection.saturation);
+        uniform
     }
+}
+
+/// What every material's bind group is made with: its layout, the sampler, and the
+/// textures materials without a bump map or a gloss mask read instead.
+struct MaterialBinding<'a> {
+    layout: &'a wgpu::BindGroupLayout,
+    sampler: &'a wgpu::Sampler,
+    flat_bump: &'a wgpu::TextureView,
+    plain_mask: &'a wgpu::TextureView,
 }
 
 /// How the shaders read a material's alpha mode. The first number is the alpha-test
@@ -710,8 +777,9 @@ pub struct RenderStats {
 }
 
 /// A material loaded on a worker thread, by its key: its texture ready to upload and what
-/// the material is, or `None` when it has no texture that can be read.
-type Loaded = (String, Option<(Mips, MaterialFacts)>);
+/// the material is, or `None` when it has no texture that can be read; then the textures
+/// its shine reads.
+type Loaded = (String, Option<(Mips, MaterialFacts)>, GlossMaps);
 
 /// The materials of one request arriving from the loading threads, one at a time.
 type Incoming = mpsc::Receiver<Loaded>;
@@ -763,6 +831,11 @@ pub struct Renderer3D {
     flat_line_pipeline: wgpu::RenderPipeline,
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
+    /// What materials without a bump map read as one: a normal straight out of the
+    /// surface, with highlights everywhere.
+    flat_bump: wgpu::TextureView,
+    /// What materials without a gloss mask read as one: white.
+    plain_mask: wgpu::TextureView,
     sampler: wgpu::Sampler,
     /// Uploaded textures by material key; `None` when the material could not be loaded.
     textures: HashMap<String, Option<GpuTexture>>,
@@ -881,6 +954,8 @@ impl Renderer3D {
                     },
                     count: None,
                 },
+                gloss_texture_entry(3),
+                gloss_texture_entry(4),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -975,7 +1050,15 @@ impl Renderer3D {
         let sky = sky::SkyBackground::new(device, queue, &uniform_layout);
         let glow = glow::GlowPipelines::new(device, &face_layout, &shader);
 
-        let upload = |mips: Mips, facts| upload(device, queue, &texture_layout, &sampler, &mips, facts, None);
+        let flat_bump = texture_view(device, queue, &flat(FLAT_BUMP, 1), false);
+        let plain_mask = texture_view(device, queue, &flat(Color32::WHITE, 1), false);
+        let binding = MaterialBinding {
+            layout: &texture_layout,
+            sampler: &sampler,
+            flat_bump: &flat_bump,
+            plain_mask: &plain_mask,
+        };
+        let upload = |mips: Mips, facts| upload(device, queue, &binding, (&mips, &GlossMaps::default()), facts, None);
         let missing = upload(checkerboard(), MaterialFacts::opaque());
         let white = upload(
             flat(Color32::WHITE, 1),
@@ -1019,6 +1102,8 @@ impl Renderer3D {
             uniform_layout,
             texture_layout,
             sampler,
+            flat_bump,
+            plain_mask,
             textures: HashMap::from([(WHITE_KEY.to_owned(), Some(white))]),
             missing,
             loading_texture,
@@ -1225,10 +1310,10 @@ impl Renderer3D {
 
     /// Sends one loaded material's texture to the graphics card, where it waits in
     /// [`Self::arrived`]. Returns how many bytes that took.
-    fn upload_loaded(&mut self, (key, loaded): Loaded) -> usize {
+    fn upload_loaded(&mut self, (key, loaded, gloss): Loaded) -> usize {
         let emissive = self.texture_lights.get(&key).map(|light| light.hdr.max(light.ldr));
-        let bytes = loaded.as_ref().map_or(0, |(mips, _)| mips.bytes());
-        let texture = loaded.and_then(|(mips, facts)| self.upload_guarded(&mips, facts, emissive));
+        let bytes = loaded.as_ref().map_or(0, |(mips, _)| mips.bytes() + gloss.bytes());
+        let texture = loaded.and_then(|(mips, facts)| self.upload_guarded((&mips, &gloss), facts, emissive));
         self.arrived.push((key, texture));
         bytes
     }
@@ -1236,18 +1321,21 @@ impl Renderer3D {
     /// Uploads a texture, or gives `None` when the graphics card refuses it, as it does
     /// when its memory is full. The material then shows as missing; without the error
     /// scopes wgpu would stop the editor instead.
-    fn upload_guarded(&self, mips: &Mips, facts: MaterialFacts, emissive: Option<DVec3>) -> Option<GpuTexture> {
+    fn upload_guarded(
+        &self,
+        maps: (&Mips, &GlossMaps),
+        facts: MaterialFacts,
+        emissive: Option<DVec3>,
+    ) -> Option<GpuTexture> {
         self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let texture = upload(
-            &self.device,
-            &self.queue,
-            &self.texture_layout,
-            &self.sampler,
-            mips,
-            facts,
-            emissive,
-        );
+        let binding = MaterialBinding {
+            layout: &self.texture_layout,
+            sampler: &self.sampler,
+            flat_bump: &self.flat_bump,
+            plain_mask: &self.plain_mask,
+        };
+        let texture = upload(&self.device, &self.queue, &binding, maps, facts, emissive);
         let refused = [self.device.pop_error_scope(), self.device.pop_error_scope()]
             .into_iter()
             .find_map(|scope| ready(scope).flatten());
@@ -2626,16 +2714,20 @@ impl Renderer3D {
                             let loaded = loader
                                 .load_layer_mips(material, layer, blocks)
                                 .map(|mips| (mips, MaterialFacts::opaque()));
-                            if sender.send((key.clone(), loaded)).is_err() {
+                            if sender.send((key.clone(), loaded, GlossMaps::default())).is_err() {
                                 return;
                             }
                             continue;
                         }
+                        let mut gloss = GlossMaps::default();
                         let loaded = match sprites::split_frame_key(key) {
                             Some((material, frame)) => sprites::load_frame(&loader, material, frame, blocks)
                                 .map(|mips| (mips, MaterialFacts::opaque())),
                             None => {
                                 let (material, mips) = loader.load_mips(key, blocks);
+                                if material.gloss.is_some() && mips.is_some() {
+                                    gloss = loader.load_gloss_maps(key, blocks);
+                                }
                                 let facts = MaterialFacts {
                                     alpha: material.alpha,
                                     surface: material.surface,
@@ -2646,11 +2738,14 @@ impl Renderer3D {
                                     water: material.water,
                                     four_way: material.four_way,
                                     base_transform: material.base_transform,
+                                    gloss: material.gloss,
+                                    model_tint: material.model_tint,
+                                    tint_by_alpha: material.tint_by_alpha,
                                 };
                                 mips.map(|mips| (mips, facts))
                             }
                         };
-                        if sender.send((key.clone(), loaded)).is_err() {
+                        if sender.send((key.clone(), loaded, gloss)).is_err() {
                             return;
                         }
                     }
@@ -2733,7 +2828,8 @@ impl Renderer3D {
             unlit: true,
             ..MaterialFacts::opaque()
         };
-        let texture = world_text::typeface_picture().and_then(|mips| self.upload_guarded(&mips, facts, None));
+        let texture = world_text::typeface_picture()
+            .and_then(|mips| self.upload_guarded((&mips, &GlossMaps::default()), facts, None));
         self.textures.insert(world_text::TEXTURE_KEY.to_owned(), texture);
     }
 
@@ -3677,24 +3773,39 @@ fn flat(color: Color32, size: u32) -> Mips {
     )
 }
 
+/// The colour of a bump map's pixel whose normal points straight out of the surface, with
+/// the alpha that shows highlights in full.
+const FLAT_BUMP: Color32 = Color32::from_rgb(128, 128, 255);
+
+/// A bind group layout entry for one of the textures a material's shine reads.
+fn gloss_texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 /// Uploads a texture's mip levels, as RGBA pixels or as the DXT blocks its file stores.
-/// `emissive` is the light it gives off when `lights.rad` lists its material.
-fn upload(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    layout: &wgpu::BindGroupLayout,
-    sampler: &wgpu::Sampler,
-    mips: &Mips,
-    facts: MaterialFacts,
-    emissive: Option<DVec3>,
-) -> GpuTexture {
-    let (format, block_side, block_bytes) = match mips.encoding {
-        Encoding::Rgba => (COLOR_FORMAT, 1, 4),
-        Encoding::Bc1 => (wgpu::TextureFormat::Bc1RgbaUnormSrgb, 4, 8),
-        Encoding::Bc2 => (wgpu::TextureFormat::Bc2RgbaUnormSrgb, 4, 16),
-        Encoding::Bc3 => (wgpu::TextureFormat::Bc3RgbaUnormSrgb, 4, 16),
+/// With `colors` its pixels are colours on screen, which the graphics card turns into
+/// amounts of light; without, they are numbers read as they are, as bump maps and masks
+/// hold.
+fn texture_view(device: &wgpu::Device, queue: &wgpu::Queue, mips: &Mips, colors: bool) -> wgpu::TextureView {
+    let (format, block_side, block_bytes) = match (mips.encoding, colors) {
+        (Encoding::Rgba, true) => (COLOR_FORMAT, 1, 4),
+        (Encoding::Bc1, true) => (wgpu::TextureFormat::Bc1RgbaUnormSrgb, 4, 8),
+        (Encoding::Bc2, true) => (wgpu::TextureFormat::Bc2RgbaUnormSrgb, 4, 16),
+        (Encoding::Bc3, true) => (wgpu::TextureFormat::Bc3RgbaUnormSrgb, 4, 16),
+        (Encoding::Rgba, false) => (wgpu::TextureFormat::Rgba8Unorm, 1, 4),
+        (Encoding::Bc1, false) => (wgpu::TextureFormat::Bc1RgbaUnorm, 4, 8),
+        (Encoding::Bc2, false) => (wgpu::TextureFormat::Bc2RgbaUnorm, 4, 16),
+        (Encoding::Bc3, false) => (wgpu::TextureFormat::Bc3RgbaUnorm, 4, 16),
     };
-    let (width, height) = (mips.width as f32, mips.height as f32);
     let image = &mips.levels[0];
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("mallet material"),
@@ -3732,7 +3843,23 @@ fn upload(
             },
         );
     }
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Uploads a material: its texture and the textures its shine reads, in `maps`, and its
+/// uniform. `emissive` is the light it gives off when `lights.rad` lists its material.
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    binding: &MaterialBinding<'_>,
+    (mips, gloss): (&Mips, &GlossMaps),
+    facts: MaterialFacts,
+    emissive: Option<DVec3>,
+) -> GpuTexture {
+    let (width, height) = (mips.width as f32, mips.height as f32);
+    let view = texture_view(device, queue, mips, true);
+    let bump = gloss.bump.as_ref().map(|mips| texture_view(device, queue, mips, false));
+    let mask = gloss.mask.as_ref().map(|mips| texture_view(device, queue, mips, false));
     let material = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("mallet material"),
         contents: bytemuck::cast_slice(&facts.uniform(emissive)),
@@ -3740,7 +3867,7 @@ fn upload(
     });
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("mallet material"),
-        layout,
+        layout: binding.layout,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -3748,11 +3875,19 @@ fn upload(
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
+                resource: wgpu::BindingResource::Sampler(binding.sampler),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: material.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(bump.as_ref().unwrap_or(binding.flat_bump)),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(mask.as_ref().unwrap_or(binding.plain_mask)),
             },
         ],
     });

@@ -175,6 +175,102 @@ pub struct Water {
     pub reflectivity: f32,
 }
 
+/// How a model's material shines, as the `VertexLitGeneric` shader reads `$phong` and
+/// `$envmap`: highlights from lights, and reflections of what is around it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Gloss {
+    pub phong: Option<Phong>,
+    pub reflection: Option<Reflection>,
+    /// The material has a `$bumpmap`, whose normals tilt the highlights and reflections.
+    pub bumped: bool,
+}
+
+/// A material's `$phong` highlights.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Phong {
+    /// `$phongexponent`, how tight the highlights are; `None` reads it from the red of
+    /// `$phongexponenttexture`, from 1 for black to 150 for white.
+    pub exponent: Option<f32>,
+    /// `$phongboost`, how bright the highlights are.
+    pub boost: f32,
+    /// `$phongfresnelranges`: how strong the highlights are seen straight on, in between
+    /// and at a grazing angle.
+    pub fresnel: [f32; 3],
+    /// `$phongtint`, the highlights' colour.
+    pub tint: [f32; 3],
+    /// `$phongalbedotint` without a `$phongtint`: the green of `$phongexponenttexture`
+    /// says how much the highlights take the base texture's colour.
+    pub albedo_tint: bool,
+    /// `$basemapalphaphongmask`: the base texture's alpha says where the highlights
+    /// show, rather than the bump map's, and the bump map's normals are not used.
+    pub base_alpha_mask: bool,
+    /// `$invertphongmask`, which turns the mask of the reflections around.
+    pub invert_mask: bool,
+    /// `$rimlight`, a glow along the edges facing away.
+    pub rim: Option<Rim>,
+}
+
+/// A material's `$rimlight`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rim {
+    /// `$rimlightexponent`.
+    pub exponent: f32,
+    /// `$rimlightboost`.
+    pub boost: f32,
+    /// `$rimmask`: how much the alpha of `$phongexponenttexture` masks the glow.
+    pub mask: f32,
+}
+
+/// A material's `$envmap` reflections.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reflection {
+    /// `$envmaptint`, as the shader multiplies with it.
+    pub tint: [f32; 3],
+    /// `$envmapcontrast`, from 0 for the reflection as it is to 1 for its square.
+    pub contrast: f32,
+    /// `$envmapsaturation`, from 0 for grey to 1 for the reflection's own colours.
+    pub saturation: f32,
+    /// `$envmapfresnel`: how much the `$phongfresnelranges` weaken the reflection.
+    pub fresnel: f32,
+    pub mask: ReflectionMask,
+}
+
+/// Where a material's reflections show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReflectionMask {
+    /// Everywhere.
+    #[default]
+    None,
+    /// Where `$envmapmask` is bright.
+    Texture,
+    /// Where the base texture's alpha is low, as `$basealphaenvmapmask` reads it on
+    /// models.
+    InverseBaseAlpha,
+    /// Where the base texture's alpha is high, as materials with `$phong` read it.
+    BaseAlpha,
+    /// Where the bump map's alpha is high (`$normalmapalphaenvmapmask`).
+    BumpAlpha,
+    /// Where the highlights of a material with `$phong` show.
+    Phong,
+}
+
+/// The textures a material's [`Gloss`] reads besides the base texture, ready for a
+/// graphics card.
+#[derive(Debug, Clone, Default)]
+pub struct GlossMaps {
+    /// `$bumpmap`: normals, with the highlights' mask in its alpha.
+    pub bump: Option<Mips>,
+    /// `$phongexponenttexture` for materials with `$phong`, `$envmapmask` for the others.
+    pub mask: Option<Mips>,
+}
+
+impl GlossMaps {
+    /// How many bytes the textures take together.
+    pub fn bytes(&self) -> usize {
+        self.bump.as_ref().map_or(0, Mips::bytes) + self.mask.as_ref().map_or(0, Mips::bytes)
+    }
+}
+
 /// A transform the shader applies to a texture's coordinates after they are worked out
 /// from a face's axes, as `$basetexturetransform` sets it: an affine map of the
 /// normalised coordinates, `uv' = matrix * uv + offset`.
@@ -293,7 +389,8 @@ pub struct Material {
     pub alpha: AlphaMode,
     pub surface: Surface,
     /// For `$selfillum` materials, the glow's tint (`$selfillumtint`); the texture's
-    /// alpha says where it glows.
+    /// alpha says where it glows. `None` too for materials whose glow is masked by a
+    /// `$selfillummask` texture instead, which the editor does not show.
     pub self_illum: Option<[f32; 3]>,
     /// Drawn without lighting, as `UnlitGeneric` and sky materials are.
     pub unlit: bool,
@@ -311,6 +408,14 @@ pub struct Material {
     /// `$basetexture` after working them out from a face's axes in its own pixels. Not
     /// applied when the editor shows a `%tooltexture` instead.
     pub base_transform: TextureTransform,
+    /// How the material shines on models; `None` for materials that neither have
+    /// highlights nor reflect.
+    pub gloss: Option<Gloss>,
+    /// The colour models multiply the texture by, as an amount of light: `$color2`
+    /// times `$color` for `VertexLitGeneric`, `$color` for the others.
+    pub model_tint: [f32; 3],
+    /// `$blendtintbybasealpha`: the tint shows as much as the texture's alpha says.
+    pub tint_by_alpha: bool,
 }
 
 impl Material {
@@ -328,6 +433,9 @@ impl Material {
             water: None,
             four_way: false,
             base_transform: TextureTransform::IDENTITY,
+            gloss: None,
+            model_tint: [1.0; 3],
+            tint_by_alpha: false,
         }
     }
 }
@@ -391,7 +499,176 @@ struct Properties {
     /// What the surface is made of to the game (`$surfaceprop`), such as `concrete`.
     surface_prop: Option<String>,
     sprite: SpriteKeys,
+    gloss: GlossKeys,
+    /// `$color`.
+    color: Option<[f32; 3]>,
+    /// `$color2`, which only models read.
+    color2: Option<[f32; 3]>,
+    blend_tint_by_base_alpha: Option<bool>,
 }
+
+/// The VMT keys that say how a material shines. `None` means the key was not set.
+#[derive(Debug, Default, Clone)]
+struct GlossKeys {
+    phong: Option<bool>,
+    exponent: Option<f32>,
+    exponent_texture: Option<String>,
+    boost: Option<f32>,
+    fresnel_ranges: Option<[f32; 3]>,
+    tint: Option<[f32; 3]>,
+    albedo_tint: Option<bool>,
+    base_alpha_mask: Option<bool>,
+    invert_mask: Option<bool>,
+    rim: Option<bool>,
+    rim_exponent: Option<f32>,
+    rim_boost: Option<f32>,
+    rim_mask: Option<f32>,
+    bump_map: Option<String>,
+    envmap_tint: Option<[f32; 3]>,
+    envmap_contrast: Option<f32>,
+    envmap_saturation: Option<f32>,
+    envmap_fresnel: Option<f32>,
+    envmap_mask: Option<String>,
+    base_alpha_envmap_mask: Option<bool>,
+    bump_alpha_envmap_mask: Option<bool>,
+}
+
+impl GlossKeys {
+    fn read(block: &Block) -> Self {
+        let number = |key: &str| block.get(key).and_then(|value| value.trim().parse::<f32>().ok());
+        let flag = |key: &str| number(key).map(|value| value != 0.0);
+        let color = |key: &str| block.get(key).and_then(material_color);
+        Self {
+            phong: flag("$phong"),
+            exponent: number("$phongexponent"),
+            exponent_texture: texture_key(block, "$phongexponenttexture"),
+            boost: number("$phongboost"),
+            fresnel_ranges: color("$phongfresnelranges"),
+            tint: color("$phongtint"),
+            albedo_tint: flag("$phongalbedotint"),
+            base_alpha_mask: flag("$basemapalphaphongmask"),
+            invert_mask: flag("$invertphongmask"),
+            rim: flag("$rimlight"),
+            rim_exponent: number("$rimlightexponent"),
+            rim_boost: number("$rimlightboost"),
+            rim_mask: number("$rimmask"),
+            bump_map: texture_key(block, "$bumpmap"),
+            envmap_tint: color("$envmaptint"),
+            envmap_contrast: number("$envmapcontrast"),
+            envmap_saturation: number("$envmapsaturation"),
+            envmap_fresnel: number("$envmapfresnel"),
+            envmap_mask: texture_key(block, "$envmapmask"),
+            base_alpha_envmap_mask: flag("$basealphaenvmapmask"),
+            bump_alpha_envmap_mask: flag("$normalmapalphaenvmapmask"),
+        }
+    }
+
+    /// Takes every key `other` sets, keeping the rest.
+    fn overridden_by(self, other: Self) -> Self {
+        Self {
+            phong: other.phong.or(self.phong),
+            exponent: other.exponent.or(self.exponent),
+            exponent_texture: other.exponent_texture.or(self.exponent_texture),
+            boost: other.boost.or(self.boost),
+            fresnel_ranges: other.fresnel_ranges.or(self.fresnel_ranges),
+            tint: other.tint.or(self.tint),
+            albedo_tint: other.albedo_tint.or(self.albedo_tint),
+            base_alpha_mask: other.base_alpha_mask.or(self.base_alpha_mask),
+            invert_mask: other.invert_mask.or(self.invert_mask),
+            rim: other.rim.or(self.rim),
+            rim_exponent: other.rim_exponent.or(self.rim_exponent),
+            rim_boost: other.rim_boost.or(self.rim_boost),
+            rim_mask: other.rim_mask.or(self.rim_mask),
+            bump_map: other.bump_map.or(self.bump_map),
+            envmap_tint: other.envmap_tint.or(self.envmap_tint),
+            envmap_contrast: other.envmap_contrast.or(self.envmap_contrast),
+            envmap_saturation: other.envmap_saturation.or(self.envmap_saturation),
+            envmap_fresnel: other.envmap_fresnel.or(self.envmap_fresnel),
+            envmap_mask: other.envmap_mask.or(self.envmap_mask),
+            base_alpha_envmap_mask: other.base_alpha_envmap_mask.or(self.base_alpha_envmap_mask),
+            bump_alpha_envmap_mask: other.bump_alpha_envmap_mask.or(self.bump_alpha_envmap_mask),
+        }
+    }
+
+    /// The highlights `$phong` gives, with the shader's defaults for the keys left out.
+    /// The shader only draws them for materials with a `$bumpmap` or with
+    /// `$basemapalphaphongmask`.
+    fn phong(&self) -> Option<Phong> {
+        let base_alpha_mask = self.base_alpha_mask.unwrap_or(false);
+        let drawn = self.phong.unwrap_or(false) && (self.bump_map.is_some() || base_alpha_mask);
+        let tinted = self.tint.is_some_and(|tint| tint != [0.0; 3]);
+        drawn.then(|| Phong {
+            exponent: self.exponent.filter(|exponent| *exponent > 0.0),
+            boost: self.boost.unwrap_or(1.0),
+            fresnel: self.fresnel_ranges.unwrap_or(DEFAULT_FRESNEL_RANGES),
+            tint: self.tint.filter(|tint| *tint != [0.0; 3]).unwrap_or([1.0; 3]),
+            albedo_tint: self.albedo_tint.unwrap_or(false) && self.exponent_texture.is_some() && !tinted,
+            base_alpha_mask,
+            invert_mask: self.invert_mask.unwrap_or(false),
+            rim: self.rim.unwrap_or(false).then(|| Rim {
+                exponent: self.rim_exponent.unwrap_or(DEFAULT_RIM_EXPONENT).max(1.0),
+                boost: self.rim_boost.unwrap_or(1.0),
+                mask: if self.exponent_texture.is_some() {
+                    self.rim_mask.unwrap_or(0.0)
+                } else {
+                    0.0
+                },
+            }),
+        })
+    }
+
+    /// The reflections `$envmap` gives a material with these highlights. Materials with
+    /// `$phong` mask them by the base texture's or the bump map's alpha and leave their
+    /// colours alone; the others take `$envmaptint` as a colour on screen.
+    fn reflection(&self, phong: Option<&Phong>) -> Reflection {
+        let bump_alpha = self.bump_alpha_envmap_mask.unwrap_or(false) && self.bump_map.is_some();
+        let tint = self.envmap_tint.unwrap_or([1.0; 3]);
+        match phong {
+            Some(_) => Reflection {
+                tint,
+                contrast: 0.0,
+                saturation: 1.0,
+                fresnel: self.envmap_fresnel.unwrap_or(0.0),
+                mask: if bump_alpha {
+                    ReflectionMask::Phong
+                } else {
+                    ReflectionMask::BaseAlpha
+                },
+            },
+            None => Reflection {
+                tint: tint.map(|channel| channel.max(0.0).powf(SCREEN_GAMMA)),
+                contrast: self.envmap_contrast.unwrap_or(0.0),
+                saturation: self.envmap_saturation.unwrap_or(1.0),
+                fresnel: 0.0,
+                mask: if bump_alpha {
+                    ReflectionMask::BumpAlpha
+                } else if self.envmap_mask.is_some() {
+                    ReflectionMask::Texture
+                } else if self.base_alpha_envmap_mask.unwrap_or(false) {
+                    ReflectionMask::InverseBaseAlpha
+                } else {
+                    ReflectionMask::None
+                },
+            },
+        }
+    }
+
+    /// The texture [`GlossMaps::mask`] is read from.
+    fn mask_texture(&self) -> Option<&String> {
+        if self.phong().is_some() {
+            self.exponent_texture.as_ref()
+        } else {
+            self.envmap_mask.as_ref()
+        }
+    }
+}
+
+/// `$phongfresnelranges` when a material leaves it out.
+const DEFAULT_FRESNEL_RANGES: [f32; 3] = [0.0, 0.5, 1.0];
+/// `$rimlightexponent` when a material leaves it out.
+const DEFAULT_RIM_EXPONENT: f32 = 4.0;
+/// The exponent that turns a colour on screen into an amount of light.
+const SCREEN_GAMMA: f32 = 2.2;
 
 /// The VMT keys that say how a material looks as a sprite. `None` means the key was not
 /// set.
@@ -579,7 +856,7 @@ impl Properties {
             alpha_test_reference: number("$alphatestreference"),
             alpha: number("$alpha"),
             decal_scale: number("$decalscale").filter(|scale| *scale > 0.0),
-            self_illum: flag("$selfillum"),
+            self_illum: flag("$selfillum").map(|glows| glows && block.get("$selfillummask").is_none()),
             self_illum_tint: block.get("$selfillumtint").and_then(material_color),
             envmap: block.get("$envmap").map(|value| !value.trim().is_empty()),
             water,
@@ -602,6 +879,10 @@ impl Properties {
                 .map(|name| name.trim().to_ascii_lowercase())
                 .filter(|name| !name.is_empty()),
             sprite: SpriteKeys::read(block),
+            gloss: GlossKeys::read(block),
+            color: block.get("$color").and_then(material_color),
+            color2: block.get("$color2").and_then(material_color),
+            blend_tint_by_base_alpha: flag("$blendtintbybasealpha"),
         }
     }
 
@@ -656,7 +937,38 @@ impl Properties {
             rectangle_map: other.rectangle_map.or(self.rectangle_map),
             surface_prop: other.surface_prop.or(self.surface_prop),
             sprite: self.sprite.overridden_by(other.sprite),
+            gloss: self.gloss.overridden_by(other.gloss),
+            color: other.color.or(self.color),
+            color2: other.color2.or(self.color2),
+            blend_tint_by_base_alpha: other.blend_tint_by_base_alpha.or(self.blend_tint_by_base_alpha),
         }
+    }
+
+    /// The colour models multiply the texture by, as [`Material::model_tint`] says.
+    fn model_tint(&self) -> [f32; 3] {
+        let color = self.color.unwrap_or([1.0; 3]);
+        let color2 = match self.shader.as_deref() {
+            Some("vertexlitgeneric") => self.color2.unwrap_or([1.0; 3]),
+            _ => [1.0; 3],
+        };
+        std::array::from_fn(|channel| (color[channel] * color2[channel]).max(0.0).powf(SCREEN_GAMMA))
+    }
+
+    /// How the material shines on models. Only `VertexLitGeneric` materials do.
+    fn gloss(&self) -> Option<Gloss> {
+        if self.shader.as_deref() != Some("vertexlitgeneric") {
+            return None;
+        }
+        let phong = self.gloss.phong();
+        let reflection = self
+            .envmap
+            .unwrap_or(false)
+            .then(|| self.gloss.reflection(phong.as_ref()));
+        (phong.is_some() || reflection.is_some()).then_some(Gloss {
+            phong,
+            reflection,
+            bumped: self.gloss.bump_map.is_some(),
+        })
     }
 
     /// Whether the material darkens and lightens what is under it instead of covering
@@ -715,6 +1027,9 @@ impl Properties {
             } else {
                 self.base_transform.unwrap_or_default()
             },
+            gloss: self.gloss(),
+            model_tint: self.model_tint(),
+            tint_by_alpha: self.blend_tint_by_base_alpha == Some(true),
         }
     }
 
@@ -1065,6 +1380,25 @@ impl MaterialLoader {
             ..properties.material()
         };
         (material, mips)
+    }
+
+    /// The textures a material's [`Gloss`] reads besides its base texture, as
+    /// [`MaterialLoader::load_mips`] loads that one. Empty for materials that do not shine.
+    pub fn load_gloss_maps(&self, material: &str, blocks: bool) -> GlossMaps {
+        let Some(properties) = self.properties(&material_key(material), 0) else {
+            return GlossMaps::default();
+        };
+        if properties.gloss().is_none() {
+            return GlossMaps::default();
+        }
+        let load = |name: Option<&String>| {
+            let file = self.texture_file(name?)?;
+            vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
+        };
+        GlossMaps {
+            bump: load(properties.gloss.bump_map.as_ref()),
+            mask: load(properties.gloss.mask_texture()),
+        }
     }
 
     /// Texture `layer`, from 2 to 4, of a blended material (`$basetexture2` to
@@ -1431,7 +1765,9 @@ impl MaterialLoader {
 /// A VMT block with its conditional keys settled as the material system settles them
 /// on a PC with a modern graphics card: a key such as `srgb?$alpha` or `!hdr?$envmaptint`
 /// stands in for `$alpha` or `$envmaptint` when its condition holds, ahead of the plain
-/// key, and is left out when it does not. Child blocks are settled too.
+/// key, and is left out when it does not. Child blocks are settled too, and the keys of
+/// a child block named for the DirectX levels it is for, such as `>=dx90_20b`, replace
+/// the block's own when the card's level is among them.
 ///
 /// Such a card blends in sRGB and runs HDR, with the highest GPU level; games for
 /// consoles and conditions Mallet does not know count as not holding.
@@ -1443,23 +1779,61 @@ fn settle_conditions(block: &Block) -> Block {
             (false, _) => None,
         })
         .collect();
-    let items = block
-        .items
+    let children: Vec<Block> = block.blocks().map(settle_conditions).collect();
+    let fallback: Vec<Pair> = children
         .iter()
-        .filter_map(|item| match item {
-            Item::Block(child) => Some(Item::Block(settle_conditions(child))),
-            Item::Pair(pair) => match condition(&pair.key) {
-                Some((true, name)) => Some(Item::Pair(Pair::new(name, pair.value.clone()))),
-                Some((false, _)) => None,
-                None if overridden.contains(&pair.key.to_ascii_lowercase()) => None,
-                None => Some(item.clone()),
-            },
-        })
+        .filter(|child| directx_level_holds(&child.name) == Some(true))
+        .flat_map(|child| child.pairs().cloned())
+        .collect();
+    let replaced = |key: &str| {
+        overridden.contains(&key.to_ascii_lowercase()) || fallback.iter().any(|pair| pair.key.eq_ignore_ascii_case(key))
+    };
+    let own = block.items.iter().filter_map(|item| match item {
+        Item::Block(_) => None,
+        Item::Pair(pair) => match condition(&pair.key) {
+            Some((true, name)) => Some(Item::Pair(Pair::new(name, pair.value.clone()))),
+            Some((false, _)) => None,
+            None if replaced(&pair.key) => None,
+            None => Some(item.clone()),
+        },
+    });
+    let items = fallback
+        .iter()
+        .cloned()
+        .map(Item::Pair)
+        .chain(own)
+        .chain(children.iter().cloned().map(Item::Block))
         .collect();
     Block {
         name: block.name.clone(),
         items,
     }
+}
+
+/// The DirectX level [`settle_conditions`] settles materials for: the highest the engine
+/// knows.
+const DIRECTX_LEVEL: i32 = 98;
+
+/// Whether the card's DirectX level is among those a fallback block is named for, such
+/// as `>=dx90_20b` or `<dx90`; `None` for a block with another kind of name.
+fn directx_level_holds(name: &str) -> Option<bool> {
+    let name = name.trim().to_ascii_lowercase();
+    let (compare, rest): (fn(&i32, &i32) -> bool, &str) = if let Some(rest) = name.strip_prefix(">=") {
+        (i32::ge, rest)
+    } else if let Some(rest) = name.strip_prefix("<=") {
+        (i32::le, rest)
+    } else if let Some(rest) = name.strip_prefix('>') {
+        (i32::gt, rest)
+    } else if let Some(rest) = name.strip_prefix('<') {
+        (i32::lt, rest)
+    } else {
+        return None;
+    };
+    let level = match rest.trim().strip_prefix("dx")? {
+        "90_20b" => 92,
+        digits => digits.parse().ok()?,
+    };
+    Some(compare(&DIRECTX_LEVEL, &level))
 }
 
 /// A conditional key's verdict and the key it stands in for, or `None` for a plain key.

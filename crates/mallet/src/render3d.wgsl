@@ -9,9 +9,16 @@ struct Uniforms {
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 @group(1) @binding(0) var face_texture: texture_2d<f32>;
 @group(1) @binding(1) var face_sampler: sampler;
-// x: alpha-test reference; y: opacity, as `premultiplied` reads them. Used by models,
-// whose vertices are shared by many materials.
-@group(1) @binding(2) var<uniform> material_alpha: vec4<f32>;
+// What models read of a material, as their vertices are shared by many materials. alpha:
+// x the alpha-test reference and y the opacity, as `premultiplied` reads them. color: the
+// colour the texture is multiplied by ($color2), with w 1 when it shows only as much as
+// the texture's alpha says ($blendtintbybasealpha).
+struct Material {
+    alpha: vec4<f32>,
+    color: vec4<f32>,
+};
+
+@group(1) @binding(2) var<uniform> material: Material;
 
 struct FaceIn {
     @location(0) position: vec3<f32>,
@@ -32,6 +39,9 @@ struct FaceOut {
     @location(3) alpha: vec2<f32>,
     @location(4) world: vec3<f32>,
     @location(5) normal: vec3<f32>,
+    // Faces: the water's tint and reflectivity, as FaceIn has them. Models: the colour
+    // their material multiplies the texture by, with w -1, or -2 when it shows only as
+    // much as the texture's alpha says.
     @location(6) water: vec4<f32>,
 };
 
@@ -93,7 +103,12 @@ fn premultiplied(rgb: vec3<f32>, coverage: f32, alpha: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
-    let base = textureSample(face_texture, face_sampler, input.uv) * input.color;
+    let texel = textureSample(face_texture, face_sampler, input.uv);
+    var tint = vec3<f32>(1.0);
+    if (input.water.w < 0.0) {
+        tint = mix(tint, input.water.rgb, select(1.0, texel.a, input.water.w < -1.5));
+    }
+    let base = texel * vec4<f32>(input.color.rgb * tint, input.color.a);
     if (input.alpha.x > 0.0 && base.a < input.alpha.x) {
         discard;
     }
@@ -129,10 +144,10 @@ fn vs_model(input: ModelIn) -> FaceOut {
     out.uv = input.uv;
     out.color = vec4<f32>(input.tint.rgb * shade, 1.0);
     out.highlight = input.tint.a;
-    out.alpha = material_alpha.xy;
+    out.alpha = material.alpha.xy;
     out.world = world.xyz;
     out.normal = normal;
-    out.water = vec4<f32>(0.0);
+    out.water = vec4<f32>(material.color.rgb, -1.0 - material.color.w);
     return out;
 }
 

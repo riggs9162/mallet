@@ -1,6 +1,6 @@
 // Shaders for the lighting preview: every light of the map with Source's colours,
 // falloff and cones, shadow maps, sky light, projected textures, texture lights,
-// self-illumination, fog and tone mapping. Also the depth-only shaders that
+// self-illumination, the highlights and reflections of models, fog and tone mapping. Also the depth-only shaders that
 // draw shadow maps, the passes that bake light into faces' luxels, and the additive
 // glows and spotlight beams.
 
@@ -9,12 +9,28 @@ struct View {
 };
 
 // Per material: x alpha-test reference and y opacity, as `premultiplied` reads them,
-// z flags (1 self-illum, 4 unlit, 8 texture light); then the self-illum tint and
-// the texture light's colour.
+// z flags (the FLAG_ constants) and w where reflections show (the MASK_ constants); then
+// the colour models multiply the texture by ($color2), with w 1 when it shows only as
+// much as the texture's alpha says ($blendtintbybasealpha), the self-illum tint and the
+// texture light's colour. The rest is how the material
+// shines on models, as VertexLitGeneric reads $phong and $envmap.
 struct Material {
     alpha: vec4<f32>,
+    color: vec4<f32>,
     self_illum: vec4<f32>,
     emissive: vec4<f32>,
+    // x: $phongexponent, below 0 to read it from the gloss mask's red; y: $phongboost;
+    // z: $rimlightexponent; w: $rimlightboost.
+    phong: vec4<f32>,
+    // xyz: $phongfresnelranges as the engine packs them, twice the step from the first to
+    // the second, the second, and twice the step from the second to the third; w: $rimmask.
+    fresnel: vec4<f32>,
+    // rgb: $phongtint; w: $envmapfresnel.
+    phong_tint: vec4<f32>,
+    // rgb: $envmaptint.
+    reflection_tint: vec4<f32>,
+    // x: $envmapcontrast; y: $envmapsaturation.
+    reflection_look: vec4<f32>,
 };
 
 // What one frame of the lighting preview needs besides the lights.
@@ -94,11 +110,32 @@ const NO_FACE: u32 = 0xffffffffu;
 const FLAG_SELF_ILLUM: u32 = 1u;
 const FLAG_UNLIT: u32 = 4u;
 const FLAG_EMISSIVE: u32 = 8u;
+const FLAG_PHONG: u32 = 16u;
+const FLAG_REFLECTS: u32 = 32u;
+const FLAG_RIM: u32 = 64u;
+const FLAG_ALBEDO_TINT: u32 = 128u;
+const FLAG_BASE_ALPHA_MASK: u32 = 256u;
+const FLAG_INVERT_MASK: u32 = 512u;
+const FLAG_BUMPED: u32 = 1024u;
+
+const MASK_TEXTURE: u32 = 1u;
+const MASK_INVERSE_BASE_ALPHA: u32 = 2u;
+const MASK_BASE_ALPHA: u32 = 3u;
+const MASK_BUMP_ALPHA: u32 = 4u;
+const MASK_PHONG: u32 = 5u;
+
+// The editor has no cubemaps, so a reflection shows the light arriving from the way it
+// looks, as bright as surroundings that reflect this share of it.
+const SURROUNDINGS: f32 = 0.4;
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var face_texture: texture_2d<f32>;
 @group(1) @binding(1) var face_sampler: sampler;
 @group(1) @binding(2) var<uniform> material: Material;
+// $bumpmap: normals, with the highlights' mask in alpha.
+@group(1) @binding(3) var bump_texture: texture_2d<f32>;
+// $phongexponenttexture for materials with $phong, $envmapmask for the others.
+@group(1) @binding(4) var gloss_texture: texture_2d<f32>;
 @group(2) @binding(0) var<uniform> frame: Frame;
 @group(2) @binding(1) var<storage, read> lights: array<Light>;
 @group(2) @binding(2) var<storage, read> cells: array<vec2<u32>>;
@@ -345,24 +382,86 @@ fn sky_visibility(world: vec3<f32>, normal: vec3<f32>) -> f32 {
     return seen * frame.sky_shadow.y;
 }
 
+// How a surface shines: whether it does, the way its reflection looks, how tight its
+// highlights and its rim glow are, and whether it is lit with the engine's half Lambert
+// term, as materials with $phong are.
+struct Gloss {
+    on: bool,
+    wrap: bool,
+    reflected: vec3<f32>,
+    exponent: f32,
+    rim_exponent: f32,
+};
+
+// The light a surface gets: what it scatters, its highlights and rim glow before their
+// masks, the light arriving from the way its reflection looks, and the light that comes
+// from everywhere.
+struct Lit {
+    diffuse: vec3<f32>,
+    specular: vec3<f32>,
+    rim: vec3<f32>,
+    around: vec3<f32>,
+    ambient: vec3<f32>,
+};
+
+fn no_gloss() -> Gloss {
+    return Gloss(false, false, vec3<f32>(0.0), 1.0, 1.0);
+}
+
+fn no_light() -> Lit {
+    return Lit(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
+}
+
+// The share of a light a surface scatters by the cosine of the angle it arrives at: the
+// engine's half Lambert term, squared, for materials with $phong.
+fn scattered(facing: f32, gloss: Gloss) -> f32 {
+    if (gloss.wrap) {
+        let wrapped = clamp(facing * 0.5 + 0.5, 0.0, 1.0);
+        return wrapped * wrapped;
+    }
+    return max(facing, 0.0);
+}
+
+// What light arriving from `toward` gives a surface, as SpecularAndRimTerms of the
+// engine's shaders works out the highlights. `scatter` is the share it scatters.
+fn received(arriving: vec3<f32>, toward: vec3<f32>, facing: f32, scatter: f32, gloss: Gloss) -> Lit {
+    var out = no_light();
+    out.diffuse = arriving * scatter;
+    if (gloss.on) {
+        let mirrored = max(dot(gloss.reflected, toward), 0.0);
+        let lit = arriving * max(facing, 0.0);
+        out.specular = lit * pow(mirrored, gloss.exponent);
+        out.rim = lit * pow(mirrored, gloss.rim_exponent);
+        out.around = arriving * mirrored;
+    }
+    return out;
+}
+
 // A dynamic light lights brushes the way the engine's dlights do, as strongly as its
 // distance gives on every surface facing it, and models with the usual angle.
 fn shine(light: Light, world: vec3<f32>, normal: vec3<f32>, model: bool) -> vec3<f32> {
+    return shine_all(light, world, normal, model, no_gloss()).diffuse;
+}
+
+// Everything one light gives a surface.
+fn shine_all(light: Light, world: vec3<f32>, normal: vec3<f32>, model: bool, gloss: Gloss) -> Lit {
     let receivers = u32(light.routing.x);
     if ((receivers == 1u && model) || (receivers == 2u && !model)) {
-        return vec3<f32>(0.0);
+        return no_light();
     }
     let kind = u32(light.position.w);
     if (kind == 2u) {
-        let facing = dot(normal, -light.direction.xyz);
-        if (facing <= 0.0) {
-            return vec3<f32>(0.0);
+        let toward = -light.direction.xyz;
+        let facing = dot(normal, toward);
+        let scatter = scattered(facing, gloss);
+        if (scatter <= 0.0 && (!gloss.on || dot(gloss.reflected, toward) <= 0.0)) {
+            return no_light();
         }
         var shadow = 1.0;
         if (light.shadow.x >= 0.0) {
             shadow = sun_shadow(u32(light.shadow.x), world, normal);
         }
-        return light.color.rgb * facing * shadow;
+        return received(light.color.rgb * shadow, toward, facing, scatter, gloss);
     }
     let offset = light.position.xyz - world;
     let distance = length(offset);
@@ -376,7 +475,7 @@ fn shine(light: Light, world: vec3<f32>, normal: vec3<f32>, model: bool) -> vec3
     } else if (kind == 3u) {
         let at = project(u32(light.extra.z), world);
         if (at.w < 0.0) {
-            return vec3<f32>(0.0);
+            return no_light();
         }
         let cookie = i32(light.shadow.z);
         if (cookie >= 0) {
@@ -385,18 +484,19 @@ fn shine(light: Light, world: vec3<f32>, normal: vec3<f32>, model: bool) -> vec3
     }
     let strength = shape * falloff(light, distance);
     if (all(strength <= vec3<f32>(0.0))) {
-        return vec3<f32>(0.0);
+        return no_light();
     }
-    var facing = max(dot(normal, toward), 0.0);
+    let facing = dot(normal, toward);
+    var scatter = scattered(facing, gloss);
     if (u32(light.fade.w) == 2u && !model) {
-        facing = select(0.0, 1.0, facing > 0.0);
+        scatter = select(0.0, 1.0, facing > 0.0);
     }
     let bounce = frame.fill.w * light.extra.y;
-    if (facing <= 0.0 && bounce <= 0.0) {
-        return vec3<f32>(0.0);
+    if (scatter <= 0.0 && bounce <= 0.0 && (!gloss.on || dot(gloss.reflected, toward) <= 0.0)) {
+        return no_light();
     }
     let shadow = local_shadow(light, world, normal, distance);
-    return light.color.rgb * strength * shadow * (facing + bounce);
+    return received(light.color.rgb * strength * shadow, toward, facing, scatter + bounce, gloss);
 }
 
 fn cell_index(world: vec3<f32>) -> u32 {
@@ -406,20 +506,31 @@ fn cell_index(world: vec3<f32>) -> u32 {
     return u32(cell.x + size.x * (cell.y + size.y * cell.z));
 }
 
+fn add_light(total: Lit, more: Lit) -> Lit {
+    return Lit(
+        total.diffuse + more.diffuse,
+        total.specular + more.specular,
+        total.rim + more.rim,
+        total.around + more.around,
+        total.ambient,
+    );
+}
+
 // Adds up the light reaching a point. A face that takes its light from its luxels only
 // adds the fill light and the lights that are not baked into them.
-fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool) -> vec3<f32> {
-    var total = frame.fill.rgb;
+fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool, gloss: Gloss) -> Lit {
+    var ambient = frame.fill.rgb;
     if (!lightmapped && any(frame.sky_light.rgb > vec3<f32>(0.0))) {
-        total = total + frame.sky_light.rgb * sky_visibility(world, normal);
+        ambient = ambient + frame.sky_light.rgb * sky_visibility(world, normal);
     }
+    var total = Lit(ambient, vec3<f32>(0.0), vec3<f32>(0.0), ambient, ambient);
     let everywhere = frame.grid_size.w;
     for (var index = 0u; index < everywhere; index = index + 1u) {
         let light = lights[index];
         if (lightmapped && light.routing.z > 0.5) {
             continue;
         }
-        total = total + shine(light, world, normal, model);
+        total = add_light(total, shine_all(light, world, normal, model, gloss));
     }
     let range = cells[cell_index(world)];
     for (var index = 0u; index < range.y; index = index + 1u) {
@@ -427,9 +538,86 @@ fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool) -
         if (lightmapped && light.routing.z > 0.5) {
             continue;
         }
-        total = total + shine(light, world, normal, model);
+        total = add_light(total, shine_all(light, world, normal, model, gloss));
     }
     return total;
+}
+
+// A normal tilted by a bump map's pixel, with the surface's tangents worked out from
+// how its place and its texture coordinates change across the screen: models carry no
+// tangents of their own here.
+fn bumped(normal: vec3<f32>, tilt: vec3<f32>, world_x: vec3<f32>, world_y: vec3<f32>, uv_x: vec2<f32>, uv_y: vec2<f32>) -> vec3<f32> {
+    let across = cross(world_y, normal);
+    let along = cross(normal, world_x);
+    let tangent = across * uv_x.x + along * uv_y.x;
+    let bitangent = across * uv_x.y + along * uv_y.y;
+    let longest = max(dot(tangent, tangent), dot(bitangent, bitangent));
+    if (longest <= 0.0) {
+        return normal;
+    }
+    let scale = inverseSqrt(longest);
+    return normalize(tangent * (scale * tilt.x) + bitangent * (scale * tilt.y) + normal * tilt.z);
+}
+
+// The engine's Fresnel term with three ranges: how much of a highlight shows by the
+// angle the surface is seen at.
+fn fresnel_ranges(facing: f32) -> f32 {
+    let grazing = clamp(1.0 - facing, 0.0, 1.0);
+    let past = grazing * grazing - 0.5;
+    return material.fresnel.y + select(material.fresnel.x, material.fresnel.z, past >= 0.0) * past;
+}
+
+// Where a material's reflections show, from 0 to 1 for each colour.
+fn reflection_mask(base_alpha: f32, bump_alpha: f32, highlight_mask: f32, gloss_texel: vec4<f32>) -> vec3<f32> {
+    let source = u32(material.alpha.w);
+    var mask = vec3<f32>(1.0);
+    if (source == MASK_TEXTURE) {
+        mask = gloss_texel.rgb;
+    } else if (source == MASK_INVERSE_BASE_ALPHA) {
+        mask = vec3<f32>(1.0 - base_alpha);
+    } else if (source == MASK_BASE_ALPHA) {
+        mask = vec3<f32>(base_alpha);
+    } else if (source == MASK_BUMP_ALPHA) {
+        mask = vec3<f32>(bump_alpha);
+    } else if (source == MASK_PHONG) {
+        mask = vec3<f32>(highlight_mask);
+    }
+    if ((u32(material.alpha.z) & FLAG_INVERT_MASK) != 0u) {
+        mask = vec3<f32>(1.0) - mask;
+    }
+    return mask;
+}
+
+// The highlights and reflections a model's material adds to its colour, as the engine's
+// skin and VertexLitGeneric pixel shaders add them. `facing` is the cosine of the angle
+// the surface is seen at.
+fn glossed(lit: Lit, base: vec4<f32>, bump_alpha: f32, gloss_texel: vec4<f32>, normal: vec3<f32>, facing: f32) -> vec3<f32> {
+    let flags = u32(material.alpha.z);
+    let ranges = fresnel_ranges(facing);
+    let highlight_mask = select(bump_alpha, base.a, (flags & FLAG_BASE_ALPHA_MASK) != 0u);
+    var added = vec3<f32>(0.0);
+    if ((flags & FLAG_PHONG) != 0u) {
+        var specular = lit.specular * (highlight_mask * ranges * material.phong.y);
+        if ((flags & FLAG_RIM) != 0u) {
+            let grazing = clamp(1.0 - facing, 0.0, 1.0);
+            let edge = mix(1.0, gloss_texel.a, material.fresnel.w) * grazing * grazing * grazing * grazing;
+            specular = max(specular, lit.rim * edge);
+            specular = specular + lit.ambient * material.phong.w * clamp(edge * normal.z, 0.0, 1.0);
+        }
+        var tint = material.phong_tint.rgb;
+        if ((flags & FLAG_ALBEDO_TINT) != 0u) {
+            tint = mix(vec3<f32>(1.0), base.rgb, gloss_texel.g);
+        }
+        added = specular * tint;
+    }
+    if ((flags & FLAG_REFLECTS) != 0u) {
+        let mask = reflection_mask(base.a, bump_alpha, highlight_mask, gloss_texel);
+        var reflection = lit.around * SURROUNDINGS * mix(1.0, ranges, material.phong_tint.w) * mask * material.reflection_tint.rgb;
+        reflection = mix(reflection, reflection * reflection, material.reflection_look.x);
+        let grey = vec3<f32>(dot(reflection, vec3<f32>(0.299, 0.587, 0.114)));
+        added = added + mix(grey, reflection, material.reflection_look.y);
+    }
+    return added;
 }
 
 // The light baked into a face's luxels at a point on it, filtered between the four
@@ -475,10 +663,20 @@ fn tonemap(color: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let texel = textureSample(face_texture, face_sampler, input.uv);
+    let bump_texel = textureSample(bump_texture, face_sampler, input.uv);
+    let gloss_texel = textureSample(gloss_texture, face_sampler, input.uv);
+    let world_x = dpdx(input.world);
+    let world_y = dpdy(input.world);
+    let uv_x = dpdx(input.uv);
+    let uv_y = dpdy(input.uv);
     if (input.alpha.x > 0.0 && texel.a < input.alpha.x) {
         discard;
     }
-    let base = texel.rgb * input.tint.rgb;
+    var albedo = texel.rgb;
+    if (input.model > 0.5) {
+        albedo = mix(albedo, albedo * material.color.rgb, select(1.0, texel.a, material.color.w > 0.5));
+    }
+    let base = albedo * input.tint.rgb;
     let flags = u32(material.alpha.z);
     var color = base;
     if ((flags & FLAG_UNLIT) == 0u) {
@@ -486,13 +684,32 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
         if (!front) {
             normal = -normal;
         }
+        let shiny = input.model > 0.5 && (flags & (FLAG_PHONG | FLAG_REFLECTS)) != 0u;
+        var gloss = no_gloss();
+        var facing = 1.0;
+        if (shiny) {
+            if ((flags & FLAG_BUMPED) != 0u && (flags & FLAG_BASE_ALPHA_MASK) == 0u) {
+                normal = bumped(normal, bump_texel.xyz * 2.0 - 1.0, world_x, world_y, uv_x, uv_y);
+            }
+            let toward_eye = normalize(frame.eye.xyz - input.world);
+            facing = dot(normal, toward_eye);
+            gloss.on = true;
+            gloss.wrap = (flags & FLAG_PHONG) != 0u;
+            gloss.reflected = 2.0 * normal * facing - toward_eye;
+            gloss.exponent = select(1.0 + 149.0 * gloss_texel.r, material.phong.x, material.phong.x >= 0.0);
+            gloss.rim_exponent = material.phong.z;
+        }
         let lightmap = baked(input.face, input.world);
-        color = base * (gather(input.world, normal, input.model > 0.5, lightmap.w > 0.5) + lightmap.rgb);
+        let lit = gather(input.world, normal, input.model > 0.5, lightmap.w > 0.5, gloss);
+        color = base * (lit.diffuse + lightmap.rgb);
         if ((flags & FLAG_SELF_ILLUM) != 0u && (frame.options.x & 2u) != 0u) {
             color = mix(color, base * material.self_illum.rgb, texel.a);
         }
         if ((flags & FLAG_EMISSIVE) != 0u && (frame.options.x & 4u) != 0u) {
             color = max(color, base * material.emissive.rgb);
+        }
+        if (shiny) {
+            color = color + glossed(lit, vec4<f32>(base, texel.a), bump_texel.a, gloss_texel, normal, facing);
         }
         color = tonemap(color);
     }

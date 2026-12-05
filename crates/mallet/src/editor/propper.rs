@@ -188,6 +188,8 @@ pub struct PropperBuild {
     /// What the user should know about the build, such as a material that was not found.
     pub notes: Vec<String>,
     options: PropperOptions,
+    /// The tab of the map the models were built from.
+    tab: u64,
 }
 
 /// A running or finished run of the model compiler.
@@ -257,7 +259,9 @@ impl Editor {
             return Err("give the model a path and name first".to_owned());
         }
         if base.contains(' ') {
-            notes.push("Spaces in the model name were written as underscores, which the model compiler needs.".to_owned());
+            notes.push(
+                "Spaces in the model name were written as underscores, which the model compiler needs.".to_owned(),
+            );
         }
         let base = base.replace(' ', "_");
         let folder = in_folder(&game_dir, &expand(&options.source_dir));
@@ -270,7 +274,11 @@ impl Editor {
         let mut models = Vec::new();
         let many = units.len() > 1;
         for (number, unit) in units.iter().enumerate() {
-            let wanted = if many { format!("{base}_{}", number + 1) } else { base.clone() };
+            let wanted = if many {
+                format!("{base}_{}", number + 1)
+            } else {
+                base.clone()
+            };
             let name = free_name(&game_dir, &wanted, options.suffix_existing, &mut taken);
             let file = name.rsplit('/').next().unwrap_or(&name).to_owned();
             let source = self.unit_source(unit, options, &loader, &mut looks)?;
@@ -281,8 +289,15 @@ impl Editor {
             let mut directories: Vec<String> = Vec::new();
             let mut names: BTreeMap<String, String> = BTreeMap::new();
             for material in source.primitives.keys() {
-                let (directory, short) =
-                    self.model_material(material, &source, options, &material_dir, &loader, &game_dir, &mut notes)?;
+                let (directory, short) = self.model_material(
+                    material,
+                    &source,
+                    options,
+                    &material_dir,
+                    &loader,
+                    &game_dir,
+                    &mut notes,
+                )?;
                 if !directories.contains(&directory) {
                     directories.push(directory);
                 }
@@ -335,7 +350,11 @@ impl Editor {
                 model: format!("models/{name}.mdl"),
                 origin: source.origin,
                 owners: unit.owners.clone(),
-                triangles: source.primitives.values().map(|primitive| primitive.indices.len() / 3).sum(),
+                triangles: source
+                    .primitives
+                    .values()
+                    .map(|primitive| primitive.indices.len() / 3)
+                    .sum(),
                 collision_pieces: source.pieces.len(),
             });
         }
@@ -349,6 +368,7 @@ impl Editor {
             folder,
             notes,
             options: options.clone(),
+            tab: self.tab_ids[self.active_tab],
         }))
     }
 
@@ -407,7 +427,11 @@ impl Editor {
             .tool_path(ToolKind::Studiomdl)
             .ok_or_else(|| ToolKind::Studiomdl.missing())?;
         let game_dir = self.game_dir().ok_or("choose a game folder first")?.to_path_buf();
-        Ok((program, game_dir, build.models.iter().map(|model| model.qc.clone()).collect()))
+        Ok((
+            program,
+            game_dir,
+            build.models.iter().map(|model| model.qc.clone()).collect(),
+        ))
     }
 
     /// Checks the compiled models are there, then, when the build asked for it, puts an
@@ -429,6 +453,11 @@ impl Editor {
         if !build.options.create_entity {
             self.message = format!("Compiled {count} {noun}");
             return Ok(());
+        }
+        if self.tab_ids[self.active_tab] != build.tab {
+            return Err(format!(
+                "compiled {count} {noun}, but left the map alone: the map they were built from is not the open tab"
+            ));
         }
         let mut steps = 0;
         let mut placed = Vec::new();
@@ -465,7 +494,11 @@ impl Editor {
                 ("model".to_owned(), model.model.clone()),
                 ("angles".to_owned(), "0 0 0".to_owned()),
             ];
-            placed.push(Owner::Entity(self.create_entity(&build.options.classname, model.origin, &keys)?));
+            placed.push(Owner::Entity(self.create_entity(
+                &build.options.classname,
+                model.origin,
+                &keys,
+            )?));
             steps += 2;
         }
         if let Some(document) = self.document.as_mut() {
@@ -527,7 +560,11 @@ impl Editor {
             [Owner::Entity(id)] => vmf.entity_by_id(*id).and_then(Entity::origin),
             _ => None,
         };
-        let center = if bounds.is_empty() { DVec3::ZERO } else { bounds.center() };
+        let center = if bounds.is_empty() {
+            DVec3::ZERO
+        } else {
+            bounds.center()
+        };
         let origin = match options.origin {
             PropperOrigin::Auto => lone_entity.unwrap_or(center),
             PropperOrigin::Center => center,
@@ -558,7 +595,6 @@ impl Editor {
             smooth_normals(&mut primitives, options.smoothing);
         }
         let mut model_surfaces: HashMap<String, usize> = HashMap::new();
-        let mut illum = None;
         for mesh in self.owned_meshes(&unit.owners) {
             let Some((model, transform)) = self.mesh_model(mesh) else {
                 continue;
@@ -575,23 +611,29 @@ impl Editor {
                     *model_surfaces.entry(details.surface_prop).or_default() += 1;
                 }
             }
-            if illum.is_none() {
-                illum = entity
-                    .get("lightingorigin")
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .and_then(|name| named_entities(vmf, name).into_iter().find_map(Entity::origin));
-            }
         }
+        let illum = unit
+            .owners
+            .iter()
+            .filter_map(|owner| match owner {
+                Owner::Entity(id) => vmf.entity_by_id(*id)?.get("lightingorigin"),
+                Owner::Solid(_) => None,
+            })
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .find_map(|name| named_entities(vmf, name).into_iter().find_map(Entity::origin));
         let surfaceprop = if !options.surfaceprop.trim().is_empty() {
             options.surfaceprop.trim().to_owned()
         } else {
             let mut by_area: Vec<(&String, &f64)> = areas.iter().collect();
             by_area.sort_by(|a, b| b.1.total_cmp(a.1).then(a.0.cmp(b.0)));
-            let from_brushes = by_area
-                .into_iter()
-                .find_map(|(material, _)| flat_material(loader, material, 0)?.get("$surfaceprop").map(str::to_owned));
-            let mut by_count: Vec<(&String, &usize)> = model_surfaces.iter().filter(|(name, _)| !name.is_empty()).collect();
+            let from_brushes = by_area.into_iter().find_map(|(material, _)| {
+                flat_material(loader, material, 0)?
+                    .get("$surfaceprop")
+                    .map(str::to_owned)
+            });
+            let mut by_count: Vec<(&String, &usize)> =
+                model_surfaces.iter().filter(|(name, _)| !name.is_empty()).collect();
             by_count.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             from_brushes
                 .or_else(|| by_count.first().map(|(name, _)| (*name).clone()))
@@ -717,7 +759,9 @@ impl Editor {
             return Ok((own_directory.to_owned(), short.to_owned()));
         }
         let Some(mut block) = flat_material(loader, material, 0) else {
-            notes.push(format!("The material {material} was not found, so the model will show it as missing."));
+            notes.push(format!(
+                "The material {material} was not found, so the model will show it as missing."
+            ));
             return Ok((own_directory.to_owned(), short.to_owned()));
         };
         let changed = convert_material(&mut block, options);
@@ -792,7 +836,11 @@ fn free_name(game_dir: &Path, wanted: &str, avoid_existing: bool, taken: &mut BT
 /// The entities with a targetname, ignoring case.
 fn named_entities<'a>(vmf: &'a Vmf, name: &str) -> Vec<&'a Entity> {
     vmf.all_entities()
-        .filter(|entity| entity.get("targetname").is_some_and(|own| own.trim().eq_ignore_ascii_case(name)))
+        .filter(|entity| {
+            entity
+                .get("targetname")
+                .is_some_and(|own| own.trim().eq_ignore_ascii_case(name))
+        })
         .collect()
 }
 
@@ -874,7 +922,8 @@ fn flat_material(loader: &MaterialLoader, material: &str, depth: usize) -> Optio
 fn convert_material(block: &mut Block, options: &PropperOptions) -> bool {
     let before = block.clone();
     let shader = block.name.to_ascii_lowercase();
-    let lightmapped = shader == "lightmappedgeneric" || shader == "worldvertextransition" || shader.starts_with("water");
+    let lightmapped =
+        shader == "lightmappedgeneric" || shader == "worldvertextransition" || shader.starts_with("water");
     if options.rename_shaders && lightmapped {
         block.name = "VertexLitGeneric".to_owned();
         for item in &mut block.items {
@@ -911,7 +960,11 @@ fn reference_smd(primitives: &BTreeMap<String, Primitive>, names: &BTreeMap<Stri
                 let [x, y, z] = primitive.positions[index];
                 let [nx, ny, nz] = primitive.normals[index];
                 let [u, v] = primitive.uvs[index];
-                let _ = writeln!(out, "0 {x:.6} {y:.6} {z:.6} {nx:.6} {ny:.6} {nz:.6} {u:.6} {:.6}", 1.0 - v);
+                let _ = writeln!(
+                    out,
+                    "0 {x:.6} {y:.6} {z:.6} {nx:.6} {ny:.6} {nz:.6} {u:.6} {:.6}",
+                    1.0 - v
+                );
             }
         }
     }
@@ -957,8 +1010,38 @@ fn smd_header() -> String {
     "version 1\nnodes\n0 \"root\" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\ntriangles\n".to_owned()
 }
 
-/// Runs the model compiler on each QC file in turn, adding what it prints to `log`.
+/// Runs the model compiler on each QC file in turn, adding what it prints to `log`. When
+/// the 64-bit compiler fails and the game has a 32-bit one beside it, that one is tried,
+/// as some games ship a 64-bit compiler that does not work.
 fn run_compiler(program: &Path, game_dir: &Path, files: &[PathBuf], log: &Mutex<Vec<String>>) -> Result<(), String> {
+    let first = run_compiler_once(program, game_dir, files, log);
+    let other = program
+        .parent()
+        .filter(|folder| {
+            folder
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("win64") || name.eq_ignore_ascii_case("x64"))
+        })
+        .and_then(Path::parent)
+        .zip(program.file_name())
+        .map(|(folder, name)| folder.join(name))
+        .filter(|other| other.is_file());
+    match (first, other) {
+        (Err(error), Some(other)) => {
+            lock(log).push(format!("{error}. Trying the 32-bit compiler, {}.", other.display()));
+            run_compiler_once(&other, game_dir, files, log)
+        }
+        (first, _) => first,
+    }
+}
+
+/// Runs one model compiler on each QC file in turn.
+fn run_compiler_once(
+    program: &Path,
+    game_dir: &Path,
+    files: &[PathBuf],
+    log: &Mutex<Vec<String>>,
+) -> Result<(), String> {
     for file in files {
         lock(log).push(format!(
             "> {} -game \"{}\" -nop4 \"{}\"",

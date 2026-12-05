@@ -22,8 +22,8 @@ pub use error::ContentError;
 pub use fgd::{default_fgd, fgd_folders, Choice, ClassKind, EntityClass, GameData, Port, Property};
 pub use filesystem::{mounted_games, GameFile, GameFs, Source, SourceKind};
 pub use material::{
-    parallel_map, AlphaMode, Material, MaterialDetails, MaterialInfo, MaterialLoader, Materials, SpriteLook,
-    SpriteOrientation, Surface, Texture, TextureTransform, Water,
+    parallel_map, AlphaMode, Gloss, GlossMaps, Material, MaterialDetails, MaterialInfo, MaterialLoader, Materials,
+    Phong, Reflection, ReflectionMask, Rim, SpriteLook, SpriteOrientation, Surface, Texture, TextureTransform, Water,
 };
 pub use model::{
     load_model, load_model_variant, prop_traits, BodyGroup, Model, ModelDetails, ModelMesh, ModelVariant, ModelVertex,
