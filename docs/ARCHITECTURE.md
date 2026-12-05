@@ -872,6 +872,17 @@ mouse is down and applying one edit on release. `display_overlay` puts
 `Editor::shown_cordon` in `Overlay::cordon`, which all four draw paths outline; being
 part of the overlay, it invalidates the cached view images by itself.
 
+While the cordon is on, the scene holds no mesh for what is outside it, the same way it
+holds none for hidden objects, so drawing, picking and the lighting preview need no
+filter of their own. `Scene::build_within` takes the box from
+`cordon::active_bounds` and skips world brushes that miss it, brush entities none of
+whose brushes reach it, point entities, overlays and decals whose origin is outside it,
+and `Editor::build_scene` places only the instances inside it. `Scene::patch` applies the
+same test, after widening `Touched` to the brush entity of every touched brush
+(`with_brush_owners`), because a brush entity is shown or left out whole. An
+`Edit::SetCordons` reports no `Touched`, which makes `update_scene` build the scene anew
+whenever the cordon changes, also by undo.
+
 ## Compiling
 
 `compile` turns a `Preset` (a list of `Step`s with options from a per-tool catalog,

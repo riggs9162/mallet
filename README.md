@@ -914,7 +914,11 @@ and tested in seconds while the rest of the map waits.
   Mallet edits the first cordon of a map; further cordons from Hammer++ are kept as they
   are and left out of the compile.
 
-Objects outside the cordon stay visible in the views; Hammer hides them.
+While the cordon is on, the views show only what a cordoned compile would take, as in
+Hammer: brushes and entities outside the box are neither drawn nor picked, and the
+contents of instances outside it are left out too. Move something across the box and it
+appears or disappears at once. Switch the cordon off to see the whole map again. The
+counts in the status bar are always those of the whole map.
 
 ### Packing content
 

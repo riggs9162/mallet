@@ -131,7 +131,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [ ] Auto VisGroups from the FGD's `@AutoVisGroup` lists, and hiding new objects that fall into a hidden auto VisGroup. Hammer
 - [ ] "Hidden objects too" in Replace Textures, which is greyed out until hiding exists. Hammer
 - [x] Cordon tool: toggle cordon, edit cordon bounds, compile only inside the cordon. Hammer
-- [ ] Hide the objects outside an active cordon in the views. Hammer
+- [x] Hide the objects outside an active cordon in the views. Hammer
 - [ ] Several named cordons at once that stock VBSP can compile. H++
 - [ ] Draw `func_instance` contents in place, tinted or normal, and hide all instances. Hammer
 - [ ] Collapse an instance into the map, and Edit Instance (open its VMF in a tab). Hammer
