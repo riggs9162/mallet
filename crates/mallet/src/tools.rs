@@ -26,7 +26,7 @@ use crate::face_pick::PickMode;
 use crate::faces::{FaceChange, FaceInfo, FaceValues};
 use crate::input::{self, InputFrame};
 use crate::mcp::ToolResult;
-use crate::editor::{PropperOptions, PropperOrigin, PropperSkin, PropperSwap};
+use crate::editor::{AtlasFormat, PropperOptions, PropperOrigin, PropperSkin, PropperSwap};
 use crate::gltf_export::{GltfOptions, GltfOrigin};
 use crate::prop_brushes::{PropBrushOptions, PropShape};
 use mallet_vmf::texture::Justify;
@@ -346,6 +346,13 @@ fn editor_definitions() -> Value {
                 "cast_texture_shadows": { "type": "boolean" },
                 "displacement_collision": { "type": "boolean" },
                 "keep_lods": { "type": "boolean", "description": "Keep the levels of detail of the props that go into the model. Default true." },
+                "atlas": { "type": "boolean", "description": "Bake every material of the model into one texture with texture coordinates of its own, so it takes one draw call and VRAD can light it with a lightmap. Leaves out levels of detail and skins." },
+                "atlas_width": { "type": "integer", "description": "A power of two; default 1024." },
+                "atlas_height": { "type": "integer", "description": "A power of two; default 1024." },
+                "atlas_format": { "type": "string", "enum": ["dxt1", "dxt5", "rgb888", "rgba8888"], "description": "dxt5 and rgba8888 keep alpha. Default dxt1." },
+                "atlas_padding": { "type": "integer", "description": "Pixels between the pieces of the atlas; default 4." },
+                "atlas_bilinear": { "type": "boolean" },
+                "atlas_old_algorithm": { "type": "boolean", "description": "Lay pieces out as their textures are instead of at an even texel size." },
                 "skins": {
                     "type": "array",
                     "description": "The model's extra skins, after the one it is built with: each an object from a material the model uses to the material that skin shows instead, such as {\"brick/brickfloor001a\": \"brick/brickwall001a\"}.",
@@ -2322,6 +2329,21 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             flag("cast_texture_shadows", &mut options.cast_texture_shadows)?;
             flag("displacement_collision", &mut options.displacement_collision)?;
             flag("keep_lods", &mut options.keep_lods)?;
+            flag("atlas", &mut options.atlas)?;
+            flag("atlas_bilinear", &mut options.atlas_bilinear)?;
+            flag("atlas_old_algorithm", &mut options.atlas_old_algorithm)?;
+            let pixels = |key: &str, slot: &mut u32| -> Result<(), String> {
+                if let Some(value) = optional_number(args, key)? {
+                    *slot = value.clamp(0.0, 8192.0) as u32;
+                }
+                Ok(())
+            };
+            pixels("atlas_width", &mut options.atlas_width)?;
+            pixels("atlas_height", &mut options.atlas_height)?;
+            pixels("atlas_padding", &mut options.atlas_padding)?;
+            if let Some(format) = optional_string(args, "atlas_format")? {
+                options.atlas_format = AtlasFormat::parse(format)?;
+            }
             if let Some(skins) = args.get("skins").filter(|skins| !skins.is_null()) {
                 let wrong = "\"skins\" must be an array of objects from material to material";
                 for skin in skins.as_array().ok_or(wrong)? {
