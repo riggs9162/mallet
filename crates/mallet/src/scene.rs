@@ -21,6 +21,7 @@ use mallet_vmf::sound::MapSounds;
 use mallet_vmf::{parse_vec3, Entity, Side, Solid, TexAxis, Vmf};
 
 use crate::instances::{InstanceProblem, Placed, PlacedInstance};
+use crate::rope::{self, Rope};
 use crate::view2d::Axis2D;
 use crate::world_text::WorldText;
 
@@ -1044,6 +1045,7 @@ impl Scene {
         });
         scene.meshes = meshes.into_iter().flatten().collect();
         scene.add_decals(vmf, game_data, decals);
+        scene.add_ropes(vmf, game_data, decals);
         let mut faces = 0u32;
         for mesh in &mut scene.meshes {
             scene.bounds.add_bounds(&mesh.bounds);
@@ -1073,6 +1075,22 @@ impl Scene {
         let added = map_many(&entities, |entity| {
             picture_mesh(entity, brushes, by_side.as_ref(), game_data, sizes)
         });
+        self.meshes.extend(added.into_iter().flatten());
+    }
+
+    /// Adds what the map's ropes hang: for each `move_rope` and `keyframe_rope` the
+    /// rope to the entity its `NextKey` names, as [`Rope`] describes it. `sizes` gives
+    /// the size of each rope texture.
+    fn add_ropes(&mut self, vmf: &Vmf, game_data: Option<&GameData>, sizes: &DecalSizes) {
+        let entities: Vec<&Entity> = vmf
+            .entities()
+            .filter(|entity| rope::is_rope(entity) && self.shows_entity(entity))
+            .collect();
+        if entities.is_empty() {
+            return;
+        }
+        let ends = rope::Ends::of(vmf);
+        let added = map_many(&entities, |entity| rope_mesh(entity, &ends, game_data, sizes));
         self.meshes.extend(added.into_iter().flatten());
     }
 
@@ -1385,9 +1403,24 @@ impl Scene {
                 stale.push((None, Some(entity)));
             }
         }
+        let ends = (!touched.entities.is_empty() && vmf.entities().any(rope::is_rope)).then(|| rope::Ends::of(vmf));
+        if let Some(ends) = &ends {
+            let unsettled = vmf.entities().filter(|entity| rope::is_rope(entity)).filter_map(|entity| {
+                let id = entity.id().filter(|id| !touched.entities.contains(id))?;
+                let at = pictures.get(&id).copied();
+                let hung = Rope::read(entity, ends).filter(|_| self.shows_entity(entity));
+                let settled = match (&hung, at) {
+                    (Some(rope), Some(at)) => rope.spans(&self.meshes[at]),
+                    (None, None) => true,
+                    _ => false,
+                };
+                (!settled).then_some((at, Some(entity)))
+            });
+            stale.extend(unsettled);
+        }
         let cordon = self.cordon.clone();
         let pictured = |entity: &&Entity| {
-            (is_overlay(entity) || is_decal(entity))
+            (is_overlay(entity) || is_decal(entity) || rope::is_rope(entity))
                 && (cordon.is_empty() || mallet_vmf::cordon::entity_reaches(entity, &cordon))
         };
         let by_side = stale
@@ -1395,9 +1428,10 @@ impl Scene {
             .any(|(_, entity)| entity.is_some_and(is_overlay))
             .then(|| faces_by_side(&self.meshes));
         for (at, entity) in stale {
-            let picture = entity
-                .filter(pictured)
-                .and_then(|entity| picture_mesh(entity, &self.meshes, by_side.as_ref(), game_data, sizes));
+            let picture = entity.filter(pictured).and_then(|entity| match &ends {
+                Some(ends) if rope::is_rope(entity) => rope_mesh(entity, ends, game_data, sizes),
+                _ => picture_mesh(entity, &self.meshes, by_side.as_ref(), game_data, sizes),
+            });
             self.put(at, picture, &mut step);
         }
         self.entity_count = vmf.entities().count();
@@ -2735,6 +2769,19 @@ fn picture_mesh(
     let class = game_data.and_then(|data| data.class(entity.classname()));
     let color = entity.editor_color().or_else(|| class.and_then(|class| class.color));
     Some(decal_mesh(entity, material, &placed, pieces, to_color(color)))
+}
+
+/// The mesh of the rope `entity` hangs towards the entity its `NextKey` names, which
+/// `ends` finds; `None` for an entity that hangs none.
+fn rope_mesh(
+    entity: &Entity,
+    ends: &rope::Ends,
+    game_data: Option<&GameData>,
+    sizes: &DecalSizes,
+) -> Option<WireMesh> {
+    let class = game_data.and_then(|data| data.class(entity.classname()));
+    let color = entity.editor_color().or_else(|| class.and_then(|class| class.color));
+    Rope::read(entity, ends)?.mesh(entity, sizes, to_color(color))
 }
 
 /// The pieces of an overlay on the faces its `sides` key lists.

@@ -48,6 +48,7 @@ mod problems;
 mod prop_brushes;
 mod properties;
 mod render3d;
+mod rope;
 mod scene;
 mod sheet;
 mod shell;
