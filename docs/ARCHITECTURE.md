@@ -646,6 +646,27 @@ positions. The halves of a cut sample the same places along the cut, so they mee
 A face left with three or five corners makes the brush's clip fail with
 `ClipError::Displacement`. Carve still refuses displacement brushes.
 
+Carve cuts a brush along the sides of the box around the carver first and then shares what
+is left inside the box between the carver's faces. The box runs along the world's axes,
+except around a carver that is itself a box turned off them, which it matches (`Frame` in
+`mallet-vmf/src/carve.rs`), so a turned box leaves three pieces around a doorway as a
+square one does.
+
+Carve with Props (`Editor::carve_with_props`) carves with shapes that are no brushes of the
+map. Each selected prop gives the corner points of its convex shapes: the box around the
+model as drawn, turned and scaled with the prop (`Editor::prop_box`), or the pieces of its
+collision model. `Carver::from_points` turns a point set into a carver whose cuts take the
+cut brush's own material. A brush is cut only when the model itself reaches into it: a
+probe carver, the model's box drawn in by a unit, must take something out of it, so a
+door standing a hair deep in its floor leaves the floor alone while padding and snapping
+only widen the hole. For each brush that is cut, `through_points` stretches the shapes
+along the direction in which that brush is thinnest, read from its faces, until they pass
+right through it, unless either side lies more than 64 units away. A box whose edges run
+along the world's axes has each side moved onto the coarsest grid line within 2 units,
+trying the grid and then its halves down to whole units. The pieces go through the same
+loop as Carve's (`carve_brushes`), which renumbers their sides and points overlays at the
+faces theirs became.
+
 `mallet_vmf::lightmap` also holds the displacement lightmap limit. VBSP sizes a
 displacement's lightmap by its edges, not its texture axes (`CalcLuxelCoords` in the SDK's
 `builddisp.cpp`): along each direction, the longer of the two opposite edges divided by the
@@ -1579,6 +1600,7 @@ Tools:
 | `list_visgroups`, `create_visgroup`, `move_selection_to_visgroup`, `set_visgroup_visible`, `edit_visgroup`, `delete_visgroup`, `select_visgroup` | Hammer's VisGroups: list the user's and the automatic groups, make a group from the selection, move objects in and out, show and hide groups, rename, recolour and remove them, and select their members |
 | `check_for_problems` | Hammer's Check for Problems, and props whose class loses their model, optionally fixing what it can |
 | `make_hollow`, `carve` | Hammer's Make Hollow and Carve: walls of a set width in place of the selected brushes, and their shape cut out of the brushes they overlap |
+| `carve_with_props` | Carve with Props: a hole that fits each selected prop, cut into the brushes it reaches into from the box around its model or from its collision model, carried through thin brushes unless told otherwise |
 | `clip_selection` | Cut the selected brushes along the plane through three points, keeping both halves, the front or the back, like the Clipping tool |
 | `create_entity` | Point entity of any class at a position, with extra keyvalues, like the Entity tool |
 | `create_overlay`, `create_decal` | Place an overlay or decal on a brush face, like the Overlay and Decal tools; overlays get their basis and the faces they reach filled in |
