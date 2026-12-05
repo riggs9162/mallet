@@ -93,6 +93,8 @@ impl MalletApp {
                 ui.checkbox(&mut export_options.textures, "Include textures");
                 ui.checkbox(&mut export_options.metres, "Scale to metres")
                     .on_hover_text("Sixteen units to the foot, as in the game. Off keeps one unit as one unit.");
+                ui.checkbox(&mut export_options.centred, "Center on origin")
+                    .on_hover_text("Puts the middle of the selection on the model's origin. Off keeps where it is in the map.");
             };
             ui.add_enabled_ui(editor.can_export_geometry(), |ui| {
                 ui.menu_button("Export Selection", export_menu)

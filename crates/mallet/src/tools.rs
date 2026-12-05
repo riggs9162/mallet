@@ -312,8 +312,15 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "export_selection",
-            "Export Selection: write the selected brushes, displacements and prop models as a glTF 2.0 file for              a modelling program or another engine, as one mesh with a primitive per material, textured as the              3D view shows it. A path ending .glb gives one binary file; .gltf gives text with a .bin and a              folder of PNG textures beside it. Y is up in the file. Textures are written unless textures is              false, and units are scaled to metres (0.01905 a unit) unless metres is false. Changes nothing in              the map.",
+            "Export Selection: write the selected brushes, displacements and prop models as a glTF 2.0 file for \
+             a modelling program or another engine, as one mesh with a primitive per material, textured as the \
+             3D view shows it. A path ending .glb gives one binary file; .gltf gives text with a .bin and a \
+             folder of PNG textures beside it. Y is up in the file. Textures are written unless textures is \
+             false, units are scaled to metres (0.01905 a unit) unless metres is false, and the middle of the \
+             geometry's box is put on the file's origin unless centred is false, which keeps map positions. \
+             Changes nothing in the map.",
             json!({
+                "centred": { "type": "boolean" },
                 "path": { "type": "string", "description": "Absolute path of the file, ending .glb or .gltf." },
                 "textures": { "type": "boolean" },
                 "metres": { "type": "boolean" }
@@ -2240,6 +2247,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             let options = GltfOptions {
                 textures: optional_flag(args, "textures")?.unwrap_or(defaults.textures),
                 metres: optional_flag(args, "metres")?.unwrap_or(defaults.metres),
+                centred: optional_flag(args, "centred")?.unwrap_or(defaults.centred),
             };
             let summary = editor.export_selection_gltf(&path, options)?;
             Ok(ToolResult::json(&json!({

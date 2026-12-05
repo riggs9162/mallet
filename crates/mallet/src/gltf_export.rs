@@ -42,6 +42,9 @@ pub struct GltfOptions {
     pub textures: bool,
     /// Scale Source units to metres, glTF's unit; otherwise one unit stays one unit.
     pub metres: bool,
+    /// Move the geometry so the middle of its box sits on the file's origin; otherwise it
+    /// stays where it is in the map.
+    pub centred: bool,
 }
 
 impl Default for GltfOptions {
@@ -49,6 +52,7 @@ impl Default for GltfOptions {
         Self {
             textures: true,
             metres: true,
+            centred: true,
         }
     }
 }
@@ -214,6 +218,9 @@ impl Editor {
         if primitives.is_empty() {
             return Err("select brushes, displacements or props to export first".to_owned());
         }
+        if options.centred {
+            centre(&mut primitives);
+        }
         for name in primitives.keys() {
             looks.entry(name.clone()).or_insert_with(|| match &loader {
                 Some(loader) if options.textures => loader.load_small(name, MAX_TEXTURE_SIDE),
@@ -332,6 +339,23 @@ fn add_model(primitives: &mut BTreeMap<String, Primitive>, model: &Model, transf
             } else {
                 primitive.indices.extend(corners);
             }
+        }
+    }
+}
+
+/// Moves the primitives so the middle of the box around all of them is at the origin.
+fn centre(primitives: &mut BTreeMap<String, Primitive>) {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for position in primitives.values().flat_map(|primitive| &primitive.positions) {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(position[axis]);
+            max[axis] = max[axis].max(position[axis]);
+        }
+    }
+    for position in primitives.values_mut().flat_map(|primitive| &mut primitive.positions) {
+        for axis in 0..3 {
+            position[axis] -= (min[axis] + max[axis]) * 0.5;
         }
     }
 }
