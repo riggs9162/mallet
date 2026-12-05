@@ -817,6 +817,7 @@ impl MalletApp {
             Action::Compile => self.run_map(editor),
             Action::TieToEntity => self.tie_to_entity(editor),
             Action::MakeHollow => self.open_hollow_dialog(editor),
+            Action::Propper => self.toggle_propper(),
             Action::GoToBrush => self.open_go_to_brush(),
             Action::SoundBrowser => editor.sound_browser_open = !editor.sound_browser_open,
             Action::GoToCoordinates => self.open_go_to_point(editor),

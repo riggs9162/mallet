@@ -105,6 +105,8 @@ pub struct Config {
     pub discord: DiscordOptions,
     pub updates: UpdateOptions,
     pub transform: TransformOptions,
+    /// What the Propper window was last set to.
+    pub propper: crate::editor::PropperOptions,
     pub lighting: LightingOptions,
     pub sound: SoundOptions,
 }

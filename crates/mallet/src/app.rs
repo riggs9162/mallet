@@ -25,6 +25,7 @@ mod options;
 mod paint_select;
 mod paste_special;
 mod problems_window;
+mod propper_window;
 mod properties;
 mod quit;
 mod recovery;
@@ -141,6 +142,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::TieToEntity,
     Action::MoveToWorld,
     Action::Carve,
+    Action::Propper,
     Action::Group,
     Action::Ungroup,
     Action::Compile,
@@ -377,6 +379,7 @@ pub struct MalletApp {
     tie_prompt: Option<entity_tools::TiePrompt>,
     /// The Make Hollow dialog and the wall width it remembers.
     hollow: brush_tools::HollowDialog,
+    propper: propper_window::PropperWindow,
     /// The Arch Properties dialog and the settings it remembers.
     arch: brush_tools::ArchDialog,
     /// Go to Brush Number, Go to Coordinates and Show Information.
@@ -475,6 +478,7 @@ impl MalletApp {
             status_bar_top: 0.0,
             tie_prompt: None,
             hollow: brush_tools::HollowDialog::default(),
+            propper: propper_window::PropperWindow::default(),
             arch: brush_tools::ArchDialog::default(),
             map_dialogs: map_dialogs::MapDialogs::default(),
             visgroups: visgroups::VisGroupsUi::default(),
@@ -867,6 +871,7 @@ impl MalletApp {
                     menu_item(ui, &self.keymap, "Make Hollow...", Action::MakeHollow, &mut chosen);
                     menu_item(ui, &self.keymap, "Tie to Entity", Action::TieToEntity, &mut chosen);
                     menu_item(ui, &self.keymap, "Move to World", Action::MoveToWorld, &mut chosen);
+                    menu_item(ui, &self.keymap, "Propper...", Action::Propper, &mut chosen);
                     ui.separator();
                     if ui
                         .button("Model Browser...")
@@ -2611,6 +2616,7 @@ impl MalletApp {
         self.recovery_window(ctx, editor);
         self.tie_prompt_window(ctx, editor);
         self.hollow_window(ctx, editor);
+        self.propper_window(ctx, editor);
         self.arch_window(ctx, editor);
         self.map_dialogs(ctx, editor);
         self.visgroup_windows(ctx, editor);

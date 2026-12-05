@@ -54,6 +54,7 @@ mod groups;
 mod hollow;
 mod leak;
 mod primitives;
+mod propper;
 mod sculpt;
 mod selection_history;
 mod views;
@@ -73,6 +74,7 @@ pub use displacements::{
 };
 pub use hollow::DEFAULT_HOLLOW_WIDTH;
 pub use primitives::DEFAULT_FACES;
+pub use propper::{PropperOptions, PropperOrigin, PropperState, PROPPER_VISGROUP};
 pub use visgroups::{GroupState, MoveOptions, UserGroupRow, VisGroupList};
 pub use sculpt::{SculptDirection, SculptSettings, SculptTool, DEFAULT_SCULPT_RADIUS};
 
@@ -524,6 +526,8 @@ pub struct Editor {
     pub compile_presets: Vec<Preset>,
     /// The running or last compile.
     pub compile_job: Option<CompileJob>,
+    /// Propper's built files and its run of the model compiler.
+    pub propper: PropperState,
     /// The file of the map the running or last compile is of, so its leak line is shown
     /// only on that map's tab.
     pub compile_map: Option<PathBuf>,
@@ -700,6 +704,7 @@ impl Default for Editor {
             config: Config::default(),
             compile_presets: crate::compile::load_presets(),
             compile_job: None,
+            propper: PropperState::default(),
             compile_map: None,
             compile_open: false,
             compile_tab: None,

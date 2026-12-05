@@ -1,0 +1,314 @@
+//! The Propper window: Hammer++'s Propper++ settings, the Build and Compile buttons and
+//! what the model compiler printed.
+
+use eframe::egui;
+
+use super::compile_window::open_folder;
+use super::MalletApp;
+use crate::config::ToolKind;
+use crate::editor::{Editor, PropperOptions, PropperOrigin, PROPPER_VISGROUP};
+
+/// Width of the window's text fields.
+const FIELD_WIDTH: f32 = 300.0;
+
+/// Height of the compiler output's list.
+const LOG_HEIGHT: f32 = 150.0;
+
+/// The Propper window's state. Its settings live in the config, so they are kept
+/// between runs.
+#[derive(Default)]
+pub(super) struct PropperWindow {
+    open: bool,
+    /// How the last Build or Compile went.
+    status: String,
+}
+
+/// What a button of the window asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Command {
+    BuildAndCompile,
+    Build,
+    Compile,
+    Explore,
+    Defaults,
+}
+
+impl MalletApp {
+    /// Opens the Propper window, or closes it when it is open.
+    pub(super) fn toggle_propper(&mut self) {
+        self.propper.open = !self.propper.open;
+    }
+
+    /// The Propper window. Also follows the model compiler while the window is closed,
+    /// so a compile started before closing it still ends up in the map.
+    pub(super) fn propper_window(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        if let Some(outcome) = editor.propper_poll() {
+            self.propper.status = match outcome {
+                Ok(()) => editor.message.clone(),
+                Err(error) => error,
+            };
+        }
+        let running = editor.propper.job.as_ref().is_some_and(|job| job.running());
+        if running {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if !self.propper.open {
+            return;
+        }
+        let mut open = true;
+        let mut command = None;
+        let before = editor.config.propper.clone();
+        let models = editor.propper_model_count();
+        let built = editor.propper.build.is_some();
+        let compiler = editor.tool_path(ToolKind::Studiomdl);
+        let log = match &editor.propper.job {
+            Some(job) => job.log(),
+            None => editor.propper.log.clone(),
+        };
+        let status = &self.propper.status;
+        egui::Window::new("Propper")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                let options = &mut editor.config.propper;
+                match models {
+                    0 => ui.label("Select the brushes, displacements and props to turn into a model."),
+                    1 => ui.label("The selection becomes one model."),
+                    count => ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        format!(
+                            "The selection becomes {count} models, one for each group, brush entity and loose \
+                             object, named with _1, _2 and so on. Group it first to get one model."
+                        ),
+                    ),
+                };
+                if compiler.is_none() {
+                    ui.colored_label(ui.visuals().error_fg_color, ToolKind::Studiomdl.missing());
+                }
+                ui.separator();
+                settings_grid(ui, options);
+                ui.separator();
+                toggles(ui, options);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let ready = models > 0 && !running;
+                    let both = ui.add_enabled(ready && compiler.is_some(), egui::Button::new("Build + Compile"));
+                    if both.on_hover_text("Write the model's files, compile them and put the model in the map.").clicked() {
+                        command = Some(Command::BuildAndCompile);
+                    }
+                    let build = ui.add_enabled(ready, egui::Button::new("Build Only"));
+                    if build.on_hover_text("Write the QC and SMD files without compiling, to edit them by hand first.").clicked() {
+                        command = Some(Command::Build);
+                    }
+                    let compile = ui.add_enabled(built && !running && compiler.is_some(), egui::Button::new("Compile Only"));
+                    if compile.on_hover_text("Compile the files of the last build as they are on disk now.").clicked() {
+                        command = Some(Command::Compile);
+                    }
+                    let explore = ui.add_enabled(built, egui::Button::new("Explore"));
+                    if explore.on_hover_text("Open the folder with the QC and SMD files.").clicked() {
+                        command = Some(Command::Explore);
+                    }
+                    if ui.button("Defaults").on_hover_text("Put every setting back as it was at first.").clicked() {
+                        command = Some(Command::Defaults);
+                    }
+                    if running {
+                        ui.spinner();
+                    }
+                });
+                if !status.is_empty() {
+                    ui.label(status.as_str());
+                }
+                if !log.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .max_height(LOG_HEIGHT)
+                        .auto_shrink([false, true])
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            for line in &log {
+                                let lower = line.to_ascii_lowercase();
+                                let color = if lower.contains("error") {
+                                    ui.visuals().error_fg_color
+                                } else if lower.contains("warning") {
+                                    ui.visuals().warn_fg_color
+                                } else {
+                                    ui.visuals().text_color()
+                                };
+                                ui.label(egui::RichText::new(line).monospace().color(color));
+                            }
+                        });
+                }
+            });
+        if let Some(command) = command {
+            self.propper.status = match run(command, editor) {
+                Ok(status) => status,
+                Err(error) => error,
+            };
+        }
+        if editor.config.propper != before && !ctx.input(|input| input.pointer.any_down()) {
+            editor.save_config();
+        }
+        if !open {
+            self.propper.open = false;
+            editor.save_config();
+        }
+    }
+}
+
+/// Does what a button asks, and says how it went.
+fn run(command: Command, editor: &mut Editor) -> Result<String, String> {
+    let options = editor.config.propper.clone();
+    match command {
+        Command::BuildAndCompile => {
+            let notes = editor.propper_build(&options)?.notes.join(" ");
+            editor.propper_compile()?;
+            Ok(format!("Compiling... {notes}"))
+        }
+        Command::Build => {
+            let build = editor.propper_build(&options)?;
+            let noun = if build.models.len() == 1 { "model" } else { "models" };
+            Ok(format!(
+                "Built the files of {} {noun} in {}. {}",
+                build.models.len(),
+                build.folder.display(),
+                build.notes.join(" ")
+            ))
+        }
+        Command::Compile => {
+            editor.propper_compile()?;
+            Ok("Compiling...".to_owned())
+        }
+        Command::Explore => {
+            if let Some(build) = &editor.propper.build {
+                open_folder(&build.folder);
+            }
+            Ok(String::new())
+        }
+        Command::Defaults => {
+            editor.config.propper = PropperOptions::default();
+            Ok(String::new())
+        }
+    }
+}
+
+/// The settings with a value: names, folders, numbers and the origin.
+fn settings_grid(ui: &mut egui::Ui, options: &mut PropperOptions) {
+    let text = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str| {
+        ui.label(label);
+        ui.add(egui::TextEdit::singleline(value).desired_width(FIELD_WIDTH))
+            .on_hover_text(hint);
+        ui.end_row();
+    };
+    egui::Grid::new("propper settings").num_columns(2).show(ui, |ui| {
+        text(
+            ui,
+            "Model Path + Name",
+            &mut options.model,
+            "Under the game's models folder, without .mdl. $vmf stands for the map's name.",
+        );
+        ui.label("");
+        ui.checkbox(
+            &mut options.suffix_existing,
+            "Add incremental suffix if already existing MDL name is found",
+        )
+        .on_hover_text("Names the model _0, _1 and so on rather than writing over a model of that name.");
+        ui.end_row();
+        text(
+            ui,
+            "Source file directory",
+            &mut options.source_dir,
+            "Where the QC and SMD files go: in the game folder, or a full path. $vmf stands for the map's name.",
+        );
+        text(
+            ui,
+            "Material path",
+            &mut options.material_dir,
+            "Where the model's versions of brush materials go, under the game's materials folder.",
+        );
+        text(
+            ui,
+            "Entity name as physics mesh",
+            &mut options.physics,
+            "The name of an entity whose brushes are the collision model, $self for the selection itself, or blank \
+             for no collision.",
+        );
+        text(
+            ui,
+            "Entity classname",
+            &mut options.classname,
+            "The class of the entity that takes the selection's place.",
+        );
+        text(
+            ui,
+            "Surfaceprop",
+            &mut options.surfaceprop,
+            "Blank picks the surface property of the material covering the most area, or of the most common model.",
+        );
+        ui.label("Scale");
+        ui.horizontal(|ui| {
+            for (axis, value) in ["X", "Y", "Z"].into_iter().zip(&mut options.scale) {
+                ui.label(axis);
+                ui.add(egui::DragValue::new(value).speed(0.01).range(-100.0..=100.0));
+            }
+        })
+        .response
+        .on_hover_text("Scale along each axis. A negative value mirrors the model along it.");
+        ui.end_row();
+        text(
+            ui,
+            "Mass",
+            &mut options.mass,
+            "In kilograms. Blank lets the compiler work it out from the collision model.",
+        );
+        ui.label("Smoothing angle");
+        ui.add(egui::DragValue::new(&mut options.smoothing).speed(1.0).range(0.0..=180.0).suffix("°"))
+            .on_hover_text("Smooths brush faces that meet at less than this angle, for round shapes. 0 keeps them flat.");
+        ui.end_row();
+        ui.label("Origin");
+        egui::ComboBox::from_id_salt("propper origin")
+            .selected_text(options.origin.label())
+            .show_ui(ui, |ui| {
+                for origin in PropperOrigin::ALL {
+                    ui.selectable_value(&mut options.origin, origin, origin.label());
+                }
+            })
+            .response
+            .on_hover_text(
+                "Where the model's origin is. The first choice uses a single entity's own origin and the middle of \
+                 the selection otherwise, as Hammer++ does.",
+            );
+        ui.end_row();
+    });
+}
+
+/// The settings that are on or off, in two columns.
+fn toggles(ui: &mut egui::Ui, options: &mut PropperOptions) {
+    let move_label = format!("Move selection to '{PROPPER_VISGROUP}' visgroup");
+    ui.columns(2, |columns| {
+        let [left, right] = columns else { return };
+        left.checkbox(&mut options.relocate_materials, "Relocate materials")
+            .on_hover_text("Writes the model's versions of brush materials into the material path, leaving the originals alone.");
+        left.checkbox(&mut options.rename_shaders, "Rename shaders")
+            .on_hover_text("Turns LightmappedGeneric, WorldVertexTransition and Water materials into VertexLitGeneric, which models need.");
+        left.checkbox(&mut options.remove_bump, "Remove $bumpmap/$phong")
+            .on_hover_text("Lets static props be lit per vertex, which bump maps and Phong prevent in most games.");
+        left.checkbox(&mut options.concave, "$concave collision")
+            .on_hover_text("Keeps each brush as its own collision piece. Off wraps one hull around everything.");
+        left.checkbox(&mut options.remove_bad_faces, "Remove bad collision faces")
+            .on_hover_text("Has the compiler drop tiny and thin collision faces ($remove2d).");
+        left.checkbox(&mut options.displacement_collision, "Collision for displacements")
+            .on_hover_text("Gives each displacement a few convex collision pieces. Keep it off for large terrain.");
+        right
+            .checkbox(&mut options.skip_nodraw, "Skip nodraw faces")
+            .on_hover_text("Leaves nodraw, sky and tool faces out of what the model draws. They still count for collision.");
+        right
+            .checkbox(&mut options.create_entity, "Create entity after compile")
+            .on_hover_text("Puts an entity with the new model where the selection was.");
+        right
+            .add_enabled(options.create_entity, egui::Checkbox::new(&mut options.move_to_visgroup, move_label))
+            .on_hover_text("Keeps the selection in a hidden VisGroup once the model has taken its place. Off deletes it.");
+        right
+            .checkbox(&mut options.cast_texture_shadows, "$casttextureshadows")
+            .on_hover_text("Lets VRAD cast shadows through the model's see-through textures with -textureshadows.");
+    });
+}

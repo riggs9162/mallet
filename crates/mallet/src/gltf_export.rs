@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use glam::{DMat4, DVec3};
+use glam::{DMat3, DMat4, DVec3, DVec4};
 use mallet_content::vtf::Image;
 use mallet_content::{AlphaMode, Material, Model};
 use mallet_vmf::displacement::Surface;
@@ -91,11 +91,11 @@ pub struct GltfSummary {
 
 /// The triangles of one material.
 #[derive(Default)]
-struct Primitive {
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    uvs: Vec<[f32; 2]>,
-    indices: Vec<u32>,
+pub(crate) struct Primitive {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
 }
 
 impl Primitive {
@@ -107,23 +107,42 @@ impl Primitive {
     }
 }
 
-/// Turns Source space into glTF space.
+/// Takes the map's space into the space geometry is written in.
 #[derive(Clone, Copy)]
-struct Space {
-    scale: f64,
+pub(crate) struct Space {
+    matrix: DMat4,
+    normals: DMat3,
+    mirrored: bool,
 }
 
 impl Space {
-    fn point(self, point: DVec3) -> [f32; 3] {
-        Self::turn(point * self.scale)
+    /// A space that `matrix` takes the map's into. Normals keep square to their faces
+    /// under an uneven scale, and a mirroring matrix turns triangles back to face outward.
+    pub(crate) fn new(matrix: DMat4) -> Self {
+        let linear = DMat3::from_mat4(matrix);
+        Self {
+            matrix,
+            normals: linear.inverse().transpose(),
+            mirrored: linear.determinant() < 0.0,
+        }
+    }
+
+    /// glTF's space: Y up in place of Z, which is a turn, so triangles keep their facing.
+    fn gltf(scale: f64) -> Self {
+        Self::new(DMat4::from_cols(
+            DVec4::new(scale, 0.0, 0.0, 0.0),
+            DVec4::new(0.0, 0.0, -scale, 0.0),
+            DVec4::new(0.0, scale, 0.0, 0.0),
+            DVec4::W,
+        ))
+    }
+
+    pub(crate) fn point(self, point: DVec3) -> [f32; 3] {
+        self.matrix.transform_point3(point).as_vec3().to_array()
     }
 
     fn direction(self, direction: DVec3) -> [f32; 3] {
-        Self::turn(direction.normalize_or(DVec3::Z))
-    }
-
-    fn turn(vector: DVec3) -> [f32; 3] {
-        [vector.x as f32, vector.z as f32, -vector.y as f32]
+        (self.normals * direction).normalize_or(DVec3::Z).as_vec3().to_array()
     }
 }
 
@@ -206,9 +225,7 @@ impl Editor {
         if self.document.is_none() {
             return Err("no map is open".to_owned());
         }
-        let space = Space {
-            scale: if options.metres { UNIT_METRES } else { 1.0 },
-        };
+        let space = Space::gltf(if options.metres { UNIT_METRES } else { 1.0 });
         let loader = self.materials.as_ref().map(|materials| materials.loader());
         let mut looks: BTreeMap<String, Material> = BTreeMap::new();
         let mut primitives: BTreeMap<String, Primitive> = BTreeMap::new();
@@ -259,32 +276,37 @@ impl Editor {
     }
 
     /// The prop model a mesh shows, with where it stands; not an editor helper's.
-    fn mesh_model<'a>(&'a self, mesh: &'a WireMesh) -> Option<(&'a Model, DMat4)> {
+    pub(crate) fn mesh_model<'a>(&'a self, mesh: &'a WireMesh) -> Option<(&'a Model, DMat4)> {
         let instance = mesh.model.as_ref().filter(|instance| !instance.helper)?;
         let model = self.models.get(&instance.key)?.as_deref()?;
         Some((model, instance.transform))
     }
 }
 
+/// Whether a mesh is geometry of the map, not a decal, a sprite or text.
+pub(crate) fn drawn_geometry(mesh: &WireMesh) -> bool {
+    !mesh.decal && mesh.text.is_none()
+}
+
 /// Whether a mesh is selected geometry of the map, not a decal, a sprite or text.
 fn exportable(mesh: &WireMesh) -> bool {
-    mesh.selected && !mesh.decal && mesh.text.is_none()
+    mesh.selected && drawn_geometry(mesh)
 }
 
 /// Whether a face shows a material, as brush faces do and point entity boxes do not.
-fn textured(face: &SceneFace) -> bool {
+pub(crate) fn textured(face: &SceneFace) -> bool {
     !face.decal && face.material.as_deref().is_some_and(|material| !material.trim().is_empty())
 }
 
 /// A material's name as glTF carries it: lower case with forward slashes.
-fn material_name(material: &str) -> String {
+pub(crate) fn material_name(material: &str) -> String {
     material.trim().replace('\\', "/").to_ascii_lowercase()
 }
 
 /// Adds a brush face, or the displacement on it, with Source's texture coordinates:
 /// `u = (point · axis / scale + offset) / texture width`, and likewise for `v`, then the
 /// material's `$basetexturetransform`.
-fn add_face(primitive: &mut Primitive, face: &SceneFace, material: &Material, space: Space) {
+pub(crate) fn add_face(primitive: &mut Primitive, face: &SceneFace, material: &Material, space: Space) {
     let size = material
         .size
         .map_or([MISSING_TEXTURE_SIZE; 2], |[width, height]| [f64::from(width.max(1)), f64::from(height.max(1))]);
@@ -311,7 +333,8 @@ fn add_face(primitive: &mut Primitive, face: &SceneFace, material: &Material, sp
     for point in points {
         primitive.push(space.point(*point), normal, uv(*point));
     }
-    let counter_clockwise = (points[1] - points[0]).cross(points[2] - points[0]).dot(face.normal) >= 0.0;
+    let outward = (points[1] - points[0]).cross(points[2] - points[0]).dot(face.normal) >= 0.0;
+    let counter_clockwise = outward != space.mirrored;
     for index in 1..points.len() as u32 - 1 {
         let (second, third) = if counter_clockwise {
             (index, index + 1)
@@ -333,14 +356,15 @@ fn add_displacement(primitive: &mut Primitive, surface: &Surface, uv: impl Fn(DV
             uv(surface.flat[index]),
         );
     }
-    for triangle in surface.triangles() {
+    for [a, b, c] in surface.triangles() {
+        let triangle = if space.mirrored { [a, c, b] } else { [a, b, c] };
         primitive.indices.extend(triangle.map(|index| first + index as u32));
     }
 }
 
 /// Adds a prop's model where its entity stands, each of its meshes under its own material.
-fn add_model(primitives: &mut BTreeMap<String, Primitive>, model: &Model, transform: DMat4, space: Space) {
-    let flipped = transform.determinant() < 0.0;
+pub(crate) fn add_model(primitives: &mut BTreeMap<String, Primitive>, model: &Model, transform: DMat4, space: Space) {
+    let flipped = (transform.determinant() < 0.0) != space.mirrored;
     for mesh in &model.meshes {
         let primitive = primitives.entry(material_name(&mesh.material)).or_default();
         let mut placed: BTreeMap<u32, u32> = BTreeMap::new();

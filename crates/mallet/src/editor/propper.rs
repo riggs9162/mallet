@@ -1,0 +1,1029 @@
+//! Propper: turning the selected brushes, displacements and props into compiled models.
+//!
+//! Each group or brush entity of the selection, and each object in neither, becomes one
+//! model. Build writes what the model compiler reads: a QC file, a reference mesh and a
+//! collision mesh as SMD files, and model versions of the brush materials. Compile runs
+//! StudioMDL on them, then puts a prop where the geometry was and keeps the geometry in
+//! the hidden `Propper` VisGroup.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+
+use glam::{DMat4, DVec3};
+use mallet_content::{load_collision, Material, MaterialLoader, ModelVariant, Surface};
+use mallet_kv::{Block, Item};
+use mallet_vmf::geometry::{solid_faces, Bounds};
+use mallet_vmf::hull::{convex_hull, convex_parts};
+use mallet_vmf::{Entity, Solid, Vmf};
+use serde::{Deserialize, Serialize};
+
+use super::{Editor, MoveOptions, SelectMode};
+use crate::config::ToolKind;
+use crate::gltf_export::{add_face, add_model, drawn_geometry, material_name, textured, Primitive, Space};
+use crate::scene::{entity_transform, model_key, Owner, WireMesh};
+
+/// The VisGroup the geometry a model was made from is kept in.
+pub const PROPPER_VISGROUP: &str = "Propper";
+
+/// The name every triangle of a collision mesh carries in place of a material.
+const PHYSICS_MATERIAL: &str = "propper_physics";
+
+/// How far, in units, the hulls of a displacement's collision may stray from its surface
+/// before a piece is split further.
+const DISPLACEMENT_TOLERANCE: f64 = 4.0;
+
+/// How deep, in units, a flat piece of a displacement's collision is made.
+const DISPLACEMENT_THICKNESS: f64 = 2.0;
+
+/// The most convex pieces one displacement's collision is split into.
+const MAX_DISPLACEMENT_PIECES: usize = 48;
+
+/// Keys of the shaders that blend two textures on displacements, which a model's shader
+/// has no use for.
+const BLEND_KEYS: [&str; 6] = [
+    "$basetexture2",
+    "$basetexturetransform2",
+    "$surfaceprop2",
+    "$blendmodulatetexture",
+    "$detail2",
+    "$envmapmask2",
+];
+
+/// How close, in units, two vertices are to share a smoothed normal.
+const SMOOTH_GRID: f32 = 0.05;
+
+/// Where a model's origin sits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PropperOrigin {
+    /// A single entity's own origin, or the middle of the geometry's box, as in Hammer++.
+    #[default]
+    Auto,
+    /// The middle of the box around the geometry.
+    Center,
+    /// The middle of the bottom of the box, so the model stands on the ground.
+    Base,
+    /// The map's origin.
+    Map,
+}
+
+impl PropperOrigin {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Center, Self::Base, Self::Map];
+
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "center" | "centre" => Ok(Self::Center),
+            "base" | "bottom" => Ok(Self::Base),
+            "map" => Ok(Self::Map),
+            other => Err(format!("unknown origin \"{other}\"; use auto, center, base or map")),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Entity origin or center",
+            Self::Center => "Center",
+            Self::Base => "Bottom center",
+            Self::Map => "Map origin",
+        }
+    }
+}
+
+/// What Propper builds, with Hammer++'s names for the settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PropperOptions {
+    /// Model Path + Name, under the game's `models` folder; `$vmf` stands for the map's
+    /// name.
+    pub model: String,
+    /// Add `_0`, `_1` and so on when a model of that name exists already.
+    pub suffix_existing: bool,
+    /// Source file directory, in the game folder unless it is a full path.
+    pub source_dir: String,
+    /// Material path, under the game's `materials` folder.
+    pub material_dir: String,
+    /// Entity name as physics mesh: a targetname, `$self` for the geometry itself, or
+    /// blank for no collision.
+    pub physics: String,
+    /// The class of the entity that takes the geometry's place.
+    pub classname: String,
+    /// `$surfaceprop`; blank picks the material covering the most area, or the most
+    /// common model's.
+    pub surfaceprop: String,
+    pub scale: [f64; 3],
+    /// `$mass`; blank lets the compiler work it out.
+    pub mass: String,
+    /// Brush normals closer than this many degrees are smoothed together; 0 leaves faces
+    /// flat.
+    pub smoothing: f64,
+    pub relocate_materials: bool,
+    pub rename_shaders: bool,
+    pub remove_bump: bool,
+    pub concave: bool,
+    pub remove_bad_faces: bool,
+    pub skip_nodraw: bool,
+    pub create_entity: bool,
+    pub move_to_visgroup: bool,
+    pub cast_texture_shadows: bool,
+    pub origin: PropperOrigin,
+    /// Give displacements collision of their own, in a few convex pieces each.
+    pub displacement_collision: bool,
+}
+
+impl Default for PropperOptions {
+    fn default() -> Self {
+        Self {
+            model: "propper/$vmf".to_owned(),
+            suffix_existing: true,
+            source_dir: "modelsrc/propper/$vmf".to_owned(),
+            material_dir: "models/propper/$vmf".to_owned(),
+            physics: "$self".to_owned(),
+            classname: "prop_static".to_owned(),
+            surfaceprop: String::new(),
+            scale: [1.0; 3],
+            mass: String::new(),
+            smoothing: 0.0,
+            relocate_materials: true,
+            rename_shaders: true,
+            remove_bump: true,
+            concave: true,
+            remove_bad_faces: true,
+            skip_nodraw: true,
+            create_entity: true,
+            move_to_visgroup: true,
+            cast_texture_shadows: false,
+            origin: PropperOrigin::Auto,
+            displacement_collision: false,
+        }
+    }
+}
+
+/// One model Build wrote the source files of.
+#[derive(Clone, Debug)]
+pub struct BuiltModel {
+    pub qc: PathBuf,
+    /// The model's path as entities name it, such as `models/propper/chair.mdl`.
+    pub model: String,
+    /// Where the model's origin is in the map.
+    pub origin: DVec3,
+    /// The objects the model was made from.
+    pub owners: Vec<Owner>,
+    pub triangles: usize,
+    pub collision_pieces: usize,
+}
+
+/// What Build wrote, which Compile sends to the model compiler.
+#[derive(Clone, Debug)]
+pub struct PropperBuild {
+    pub models: Vec<BuiltModel>,
+    /// The folder holding the QC and SMD files.
+    pub folder: PathBuf,
+    /// What the user should know about the build, such as a material that was not found.
+    pub notes: Vec<String>,
+    options: PropperOptions,
+}
+
+/// A running or finished run of the model compiler.
+pub struct PropperJob {
+    log: Arc<Mutex<Vec<String>>>,
+    outcome: Arc<Mutex<Option<Result<(), String>>>>,
+}
+
+impl PropperJob {
+    /// What the compiler has printed so far.
+    pub fn log(&self) -> Vec<String> {
+        lock(&self.log).clone()
+    }
+
+    pub fn running(&self) -> bool {
+        lock(&self.outcome).is_none()
+    }
+}
+
+/// Propper's files and compiler run, between Build and Compile.
+#[derive(Default)]
+pub struct PropperState {
+    pub build: Option<PropperBuild>,
+    pub job: Option<PropperJob>,
+    /// The compiler's output of the last run, kept after it finished.
+    pub log: Vec<String>,
+}
+
+/// The objects that become one model.
+struct Unit {
+    owners: Vec<Owner>,
+}
+
+/// A closed convex shape of a collision mesh, in the map's space.
+struct Piece {
+    points: Vec<DVec3>,
+    triangles: Vec<[usize; 3]>,
+}
+
+impl Editor {
+    /// How many models the selection would become: one per group or brush entity, and one
+    /// per object in neither.
+    pub fn propper_model_count(&self) -> usize {
+        self.propper_units().map_or(0, |units| units.len())
+    }
+
+    /// Writes the QC, SMD and material files of every model the selection makes, and
+    /// remembers them for [`Editor::propper_compile`].
+    pub fn propper_build(&mut self, options: &PropperOptions) -> Result<&PropperBuild, String> {
+        let game_dir = self.game_dir().ok_or("choose a game folder first")?.to_path_buf();
+        let units = self.propper_units()?;
+        if units.is_empty() {
+            return Err("select brushes, displacements or props first".to_owned());
+        }
+        let document = self.document.as_ref().ok_or("no map is open")?;
+        let map_name = Path::new(&document.file_name())
+            .file_stem()
+            .map_or_else(|| "untitled".to_owned(), |stem| stem.to_string_lossy().into_owned());
+        let expand = |text: &str| text.trim().replace("$vmf", &map_name).replace('\\', "/");
+        let mut notes = Vec::new();
+        let mut base = expand(&options.model);
+        if base.to_ascii_lowercase().ends_with(".mdl") {
+            base.truncate(base.len() - 4);
+        }
+        let base = base.trim_matches('/').to_owned();
+        if base.is_empty() {
+            return Err("give the model a path and name first".to_owned());
+        }
+        if base.contains(' ') {
+            notes.push("Spaces in the model name were written as underscores, which the model compiler needs.".to_owned());
+        }
+        let base = base.replace(' ', "_");
+        let folder = in_folder(&game_dir, &expand(&options.source_dir));
+        let material_dir = expand(&options.material_dir).trim_matches('/').to_ascii_lowercase();
+        let writing = |error: std::io::Error| format!("could not write the model's files: {error}");
+        fs::create_dir_all(&folder).map_err(writing)?;
+        let loader = self.materials.as_ref().ok_or("choose a game folder first")?.loader();
+        let mut looks: HashMap<String, Material> = HashMap::new();
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        let mut models = Vec::new();
+        let many = units.len() > 1;
+        for (number, unit) in units.iter().enumerate() {
+            let wanted = if many { format!("{base}_{}", number + 1) } else { base.clone() };
+            let name = free_name(&game_dir, &wanted, options.suffix_existing, &mut taken);
+            let file = name.rsplit('/').next().unwrap_or(&name).to_owned();
+            let source = self.unit_source(unit, options, &loader, &mut looks)?;
+            if source.primitives.values().all(|primitive| primitive.indices.is_empty()) {
+                notes.push(format!("{name} has nothing to draw and was left out."));
+                continue;
+            }
+            let mut directories: Vec<String> = Vec::new();
+            let mut names: BTreeMap<String, String> = BTreeMap::new();
+            for material in source.primitives.keys() {
+                let (directory, short) =
+                    self.model_material(material, &source, options, &material_dir, &loader, &game_dir, &mut notes)?;
+                if !directories.contains(&directory) {
+                    directories.push(directory);
+                }
+                names.insert(material.clone(), short);
+            }
+            let reference = format!("{file}_ref.smd");
+            fs::write(folder.join(&reference), reference_smd(&source.primitives, &names)).map_err(writing)?;
+            let physics = format!("{file}_phys.smd");
+            if !source.pieces.is_empty() {
+                fs::write(folder.join(&physics), physics_smd(&source.pieces, source.space)).map_err(writing)?;
+            }
+            let mut qc = String::new();
+            let _ = writeln!(qc, "$modelname \"{name}.mdl\"");
+            let _ = writeln!(qc, "$staticprop");
+            let _ = writeln!(qc, "$body \"Body\" \"{reference}\"");
+            let _ = writeln!(qc, "$surfaceprop \"{}\"", source.surfaceprop);
+            for directory in &directories {
+                let _ = writeln!(qc, "$cdmaterials \"{directory}\"");
+            }
+            if options.cast_texture_shadows {
+                let _ = writeln!(qc, "$casttextureshadows");
+            }
+            if let Some(illum) = source.illum {
+                let _ = writeln!(qc, "$illumposition {:.3} {:.3} {:.3}", illum.x, illum.y, illum.z);
+            }
+            let _ = writeln!(qc, "$sequence \"idle\" \"{reference}\"");
+            if !source.pieces.is_empty() {
+                let _ = writeln!(qc, "$collisionmodel \"{physics}\"\n{{");
+                if options.concave {
+                    let _ = writeln!(qc, "\t$concave");
+                    let _ = writeln!(qc, "\t$maxconvexpieces {}", source.pieces.len().max(1));
+                }
+                match options.mass.trim().parse::<f64>() {
+                    Ok(mass) if mass > 0.0 => {
+                        let _ = writeln!(qc, "\t$mass {mass}");
+                    }
+                    _ => {
+                        let _ = writeln!(qc, "\t$automass");
+                    }
+                }
+                if options.remove_bad_faces {
+                    let _ = writeln!(qc, "\t$remove2d");
+                }
+                let _ = writeln!(qc, "}}");
+            }
+            let qc_path = folder.join(format!("{file}.qc"));
+            fs::write(&qc_path, qc).map_err(writing)?;
+            models.push(BuiltModel {
+                qc: qc_path,
+                model: format!("models/{name}.mdl"),
+                origin: source.origin,
+                owners: unit.owners.clone(),
+                triangles: source.primitives.values().map(|primitive| primitive.indices.len() / 3).sum(),
+                collision_pieces: source.pieces.len(),
+            });
+        }
+        if models.is_empty() {
+            return Err("the selection has nothing a model could draw".to_owned());
+        }
+        let noun = if models.len() == 1 { "model" } else { "models" };
+        self.message = format!("Built the files of {} {noun} in {}", models.len(), folder.display());
+        Ok(self.propper.build.insert(PropperBuild {
+            models,
+            folder,
+            notes,
+            options: options.clone(),
+        }))
+    }
+
+    /// Starts the model compiler on what [`Editor::propper_build`] wrote. The window
+    /// follows it with [`Editor::propper_poll`].
+    pub fn propper_compile(&mut self) -> Result<(), String> {
+        if self.propper.job.as_ref().is_some_and(PropperJob::running) {
+            return Err("the model compiler is still running".to_owned());
+        }
+        let (program, game_dir, files) = self.propper_command()?;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let outcome = Arc::new(Mutex::new(None));
+        let (thread_log, thread_outcome) = (Arc::clone(&log), Arc::clone(&outcome));
+        thread::Builder::new()
+            .name("propper".to_owned())
+            .spawn(move || {
+                let result = run_compiler(&program, &game_dir, &files, &thread_log);
+                *lock(&thread_outcome) = Some(result);
+            })
+            .map_err(|error| format!("could not start the model compiler: {error}"))?;
+        self.propper.log.clear();
+        self.propper.job = Some(PropperJob { log, outcome });
+        Ok(())
+    }
+
+    /// Runs the model compiler on what [`Editor::propper_build`] wrote and waits for it,
+    /// then puts the models in the map. Returns the compiler's output.
+    pub fn propper_compile_now(&mut self) -> Result<Vec<String>, String> {
+        let (program, game_dir, files) = self.propper_command()?;
+        let log = Mutex::new(Vec::new());
+        let result = run_compiler(&program, &game_dir, &files, &log);
+        self.propper.log = log.into_inner().unwrap_or_else(PoisonError::into_inner);
+        result?;
+        self.propper_finish()?;
+        Ok(self.propper.log.clone())
+    }
+
+    /// Looks whether the model compiler started by [`Editor::propper_compile`] is done,
+    /// and if so puts the models in the map. Returns how it ended, once.
+    pub fn propper_poll(&mut self) -> Option<Result<(), String>> {
+        let job = self.propper.job.as_ref()?;
+        let outcome = lock(&job.outcome).clone()?;
+        self.propper.log = job.log();
+        self.propper.job = None;
+        let outcome = outcome.and_then(|()| self.propper_finish());
+        if let Err(error) = &outcome {
+            self.message = format!("Propper: {error}");
+        }
+        Some(outcome)
+    }
+
+    /// The compiler, the game folder and the QC files of the remembered build.
+    fn propper_command(&self) -> Result<(PathBuf, PathBuf, Vec<PathBuf>), String> {
+        let build = self.propper.build.as_ref().ok_or("build the model's files first")?;
+        let program = self
+            .tool_path(ToolKind::Studiomdl)
+            .ok_or_else(|| ToolKind::Studiomdl.missing())?;
+        let game_dir = self.game_dir().ok_or("choose a game folder first")?.to_path_buf();
+        Ok((program, game_dir, build.models.iter().map(|model| model.qc.clone()).collect()))
+    }
+
+    /// Checks the compiled models are there, then, when the build asked for it, puts an
+    /// entity with each model where its geometry was and moves the geometry to the hidden
+    /// Propper VisGroup, or deletes it. All of it is one undo step.
+    fn propper_finish(&mut self) -> Result<(), String> {
+        let build = self.propper.build.clone().ok_or("build the model's files first")?;
+        let game_dir = self.game_dir().ok_or("choose a game folder first")?.to_path_buf();
+        for model in &build.models {
+            if !game_dir.join(&model.model).is_file() {
+                return Err(format!("the compiler did not write {}; see its output", model.model));
+            }
+        }
+        if let Some(materials) = &self.materials {
+            materials.filesystem().forget_missing_directories();
+        }
+        let count = build.models.len();
+        let noun = if count == 1 { "model" } else { "models" };
+        if !build.options.create_entity {
+            self.message = format!("Compiled {count} {noun}");
+            return Ok(());
+        }
+        let mut steps = 0;
+        let mut placed = Vec::new();
+        for model in &build.models {
+            self.models.remove(&model_key(&model.model));
+            self.model_errors.remove(&model_key(&model.model));
+            self.select(model.owners.iter().copied(), SelectMode::Replace);
+            if self.selection.is_empty() {
+                continue;
+            }
+            if build.options.move_to_visgroup {
+                let known = self
+                    .visgroups
+                    .user
+                    .iter()
+                    .find(|group| group.name.eq_ignore_ascii_case(PROPPER_VISGROUP))
+                    .map(|group| group.id);
+                let group = match known {
+                    Some(group) => group,
+                    None => {
+                        steps += 1;
+                        self.create_visgroup(PROPPER_VISGROUP, None)?
+                    }
+                };
+                let options = MoveOptions {
+                    leave_others: false,
+                    hide: true,
+                };
+                self.selection_to_visgroup(group, options)?;
+            } else {
+                self.delete_selection()?;
+            }
+            let keys = [
+                ("model".to_owned(), model.model.clone()),
+                ("angles".to_owned(), "0 0 0".to_owned()),
+            ];
+            placed.push(Owner::Entity(self.create_entity(&build.options.classname, model.origin, &keys)?));
+            steps += 2;
+        }
+        if let Some(document) = self.document.as_mut() {
+            document.history.join_latest(steps);
+        }
+        self.select(placed, SelectMode::Replace);
+        self.message = format!("Compiled {count} {noun} and put them in the map");
+        Ok(())
+    }
+
+    /// The selection split into the objects of each model: every group and brush entity
+    /// together, every other object alone.
+    fn propper_units(&self) -> Result<Vec<Unit>, String> {
+        let vmf = &self.document.as_ref().ok_or("no map is open")?.vmf;
+        let mut units: BTreeMap<String, Vec<Owner>> = BTreeMap::new();
+        for owner in &self.selection {
+            let editor = match *owner {
+                Owner::Solid(id) => vmf.world_solid(id).and_then(Solid::editor),
+                Owner::Entity(id) => vmf.entity_by_id(id).and_then(Entity::editor),
+            };
+            let group = editor
+                .and_then(|editor| editor.get("groupid"))
+                .map(str::trim)
+                .filter(|group| !group.is_empty());
+            let key = match (group, owner) {
+                (Some(group), _) => format!("group {group}"),
+                (None, Owner::Solid(id)) => format!("solid {id}"),
+                (None, Owner::Entity(id)) => format!("entity {id}"),
+            };
+            units.entry(key).or_default().push(*owner);
+        }
+        Ok(units.into_values().map(|owners| Unit { owners }).collect())
+    }
+
+    /// The meshes of the scene that draw the given objects.
+    fn owned_meshes<'a>(&'a self, owners: &'a [Owner]) -> impl Iterator<Item = &'a WireMesh> {
+        self.scene.meshes.iter().filter(move |mesh| {
+            drawn_geometry(mesh)
+                && (mesh.owner.is_some_and(|owner| owners.contains(&owner))
+                    || mesh.solid.is_some_and(|id| owners.contains(&Owner::Solid(id))))
+        })
+    }
+
+    /// Everything of one model that comes from the map: its triangles by material, its
+    /// collision pieces and where it sits.
+    fn unit_source(
+        &self,
+        unit: &Unit,
+        options: &PropperOptions,
+        loader: &MaterialLoader,
+        looks: &mut HashMap<String, Material>,
+    ) -> Result<Source, String> {
+        let vmf = &self.document.as_ref().ok_or("no map is open")?.vmf;
+        let mut bounds = Bounds::EMPTY;
+        for mesh in self.owned_meshes(&unit.owners) {
+            bounds.add_bounds(&mesh.bounds);
+        }
+        let lone_entity = match unit.owners.as_slice() {
+            [Owner::Entity(id)] => vmf.entity_by_id(*id).and_then(Entity::origin),
+            _ => None,
+        };
+        let center = if bounds.is_empty() { DVec3::ZERO } else { bounds.center() };
+        let origin = match options.origin {
+            PropperOrigin::Auto => lone_entity.unwrap_or(center),
+            PropperOrigin::Center => center,
+            PropperOrigin::Base => DVec3::new(center.x, center.y, if bounds.is_empty() { 0.0 } else { bounds.min.z }),
+            PropperOrigin::Map => DVec3::ZERO,
+        };
+        let scale = DVec3::from_array(options.scale.map(|axis| if axis == 0.0 { 1.0 } else { axis }));
+        let space = Space::new(model_turn() * DMat4::from_scale(scale) * DMat4::from_translation(-origin));
+        let mut primitives: BTreeMap<String, Primitive> = BTreeMap::new();
+        let mut areas: HashMap<String, f64> = HashMap::new();
+        let mut brush_materials = BTreeSet::new();
+        for mesh in self.owned_meshes(&unit.owners) {
+            if self.mesh_model(mesh).is_some() {
+                continue;
+            }
+            for face in mesh.faces.iter().filter(|face| textured(face)) {
+                let name = material_name(face.material.as_deref().unwrap_or_default());
+                let look = looks.entry(name.clone()).or_insert_with(|| loader.measure(&name));
+                if options.skip_nodraw && look.surface != Surface::Normal {
+                    continue;
+                }
+                *areas.entry(name.clone()).or_default() += polygon_area(&face.vertices);
+                add_face(primitives.entry(name.clone()).or_default(), face, look, space);
+                brush_materials.insert(name);
+            }
+        }
+        if options.smoothing > 0.0 {
+            smooth_normals(&mut primitives, options.smoothing);
+        }
+        let mut model_surfaces: HashMap<String, usize> = HashMap::new();
+        let mut illum = None;
+        for mesh in self.owned_meshes(&unit.owners) {
+            let Some((model, transform)) = self.mesh_model(mesh) else {
+                continue;
+            };
+            add_model(&mut primitives, model, transform, space);
+            let Some(Owner::Entity(id)) = mesh.owner else {
+                continue;
+            };
+            let Some(entity) = vmf.entity_by_id(id) else {
+                continue;
+            };
+            if let Some(path) = entity.get("model") {
+                if let Ok((_, details)) = loader.model_variant(path, ModelVariant::default()) {
+                    *model_surfaces.entry(details.surface_prop).or_default() += 1;
+                }
+            }
+            if illum.is_none() {
+                illum = entity
+                    .get("lightingorigin")
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .and_then(|name| named_entities(vmf, name).into_iter().find_map(Entity::origin));
+            }
+        }
+        let surfaceprop = if !options.surfaceprop.trim().is_empty() {
+            options.surfaceprop.trim().to_owned()
+        } else {
+            let mut by_area: Vec<(&String, &f64)> = areas.iter().collect();
+            by_area.sort_by(|a, b| b.1.total_cmp(a.1).then(a.0.cmp(b.0)));
+            let from_brushes = by_area
+                .into_iter()
+                .find_map(|(material, _)| flat_material(loader, material, 0)?.get("$surfaceprop").map(str::to_owned));
+            let mut by_count: Vec<(&String, &usize)> = model_surfaces.iter().filter(|(name, _)| !name.is_empty()).collect();
+            by_count.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+            from_brushes
+                .or_else(|| by_count.first().map(|(name, _)| (*name).clone()))
+                .unwrap_or_else(|| "default".to_owned())
+        };
+        let physics = options.physics.trim();
+        let pieces = if physics.is_empty() {
+            Vec::new()
+        } else if physics.eq_ignore_ascii_case("$self") {
+            self.collision_pieces(&unit.owners, options)
+        } else {
+            let named: Vec<Owner> = named_entities(vmf, physics)
+                .into_iter()
+                .filter_map(Entity::id)
+                .map(Owner::Entity)
+                .collect();
+            if named.is_empty() {
+                return Err(format!("no entity is named \"{physics}\" to use as the physics mesh"));
+            }
+            self.collision_pieces(&named, options)
+        };
+        Ok(Source {
+            primitives,
+            brush_materials,
+            pieces,
+            origin,
+            space,
+            illum: illum.map(|point| DVec3::from_array(space.point(point).map(f64::from))),
+            surfaceprop,
+        })
+    }
+
+    /// The convex pieces that make the collision of the given objects: one per brush, the
+    /// pieces of each prop's own collision model, and, when asked for, a few per
+    /// displacement.
+    fn collision_pieces(&self, owners: &[Owner], options: &PropperOptions) -> Vec<Piece> {
+        let Some(document) = &self.document else {
+            return Vec::new();
+        };
+        let vmf = &document.vmf;
+        let mut pieces = Vec::new();
+        let mut add_hull = |points: &[DVec3]| {
+            if let Some(hull) = convex_hull(points) {
+                pieces.push(Piece {
+                    points: hull.points,
+                    triangles: hull.triangles,
+                });
+            }
+        };
+        for owner in owners {
+            let (solids, entity): (Vec<&Solid>, Option<&Entity>) = match *owner {
+                Owner::Solid(id) => (vmf.world_solid(id).into_iter().collect(), None),
+                Owner::Entity(id) => {
+                    let entity = vmf.entity_by_id(id);
+                    (entity.into_iter().flat_map(Entity::solids).collect(), entity)
+                }
+            };
+            for solid in solids {
+                if solid.sides().any(|side| side.dispinfo().is_some()) {
+                    continue;
+                }
+                let points: Vec<DVec3> = solid_faces(solid).into_iter().flat_map(|face| face.vertices).collect();
+                add_hull(&points);
+            }
+            let prop = entity.and_then(|entity| Some((entity, entity.get("model")?, entity.origin()?)));
+            if let (Some((entity, path, origin)), Some(materials)) = (prop, &self.materials) {
+                let transform = entity_transform(origin, entity);
+                if let Ok(collision) = load_collision(materials.filesystem(), path) {
+                    for piece in collision.solids.iter().flat_map(|solid| &solid.pieces) {
+                        let points: Vec<DVec3> = piece
+                            .iter()
+                            .map(|point| transform.transform_point3(DVec3::from_array(point.map(f64::from))))
+                            .collect();
+                        add_hull(&points);
+                    }
+                }
+            }
+        }
+        if options.displacement_collision {
+            for surface in self
+                .owned_meshes(owners)
+                .flat_map(|mesh| &mesh.faces)
+                .filter_map(|face| face.displacement.as_ref())
+            {
+                let triangles: Vec<[u32; 3]> = surface
+                    .triangles()
+                    .into_iter()
+                    .map(|triangle| triangle.map(|index| index as u32))
+                    .collect();
+                for hull in convex_parts(
+                    &surface.positions,
+                    &triangles,
+                    DISPLACEMENT_TOLERANCE,
+                    DISPLACEMENT_THICKNESS,
+                    MAX_DISPLACEMENT_PIECES,
+                ) {
+                    pieces.push(Piece {
+                        points: hull.points,
+                        triangles: hull.triangles,
+                    });
+                }
+            }
+        }
+        pieces
+    }
+
+    /// Where the compiler finds one of a model's materials, and the name the mesh calls it
+    /// by. A brush material gets a version models can use, written into the material path
+    /// when materials are relocated and over its own place otherwise.
+    #[allow(clippy::too_many_arguments)]
+    fn model_material(
+        &self,
+        material: &str,
+        source: &Source,
+        options: &PropperOptions,
+        material_dir: &str,
+        loader: &MaterialLoader,
+        game_dir: &Path,
+        notes: &mut Vec<String>,
+    ) -> Result<(String, String), String> {
+        let (own_directory, short) = material.rsplit_once('/').unwrap_or(("", material));
+        if !source.brush_materials.contains(material) {
+            return Ok((own_directory.to_owned(), short.to_owned()));
+        }
+        let Some(mut block) = flat_material(loader, material, 0) else {
+            notes.push(format!("The material {material} was not found, so the model will show it as missing."));
+            return Ok((own_directory.to_owned(), short.to_owned()));
+        };
+        let changed = convert_material(&mut block, options);
+        let (directory, short) = if options.relocate_materials {
+            let flat = material.replace('/', "_");
+            (material_dir.to_owned(), flat)
+        } else {
+            (own_directory.to_owned(), short.to_owned())
+        };
+        if changed && !options.relocate_materials {
+            notes.push(format!(
+                "The material {material} was written over with its version for models, so brushes that use it will                  look wrong. Relocate materials avoids that."
+            ));
+        }
+        if options.relocate_materials || changed {
+            let path = game_dir.join("materials").join(&directory).join(format!("{short}.vmt"));
+            let writing = |error: std::io::Error| format!("could not write {}: {error}", path.display());
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(writing)?;
+            }
+            fs::write(&path, mallet_kv::write_block(&block)).map_err(writing)?;
+        }
+        Ok((directory, short))
+    }
+}
+
+/// What one model is made from.
+struct Source {
+    primitives: BTreeMap<String, Primitive>,
+    /// The materials that came from brush faces, which need a version for models.
+    brush_materials: BTreeSet<String>,
+    pieces: Vec<Piece>,
+    /// The model's origin in the map.
+    origin: DVec3,
+    space: Space,
+    /// `$illumposition`, in the model's space.
+    illum: Option<DVec3>,
+    surfaceprop: String,
+}
+
+/// The turn the model compiler gives a static prop's meshes, undone ahead of it so the
+/// model stands in the map as its geometry did.
+fn model_turn() -> DMat4 {
+    DMat4::from_rotation_z(-std::f64::consts::FRAC_PI_2)
+}
+
+/// A folder named in a setting: as it is when it is a full path, in the game folder
+/// otherwise.
+fn in_folder(game_dir: &Path, folder: &str) -> PathBuf {
+    let path = Path::new(folder);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        game_dir.join(folder)
+    }
+}
+
+/// A model name no other model of this build has, and, when asked for, no model in the
+/// game folder either, by adding `_0`, `_1` and so on.
+fn free_name(game_dir: &Path, wanted: &str, avoid_existing: bool, taken: &mut BTreeSet<String>) -> String {
+    let exists = |name: &str| avoid_existing && game_dir.join("models").join(format!("{name}.mdl")).is_file();
+    let mut name = wanted.to_owned();
+    let mut suffix = 0;
+    while taken.contains(&name) || exists(&name) {
+        name = format!("{wanted}_{suffix}");
+        suffix += 1;
+    }
+    taken.insert(name.clone());
+    name
+}
+
+/// The entities with a targetname, ignoring case.
+fn named_entities<'a>(vmf: &'a Vmf, name: &str) -> Vec<&'a Entity> {
+    vmf.all_entities()
+        .filter(|entity| entity.get("targetname").is_some_and(|own| own.trim().eq_ignore_ascii_case(name)))
+        .collect()
+}
+
+/// The area of a polygon.
+fn polygon_area(points: &[DVec3]) -> f64 {
+    let Some((first, rest)) = points.split_first() else {
+        return 0.0;
+    };
+    rest.windows(2)
+        .map(|pair| (pair[0] - *first).cross(pair[1] - *first))
+        .sum::<DVec3>()
+        .length()
+        * 0.5
+}
+
+/// Gives vertices at one place the average of their normals that lie within `degrees` of
+/// each other, as VRAD's `-smooth` does for brushes.
+fn smooth_normals(primitives: &mut BTreeMap<String, Primitive>, degrees: f64) {
+    let limit = degrees.to_radians().cos() as f32;
+    let cell = |position: [f32; 3]| position.map(|axis| (axis / SMOOTH_GRID).round() as i64);
+    let mut places: HashMap<[i64; 3], Vec<[f32; 3]>> = HashMap::new();
+    for primitive in primitives.values() {
+        for (position, normal) in primitive.positions.iter().zip(&primitive.normals) {
+            places.entry(cell(*position)).or_default().push(*normal);
+        }
+    }
+    for primitive in primitives.values_mut() {
+        for (position, normal) in primitive.positions.iter().zip(&mut primitive.normals) {
+            let own = glam::Vec3::from_array(*normal);
+            let sum: glam::Vec3 = places[&cell(*position)]
+                .iter()
+                .map(|other| glam::Vec3::from_array(*other))
+                .filter(|other| other.dot(own) >= limit)
+                .sum();
+            *normal = sum.normalize_or(own).to_array();
+        }
+    }
+}
+
+/// A material's keys with every `patch` it is made of worked in, under the name of its
+/// shader. `None` when the material or one it includes cannot be read.
+fn flat_material(loader: &MaterialLoader, material: &str, depth: usize) -> Option<Block> {
+    if depth > 8 {
+        return None;
+    }
+    let text = loader.source_text(material)?;
+    let root = mallet_kv::parse(&text).ok()?.into_iter().find_map(|item| match item {
+        Item::Block(block) => Some(block),
+        Item::Pair(_) => None,
+    })?;
+    if !root.name.eq_ignore_ascii_case("patch") {
+        return Some(root);
+    }
+    let include = root.get("include")?.replace('\\', "/").to_ascii_lowercase();
+    let include = include.strip_prefix("materials/").unwrap_or(&include);
+    let include = include.strip_suffix(".vmt").unwrap_or(include);
+    let mut base = flat_material(loader, include, depth + 1)?;
+    for section in ["insert", "replace"] {
+        for block in root.blocks_named(section) {
+            for item in &block.items {
+                let name = match item {
+                    Item::Pair(pair) => &pair.key,
+                    Item::Block(block) => &block.name,
+                };
+                base.items.retain(|old| match old {
+                    Item::Pair(pair) => !pair.key.eq_ignore_ascii_case(name),
+                    Item::Block(block) => !block.name.eq_ignore_ascii_case(name),
+                });
+                base.items.push(item.clone());
+            }
+        }
+    }
+    Some(base)
+}
+
+/// Makes a brush material one a model can use, as the settings ask: the shader renamed
+/// to `VertexLitGeneric`, bump maps and Phong taken out, and the compilers' `%` keys
+/// dropped. Returns whether anything changed.
+fn convert_material(block: &mut Block, options: &PropperOptions) -> bool {
+    let before = block.clone();
+    let shader = block.name.to_ascii_lowercase();
+    let lightmapped = shader == "lightmappedgeneric" || shader == "worldvertextransition" || shader.starts_with("water");
+    if options.rename_shaders && lightmapped {
+        block.name = "VertexLitGeneric".to_owned();
+        for item in &mut block.items {
+            let Item::Pair(pair) = item else { continue };
+            if pair.key.eq_ignore_ascii_case("$color") {
+                pair.key = "$color2".to_owned();
+                if let Ok(shade) = pair.value.trim().parse::<f64>() {
+                    pair.value = format!("[{shade} {shade} {shade}]");
+                }
+            }
+        }
+    }
+    let renamed = block.name != before.name;
+    block.items.retain(|item| {
+        let Item::Pair(pair) = item else { return true };
+        let key = pair.key.to_ascii_lowercase();
+        let bump = key.starts_with("$bumpmap") || key.starts_with("$phong") || key == "$normalmap" || key == "$ssbump";
+        let blend = BLEND_KEYS.contains(&key.as_str());
+        !(key.starts_with('%') || options.remove_bump && bump || renamed && blend)
+    });
+    *block != before
+}
+
+/// The reference mesh as an SMD file: one bone at the origin and every triangle under
+/// its material's short name. SMD counts texture rows from the bottom.
+fn reference_smd(primitives: &BTreeMap<String, Primitive>, names: &BTreeMap<String, String>) -> String {
+    let mut out = smd_header();
+    for (material, primitive) in primitives {
+        let name = names.get(material).map_or(material.as_str(), String::as_str);
+        for triangle in primitive.indices.as_chunks::<3>().0 {
+            let _ = writeln!(out, "{name}");
+            for index in triangle {
+                let index = *index as usize;
+                let [x, y, z] = primitive.positions[index];
+                let [nx, ny, nz] = primitive.normals[index];
+                let [u, v] = primitive.uvs[index];
+                let _ = writeln!(out, "0 {x:.6} {y:.6} {z:.6} {nx:.6} {ny:.6} {nz:.6} {u:.6} {:.6}", 1.0 - v);
+            }
+        }
+    }
+    out.push_str("end\n");
+    out
+}
+
+/// The collision mesh as an SMD file: every convex piece as its own closed shell, shaded
+/// smooth from its middle, which is how the compiler tells the pieces apart under
+/// `$concave`.
+fn physics_smd(pieces: &[Piece], space: Space) -> String {
+    let mut out = smd_header();
+    for piece in pieces {
+        let points: Vec<DVec3> = piece
+            .points
+            .iter()
+            .map(|point| DVec3::from_array(space.point(*point).map(f64::from)))
+            .collect();
+        let center = points.iter().copied().sum::<DVec3>() / points.len().max(1) as f64;
+        for [a, b, c] in &piece.triangles {
+            let mut corners = [points[*a], points[*b], points[*c]];
+            let facing = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+            if facing.dot(corners[0] - center) < 0.0 {
+                corners.swap(1, 2);
+            }
+            let _ = writeln!(out, "{PHYSICS_MATERIAL}");
+            for corner in corners {
+                let normal = (corner - center).normalize_or(DVec3::Z);
+                let _ = writeln!(
+                    out,
+                    "0 {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} 0 0",
+                    corner.x, corner.y, corner.z, normal.x, normal.y, normal.z
+                );
+            }
+        }
+    }
+    out.push_str("end\n");
+    out
+}
+
+/// The start of an SMD file with one bone at the origin, up to its triangles.
+fn smd_header() -> String {
+    "version 1\nnodes\n0 \"root\" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\ntriangles\n".to_owned()
+}
+
+/// Runs the model compiler on each QC file in turn, adding what it prints to `log`.
+fn run_compiler(program: &Path, game_dir: &Path, files: &[PathBuf], log: &Mutex<Vec<String>>) -> Result<(), String> {
+    for file in files {
+        lock(log).push(format!(
+            "> {} -game \"{}\" -nop4 \"{}\"",
+            program.display(),
+            game_dir.display(),
+            file.display()
+        ));
+        let mut command = Command::new(program);
+        command
+            .arg("-game")
+            .arg(game_dir)
+            .arg("-nop4")
+            .arg(file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(folder) = file.parent() {
+            command.current_dir(folder);
+        }
+        hide_window(&mut command);
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("could not start {}: {error}", program.display()))?;
+        thread::scope(|scope| {
+            if let Some(errors) = child.stderr.take() {
+                scope.spawn(|| read_lines(errors, log));
+            }
+            if let Some(output) = child.stdout.take() {
+                read_lines(output, log);
+            }
+        });
+        let status = child.wait().map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err(match status.code() {
+                Some(code) => format!("the model compiler stopped with exit code {code}; see its output"),
+                None => "the model compiler was stopped".to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Adds every line a program prints on one of its pipes to `log`.
+fn read_lines(pipe: impl Read, log: &Mutex<Vec<String>>) {
+    let mut reader = BufReader::new(pipe);
+    let mut line = Vec::new();
+    while reader.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+        let text = String::from_utf8_lossy(&line).trim_end().to_owned();
+        if !text.is_empty() {
+            lock(log).push(text);
+        }
+        line.clear();
+    }
+}
+
+#[cfg(windows)]
+fn hide_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn hide_window(_command: &mut Command) {}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

@@ -95,6 +95,9 @@ pub enum Action {
     /// Ask for a wall width and turn the selected brushes into walls, as Hammer's Make
     /// Hollow does.
     MakeHollow,
+    /// Open the Propper window, which turns the selection into a compiled model, as
+    /// Hammer++'s Propper++ does.
+    Propper,
     /// Cut the selected brushes' shape out of the brushes they overlap, as Hammer's Carve
     /// does.
     Carve,
@@ -438,6 +441,7 @@ impl KeyMap {
                 (Action::GoToBrush, Chord::ctrl_shift(Key::G)),
                 (Action::SoundBrowser, Chord::ctrl_shift(Key::S)),
                 (Action::CheckForProblems, Chord::alt(Key::P)),
+                (Action::Propper, Chord::ctrl_shift(Key::P)),
                 (Action::FindEntities, Chord::ctrl_shift(Key::F)),
                 (Action::Transform, Chord::ctrl(Key::M)),
                 (Action::SnapToGrid, Chord::ctrl(Key::B)),
