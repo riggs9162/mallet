@@ -70,7 +70,8 @@ The tools a mapper reaches for every few minutes.
 
 ### Entities and groups
 
-- [x] Tie to Entity (Ctrl+T), adding brushes to an existing brush entity when asked. Hammer
+- [x] Tie to Entity (Ctrl+T), adding brushes to an existing brush entity when asked, and
+      splitting a brush picked in Solids mode off its brush entity. Hammer
 - [x] Move to World (Ctrl+Shift+W). Hammer
 - [x] Group and Ungroup (Ctrl+G, Ctrl+U). Hammer
 - [x] Copied, pasted and cloned groups become new groups of their own. Hammer
