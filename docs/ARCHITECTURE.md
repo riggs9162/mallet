@@ -184,6 +184,17 @@ more than a third of the scene, or too many holes have gathered, `Scene::build` 
 instead, with the meshes built on every processor core. `editor::scene_update_tests`
 checks a patched scene against a built one after each kind of edit.
 
+A patch reads the map's lights, sounds, smoke and rope ends again only when the edit could
+change them. Those read named entities, brush entities and entities of their own classes,
+so `Scene::read_entities` remembers every entity but the unnamed props, overlays and
+decals (`read_by_none`), and an edit that touches none of the remembered ones and leaves
+none of them behind skips the reads. When they are needed they run side by side on
+their own threads. `MapSounds::read` lists the named entities once (`Named`) instead of
+searching the map for every name a sound points at, which on a city map with a few
+hundred soundscapes and ambient sounds took a second per edit, and a `light_dynamic`'s
+trace measures only the brushes its line meets. A 3D drag applies an edit on every frame
+it moves, so everything a patch does is paid once per frame of the drag.
+
 `app/instance_browser.rs` lists the maps an instance can place. On another thread it walks
 the open map's folder and every `instances` folder beside it or above it, a few levels
 deep, and names each map it finds by the shortest path that `instance::candidate_paths`
@@ -1112,6 +1123,20 @@ changes, never for selection changes or camera moves:
   opening the map, and both happened again on every click. The placements change only
   with the map and the loaded models, and with the selection only while a drag hides it,
   when the dragged props move to a list of their own placed where the drag puts them.
+- Drawing those 15 million edges still takes the card a fifth of a second for three
+  views, and a 2D view is drawn again on every edit and every change of selection. The
+  props that stand still are therefore drawn into a see-through image per view
+  (`render3d/wire_layer.rs`) that the view lays over its brushes with one full-screen
+  triangle. The image is drawn in full only when the view's matrix or size changes or
+  more than `FEW_CHANGES` props change at once. Otherwise `changes` works out which
+  placements left and which joined: the ones that left are drawn again in transparent
+  black, which wipes their pixels, every prop whose box on the view comes near a wiped
+  one is drawn again over the gap, and the new ones are added. Lines are opaque and drawn
+  without blending, so the result is the same image a full draw gives.
+  `ModelWires::still_key` changes only when the standing placements themselves do, so an
+  edit to a brush leaves the image alone.
+- `rebuild_cells` gathers and uploads the map's translucent faces again only when one of
+  the rebuilt chunks has or had some.
 - Props are instanced: each model is uploaded once, and every frame the props whose
   bounds pass frustum culling are written into one instance buffer of model matrices,
   grouped by model. Opaque meshes draw after the brushes, blended ones after the sorted

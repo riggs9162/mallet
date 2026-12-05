@@ -345,6 +345,11 @@ hidden or not. Screenshots taken by connected programs follow the setting too. V
 sets how far the 3D view draws, like Hammer's back clipping plane. For the best
 speed on large maps, run the release build (`cargo build --release -p mallet`).
 
+Moving, rotating or changing a prop, brush or entity only redoes what the edit touched,
+however large the map is: the rest of the map's brushes, lights, sounds and the prop
+wireframes in the 2D views are left as they are, so dragging something through a city map
+keeps up with the mouse.
+
 ## Map logic
 
 Entities talk through outputs and inputs: when a button's `OnPressed` output fires, it
