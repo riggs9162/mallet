@@ -36,6 +36,7 @@ mod instances;
 mod keymap;
 mod leak;
 mod lighting;
+mod logic;
 mod look_buttons;
 mod mcp;
 mod model_render;

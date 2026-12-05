@@ -10,19 +10,6 @@ use mallet_vmf::{Connection, Entity};
 use crate::editor::Editor;
 use crate::scene::Owner;
 
-/// An output of another entity that targets this one, as shown on the Inputs tab.
-#[derive(Debug, Clone, PartialEq)]
-pub struct InputLink {
-    /// The entity whose output it is.
-    pub source: u32,
-    /// The source's targetname, or its class when it has none.
-    pub source_name: String,
-    pub connection: Connection,
-}
-
-/// Targets that name entities in special ways rather than by targetname.
-const SPECIAL_TARGETS: [&str; 5] = ["!self", "!activator", "!caller", "!player", "!pvsplayer"];
-
 impl Editor {
     /// The entities the properties window edits: every selected entity, and the world
     /// when world brushes are selected, as in Hammer.
@@ -292,66 +279,6 @@ impl Editor {
             *counts.entry(found).or_default() += 1;
         }
         counts.into_iter().collect()
-    }
-
-    /// Whether an output target names something: an entity's targetname or class, a
-    /// wildcard, or one of the `!` names.
-    pub fn target_exists(&self, target: &str) -> bool {
-        if target.is_empty()
-            || target.ends_with('*')
-            || SPECIAL_TARGETS
-                .iter()
-                .any(|special| special.eq_ignore_ascii_case(target))
-        {
-            return true;
-        }
-        self.document.as_ref().is_some_and(|document| {
-            document.vmf.all_entities().any(|entity| {
-                entity
-                    .get("targetname")
-                    .is_some_and(|name| name.eq_ignore_ascii_case(target))
-                    || entity.classname().eq_ignore_ascii_case(target)
-            })
-        })
-    }
-
-    /// The class of the first entity a target names, for listing its inputs.
-    pub fn target_class(&self, target: &str) -> Option<&EntityClass> {
-        let document = self.document.as_ref()?;
-        let entity = document.vmf.all_entities().find(|entity| {
-            entity
-                .get("targetname")
-                .is_some_and(|name| name.eq_ignore_ascii_case(target))
-                || entity.classname().eq_ignore_ascii_case(target)
-        })?;
-        self.entity_class(entity.classname())
-    }
-
-    /// Outputs of other entities that target the entity with this id by its targetname.
-    pub fn inputs_to(&self, id: u32) -> Vec<InputLink> {
-        let Some(name) = self.entity(id).and_then(|entity| entity.get("targetname")) else {
-            return Vec::new();
-        };
-        if name.is_empty() {
-            return Vec::new();
-        }
-        let Some(document) = &self.document else {
-            return Vec::new();
-        };
-        let mut links = Vec::new();
-        for entity in document.vmf.all_entities() {
-            let Some(source) = entity.id() else { continue };
-            for connection in entity.connections() {
-                if connection.target.eq_ignore_ascii_case(name) {
-                    links.push(InputLink {
-                        source,
-                        source_name: entity.get("targetname").unwrap_or(entity.classname()).to_owned(),
-                        connection,
-                    });
-                }
-            }
-        }
-        links
     }
 
     /// The keyvalues a new entity of a class starts with: every FGD default that is not

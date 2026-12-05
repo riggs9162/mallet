@@ -1604,19 +1604,9 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             }
             let class = editor.entity_class(entity.classname());
             details["fgd_class"] = json!(class.map(|class| class.name.clone()));
-            details["outputs"] = Value::Array(entity.connections().iter().map(connection_json).collect());
-            details["inputs"] = Value::Array(
-                editor
-                    .inputs_to(id)
-                    .iter()
-                    .map(|link| {
-                        let mut value = connection_json(&link.connection);
-                        value["source"] = json!(link.source);
-                        value["source_name"] = json!(link.source_name);
-                        value
-                    })
-                    .collect(),
-            );
+            let logic = editor.logic();
+            details["outputs"] = Value::Array(logic.outputs_of(id).map(|wire| wire_json(&logic, wire)).collect());
+            details["inputs"] = Value::Array(logic.inputs_of(id).map(|wire| wire_json(&logic, wire)).collect());
             Ok(ToolResult::json(&details))
         }
         "set_entity_outputs" => {
@@ -3410,6 +3400,19 @@ fn connection_json(connection: &Connection) -> Value {
         "delay": connection.delay,
         "refires": connection.refires,
     })
+}
+
+/// An output with where it comes from, the entities it reaches and what is wrong with it.
+fn wire_json(logic: &crate::logic::LogicIndex, wire: &crate::logic::Wire) -> Value {
+    let mut value = connection_json(&wire.connection);
+    value["source"] = json!(wire.source);
+    value["source_name"] = json!(logic.short_label(wire.source));
+    value["row"] = json!(wire.row);
+    value["targets"] = json!(wire.targets);
+    if !wire.issues.is_empty() {
+        value["issues"] = json!(wire.issues.iter().map(|issue| issue.text.as_str()).collect::<Vec<_>>());
+    }
+    value
 }
 
 fn connection_arg(value: &Value) -> Result<Connection, String> {

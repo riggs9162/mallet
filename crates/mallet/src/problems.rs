@@ -11,6 +11,7 @@ use mallet_vmf::lightmap::{displacement_luxels, MAX_DISPLACEMENT_LUXELS};
 use mallet_vmf::{Entity, Solid};
 
 use crate::editor::Editor;
+use crate::logic::IssueKind;
 use crate::scene::Owner;
 
 /// The classes that count as a place for players to start.
@@ -87,6 +88,15 @@ pub enum ProblemKind {
     EmptyBrushEntity,
     InvalidSolid,
     MissingTarget,
+    /// An output that does nothing or breaks the map file: no target, no input, or a
+    /// quotation mark in a field.
+    BrokenOutput,
+    /// An output the entity's class does not fire.
+    UnknownOutput,
+    /// An input the target's class does not take.
+    UnknownInput,
+    /// A parameter the input cannot read, or one it needs and does not get.
+    BadParameter,
     UnusedKeys,
     BadLightmapScale,
     /// A displacement's lightmap is more than 125 luxels a side at its scale, so VBSP
@@ -111,6 +121,10 @@ impl ProblemKind {
             Self::EmptyBrushEntity => "Brush entity with no brushes",
             Self::InvalidSolid => "Invalid solid structure",
             Self::MissingTarget => "Missing target",
+            Self::BrokenOutput => "Broken output",
+            Self::UnknownOutput => "Unknown output",
+            Self::UnknownInput => "Unknown input",
+            Self::BadParameter => "Output parameter",
             Self::UnusedKeys => "Unused keyvalues",
             Self::BadLightmapScale => "Invalid lightmap scale",
             Self::DisplacementLightmapTooBig => "Displacement lightmap too big",
@@ -151,6 +165,10 @@ impl Problem {
             ProblemKind::WrongPropClass => !self.items.is_empty(),
             ProblemKind::NoPlayerStart
             | ProblemKind::MissingTarget
+            | ProblemKind::BrokenOutput
+            | ProblemKind::UnknownOutput
+            | ProblemKind::UnknownInput
+            | ProblemKind::BadParameter
             | ProblemKind::DuplicateId
             | ProblemKind::UnknownClass
             | ProblemKind::MissingParent
@@ -324,6 +342,32 @@ impl Editor {
             }
             self.check_entity(entity, owner, &names, &mut models, &mut problems);
         }
+        let logic = self.logic();
+        for wire in &logic.wires {
+            let label = logic.label(wire.source);
+            let classname = label.map_or("entity", |label| label.classname.as_str());
+            for issue in &wire.issues {
+                problems.push(Problem {
+                    kind: match issue.kind {
+                        IssueKind::MissingTarget => ProblemKind::MissingTarget,
+                        IssueKind::NoTarget | IssueKind::NoInput | IssueKind::UnsafeText => ProblemKind::BrokenOutput,
+                        IssueKind::UnknownOutput => ProblemKind::UnknownOutput,
+                        IssueKind::UnknownInput => ProblemKind::UnknownInput,
+                        IssueKind::MissingParameter | IssueKind::BadParameter => ProblemKind::BadParameter,
+                    },
+                    object: Some(Owner::Entity(wire.source)),
+                    detail: format!(
+                        "{classname} {}'s output {} to {} {}: {}",
+                        wire.source,
+                        wire.connection.output,
+                        wire.connection.target,
+                        wire.connection.input,
+                        issue.text
+                    ),
+                    items: Vec::new(),
+                });
+            }
+        }
         if let Some(leak) = self.pointfile.as_ref().filter(|_| !self.leak_stale()) {
             let mut detail = format!("{}.", leak.summary());
             if let Some(hole) = &leak.hole {
@@ -406,21 +450,6 @@ impl Editor {
                 || target.ends_with('*')
                 || names.contains(&target.to_ascii_lowercase())
         };
-        for connection in entity.connections() {
-            if !exists(&connection.target) {
-                problems.push(Problem {
-                    kind: ProblemKind::MissingTarget,
-                    object: owner,
-                    detail: format!(
-                        "{classname} {}'s output {} targets \"{}\", which nothing is called",
-                        entity.id().unwrap_or(0),
-                        connection.output,
-                        connection.target
-                    ),
-                    items: Vec::new(),
-                });
-            }
-        }
         let parent = entity
             .get("parentname")
             .map(|parent| parent.split(',').next().unwrap_or("").trim())

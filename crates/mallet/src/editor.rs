@@ -622,6 +622,8 @@ pub struct Editor {
     /// Where the vertices are that Displacement Edge Collapse shows, and the geometry
     /// generation they were worked out for.
     collapsed_points: Option<(u64, Arc<Vec<DVec3>>)>,
+    /// The open map's logic, and what it was worked out for.
+    pub(crate) logic_cache: crate::logic::LogicCache,
     /// Where the triangles are that the Walkable Displacement Triangles view tints, and the
     /// geometry generation they were worked out for.
     walkable_triangles: Option<(u64, Arc<Vec<walkable::SlopeTriangle>>)>,
@@ -744,6 +746,7 @@ impl Default for Editor {
             vertex: Default::default(),
             displacement: DisplacementTool::default(),
             collapsed_points: None,
+            logic_cache: Default::default(),
             walkable_triangles: None,
             last_block: DEFAULT_BLOCK,
             viewport_rects: quad_rects(Rect::from_min_size(Pos2::ZERO, DEFAULT_AREA), VIEWPORT_GAP),
@@ -1205,6 +1208,7 @@ impl Editor {
     /// changed where it stands, as [`Edit::touched`] gives it: only those brushes and
     /// entities are built again. Without it, or when that is not enough, everything is.
     fn update_scene(&mut self, touched: Option<Touched>) {
+        crate::logic::map_changed();
         if !touched.is_some_and(|touched| self.patch_scene(&touched)) {
             self.rebuild_scene();
         }
@@ -1261,6 +1265,7 @@ impl Editor {
     /// Rebuilds the wireframes after the map changed, dropping selected items that no
     /// longer exist.
     pub fn rebuild_scene(&mut self) {
+        crate::logic::map_changed();
         if let Some(document) = self.document.take() {
             self.scene = self.build_scene(&document);
             self.document = Some(document);

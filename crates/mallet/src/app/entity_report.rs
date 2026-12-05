@@ -16,7 +16,7 @@ use super::completion::{self, completing_text_edit, Suggestion};
 use super::MalletApp;
 use crate::editor::{Editor, SelectMode};
 use crate::scene::Owner;
-use mallet_vmf::{Connection, Entity};
+use mallet_vmf::Connection;
 
 /// Most rows the report lists at once; the filters narrow it.
 const MAX_ROWS: usize = 2000;
@@ -95,6 +95,9 @@ struct Link {
     others: Vec<u32>,
     /// How the other end is shown: the target as written, or the source's name and class.
     label: String,
+    /// Whether the other end is fine although nothing in the map matches it: a name
+    /// only the game knows, or one inside an instance.
+    known: bool,
 }
 
 /// The picked entity's outputs and the outputs that target it.
@@ -410,56 +413,30 @@ fn problem_badge(ui: &mut egui::Ui, problems: &[String]) {
         .on_hover_text(problems.join("\n"));
 }
 
-/// Whether an output aimed at `target` reaches `entity`: by its name or its class, ignoring
-/// case, or by the start of its name when `target` ends in `*`. Names starting with `!`,
-/// such as `!activator`, are only known while the game runs, so they match nothing here.
-fn targets(target: &str, entity: &Entity) -> bool {
-    let target = target.trim().to_ascii_lowercase();
-    if target.is_empty() || target.starts_with('!') {
-        return false;
-    }
-    let name = entity.get("targetname").unwrap_or("").to_ascii_lowercase();
-    match target.strip_suffix('*') {
-        Some(prefix) => !name.is_empty() && name.starts_with(prefix),
-        None => name == target || entity.classname().eq_ignore_ascii_case(&target),
-    }
-}
-
 /// The outputs of entity `id` with the entities each one reaches, and every output in the
 /// map that reaches it with the entity it comes from.
 fn links(editor: &Editor, id: u32) -> Option<Links> {
-    let vmf = &editor.document.as_ref()?.vmf;
-    let entity = vmf.entities().find(|entity| entity.id() == Some(id))?;
-    let outputs = entity
-        .connections()
-        .into_iter()
-        .map(|connection| Link {
-            others: vmf
-                .entities()
-                .filter(|other| targets(&connection.target, other))
-                .filter_map(Entity::id)
-                .collect(),
-            label: connection.target.clone(),
-            connection,
+    editor.entity(id)?;
+    let logic = editor.logic();
+    let outputs = logic
+        .outputs_of(id)
+        .map(|wire| Link {
+            others: wire.targets.clone(),
+            label: wire.connection.target.clone(),
+            known: wire.runtime || wire.instanced,
+            connection: wire.connection.clone(),
         })
         .collect();
-    let inputs = vmf
-        .entities()
-        .filter_map(|source| Some((source, source.id()?)))
-        .flat_map(|(source, source_id)| {
-            let label = match source.get("targetname").filter(|name| !name.is_empty()) {
-                Some(name) => format!("{name} ({})", source.classname()),
-                None => format!("{} {source_id}", source.classname()),
-            };
-            source
-                .connections()
-                .into_iter()
-                .filter(|connection| targets(&connection.target, entity))
-                .map(move |connection| Link {
-                    connection,
-                    others: vec![source_id],
-                    label: label.clone(),
-                })
+    let inputs = logic
+        .inputs_of(id)
+        .map(|wire| Link {
+            others: vec![wire.source],
+            label: match logic.label(wire.source) {
+                Some(label) if !label.name.is_empty() => format!("{} ({})", label.name, label.classname),
+                _ => logic.short_label(wire.source),
+            },
+            known: false,
+            connection: wire.connection.clone(),
         })
         .collect();
     Some(Links { outputs, inputs })
@@ -521,10 +498,10 @@ fn connection_details(connection: &Connection) -> String {
 }
 
 /// The other end of a link as a button that goes to it, shown as an error when nothing
-/// in the map matches. A name only known while the game runs, such as `!activator`, is
-/// plain text.
+/// in the map matches. A name only known while the game runs, such as `!activator`, or
+/// one inside an instance, is plain text.
 fn link_button(ui: &mut egui::Ui, link: &Link) -> Option<Vec<u32>> {
-    if link.label.trim().starts_with('!') {
+    if link.known {
         ui.label(RichText::new(&link.label).italics());
         return None;
     }

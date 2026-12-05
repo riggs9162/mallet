@@ -11,10 +11,12 @@ use egui_phosphor::regular as icon;
 use mallet_content::{ClassKind, EntityClass, Property};
 use mallet_vmf::Connection;
 
+mod io;
+pub(super) use io::{delay_text, fires, list_header, list_row, status, target_cell, Cell, INPUT_COLOR, OUTPUT_COLOR};
+
 use super::completion::{self, Suggestion};
 use super::MalletApp;
 use crate::editor::{Editor, SelectMode, UserGroupRow};
-use crate::properties::InputLink;
 use crate::scene::Owner;
 
 const LABEL_WIDTH: f32 = 170.0;
@@ -44,7 +46,7 @@ pub(super) struct PropertiesState {
     drafts: HashMap<String, String>,
     /// The entities the drafts belong to; drafts are dropped when this changes.
     drafts_for: Vec<u32>,
-    selected_output: Option<usize>,
+    io: io::IoState,
     new_key: (String, String),
     /// Width of the value column, from the window's width at the start of the frame.
     /// Fields never ask for the space that is left, which would widen the window a
@@ -68,14 +70,9 @@ struct Snapshot {
     keys: Vec<(String, Value)>,
     class: Option<EntityClass>,
     class_names: Vec<String>,
-    /// For a single entity: its outputs and the outputs that target it.
-    outputs: Option<Vec<Connection>>,
-    inputs: Vec<InputLink>,
+    /// What the Outputs and Inputs tabs show.
+    io: io::IoSnapshot,
     targetnames: Vec<String>,
-    /// For each output, whether its target names something in the map.
-    target_valid: Vec<bool>,
-    /// Inputs of each output's target class, by output row.
-    target_inputs: Vec<Vec<(String, String)>>,
     /// The side list key that clicks in the 3D view pick faces for, when it is picked
     /// for these entities.
     picking: Option<String>,
@@ -106,8 +103,10 @@ enum Change {
     SetClass(String),
     RemoveKey(String),
     Flag(u32, bool),
-    Outputs(Vec<Connection>),
-    Select(u32),
+    /// The new outputs of each entity that changes.
+    Outputs(Vec<(u32, Vec<Connection>)>),
+    /// Select these entities, and show a tab of theirs.
+    Go(Vec<u32>, Option<&'static str>),
     /// Open the model browser to pick a model for this key.
     BrowseModel(String),
     /// Open the soundscape browser to pick a soundscape for this key.
@@ -128,6 +127,15 @@ enum Change {
 }
 
 impl MalletApp {
+    /// Opens the window on the Outputs tab of the selected entity with `connection`
+    /// picked, ready to edit.
+    pub(super) fn show_output(&mut self, editor: &mut Editor, connection: Connection) {
+        editor.properties_open = true;
+        editor.properties_world = false;
+        editor.properties_tab = Some("outputs".to_owned());
+        self.properties.io.focus = Some(connection);
+    }
+
     /// Draws the Object Properties window when it is open.
     pub(super) fn properties_window(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         if !editor.properties_open {
@@ -135,7 +143,11 @@ impl MalletApp {
             editor.stop_position_pick();
             return;
         }
-        let snapshot = snapshot(editor, self.properties.tab == Tab::VisGroups);
+        let picked_target = io::finish_pick(editor, &mut self.properties.io);
+        if let Some(Err(error)) = picked_target.map(|outputs| editor.set_outputs_on(outputs)) {
+            editor.message = error;
+        }
+        let snapshot = snapshot(editor, self.properties.tab == Tab::VisGroups, &self.properties.io);
         let state = &mut self.properties;
         if let Some(tab) = editor.properties_tab.take() {
             state.tab = match tab.as_str() {
@@ -148,7 +160,7 @@ impl MalletApp {
         }
         if state.drafts_for != snapshot.ids {
             state.drafts.clear();
-            state.selected_output = None;
+            state.io.reset();
             state.drafts_for = snapshot.ids.clone();
         }
         let title = match (&snapshot.classname, snapshot.ids.len()) {
@@ -166,7 +178,7 @@ impl MalletApp {
         egui::Window::new(title)
             .id(egui::Id::new("object_properties"))
             .open(&mut open)
-            .default_size([600.0, 560.0])
+            .default_size([640.0, 680.0])
             .min_width(460.0)
             .resizable(true)
             .collapsible(false)
@@ -208,10 +220,13 @@ impl MalletApp {
                 Change::SetClass(classname) => editor.set_class_on(ids, &classname),
                 Change::RemoveKey(key) => editor.remove_key_on(ids, &key),
                 Change::Flag(bit, on) => editor.set_flag_on(ids, bit, on),
-                Change::Outputs(outputs) => editor.set_outputs(ids[0], outputs),
+                Change::Outputs(outputs) => editor.set_outputs_on(outputs),
                 Change::VisGroup(group, member) => editor.set_selection_in_visgroup(group, member).map(|_| ()),
-                Change::Select(id) => {
-                    editor.select([Owner::Entity(id)], SelectMode::Replace);
+                Change::Go(targets, tab) => {
+                    editor.select(targets.into_iter().map(Owner::Entity), SelectMode::Replace);
+                    editor.properties_world = false;
+                    editor.properties_tab = tab.map(str::to_owned);
+                    editor.center_2d_on_selection();
                     Ok(())
                 }
                 Change::BrowseModel(key) => {
@@ -291,7 +306,7 @@ impl MalletApp {
 
 /// Copies what the window shows out of the editor. `groups` asks for the selection's
 /// VisGroups too, which only their tab needs.
-fn snapshot(editor: &Editor, groups: bool) -> Snapshot {
+fn snapshot(editor: &Editor, groups: bool, io_state: &io::IoState) -> Snapshot {
     let ids = editor.property_targets();
     let (group_counts, selected) = if groups {
         editor.selection_visgroups()
@@ -337,13 +352,7 @@ fn snapshot(editor: &Editor, groups: bool) -> Snapshot {
         .as_deref()
         .map(|data| data.class_names(kind).into_iter().map(str::to_owned).collect())
         .unwrap_or_default();
-    let single = (entities.len() == 1).then(|| entities[0]);
-    let outputs = single.map(|entity| entity.connections());
-    let inputs = single
-        .and_then(|entity| entity.id())
-        .map(|id| editor.inputs_to(id))
-        .unwrap_or_default();
-    let outputs_list = outputs.clone().unwrap_or_default();
+    let io = io::snapshot(editor, &ids, class.as_ref(), io_state);
     let picking = editor
         .active_face_pick()
         .filter(|pick| pick.ids == ids)
@@ -353,32 +362,12 @@ fn snapshot(editor: &Editor, groups: bool) -> Snapshot {
         .filter(|pick| pick.ids == ids)
         .map(|pick| pick.key.clone());
     Snapshot {
-        target_valid: outputs_list
-            .iter()
-            .map(|output| editor.target_exists(&output.target))
-            .collect(),
-        target_inputs: outputs_list
-            .iter()
-            .map(|output| {
-                editor
-                    .target_class(&output.target)
-                    .map(|class| {
-                        class
-                            .inputs
-                            .iter()
-                            .map(|port| (port.name.clone(), port.description.clone()))
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            })
-            .collect(),
+        io,
         ids,
         classname,
         keys,
         class,
         class_names,
-        outputs,
-        inputs,
         targetnames: editor.targetnames(),
         picking,
         positioning,
@@ -407,16 +396,26 @@ fn draw(ui: &mut egui::Ui, state: &mut PropertiesState, snapshot: &Snapshot, cha
             Tab::Keyvalues,
             format!("{} Keyvalues", icon::LIST_BULLETS),
         );
-        let outputs = snapshot.outputs.as_ref().map_or(0, Vec::len);
+        let badge = |issues: usize| if issues > 0 { format!(" {}", icon::WARNING) } else { String::new() };
         ui.selectable_value(
             &mut state.tab,
             Tab::Outputs,
-            format!("{} Outputs ({outputs})", icon::ARROW_SQUARE_OUT),
+            format!(
+                "{} Outputs ({}){}",
+                icon::ARROW_SQUARE_OUT,
+                snapshot.io.rows.len(),
+                badge(snapshot.io.output_issues())
+            ),
         );
         ui.selectable_value(
             &mut state.tab,
             Tab::Inputs,
-            format!("{} Inputs ({})", icon::ARROW_SQUARE_IN, snapshot.inputs.len()),
+            format!(
+                "{} Inputs ({}){}",
+                icon::ARROW_SQUARE_IN,
+                snapshot.io.inputs.len(),
+                badge(snapshot.io.input_issues())
+            ),
         );
         if flags.is_some() {
             ui.selectable_value(&mut state.tab, Tab::Flags, format!("{} Flags", icon::FLAG));
@@ -438,8 +437,8 @@ fn draw(ui: &mut egui::Ui, state: &mut PropertiesState, snapshot: &Snapshot, cha
         .auto_shrink([false, false])
         .show(ui, |ui| match state.tab {
             Tab::Keyvalues => keyvalues_tab(ui, state, snapshot, changes, &mut help),
-            Tab::Outputs => outputs_tab(ui, state, snapshot, changes, &mut help),
-            Tab::Inputs => inputs_tab(ui, snapshot, changes),
+            Tab::Outputs => io::outputs_tab(ui, state, &snapshot.io, changes, &mut help),
+            Tab::Inputs => io::inputs_tab(ui, state, &snapshot.io, changes, &mut help),
             Tab::Flags => {
                 if let Some(flags) = flags {
                     flags_tab(ui, snapshot, flags, changes);
@@ -1159,7 +1158,8 @@ fn angle_text(degrees: f64) -> String {
 
 /// Hammer's Apply: every field still being typed in applies now, as if it lost focus.
 fn apply_drafts(state: &mut PropertiesState, changes: &mut Vec<Change>) {
-    for (key, text) in state.drafts.drain() {
+    let typed: Vec<(String, String)> = state.drafts.extract_if(|key, _| !key.starts_with("out:")).collect();
+    for (key, text) in typed {
         if key == "classname" {
             changes.push(Change::SetClass(text));
         } else if let Some(name) = key.strip_prefix("key:").or_else(|| key.strip_prefix("raw:")) {
@@ -1363,312 +1363,4 @@ fn flags_tab(ui: &mut egui::Ui, snapshot: &Snapshot, flags: &Property, changes: 
             changes.push(Change::Flag(bit, on));
         }
     }
-}
-
-fn outputs_tab(
-    ui: &mut egui::Ui,
-    state: &mut PropertiesState,
-    snapshot: &Snapshot,
-    changes: &mut Vec<Change>,
-    help: &mut Option<(String, String)>,
-) {
-    let Some(outputs) = &snapshot.outputs else {
-        ui.label(RichText::new("Select a single entity to edit its outputs.").color(MUTED));
-        return;
-    };
-    let class_outputs: Vec<(String, String)> = snapshot
-        .class
-        .as_ref()
-        .map(|class| {
-            class
-                .outputs
-                .iter()
-                .map(|port| (port.name.clone(), port.description.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    ui.horizontal(|ui| {
-        if ui.button(format!("{} Add", icon::PLUS)).clicked() {
-            let mut list = outputs.clone();
-            list.push(Connection {
-                output: class_outputs.first().map(|(name, _)| name.clone()).unwrap_or_default(),
-                target: String::new(),
-                input: String::new(),
-                parameter: String::new(),
-                delay: 0.0,
-                refires: -1,
-            });
-            state.selected_output = Some(list.len() - 1);
-            changes.push(Change::Outputs(list));
-        }
-        let selected = state.selected_output.filter(|row| *row < outputs.len());
-        if ui
-            .add_enabled(
-                selected.is_some(),
-                egui::Button::new(format!("{} Duplicate", icon::COPY)),
-            )
-            .clicked()
-        {
-            if let Some(row) = selected {
-                let mut list = outputs.clone();
-                list.insert(row + 1, outputs[row].clone());
-                state.selected_output = Some(row + 1);
-                changes.push(Change::Outputs(list));
-            }
-        }
-        if ui
-            .add_enabled(selected.is_some(), egui::Button::new(format!("{} Delete", icon::TRASH)))
-            .clicked()
-        {
-            if let Some(row) = selected {
-                let mut list = outputs.clone();
-                list.remove(row);
-                state.selected_output = None;
-                changes.push(Change::Outputs(list));
-            }
-        }
-    });
-    ui.add_space(4.0);
-
-    if outputs.is_empty() {
-        ui.label(RichText::new("No outputs. Add one to make this entity fire inputs on others.").color(MUTED));
-        return;
-    }
-    egui::Grid::new("outputs")
-        .num_columns(6)
-        .striped(true)
-        .spacing([12.0, 4.0])
-        .show(ui, |ui| {
-            for heading in ["My output", "Target", "Input", "Parameter", "Delay", "Refires"] {
-                ui.label(RichText::new(heading).strong());
-            }
-            ui.end_row();
-            for (row, output) in outputs.iter().enumerate() {
-                let selected = state.selected_output == Some(row);
-                if ui.selectable_label(selected, &output.output).clicked() {
-                    state.selected_output = Some(row);
-                }
-                let target = if snapshot.target_valid.get(row).copied().unwrap_or(true) {
-                    RichText::new(&output.target)
-                } else {
-                    RichText::new(&output.target).color(WARNING)
-                };
-                let response = ui.selectable_label(selected, target);
-                if !snapshot.target_valid.get(row).copied().unwrap_or(true) {
-                    response.clone().on_hover_text("No entity in the map has this name");
-                }
-                if response.clicked() {
-                    state.selected_output = Some(row);
-                }
-                for text in [
-                    output.input.clone(),
-                    output.parameter.clone(),
-                    output.delay.to_string(),
-                    if output.refires < 0 {
-                        "∞".to_owned()
-                    } else {
-                        output.refires.to_string()
-                    },
-                ] {
-                    if ui.selectable_label(selected, text).clicked() {
-                        state.selected_output = Some(row);
-                    }
-                }
-                ui.end_row();
-            }
-        });
-
-    let Some(row) = state.selected_output.filter(|row| *row < outputs.len()) else {
-        ui.add_space(6.0);
-        ui.label(RichText::new("Click an output to edit it.").color(MUTED));
-        return;
-    };
-    ui.add_space(8.0);
-    let output = &outputs[row];
-    let mut edited = output.clone();
-    let mut changed = false;
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        egui::Grid::new("output_editor")
-            .num_columns(2)
-            .spacing([10.0, 6.0])
-            .show(ui, |ui| {
-                let width = (state.field_width + LABEL_WIDTH - 150.0 - 34.0).max(140.0);
-                ui.label("My output");
-                if let Some(text) = port_field(
-                    ui,
-                    state,
-                    format!("out:{row}:output"),
-                    &output.output,
-                    &class_outputs,
-                    width,
-                    help,
-                ) {
-                    edited.output = text;
-                    changed = true;
-                }
-                ui.end_row();
-
-                ui.label("Target entity");
-                if let (_, Some(text)) = target_field(
-                    ui,
-                    state,
-                    format!("out:{row}:target"),
-                    &output.target,
-                    "name",
-                    &snapshot.targetnames,
-                    &snapshot.class_names,
-                    width + 34.0,
-                ) {
-                    edited.target = text;
-                    changed = true;
-                }
-                ui.end_row();
-
-                ui.label("Via this input");
-                let inputs = snapshot.target_inputs.get(row).cloned().unwrap_or_default();
-                if let Some(text) = port_field(
-                    ui,
-                    state,
-                    format!("out:{row}:input"),
-                    &output.input,
-                    &inputs,
-                    width,
-                    help,
-                ) {
-                    edited.input = text;
-                    changed = true;
-                }
-                ui.end_row();
-
-                ui.label("Parameter");
-                if let Some(text) = text_field(
-                    ui,
-                    &mut state.drafts,
-                    format!("out:{row}:parameter"),
-                    &output.parameter,
-                    "none",
-                    width + 34.0,
-                ) {
-                    edited.parameter = text;
-                    changed = true;
-                }
-                ui.end_row();
-
-                ui.label("Delay (seconds)");
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut edited.delay)
-                                .speed(0.05)
-                                .range(0.0..=f64::MAX),
-                        )
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                    ui.add_space(16.0);
-                    let mut once = edited.refires == 1;
-                    if ui.checkbox(&mut once, "Fire once only").changed() {
-                        edited.refires = if once { 1 } else { -1 };
-                        changed = true;
-                    }
-                    ui.add_space(8.0);
-                    ui.label("Refires");
-                    if ui
-                        .add(egui::DragValue::new(&mut edited.refires).range(-1..=i32::MAX))
-                        .on_hover_text("-1 fires every time")
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                });
-                ui.end_row();
-            });
-    });
-    if changed && edited != *output {
-        let mut list = outputs.clone();
-        list[row] = edited;
-        changes.push(Change::Outputs(list));
-    }
-}
-
-/// A text field for an output or input name, with a menu of the names the class has and
-/// their help. The field suggests those names, with their help, as they are typed.
-fn port_field(
-    ui: &mut egui::Ui,
-    state: &mut PropertiesState,
-    key: String,
-    current: &str,
-    ports: &[(String, String)],
-    width: f32,
-    help: &mut Option<(String, String)>,
-) -> Option<String> {
-    ui.horizontal(|ui| {
-        let (response, mut committed) = completing_field(ui, &mut state.drafts, key.clone(), current, "", width, || {
-            ports
-                .iter()
-                .map(|(name, description)| Suggestion::noted(name, description))
-                .collect()
-        });
-        if response.hovered() || response.has_focus() {
-            if let Some((name, description)) = ports.iter().find(|(name, _)| name.eq_ignore_ascii_case(current)) {
-                *help = Some((name.clone(), description.clone()));
-            }
-        }
-        ui.add_enabled_ui(!ports.is_empty(), |ui| {
-            ui.menu_button(icon::CARET_DOWN, |ui| {
-                ui.set_max_height(300.0);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (name, description) in ports {
-                        let item = ui.selectable_label(name.eq_ignore_ascii_case(current), name);
-                        let item = if description.is_empty() {
-                            item
-                        } else {
-                            item.on_hover_text(description)
-                        };
-                        if item.clicked() {
-                            state.drafts.remove(&key);
-                            committed = Some(name.clone());
-                            ui.close_menu();
-                        }
-                    }
-                });
-            });
-        });
-        committed
-    })
-    .inner
-}
-
-fn inputs_tab(ui: &mut egui::Ui, snapshot: &Snapshot, changes: &mut Vec<Change>) {
-    if snapshot.ids.len() != 1 {
-        ui.label(RichText::new("Select a single entity to see what fires its inputs.").color(MUTED));
-        return;
-    }
-    if snapshot.inputs.is_empty() {
-        ui.label(RichText::new("No outputs in the map target this entity by name.").color(MUTED));
-        return;
-    }
-    egui::Grid::new("inputs")
-        .num_columns(6)
-        .striped(true)
-        .spacing([12.0, 4.0])
-        .show(ui, |ui| {
-            for heading in ["Source", "Output", "My input", "Parameter", "Delay", ""] {
-                ui.label(RichText::new(heading).strong());
-            }
-            ui.end_row();
-            for link in &snapshot.inputs {
-                ui.label(&link.source_name);
-                ui.label(&link.connection.output);
-                ui.label(&link.connection.input);
-                ui.label(&link.connection.parameter);
-                ui.label(link.connection.delay.to_string());
-                if ui.small_button("Select source").clicked() {
-                    changes.push(Change::Select(link.source));
-                }
-                ui.end_row();
-            }
-        });
 }
