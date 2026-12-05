@@ -27,11 +27,17 @@ fn facing_shade(normal: vec3<f32>, least: f32) -> f32 {
 struct Material {
     alpha: vec4<f32>,
     color: vec4<f32>,
-    // xy: how far the texture has scrolled, added to the texture coordinates.
+    // xy: how far the texture has scrolled, added to the texture coordinates; zw: how far
+    // the second texture of a material with two has.
     scroll: vec4<f32>,
 };
 
+// alpha.z of a material holds its flags; this one says its texture is multiplied by a
+// second one ($texture2 of UnlitTwoTexture).
+const FLAG_TWO_TEXTURES: u32 = 2048u;
+
 @group(1) @binding(2) var<uniform> material: Material;
+@group(1) @binding(4) var second_texture: texture_2d<f32>;
 
 struct FaceIn {
     @location(0) position: vec3<f32>,
@@ -117,7 +123,11 @@ fn premultiplied(rgb: vec3<f32>, coverage: f32, alpha: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
-    let texel = textureSample(face_texture, face_sampler, input.uv);
+    let first_texel = textureSample(face_texture, face_sampler, input.uv);
+    let second_uv = input.uv - material.scroll.xy + material.scroll.zw;
+    let second_texel = textureSample(second_texture, face_sampler, second_uv);
+    let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
+    let texel = select(first_texel, first_texel * second_texel, two_textures);
     var tint = vec3<f32>(1.0);
     if (input.water.w < 0.0) {
         tint = mix(tint, input.water.rgb, select(1.0, texel.a, input.water.w < -1.5));

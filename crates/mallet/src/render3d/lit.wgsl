@@ -18,7 +18,8 @@ struct View {
 struct Material {
     alpha: vec4<f32>,
     color: vec4<f32>,
-    // xy: how far the texture has scrolled, added to the texture coordinates.
+    // xy: how far the texture has scrolled, added to the texture coordinates; zw: how far
+    // the second texture of a material with two has.
     scroll: vec4<f32>,
     self_illum: vec4<f32>,
     emissive: vec4<f32>,
@@ -121,6 +122,7 @@ const FLAG_ALBEDO_TINT: u32 = 128u;
 const FLAG_BASE_ALPHA_MASK: u32 = 256u;
 const FLAG_INVERT_MASK: u32 = 512u;
 const FLAG_BUMPED: u32 = 1024u;
+const FLAG_TWO_TEXTURES: u32 = 2048u;
 
 const MASK_TEXTURE: u32 = 1u;
 const MASK_INVERSE_BASE_ALPHA: u32 = 2u;
@@ -138,7 +140,8 @@ const SURROUNDINGS: f32 = 0.4;
 @group(1) @binding(2) var<uniform> material: Material;
 // $bumpmap: normals, with the highlights' mask in alpha.
 @group(1) @binding(3) var bump_texture: texture_2d<f32>;
-// $phongexponenttexture for materials with $phong, $envmapmask for the others.
+// $phongexponenttexture for materials with $phong, $envmapmask for the others that
+// shine, and $texture2 for UnlitTwoTexture, which multiplies the base texture by it.
 @group(1) @binding(4) var gloss_texture: texture_2d<f32>;
 @group(2) @binding(0) var<uniform> frame: Frame;
 @group(2) @binding(1) var<storage, read> lights: array<Light>;
@@ -669,7 +672,11 @@ fn tonemap(color: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let texel = textureSample(face_texture, face_sampler, input.uv);
+    let first_texel = textureSample(face_texture, face_sampler, input.uv);
+    let second_uv = input.uv - material.scroll.xy + material.scroll.zw;
+    let second_texel = textureSample(gloss_texture, face_sampler, second_uv);
+    let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
+    let texel = select(first_texel, first_texel * second_texel, two_textures);
     let bump_texel = textureSample(bump_texture, face_sampler, input.uv);
     let gloss_texel = textureSample(gloss_texture, face_sampler, input.uv);
     let world_x = dpdx(input.world);

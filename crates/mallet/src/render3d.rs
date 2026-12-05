@@ -313,11 +313,15 @@ struct MaterialFacts {
     scroll: [f32; 2],
     /// How many frames of the texture show each second; zero for one that stands still.
     frame_rate: f32,
+    /// The texture is multiplied by a second one, which scrolls this far each second.
+    two_textures: bool,
+    second_scroll: [f32; 2],
 }
 
 /// Numbers in a material's uniform, as the shaders read it.
 const MATERIAL_UNIFORM_LEN: usize = 40;
-/// Where the scroll, two numbers, starts in a material's uniform, in bytes.
+/// Where the scroll, two numbers for each of the two textures, starts in a material's
+/// uniform, in bytes.
 const SCROLL_UNIFORM_OFFSET: u64 = 32;
 
 const FLAG_SELF_ILLUM: u32 = 1;
@@ -330,6 +334,7 @@ const FLAG_ALBEDO_TINT: u32 = 128;
 const FLAG_BASE_ALPHA_MASK: u32 = 256;
 const FLAG_INVERT_MASK: u32 = 512;
 const FLAG_BUMPED: u32 = 1024;
+const FLAG_TWO_TEXTURES: u32 = 2048;
 
 impl MaterialFacts {
     fn opaque() -> Self {
@@ -348,12 +353,14 @@ impl MaterialFacts {
             tint_by_alpha: false,
             scroll: [0.0; 2],
             frame_rate: 0.0,
+            two_textures: false,
+            second_scroll: [0.0; 2],
         }
     }
 
     /// The material uniform the shaders read, four numbers a row: the alpha mode as
     /// [`alpha_uniform`] puts it, the lighting flags and where reflections show; the
-    /// colour models multiply the texture by; how far the texture has scrolled, which
+    /// colour models multiply the texture by; how far the two textures have scrolled, which
     /// [`Renderer3D::animate_materials`] writes each frame; the self-illum tint; the colour of the texture light it is, if any; then how it shines
     /// on models, as `lit.wgsl` lists it. Sky, nodraw and the other tool textures are
     /// unlit, so the lighting preview draws them full bright as Hammer++ does.
@@ -374,7 +381,8 @@ impl MaterialFacts {
             | flag(phong.is_some_and(|phong| phong.albedo_tint), FLAG_ALBEDO_TINT)
             | flag(phong.is_some_and(|phong| phong.base_alpha_mask), FLAG_BASE_ALPHA_MASK)
             | flag(phong.is_some_and(|phong| phong.invert_mask), FLAG_INVERT_MASK)
-            | flag(gloss.bumped, FLAG_BUMPED);
+            | flag(gloss.bumped, FLAG_BUMPED)
+            | flag(self.two_textures, FLAG_TWO_TEXTURES);
         let mask = match reflection.map(|reflection| reflection.mask).unwrap_or_default() {
             ReflectionMask::None => 0.0,
             ReflectionMask::Texture => 1.0,
@@ -859,7 +867,7 @@ pub struct Renderer3D {
     /// What materials without a bump map read as one: a normal straight out of the
     /// surface, with highlights everywhere.
     flat_bump: wgpu::TextureView,
-    /// What materials without a gloss mask read as one: white.
+    /// What materials without a gloss mask or a second texture read as one: white.
     plain_mask: wgpu::TextureView,
     sampler: wgpu::Sampler,
     /// Uploaded textures by material key; `None` when the material could not be loaded.
@@ -1282,8 +1290,10 @@ impl Renderer3D {
         let mut animating = false;
         for texture in self.textures.values_mut().flatten() {
             let [across, down] = texture.facts.scroll;
-            if across != 0.0 || down != 0.0 {
-                let scrolled = [across, down].map(|rate| (f64::from(rate) * now).fract() as f32);
+            let [second_across, second_down] = texture.facts.second_scroll;
+            let rates = [across, down, second_across, second_down];
+            if rates != [0.0; 4] {
+                let scrolled = rates.map(|rate| (f64::from(rate) * now).fract() as f32);
                 self.queue
                     .write_buffer(&texture.material, SCROLL_UNIFORM_OFFSET, bytemuck::cast_slice(&scrolled));
                 animating = true;
@@ -2781,7 +2791,7 @@ impl Renderer3D {
                             None => {
                                 let (material, mips) = loader.load_mips(key, blocks);
                                 let animated = material.frame_rate > 0.0;
-                                if (material.gloss.is_some() || animated) && mips.is_some() {
+                                if (material.gloss.is_some() || animated || material.two_textures) && mips.is_some() {
                                     gloss = loader.load_gloss_maps(key, blocks);
                                 }
                                 let facts = MaterialFacts {
@@ -2799,6 +2809,8 @@ impl Renderer3D {
                                     tint_by_alpha: material.tint_by_alpha,
                                     scroll: material.scroll,
                                     frame_rate: material.frame_rate,
+                                    two_textures: material.two_textures,
+                                    second_scroll: material.second_scroll,
                                 };
                                 mips.map(|mips| (mips, facts))
                             }
@@ -3917,7 +3929,10 @@ fn upload(
     let (width, height) = (mips.width as f32, mips.height as f32);
     let view = texture_view(device, queue, mips, true);
     let bump = gloss.bump.as_ref().map(|mips| texture_view(device, queue, mips, false));
-    let mask = gloss.mask.as_ref().map(|mips| texture_view(device, queue, mips, false));
+    let mask = match &gloss.second {
+        Some(second) => Some(texture_view(device, queue, second, true)),
+        None => gloss.mask.as_ref().map(|mips| texture_view(device, queue, mips, false)),
+    };
     let material = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("mallet material"),
         contents: bytemuck::cast_slice(&facts.uniform(emissive)),
