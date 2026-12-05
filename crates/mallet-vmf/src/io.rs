@@ -15,12 +15,17 @@ pub const RUNTIME_TARGETS: &[(&str, &str)] = &[
     ("!picker", "Whatever the player is looking at. Meant for testing."),
 ];
 
+/// Classes the game makes itself, so a map never holds one and a target naming one is
+/// decided in game: `player` reaches every player.
+pub const GAME_CLASSES: &[&str] = &["player", "worldspawn"];
+
 /// What a target stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetKind {
     /// No target was given.
     Empty,
-    /// A name starting with `!`, decided while the game runs.
+    /// A name starting with `!`, or a class the game makes itself, decided while the game
+    /// runs.
     Runtime,
     /// A name ending in `*`: every name or class starting with the text before it.
     Prefix(String),
@@ -40,7 +45,7 @@ impl TargetPattern {
         let target = target.trim().to_ascii_lowercase();
         let kind = if target.is_empty() {
             TargetKind::Empty
-        } else if target.starts_with('!') {
+        } else if target.starts_with('!') || GAME_CLASSES.contains(&target.as_str()) {
             TargetKind::Runtime
         } else if let Some(prefix) = target.strip_suffix('*') {
             TargetKind::Prefix(prefix.to_owned())
@@ -187,6 +192,7 @@ entity
     fn runtime_and_empty_targets_reach_nothing_in_the_map() {
         assert!(TargetPattern::new("!Activator").is_runtime());
         assert_eq!(resolve("!self"), Vec::<u32>::new());
+        assert!(TargetPattern::new("player").is_runtime());
         assert_eq!(resolve("  "), Vec::<u32>::new());
     }
 
