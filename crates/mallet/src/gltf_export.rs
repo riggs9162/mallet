@@ -307,19 +307,7 @@ pub(crate) fn material_name(material: &str) -> String {
 /// `u = (point · axis / scale + offset) / texture width`, and likewise for `v`, then the
 /// material's `$basetexturetransform`.
 pub(crate) fn add_face(primitive: &mut Primitive, face: &SceneFace, material: &Material, space: Space) {
-    let size = material
-        .size
-        .map_or([MISSING_TEXTURE_SIZE; 2], |[width, height]| [f64::from(width.max(1)), f64::from(height.max(1))]);
-    let coordinate = |point: DVec3, axis: &TexAxis, size: f64| {
-        let scale = if axis.scale == 0.0 { 1.0 } else { axis.scale };
-        ((point.dot(axis.axis) / scale + axis.offset) / size) as f32
-    };
-    let uv = |point: DVec3| {
-        material.base_transform.apply([
-            coordinate(point, &face.uaxis, size[0]),
-            coordinate(point, &face.vaxis, size[1]),
-        ])
-    };
+    let uv = |point: DVec3| face_uv(face, material, point);
     if let Some(surface) = &face.displacement {
         add_displacement(primitive, surface, uv, space);
         return;
@@ -343,6 +331,20 @@ pub(crate) fn add_face(primitive: &mut Primitive, face: &SceneFace, material: &M
         };
         primitive.indices.extend([first, first + second, first + third]);
     }
+}
+
+/// A point's texture coordinates on a brush face, as the game works them out.
+pub(crate) fn face_uv(face: &SceneFace, material: &Material, point: DVec3) -> [f32; 2] {
+    let size = material
+        .size
+        .map_or([MISSING_TEXTURE_SIZE; 2], |[width, height]| [f64::from(width.max(1)), f64::from(height.max(1))]);
+    let coordinate = |axis: &TexAxis, size: f64| {
+        let scale = if axis.scale == 0.0 { 1.0 } else { axis.scale };
+        ((point.dot(axis.axis) / scale + axis.offset) / size) as f32
+    };
+    material
+        .base_transform
+        .apply([coordinate(&face.uaxis, size[0]), coordinate(&face.vaxis, size[1])])
 }
 
 /// Adds a displacement's surface: each vertex shaded by its own normal and textured from

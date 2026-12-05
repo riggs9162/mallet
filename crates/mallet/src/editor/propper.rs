@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use glam::{DMat4, DVec3};
+use mallet_content::vtf::{self, WriteFormat};
 use mallet_content::{load_collision, Material, MaterialLoader, Model, ModelVariant, Surface};
 use mallet_kv::{Block, Item};
 use mallet_vmf::geometry::{solid_faces, Bounds};
@@ -25,6 +26,8 @@ use mallet_vmf::{format_vec3, parse_vec3, Entity, Solid, Vmf};
 use serde::{Deserialize, Serialize};
 
 use super::{Editor, MoveOptions, SelectMode};
+
+mod atlas;
 use crate::config::ToolKind;
 use crate::gltf_export::{add_face, add_model, drawn_geometry, material_name, textured, Primitive, Space};
 use crate::scene::{entity_transform, model_key, Owner, WireMesh};
@@ -151,6 +154,62 @@ pub struct PropperOptions {
     pub keep_lods: bool,
     /// The model's extra skins, after the one it is built with.
     pub skins: Vec<PropperSkin>,
+    /// Generate atlas: bake the model's materials into one texture with texture
+    /// coordinates of its own, which lets VRAD light a static prop with a lightmap.
+    pub atlas: bool,
+    pub atlas_width: u32,
+    pub atlas_height: u32,
+    pub atlas_format: AtlasFormat,
+    /// Pixels left between the pieces of the atlas.
+    pub atlas_padding: u32,
+    /// Blend between the texels of the materials as the atlas is painted from them.
+    pub atlas_bilinear: bool,
+    /// Lay the pieces out as their materials' textures are, joined where the texture
+    /// runs on, rather than at an even texel size.
+    pub atlas_old_algorithm: bool,
+}
+
+/// The pixel format of an atlas texture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AtlasFormat {
+    #[default]
+    Dxt1,
+    Dxt5,
+    Rgb888,
+    Rgba8888,
+}
+
+impl AtlasFormat {
+    pub const ALL: [Self; 4] = [Self::Dxt1, Self::Dxt5, Self::Rgb888, Self::Rgba8888];
+
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "dxt1" => Ok(Self::Dxt1),
+            "dxt5" => Ok(Self::Dxt5),
+            "rgb888" => Ok(Self::Rgb888),
+            "rgba8888" => Ok(Self::Rgba8888),
+            other => Err(format!("unknown atlas format \"{other}\"; use dxt1, dxt5, rgb888 or rgba8888")),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dxt1 => "DXT1",
+            Self::Dxt5 => "DXT5",
+            Self::Rgb888 => "RGB888",
+            Self::Rgba8888 => "RGBA8888",
+        }
+    }
+
+    fn write_format(self) -> WriteFormat {
+        match self {
+            Self::Dxt1 => WriteFormat::Dxt1,
+            Self::Dxt5 => WriteFormat::Dxt5,
+            Self::Rgb888 => WriteFormat::Rgb888,
+            Self::Rgba8888 => WriteFormat::Rgba8888,
+        }
+    }
 }
 
 /// One extra skin of a model: the materials it shows in place of others.
@@ -194,6 +253,13 @@ impl Default for PropperOptions {
             displacement_collision: false,
             keep_lods: true,
             skins: Vec::new(),
+            atlas: false,
+            atlas_width: 1024,
+            atlas_height: 1024,
+            atlas_format: AtlasFormat::Dxt1,
+            atlas_padding: 4,
+            atlas_bilinear: true,
+            atlas_old_algorithm: false,
         }
     }
 }
@@ -367,7 +433,38 @@ impl Editor {
             };
             let name = free_name(&game_dir, &wanted, options.suffix_existing, &mut taken);
             let file = name.rsplit('/').next().unwrap_or(&name).to_owned();
-            let source = self.unit_source(unit, options, &loader, &mut looks)?;
+            let mut source = self.unit_source(unit, options, &loader, &mut looks)?;
+            let mut atlas_material = None;
+            if options.atlas {
+                let atlas = self.propper_atlas(&unit.owners, options, source.space, &loader)?;
+                let short = format!("{file}_atlas");
+                let material = format!("{material_dir}/{short}");
+                let directory = game_dir.join("materials").join(&material_dir);
+                fs::create_dir_all(&directory).map_err(writing)?;
+                let format = options.atlas_format.write_format();
+                let texture = vtf::encode(atlas.width, atlas.height, &atlas.rgba, format);
+                fs::write(directory.join(format!("{short}.vtf")), texture).map_err(writing)?;
+                let mut look = Block::new("VertexLitGeneric");
+                look.push_pair("$basetexture", material.clone());
+                look.push_pair("$surfaceprop", source.surfaceprop.clone());
+                if format.has_alpha() && atlas.translucent {
+                    look.push_pair("$translucent", "1");
+                } else if format.has_alpha() && atlas.cutout {
+                    look.push_pair("$alphatest", "1");
+                }
+                fs::write(directory.join(format!("{short}.vmt")), mallet_kv::write_block(&look)).map_err(writing)?;
+                notes.push(format!(
+                    "{name} shows one atlas of {} by {} with {} pieces, at {:.2} texels a unit.",
+                    atlas.width, atlas.height, atlas.charts, atlas.texels_per_unit
+                ));
+                if !source.lods.is_empty() || !options.skins.is_empty() {
+                    notes.push(format!("{name} has an atlas, so it keeps no levels of detail and gets no skins."));
+                }
+                source.primitives = BTreeMap::from([(material.clone(), atlas.primitive)]);
+                source.brush_materials.clear();
+                source.lods.clear();
+                atlas_material = Some((material, short));
+            }
             if source.primitives.values().all(|primitive| primitive.indices.is_empty()) {
                 notes.push(format!("{name} has nothing to draw and was left out."));
                 continue;
@@ -380,6 +477,11 @@ impl Editor {
                 .chain(source.lods.iter().flat_map(|(_, level)| level.keys()))
                 .collect();
             for material in used {
+                if let Some((_, short)) = atlas_material.as_ref().filter(|(atlas, _)| atlas == material) {
+                    directories.push(material_dir.clone());
+                    names.insert(material.clone(), short.clone());
+                    continue;
+                }
                 let brush_material = source.brush_materials.contains(material);
                 let (directory, short) =
                     self.model_material(material, brush_material, options, &material_dir, &loader, &game_dir, &mut notes)?;
@@ -391,6 +493,7 @@ impl Editor {
             let mut families: Vec<Vec<String>> = Vec::new();
             let swapped: Vec<String> = names
                 .keys()
+                .filter(|_| atlas_material.is_none())
                 .filter(|material| {
                     options
                         .skins
@@ -427,7 +530,7 @@ impl Editor {
             }
             for swap in options.skins.iter().flat_map(|skin| &skin.swaps) {
                 let from = material_name(&swap.from);
-                if !from.is_empty() && !names.contains_key(&from) {
+                if atlas_material.is_none() && !from.is_empty() && !names.contains_key(&from) {
                     notes.push(format!("{name} does not use {from}, so no skin replaces it."));
                 }
             }

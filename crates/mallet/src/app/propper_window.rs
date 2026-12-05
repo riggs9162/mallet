@@ -6,7 +6,7 @@ use eframe::egui;
 use super::compile_window::open_folder;
 use super::MalletApp;
 use crate::config::ToolKind;
-use crate::editor::{Editor, PropperOptions, PropperOrigin, PropperSkin, PropperSwap, PROPPER_VISGROUP};
+use crate::editor::{AtlasFormat, Editor, PropperOptions, PropperOrigin, PropperSkin, PropperSwap, PROPPER_VISGROUP};
 
 /// Width of the window's text fields.
 const FIELD_WIDTH: f32 = 300.0;
@@ -102,6 +102,7 @@ impl MalletApp {
                 toggles(ui, options);
                 ui.separator();
                 skins(ui, options, &preview.materials);
+                atlas(ui, options);
                 ui.separator();
                 ui.horizontal(|ui| {
                     let ready = models > 0 && !running;
@@ -384,5 +385,58 @@ fn skins(ui: &mut egui::Ui, options: &mut PropperOptions, materials: &[String]) 
                 swaps: vec![PropperSwap::default()],
             });
         }
+    });
+}
+
+/// The Lightmap Atlas settings: one texture for the whole model, which lets VRAD give a
+/// static prop a lightmap.
+fn atlas(ui: &mut egui::Ui, options: &mut PropperOptions) {
+    let title = if options.atlas { "Lightmap Atlas (on)" } else { "Lightmap Atlas" };
+    egui::CollapsingHeader::new(title).id_salt("propper atlas").show(ui, |ui| {
+        ui.checkbox(&mut options.atlas, "Generate atlas").on_hover_text(
+            "Bakes every material of the model into one texture with texture coordinates of its own, so the model              takes one draw call and can be lit with a lightmap. Displacement blends and tints are baked in; bump              maps and Phong are left out.",
+        );
+        ui.add_enabled_ui(options.atlas, |ui| {
+            let side = |ui: &mut egui::Ui, label: &str, value: &mut u32| {
+                ui.label(label);
+                egui::ComboBox::from_id_salt(("propper atlas side", label))
+                    .selected_text(value.to_string())
+                    .width(70.0)
+                    .show_ui(ui, |ui| {
+                        for power in 6..=12 {
+                            ui.selectable_value(value, 1 << power, (1u32 << power).to_string());
+                        }
+                    });
+            };
+            ui.horizontal(|ui| {
+                side(ui, "Width", &mut options.atlas_width);
+                side(ui, "Height", &mut options.atlas_height);
+                ui.label("Format");
+                egui::ComboBox::from_id_salt("propper atlas format")
+                    .selected_text(options.atlas_format.label())
+                    .width(90.0)
+                    .show_ui(ui, |ui| {
+                        for format in AtlasFormat::ALL {
+                            ui.selectable_value(&mut options.atlas_format, format, format.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "DXT1 and DXT5 are compressed; RGB888 and RGBA8888 are not and much larger. DXT5 and RGBA8888                          keep alpha, for fences and glass.",
+                    );
+            });
+            ui.horizontal(|ui| {
+                ui.label("Padding");
+                ui.add(egui::DragValue::new(&mut options.atlas_padding).range(0..=64).suffix(" px"))
+                    .on_hover_text(
+                        "Pixels between the pieces of the atlas. More keeps light from bleeding between them on coarse                          lightmaps; 1 or 2 leaves more room for the texture when the prop gets no lightmap.",
+                    );
+                ui.checkbox(&mut options.atlas_bilinear, "Bilinear filtering")
+                    .on_hover_text("Blends between the materials' texels as the atlas is painted. Off looks sharper.");
+                ui.checkbox(&mut options.atlas_old_algorithm, "Old algorithm").on_hover_text(
+                    "Lays the pieces out as their textures are, joined where the texture runs on: fewer seams on                      shapes cut into many faces, such as arches, but uneven texture detail.",
+                );
+            });
+        });
     });
 }

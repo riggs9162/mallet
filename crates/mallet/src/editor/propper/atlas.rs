@@ -1,0 +1,665 @@
+//! Propper's lightmap atlas: one texture for a whole model, with texture coordinates of
+//! its own in which no two triangles overlap.
+//!
+//! The model's triangles are gathered into charts, flat pieces that can be laid out in
+//! the plane: each brush face and displacement is one, and so is each connected piece of
+//! a prop's own texture layout. The charts are scaled to the same texel density, packed
+//! into the atlas with padding between them, and painted from the materials they showed,
+//! displacement blends and tints included. The padding is then filled outward from the
+//! charts' edges, so filtering and mip levels do not pull in the empty atlas around them.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use glam::{DVec2, DVec3, Vec3};
+use mallet_content::vtf::Image;
+use mallet_content::{AlphaMode, Material, MaterialLoader, Surface};
+use mallet_vmf::displacement::Surface as Displacement;
+use mallet_vmf::lightmap::pack_rows;
+
+use super::{flat_material, smooth_normals, PropperOptions};
+use crate::editor::Editor;
+use crate::gltf_export::{add_face, add_model, material_name, textured, Primitive, Space};
+use crate::scene::Owner;
+
+/// The longest side, in pixels, of a texture the atlas is painted from.
+const MAX_SOURCE_SIDE: u32 = 2048;
+
+/// The share of the atlas the charts are first sized to fill, before the fit is tried.
+const FIRST_FILL: f64 = 0.85;
+
+/// How much smaller the charts get each time they do not fit.
+const SHRINK: f64 = 0.94;
+
+/// How often the charts are shrunk before the atlas is called too small.
+const MAX_FITS: usize = 120;
+
+/// How far outside a triangle, in pixels, a texel's middle may lie and still be painted
+/// by it, so neighbouring triangles leave no unpainted seam between them.
+const EDGE_REACH: f64 = 0.71;
+
+/// How many of a flat piece's triangles are looked at for the edge it lies squarest to.
+const MAX_EDGE_TRIANGLES: usize = 64;
+
+/// How finely positions and texture coordinates are compared when triangles of a prop
+/// are joined into charts.
+const WELD_POSITION: f32 = 64.0;
+const WELD_UV: f32 = 4096.0;
+
+/// A model's atlas: its single mesh and the texture it shows.
+pub(super) struct Atlas {
+    pub primitive: Primitive,
+    pub width: u32,
+    pub height: u32,
+    /// The texture's pixels, row by row from the top.
+    pub rgba: Vec<u8>,
+    /// Whether any material baked in cuts holes with its alpha.
+    pub cutout: bool,
+    /// Whether any material baked in is see-through.
+    pub translucent: bool,
+    pub charts: usize,
+    /// How many texels of the atlas a unit of the model gets.
+    pub texels_per_unit: f64,
+}
+
+/// One corner of a triangle on its way into the atlas.
+#[derive(Clone, Copy)]
+struct Corner {
+    position: [f32; 3],
+    normal: [f32; 3],
+    /// Where the corner is in the texture of its material.
+    uv: [f32; 2],
+    /// How much of a blended material's second texture shows here, from 0 to 1.
+    blend: f32,
+    /// Where the corner is in its chart, in the chart's own units.
+    place: DVec2,
+}
+
+struct Triangle {
+    corners: [Corner; 3],
+    material: usize,
+}
+
+/// Triangles that lie flat together.
+struct Chart {
+    triangles: Vec<Triangle>,
+    min: DVec2,
+    size: DVec2,
+}
+
+impl Chart {
+    fn new(triangles: Vec<Triangle>) -> Self {
+        let places = || triangles.iter().flat_map(|triangle| triangle.corners.iter().map(|corner| corner.place));
+        let min = places().fold(DVec2::INFINITY, DVec2::min);
+        let max = places().fold(DVec2::NEG_INFINITY, DVec2::max);
+        Self {
+            min,
+            size: (max - min).max(DVec2::ZERO),
+            triangles,
+        }
+    }
+}
+
+/// A texture with its smaller versions, largest first.
+struct Mips {
+    levels: Vec<(usize, usize, Vec<u8>)>,
+}
+
+impl Mips {
+    fn new(image: &Image) -> Self {
+        let mut levels = vec![(image.pixel_width as usize, image.pixel_height as usize, image.rgba.clone())];
+        while let Some((width, height, pixels)) = levels.last().filter(|(width, height, _)| *width > 1 || *height > 1) {
+            let (half_width, half_height) = ((width / 2).max(1), (height / 2).max(1));
+            let mut half = Vec::with_capacity(half_width * half_height * 4);
+            for y in 0..half_height {
+                for x in 0..half_width {
+                    for channel in 0..4 {
+                        let at = |x: usize, y: usize| u32::from(pixels[(y.min(height - 1) * width + x.min(width - 1)) * 4 + channel]);
+                        let sum = at(x * 2, y * 2) + at(x * 2 + 1, y * 2) + at(x * 2, y * 2 + 1) + at(x * 2 + 1, y * 2 + 1);
+                        half.push((sum / 4) as u8);
+                    }
+                }
+            }
+            levels.push((half_width, half_height, half));
+        }
+        Self { levels }
+    }
+
+    /// The colour at texture coordinates that wrap, from the level `level`, blended
+    /// between the four nearest texels or taken from the nearest one.
+    fn sample(&self, uv: [f64; 2], level: usize, bilinear: bool) -> [f32; 4] {
+        let (width, height, pixels) = &self.levels[level.min(self.levels.len() - 1)];
+        let texel = |x: i64, y: i64| {
+            let x = x.rem_euclid(*width as i64) as usize;
+            let y = y.rem_euclid(*height as i64) as usize;
+            let at = (y * width + x) * 4;
+            [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]].map(f32::from)
+        };
+        let x = uv[0] * *width as f64 - 0.5;
+        let y = uv[1] * *height as f64 - 0.5;
+        if !bilinear {
+            return texel(x.round() as i64, y.round() as i64);
+        }
+        let (left, top) = (x.floor(), y.floor());
+        let (across, down) = ((x - left) as f32, (y - top) as f32);
+        let (left, top) = (left as i64, top as i64);
+        let mix = |a: [f32; 4], b: [f32; 4], share: f32| [0, 1, 2, 3].map(|channel| a[channel] + (b[channel] - a[channel]) * share);
+        mix(
+            mix(texel(left, top), texel(left + 1, top), across),
+            mix(texel(left, top + 1), texel(left + 1, top + 1), across),
+            down,
+        )
+    }
+}
+
+/// What a material paints into the atlas.
+struct Paint {
+    first: Option<Mips>,
+    /// The texture a blended material fades into on displacements.
+    second: Option<Mips>,
+    tint: [f32; 3],
+    alpha: AlphaMode,
+    /// The full size of the first texture, which texture coordinates are measured in.
+    size: DVec2,
+}
+
+impl Paint {
+    fn new(loader: &MaterialLoader, name: &str, blended: bool) -> Self {
+        let look: Material = loader.load_small(name, MAX_SOURCE_SIDE);
+        let block = flat_material(loader, name, 0);
+        let key = |key: &str| block.as_ref().and_then(|block| block.get(key));
+        let second = blended
+            .then(|| key("$basetexture2"))
+            .flatten()
+            .and_then(|texture| loader.texture_image(texture, MAX_SOURCE_SIDE))
+            .map(|image| Mips::new(&image));
+        Self {
+            first: look.texture.as_deref().map(Mips::new),
+            second,
+            tint: key("$color2").or_else(|| key("$color")).and_then(parse_tint).unwrap_or([1.0; 3]),
+            alpha: look.alpha,
+            size: look
+                .size
+                .map_or(DVec2::splat(128.0), |[width, height]| DVec2::new(f64::from(width.max(1)), f64::from(height.max(1)))),
+        }
+    }
+
+    /// The colour the material shows at texture coordinates, from the mip level `level`.
+    fn color(&self, uv: [f64; 2], blend: f32, level: usize, bilinear: bool) -> [f32; 4] {
+        let Some(first) = &self.first else {
+            return [255.0, 0.0, 255.0, 255.0];
+        };
+        let mut color = first.sample(uv, level, bilinear);
+        if let Some(second) = self.second.as_ref().filter(|_| blend > 0.0) {
+            let other = second.sample(uv, level, bilinear);
+            for channel in 0..3 {
+                color[channel] += (other[channel] - color[channel]) * blend.min(1.0);
+            }
+        }
+        for channel in 0..3 {
+            color[channel] *= self.tint[channel];
+        }
+        color[3] = match self.alpha {
+            AlphaMode::Opaque => 255.0,
+            AlphaMode::Test(_) => color[3],
+            AlphaMode::Blend(opacity) | AlphaMode::Add { opacity, .. } => color[3] * opacity,
+        };
+        color
+    }
+}
+
+/// A material's `$color`: `[r g b]` from 0 to 1, `{r g b}` from 0 to 255, or one number
+/// for all three.
+fn parse_tint(text: &str) -> Option<[f32; 3]> {
+    let text = text.trim();
+    let scale = if text.starts_with('{') { 1.0 / 255.0 } else { 1.0 };
+    let numbers: Vec<f32> = text
+        .trim_matches(|character| matches!(character, '[' | ']' | '{' | '}'))
+        .split_whitespace()
+        .filter_map(|number| number.parse().ok())
+        .collect();
+    match numbers.as_slice() {
+        [shade] => Some([*shade * scale; 3]),
+        [red, green, blue, ..] => Some([*red * scale, *green * scale, *blue * scale]),
+        _ => None,
+    }
+}
+
+/// A brush face's place in the primitive its material's faces were gathered into.
+struct FaceRange {
+    material: String,
+    first_index: usize,
+    index_count: usize,
+    first_vertex: usize,
+    displacement: Option<Arc<Displacement>>,
+}
+
+impl Editor {
+    /// Builds the atlas of the model made from `owners`: its mesh with texture
+    /// coordinates of its own, and the texture painted from its materials.
+    pub(super) fn propper_atlas(
+        &self,
+        owners: &[Owner],
+        options: &PropperOptions,
+        space: Space,
+        loader: &MaterialLoader,
+    ) -> Result<Atlas, String> {
+        let (width, height) = (options.atlas_width.max(4), options.atlas_height.max(4));
+        if !width.is_power_of_two() || !height.is_power_of_two() || width > 8192 || height > 8192 {
+            return Err("the atlas needs a width and height that are powers of two, at most 8192".to_owned());
+        }
+        let mut looks: HashMap<String, Material> = HashMap::new();
+        let mut brushes: BTreeMap<String, Primitive> = BTreeMap::new();
+        let mut faces: Vec<FaceRange> = Vec::new();
+        let mut props: BTreeMap<String, Primitive> = BTreeMap::new();
+        for mesh in self.owned_meshes(owners) {
+            if let Some((model, transform)) = self.mesh_model(mesh) {
+                add_model(&mut props, model, &model.meshes, transform, space);
+                continue;
+            }
+            for face in mesh.faces.iter().filter(|face| textured(face)) {
+                let name = material_name(face.material.as_deref().unwrap_or_default());
+                let look = looks.entry(name.clone()).or_insert_with(|| loader.measure(&name));
+                if options.skip_nodraw && look.surface != Surface::Normal {
+                    continue;
+                }
+                let primitive = brushes.entry(name.clone()).or_default();
+                let (first_index, first_vertex) = (primitive.indices.len(), primitive.positions.len());
+                add_face(primitive, face, look, space);
+                faces.push(FaceRange {
+                    material: name,
+                    first_index,
+                    index_count: primitive.indices.len() - first_index,
+                    first_vertex,
+                    displacement: face.displacement.clone(),
+                });
+            }
+        }
+        if options.smoothing > 0.0 {
+            smooth_normals(&mut brushes, options.smoothing);
+        }
+        let mut names: Vec<String> = Vec::new();
+        let mut blended: Vec<bool> = Vec::new();
+        let mut number = |name: &str, blends: bool| {
+            let index = names.iter().position(|known| known == name).unwrap_or_else(|| {
+                names.push(name.to_owned());
+                blended.push(false);
+                names.len() - 1
+            });
+            blended[index] |= blends;
+            index
+        };
+        let mut charts: Vec<Chart> = Vec::new();
+        let mut loose: Vec<Triangle> = Vec::new();
+        for face in &faces {
+            let primitive = &brushes[&face.material];
+            let alphas = face.displacement.as_ref().map(|surface| &surface.alphas);
+            let blends = alphas.is_some_and(|alphas| alphas.iter().any(|alpha| *alpha > 0.0));
+            let material = number(&face.material, blends);
+            let corner = |index: u32| {
+                let index = index as usize;
+                Corner {
+                    position: primitive.positions[index],
+                    normal: primitive.normals[index],
+                    uv: primitive.uvs[index],
+                    blend: alphas.map_or(0.0, |alphas| (alphas[index - face.first_vertex] / 255.0) as f32),
+                    place: DVec2::ZERO,
+                }
+            };
+            let mut triangles: Vec<Triangle> = primitive.indices[face.first_index..face.first_index + face.index_count]
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|triangle| Triangle {
+                    corners: triangle.map(corner),
+                    material,
+                })
+                .collect();
+            if options.atlas_old_algorithm {
+                loose.append(&mut triangles);
+                continue;
+            }
+            let flat: Vec<DVec3> = match &face.displacement {
+                Some(surface) => surface.flat.iter().map(|point| DVec3::from_array(space.point(*point).map(f64::from))).collect(),
+                None => Vec::new(),
+            };
+            let on_face = |triangle: &Triangle, corner: usize, index: u32| match flat.get(index as usize - face.first_vertex) {
+                Some(point) => *point,
+                None => Vec3::from_array(triangle.corners[corner].position).as_dvec3(),
+            };
+            let indices = &primitive.indices[face.first_index..face.first_index + face.index_count];
+            let Some(first) = triangles.first() else { continue };
+            let [a, b, c] = [0, 1, 2].map(|corner| on_face(first, corner, indices[corner]));
+            let normal = (b - a).cross(c - a).normalize_or(DVec3::Z);
+            let points: Vec<DVec3> = triangles
+                .iter()
+                .zip(indices.as_chunks::<3>().0)
+                .flat_map(|(triangle, indices)| [0, 1, 2].map(|corner| on_face(triangle, corner, indices[corner])))
+                .collect();
+            let across = squarest(&points, normal);
+            let up = normal.cross(across);
+            for (corner, point) in triangles.iter_mut().flat_map(|triangle| &mut triangle.corners).zip(&points) {
+                corner.place = DVec2::new(point.dot(across), point.dot(up));
+            }
+            charts.push(Chart::new(triangles));
+        }
+        for (name, primitive) in &props {
+            let material = number(name, false);
+            for triangle in primitive.indices.as_chunks::<3>().0 {
+                loose.push(Triangle {
+                    corners: triangle.map(|index| Corner {
+                        position: primitive.positions[index as usize],
+                        normal: primitive.normals[index as usize],
+                        uv: primitive.uvs[index as usize],
+                        blend: 0.0,
+                        place: DVec2::ZERO,
+                    }),
+                    material,
+                });
+            }
+        }
+        let paints: Vec<Paint> = names
+            .iter()
+            .zip(&blended)
+            .map(|(name, blended)| Paint::new(loader, name, *blended))
+            .collect();
+        charts.extend(islands(loose, &paints, !options.atlas_old_algorithm));
+        if charts.is_empty() {
+            return Err("the selection has nothing to bake into an atlas".to_owned());
+        }
+        let padding = options.atlas_padding.min(64);
+        let (places, scale) = fit(&charts, width, height, padding)?;
+        let mut canvas = Canvas::new(width as usize, height as usize);
+        let mut primitive = Primitive::default();
+        let texel = DVec2::new(1.0 / f64::from(width), 1.0 / f64::from(height));
+        for (chart, place) in charts.iter().zip(&places) {
+            for triangle in &chart.triangles {
+                let pixels = triangle.corners.map(|corner| *place + (corner.place - chart.min) * scale + DVec2::splat(0.5));
+                canvas.paint(triangle, pixels, &paints[triangle.material], options.atlas_bilinear);
+                for (corner, pixel) in triangle.corners.iter().zip(pixels) {
+                    let uv = pixel * texel;
+                    let index = primitive.positions.len() as u32;
+                    primitive.positions.push(corner.position);
+                    primitive.normals.push(corner.normal);
+                    primitive.uvs.push([uv.x as f32, uv.y as f32]);
+                    primitive.indices.push(index);
+                }
+            }
+        }
+        canvas.spread(padding as usize + 2);
+        Ok(Atlas {
+            primitive,
+            width,
+            height,
+            rgba: canvas.finish(),
+            cutout: paints.iter().any(|paint| matches!(paint.alpha, AlphaMode::Test(_))),
+            translucent: paints.iter().any(|paint| paint.alpha.see_through()),
+            charts: charts.len(),
+            texels_per_unit: scale,
+        })
+    }
+}
+
+/// The direction in a flat piece's plane, along one of its triangles' edges, that the
+/// piece lies squarest to: the one whose box around the piece is smallest. `points` are
+/// its triangles' corners, three a triangle.
+fn squarest(points: &[DVec3], normal: DVec3) -> DVec3 {
+    let area = |across: DVec3| {
+        let up = normal.cross(across);
+        let places = || points.iter().map(|point| DVec2::new(point.dot(across), point.dot(up)));
+        let size = places().fold(DVec2::NEG_INFINITY, DVec2::max) - places().fold(DVec2::INFINITY, DVec2::min);
+        size.x * size.y
+    };
+    points
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .take(MAX_EDGE_TRIANGLES)
+        .flat_map(|[a, b, c]| [*b - *a, *c - *b, *a - *c])
+        .filter_map(|edge| edge.try_normalize())
+        .min_by(|a, b| area(*a).total_cmp(&area(*b)))
+        .unwrap_or_else(|| normal.any_orthonormal_vector())
+}
+
+/// Joins loose triangles into charts where they share corners in space and in their
+/// material's texture, keeping mirrored pieces apart so they do not fold onto each other.
+/// A chart is laid out as its texture is; with `even`, it is scaled so its texels are as
+/// large on the model as every other chart's.
+fn islands(triangles: Vec<Triangle>, paints: &[Paint], even: bool) -> Vec<Chart> {
+    type Key = (usize, bool, [i32; 3], [i32; 2]);
+    let turn = |triangle: &Triangle| {
+        let [a, b, c] = triangle.corners.map(|corner| DVec2::new(f64::from(corner.uv[0]), f64::from(corner.uv[1])));
+        (b - a).perp_dot(c - a)
+    };
+    let mut nodes: HashMap<Key, usize> = HashMap::new();
+    let mut parents: Vec<usize> = Vec::new();
+    fn root(parents: &mut [usize], mut node: usize) -> usize {
+        while parents[node] != node {
+            parents[node] = parents[parents[node]];
+            node = parents[node];
+        }
+        node
+    }
+    let mut firsts = Vec::with_capacity(triangles.len());
+    for triangle in &triangles {
+        let mirrored = turn(triangle) < 0.0;
+        let corners = triangle.corners.map(|corner| {
+            let key: Key = (
+                triangle.material,
+                mirrored,
+                corner.position.map(|axis| (axis * WELD_POSITION).round() as i32),
+                corner.uv.map(|axis| (axis * WELD_UV).round() as i32),
+            );
+            let next = parents.len();
+            *nodes.entry(key).or_insert_with(|| {
+                parents.push(next);
+                next
+            })
+        });
+        let first = root(&mut parents, corners[0]);
+        for corner in &corners[1..] {
+            let other = root(&mut parents, *corner);
+            parents[other] = first;
+        }
+        firsts.push(corners[0]);
+    }
+    let mut groups: BTreeMap<usize, Vec<Triangle>> = BTreeMap::new();
+    for (triangle, first) in triangles.into_iter().zip(firsts) {
+        groups.entry(root(&mut parents, first)).or_default().push(triangle);
+    }
+    groups
+        .into_values()
+        .map(|mut triangles| {
+            let size = paints[triangles[0].material].size;
+            let (mut on_model, mut on_texture) = (0.0, 0.0);
+            for triangle in &triangles {
+                let [a, b, c] = triangle.corners.map(|corner| Vec3::from_array(corner.position).as_dvec3());
+                on_model += (b - a).cross(c - a).length() * 0.5;
+                on_texture += turn(triangle).abs() * 0.5 * size.x * size.y;
+            }
+            let scale = if even && on_texture > 0.0 { (on_model / on_texture).sqrt() } else { 1.0 };
+            for corner in triangles.iter_mut().flat_map(|triangle| &mut triangle.corners) {
+                corner.place = DVec2::new(f64::from(corner.uv[0]), f64::from(corner.uv[1])) * size * scale;
+            }
+            Chart::new(triangles)
+        })
+        .collect()
+}
+
+/// Finds the largest scale at which every chart fits the atlas with `padding` pixels
+/// between them, and where each chart goes: its top left corner in pixels.
+fn fit(charts: &[Chart], width: u32, height: u32, padding: u32) -> Result<(Vec<DVec2>, f64), String> {
+    let area: f64 = charts.iter().map(|chart| chart.size.x.max(1e-6) * chart.size.y.max(1e-6)).sum();
+    let mut scale = (f64::from(width) * f64::from(height) * FIRST_FILL / area).sqrt();
+    let widest = charts.iter().map(|chart| chart.size.x).fold(0.0, f64::max);
+    if widest > 0.0 {
+        scale = scale.min(f64::from(width.saturating_sub(padding + 2)) / widest);
+    }
+    let margin = padding / 2;
+    let strip = width.saturating_sub(2 * margin).max(1);
+    for _ in 0..MAX_FITS {
+        let sizes: Vec<(u32, u32)> = charts
+            .iter()
+            .map(|chart| ((chart.size.x * scale).ceil() as u32 + 1, (chart.size.y * scale).ceil() as u32 + 1))
+            .collect();
+        let (places, rows) = pack_rows(&sizes, strip, padding);
+        if rows + 2 * margin <= height && places.iter().all(Option::is_some) {
+            let places = places
+                .into_iter()
+                .flatten()
+                .map(|(x, y)| DVec2::new(f64::from(x + margin), f64::from(y + margin)))
+                .collect();
+            return Ok((places, scale));
+        }
+        scale *= SHRINK;
+    }
+    Err(format!(
+        "the {} pieces of the model do not fit an atlas of {width} by {height} with {padding} pixels of padding; \
+         make the atlas larger or the padding smaller",
+        charts.len()
+    ))
+}
+
+/// How a texel of the atlas got its colour.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cover {
+    Empty,
+    /// From a triangle whose edge it lies just outside.
+    Edge,
+    /// From a triangle it lies in.
+    Inside,
+    /// Spread from painted texels next to it.
+    Spread,
+}
+
+/// The atlas while it is painted.
+struct Canvas {
+    width: usize,
+    height: usize,
+    colors: Vec<[f32; 4]>,
+    cover: Vec<Cover>,
+}
+
+impl Canvas {
+    fn new(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            colors: vec![[0.0; 4]; width * height],
+            cover: vec![Cover::Empty; width * height],
+        }
+    }
+
+    /// Paints a triangle whose corners are at `pixels`, from the texture it showed. The
+    /// mip level of that texture is the one whose texels are about the atlas's size here.
+    fn paint(&mut self, triangle: &Triangle, pixels: [DVec2; 3], paint: &Paint, bilinear: bool) {
+        let [a, b, c] = pixels;
+        let area = (b - a).perp_dot(c - a);
+        if area.abs() < 1e-9 {
+            return;
+        }
+        let uvs = triangle.corners.map(|corner| DVec2::new(f64::from(corner.uv[0]), f64::from(corner.uv[1])));
+        let texels = ((uvs[1] - uvs[0]).perp_dot(uvs[2] - uvs[0]) * paint.size.x * paint.size.y).abs();
+        let shrink = paint.first.as_ref().map_or(1.0, |first| paint.size.x / first.levels[0].0 as f64);
+        let level = ((texels / area.abs()).sqrt() / shrink).log2().floor().max(0.0) as usize;
+        let lengths = [(c - b).length(), (a - c).length(), (b - a).length()];
+        let low = a.min(b).min(c) - DVec2::splat(1.0);
+        let high = a.max(b).max(c) + DVec2::splat(1.0);
+        let columns = (low.x.floor().max(0.0) as usize)..(high.x.ceil().max(0.0) as usize).min(self.width);
+        let rows = (low.y.floor().max(0.0) as usize)..(high.y.ceil().max(0.0) as usize).min(self.height);
+        for y in rows {
+            for x in columns.clone() {
+                let point = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+                let edges = [(c - b).perp_dot(point - b), (a - c).perp_dot(point - c), (b - a).perp_dot(point - a)]
+                    .map(|edge| edge * area.signum());
+                let outside = (0..3)
+                    .map(|edge| -edges[edge] / lengths[edge].max(1e-9))
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let cover = if outside <= 0.0 {
+                    Cover::Inside
+                } else if outside <= EDGE_REACH {
+                    Cover::Edge
+                } else {
+                    continue;
+                };
+                let at = y * self.width + x;
+                if self.cover[at] == Cover::Inside || (cover == Cover::Edge && self.cover[at] == Cover::Edge) {
+                    continue;
+                }
+                let weights = edges.map(|edge| edge / area.abs());
+                let uv = uvs[0] * weights[0] + uvs[1] * weights[1] + uvs[2] * weights[2];
+                let blend: f64 = (0..3).map(|corner| f64::from(triangle.corners[corner].blend) * weights[corner]).sum();
+                self.colors[at] = paint.color([uv.x, uv.y], blend.clamp(0.0, 1.0) as f32, level, bilinear);
+                self.cover[at] = cover;
+            }
+        }
+    }
+
+    /// Fills the empty texels within `reach` of a painted one with the colours next to
+    /// them, ring by ring.
+    fn spread(&mut self, reach: usize) {
+        for _ in 0..reach {
+            let before = self.cover.clone();
+            let mut any = false;
+            for y in 0..self.height {
+                for x in 0..self.width {
+                    let at = y * self.width + x;
+                    if before[at] != Cover::Empty {
+                        continue;
+                    }
+                    let mut sum = [0.0; 4];
+                    let mut count = 0.0;
+                    for (across, down) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                        let (x, y) = (x as i64 + across, y as i64 + down);
+                        if x < 0 || y < 0 || x >= self.width as i64 || y >= self.height as i64 {
+                            continue;
+                        }
+                        let near = y as usize * self.width + x as usize;
+                        if before[near] != Cover::Empty {
+                            for channel in 0..4 {
+                                sum[channel] += self.colors[near][channel];
+                            }
+                            count += 1.0;
+                        }
+                    }
+                    if count > 0.0 {
+                        self.colors[at] = sum.map(|channel| channel / count);
+                        self.cover[at] = Cover::Spread;
+                        any = true;
+                    }
+                }
+            }
+            if !any {
+                break;
+            }
+        }
+    }
+
+    /// The atlas's pixels. Texels nothing reached take the average colour, so the smaller
+    /// mip levels do not darken towards the charts' edges.
+    fn finish(self) -> Vec<u8> {
+        let mut sum = [0.0f64; 3];
+        let mut count = 0.0f64;
+        for (color, cover) in self.colors.iter().zip(&self.cover) {
+            if *cover != Cover::Empty {
+                for channel in 0..3 {
+                    sum[channel] += f64::from(color[channel]);
+                }
+                count += 1.0;
+            }
+        }
+        let average = sum.map(|channel| (channel / count.max(1.0)) as f32);
+        self.colors
+            .iter()
+            .zip(&self.cover)
+            .flat_map(|(color, cover)| {
+                let color = if *cover == Cover::Empty {
+                    [average[0], average[1], average[2], 255.0]
+                } else {
+                    *color
+                };
+                color.map(|channel| channel.round().clamp(0.0, 255.0) as u8)
+            })
+            .collect()
+    }
+}
