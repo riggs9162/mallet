@@ -12,6 +12,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Editor, MoveOptions, SelectMode};
 
+mod ao;
 mod atlas;
 use crate::config::ToolKind;
 use crate::gltf_export::{add_face, add_model, drawn_geometry, material_name, textured, Primitive, Space};
@@ -167,6 +169,18 @@ pub struct PropperOptions {
     /// Lay the pieces out as their materials' textures are, joined where the texture
     /// runs on, rather than at an even texel size.
     pub atlas_old_algorithm: bool,
+    /// Bake AO: darken the atlas where the model shuts out the sky around itself.
+    pub ao: bool,
+    /// Rays cast from each texel of the atlas.
+    pub ao_samples: u32,
+    /// How far, in units, the model shades itself.
+    pub ao_radius: f64,
+    /// Texels the shading is carried past the edges of the atlas's pieces.
+    pub ao_margin: u32,
+    /// How much of the shading shows, from 0 to 1.
+    pub ao_opacity: f64,
+    /// Save the shading as a texture of its own as well, beside the atlas.
+    pub ao_texture: bool,
 }
 
 /// The pixel format of an atlas texture.
@@ -260,6 +274,12 @@ impl Default for PropperOptions {
             atlas_padding: 4,
             atlas_bilinear: true,
             atlas_old_algorithm: false,
+            ao: false,
+            ao_samples: 64,
+            ao_radius: 64.0,
+            ao_margin: 2,
+            ao_opacity: 0.8,
+            ao_texture: false,
         }
     }
 }
@@ -298,13 +318,63 @@ pub struct PropperBuild {
     tab: u64,
 }
 
-/// A running or finished run of the model compiler.
+/// An atlas texture still to be finished and written, which takes a while when ambient
+/// occlusion is baked onto it.
+struct PendingBake {
+    /// The model's name, for the log.
+    name: String,
+    atlas: atlas::Atlas,
+    texture: PathBuf,
+    format: WriteFormat,
+    occlusion: Option<atlas::AoSettings>,
+    /// Where the shading is saved as a texture of its own, when it is.
+    occlusion_texture: Option<PathBuf>,
+}
+
+impl PendingBake {
+    /// Finishes the atlas and writes its texture. `progress` counts up to 1000 as
+    /// ambient occlusion is baked, and setting `cancel` stops it.
+    fn run(self, progress: &AtomicUsize, cancel: &AtomicBool) -> Result<(), String> {
+        let (width, height) = (self.atlas.width, self.atlas.height);
+        let baked = self.atlas.finish(self.occlusion, progress, cancel)?;
+        let write = |path: &Path, pixels: &[u8], format: WriteFormat| {
+            fs::write(path, vtf::encode(width, height, pixels, format))
+                .map_err(|error| format!("could not write {}: {error}", path.display()))
+        };
+        write(&self.texture, &baked.rgba, self.format)?;
+        match (&self.occlusion_texture, &baked.occlusion) {
+            (Some(path), Some(pixels)) => write(path, pixels, WriteFormat::Dxt1),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A running or finished run of the baking and the model compiler.
 pub struct PropperJob {
     log: Arc<Mutex<Vec<String>>>,
     outcome: Arc<Mutex<Option<Result<(), String>>>>,
+    /// How far the baking is, up to 1000.
+    progress: Arc<AtomicUsize>,
+    cancel: Arc<AtomicBool>,
+    /// Whether ambient occlusion is being baked.
+    baking: Arc<AtomicBool>,
+    /// Whether the job compiles the models after baking, and so puts them in the map.
+    compile: bool,
 }
 
 impl PropperJob {
+    /// How far the baking of ambient occlusion is, from 0 to 1, while it runs.
+    pub fn progress(&self) -> Option<f32> {
+        self.baking
+            .load(Ordering::Relaxed)
+            .then(|| self.progress.load(Ordering::Relaxed) as f32 / 1000.0)
+    }
+
+    /// Asks the job to stop; it ends as cancelled once it notices.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
     /// What the compiler has printed so far.
     pub fn log(&self) -> Vec<String> {
         lock(&self.log).clone()
@@ -322,6 +392,8 @@ pub struct PropperState {
     pub job: Option<PropperJob>,
     /// The compiler's output of the last run, kept after it finished.
     pub log: Vec<String>,
+    /// The atlas textures of the build that are baked when the job runs.
+    pending: Vec<PendingBake>,
 }
 
 /// What a selection would become as models.
@@ -424,6 +496,7 @@ impl Editor {
         let mut looks: HashMap<String, Material> = HashMap::new();
         let mut taken: BTreeSet<String> = BTreeSet::new();
         let mut models = Vec::new();
+        let mut pending = Vec::new();
         let many = units.len() > 1;
         for (number, unit) in units.iter().enumerate() {
             let wanted = if many {
@@ -435,32 +508,53 @@ impl Editor {
             let file = name.rsplit('/').next().unwrap_or(&name).to_owned();
             let mut source = self.unit_source(unit, options, &loader, &mut looks)?;
             let mut atlas_material = None;
+            if options.ao && !options.atlas {
+                notes.push("Bake AO needs Generate atlas, so no ambient occlusion was baked.".to_owned());
+            }
             if options.atlas {
-                let atlas = self.propper_atlas(&unit.owners, options, source.space, &loader)?;
+                let mut atlas = self.propper_atlas(&unit.owners, options, source.space, &loader)?;
+                let primitive = std::mem::take(&mut atlas.primitive);
                 let short = format!("{file}_atlas");
                 let material = format!("{material_dir}/{short}");
                 let directory = game_dir.join("materials").join(&material_dir);
                 fs::create_dir_all(&directory).map_err(writing)?;
                 let format = options.atlas_format.write_format();
-                let texture = vtf::encode(atlas.width, atlas.height, &atlas.rgba, format);
-                fs::write(directory.join(format!("{short}.vtf")), texture).map_err(writing)?;
+                let (translucent, cutout) = (atlas.translucent, atlas.cutout);
+                let (width, height, charts, density) = (atlas.width, atlas.height, atlas.charts, atlas.texels_per_unit);
+                let bake = PendingBake {
+                    name: name.clone(),
+                    atlas,
+                    texture: directory.join(format!("{short}.vtf")),
+                    format,
+                    occlusion: options.ao.then(|| atlas::AoSettings {
+                        samples: options.ao_samples.clamp(1, 4096),
+                        radius: options.ao_radius.max(0.01) as f32,
+                        margin: options.ao_margin.min(64),
+                        opacity: options.ao_opacity.clamp(0.0, 1.0) as f32,
+                    }),
+                    occlusion_texture: (options.ao && options.ao_texture).then(|| directory.join(format!("{short}_ao.vtf"))),
+                };
+                if options.ao {
+                    pending.push(bake);
+                } else {
+                    bake.run(&AtomicUsize::new(0), &AtomicBool::new(false))?;
+                }
                 let mut look = Block::new("VertexLitGeneric");
                 look.push_pair("$basetexture", material.clone());
                 look.push_pair("$surfaceprop", source.surfaceprop.clone());
-                if format.has_alpha() && atlas.translucent {
+                if format.has_alpha() && translucent {
                     look.push_pair("$translucent", "1");
-                } else if format.has_alpha() && atlas.cutout {
+                } else if format.has_alpha() && cutout {
                     look.push_pair("$alphatest", "1");
                 }
                 fs::write(directory.join(format!("{short}.vmt")), mallet_kv::write_block(&look)).map_err(writing)?;
                 notes.push(format!(
-                    "{name} shows one atlas of {} by {} with {} pieces, at {:.2} texels a unit.",
-                    atlas.width, atlas.height, atlas.charts, atlas.texels_per_unit
+                    "{name} shows one atlas of {width} by {height} with {charts} pieces, at {density:.2} texels a unit."
                 ));
                 if !source.lods.is_empty() || !options.skins.is_empty() {
                     notes.push(format!("{name} has an atlas, so it keeps no levels of detail and gets no skins."));
                 }
-                source.primitives = BTreeMap::from([(material.clone(), atlas.primitive)]);
+                source.primitives = BTreeMap::from([(material.clone(), primitive)]);
                 source.brush_materials.clear();
                 source.lods.clear();
                 atlas_material = Some((material, short));
@@ -644,6 +738,7 @@ impl Editor {
         }
         let noun = if models.len() == 1 { "model" } else { "models" };
         self.message = format!("Built the files of {} {noun} in {}", models.len(), folder.display());
+        self.propper.pending = pending;
         Ok(self.propper.build.insert(PropperBuild {
             models,
             folder,
@@ -653,48 +748,92 @@ impl Editor {
         }))
     }
 
-    /// Starts the model compiler on what [`Editor::propper_build`] wrote. The window
-    /// follows it with [`Editor::propper_poll`].
+    /// Starts the model compiler on what [`Editor::propper_build`] wrote, after baking the
+    /// ambient occlusion it left for later. The window follows it with
+    /// [`Editor::propper_poll`].
     pub fn propper_compile(&mut self) -> Result<(), String> {
-        if self.propper.job.as_ref().is_some_and(PropperJob::running) {
-            return Err("the model compiler is still running".to_owned());
+        self.propper_start(true)
+    }
+
+    /// Bakes the ambient occlusion [`Editor::propper_build`] left for later without
+    /// compiling, as Build Only does. Does nothing when the build left none.
+    pub fn propper_bake(&mut self) -> Result<(), String> {
+        if self.propper.pending.is_empty() {
+            return Ok(());
         }
-        let (program, game_dir, files) = self.propper_command()?;
+        self.propper_start(false)
+    }
+
+    fn propper_start(&mut self, compile: bool) -> Result<(), String> {
+        if self.propper.job.as_ref().is_some_and(PropperJob::running) {
+            return Err("Propper is still working".to_owned());
+        }
+        let command = if compile { Some(self.propper_command()?) } else { None };
+        let bakes = std::mem::take(&mut self.propper.pending);
         let log = Arc::new(Mutex::new(Vec::new()));
         let outcome = Arc::new(Mutex::new(None));
-        let (thread_log, thread_outcome) = (Arc::clone(&log), Arc::clone(&outcome));
+        let progress = Arc::new(AtomicUsize::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let baking = Arc::new(AtomicBool::new(!bakes.is_empty()));
+        let job = PropperJob {
+            log: Arc::clone(&log),
+            outcome: Arc::clone(&outcome),
+            progress: Arc::clone(&progress),
+            cancel: Arc::clone(&cancel),
+            baking: Arc::clone(&baking),
+            compile,
+        };
         thread::Builder::new()
             .name("propper".to_owned())
             .spawn(move || {
-                let result = run_compiler(&program, &game_dir, &files, &thread_log);
-                *lock(&thread_outcome) = Some(result);
+                let result = run_bakes(bakes, &progress, &cancel, &log).and_then(|()| {
+                    baking.store(false, Ordering::Relaxed);
+                    match &command {
+                        Some((program, game_dir, files)) => run_compiler(program, game_dir, files, &log),
+                        None => Ok(()),
+                    }
+                });
+                baking.store(false, Ordering::Relaxed);
+                *lock(&outcome) = Some(result);
             })
-            .map_err(|error| format!("could not start the model compiler: {error}"))?;
+            .map_err(|error| format!("could not start Propper's work: {error}"))?;
         self.propper.log.clear();
-        self.propper.job = Some(PropperJob { log, outcome });
+        self.propper.job = Some(job);
         Ok(())
     }
 
-    /// Runs the model compiler on what [`Editor::propper_build`] wrote and waits for it,
-    /// then puts the models in the map. Returns the compiler's output.
+    /// Bakes what [`Editor::propper_build`] left for later, runs the model compiler on
+    /// what it wrote and waits for it, then puts the models in the map. Returns the
+    /// compiler's output.
     pub fn propper_compile_now(&mut self) -> Result<Vec<String>, String> {
         let (program, game_dir, files) = self.propper_command()?;
         let log = Mutex::new(Vec::new());
-        let result = run_compiler(&program, &game_dir, &files, &log);
+        let bakes = std::mem::take(&mut self.propper.pending);
+        let result = run_bakes(bakes, &AtomicUsize::new(0), &AtomicBool::new(false), &log)
+            .and_then(|()| run_compiler(&program, &game_dir, &files, &log));
         self.propper.log = log.into_inner().unwrap_or_else(PoisonError::into_inner);
         result?;
         self.propper_finish()?;
         Ok(self.propper.log.clone())
     }
 
-    /// Looks whether the model compiler started by [`Editor::propper_compile`] is done,
-    /// and if so puts the models in the map. Returns how it ended, once.
+    /// Looks whether the work started by [`Editor::propper_compile`] or
+    /// [`Editor::propper_bake`] is done, and if it compiled, puts the models in the map.
+    /// Returns how it ended, once.
     pub fn propper_poll(&mut self) -> Option<Result<(), String>> {
         let job = self.propper.job.as_ref()?;
         let outcome = lock(&job.outcome).clone()?;
+        let compiled = job.compile;
         self.propper.log = job.log();
         self.propper.job = None;
-        let outcome = outcome.and_then(|()| self.propper_finish());
+        let outcome = outcome.and_then(|()| {
+            if compiled {
+                self.propper_finish()
+            } else {
+                self.message = "Baked the ambient occlusion".to_owned();
+                Ok(())
+            }
+        });
         if let Err(error) = &outcome {
             self.message = format!("Propper: {error}");
         }
@@ -1426,6 +1565,19 @@ fn physics_smd(pieces: &[Piece], space: Space) -> String {
 /// The start of an SMD file with one bone at the origin, up to its triangles.
 fn smd_header() -> String {
     "version 1\nnodes\n0 \"root\" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\ntriangles\n".to_owned()
+}
+
+/// Finishes the atlas textures a build left for later, one after another, saying so in
+/// `log`.
+fn run_bakes(bakes: Vec<PendingBake>, progress: &AtomicUsize, cancel: &AtomicBool, log: &Mutex<Vec<String>>) -> Result<(), String> {
+    for bake in bakes {
+        progress.store(0, Ordering::Relaxed);
+        lock(log).push(format!("Baking ambient occlusion for {}...", bake.name));
+        let started = std::time::Instant::now();
+        bake.run(progress, cancel)?;
+        lock(log).push(format!("Baked in {:.1} seconds.", started.elapsed().as_secs_f32()));
+    }
+    Ok(())
 }
 
 /// Runs the model compiler on each QC file in turn, adding what it prints to `log`. When

@@ -31,6 +31,7 @@ enum Command {
     Compile,
     Explore,
     Defaults,
+    Cancel,
 }
 
 impl MalletApp {
@@ -66,6 +67,7 @@ impl MalletApp {
             Some(job) => job.log(),
             None => editor.propper.log.clone(),
         };
+        let baking = editor.propper.job.as_ref().and_then(|job| job.progress());
         let status = &self.propper.status;
         egui::Window::new("Propper")
             .open(&mut open)
@@ -129,6 +131,14 @@ impl MalletApp {
                         ui.spinner();
                     }
                 });
+                if let Some(share) = baking {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::ProgressBar::new(share).desired_width(FIELD_WIDTH).text("Baking ambient occlusion"));
+                        if ui.button("Cancel").clicked() {
+                            command = Some(Command::Cancel);
+                        }
+                    });
+                }
                 if !status.is_empty() {
                     ui.label(status.as_str());
                 }
@@ -180,12 +190,20 @@ fn run(command: Command, editor: &mut Editor) -> Result<String, String> {
         Command::Build => {
             let build = editor.propper_build(&options)?;
             let noun = if build.models.len() == 1 { "model" } else { "models" };
-            Ok(format!(
+            let status = format!(
                 "Built the files of {} {noun} in {}. {}",
                 build.models.len(),
                 build.folder.display(),
                 build.notes.join(" ")
-            ))
+            );
+            editor.propper_bake()?;
+            Ok(status)
+        }
+        Command::Cancel => {
+            if let Some(job) = &editor.propper.job {
+                job.cancel();
+            }
+            Ok("Cancelling...".to_owned())
         }
         Command::Compile => {
             editor.propper_compile()?;
@@ -436,6 +454,30 @@ fn atlas(ui: &mut egui::Ui, options: &mut PropperOptions) {
                 ui.checkbox(&mut options.atlas_old_algorithm, "Old algorithm").on_hover_text(
                     "Lays the pieces out as their textures are, joined where the texture runs on: fewer seams on                      shapes cut into many faces, such as arches, but uneven texture detail.",
                 );
+            });
+            ui.separator();
+            ui.checkbox(&mut options.ao, "Bake AO").on_hover_text(
+                "Darkens the atlas in the model's creases and corners, where it shuts out the sky around itself,                  which VRAD does not do for props. Takes longer the more samples and the larger the atlas; it runs                  in the background and can be cancelled.",
+            );
+            ui.add_enabled_ui(options.ao, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Samples");
+                    ui.add(egui::DragValue::new(&mut options.ao_samples).range(1..=1024))
+                        .on_hover_text("Rays cast from each texel. More is smoother and slower.");
+                    ui.label("Radius");
+                    ui.add(egui::DragValue::new(&mut options.ao_radius).speed(1.0).range(1.0..=4096.0))
+                        .on_hover_text("How far, in units, the model shades itself. Larger is stronger.");
+                    ui.label("Margin");
+                    ui.add(egui::DragValue::new(&mut options.ao_margin).range(0..=64).suffix(" px"))
+                        .on_hover_text(
+                            "Texels the shading is carried past the edges of the atlas's pieces. More hides seams; too                              much lets shading bleed between pieces.",
+                        );
+                    ui.label("Opacity");
+                    ui.add(egui::DragValue::new(&mut options.ao_opacity).speed(0.01).range(0.0..=1.0))
+                        .on_hover_text("How much of the shading shows on the texture.");
+                });
+                ui.checkbox(&mut options.ao_texture, "Also save the AO as a texture of its own")
+                    .on_hover_text("Writes the shading beside the atlas as its name with _ao, for use in other materials.");
             });
         });
     });

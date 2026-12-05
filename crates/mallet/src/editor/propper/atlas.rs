@@ -9,7 +9,9 @@
 //! charts' edges, so filtering and mip levels do not pull in the empty atlas around them.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::thread;
 
 use glam::{DVec2, DVec3, Vec3};
 use mallet_content::vtf::Image;
@@ -17,6 +19,7 @@ use mallet_content::{AlphaMode, Material, MaterialLoader, Surface};
 use mallet_vmf::displacement::Surface as Displacement;
 use mallet_vmf::lightmap::pack_rows;
 
+use super::ao::Tree;
 use super::{flat_material, smooth_normals, PropperOptions};
 use crate::editor::Editor;
 use crate::gltf_export::{add_face, add_model, material_name, textured, Primitive, Space};
@@ -46,13 +49,16 @@ const MAX_EDGE_TRIANGLES: usize = 64;
 const WELD_POSITION: f32 = 64.0;
 const WELD_UV: f32 = 4096.0;
 
-/// A model's atlas: its single mesh and the texture it shows.
+/// A model's atlas: its single mesh and the texture it shows, painted but not yet
+/// finished by [`Atlas::finish`].
 pub(super) struct Atlas {
     pub primitive: Primitive,
     pub width: u32,
     pub height: u32,
-    /// The texture's pixels, row by row from the top.
-    pub rgba: Vec<u8>,
+    canvas: Canvas,
+    /// Where each triangle of the mesh lies in the atlas and on the model.
+    placed: Vec<Placed>,
+    padding: usize,
     /// Whether any material baked in cuts holes with its alpha.
     pub cutout: bool,
     /// Whether any material baked in is see-through.
@@ -60,6 +66,161 @@ pub(super) struct Atlas {
     pub charts: usize,
     /// How many texels of the atlas a unit of the model gets.
     pub texels_per_unit: f64,
+}
+
+/// A triangle of the model in the atlas: its corners in pixels and on the model.
+struct Placed {
+    pixels: [DVec2; 3],
+    positions: [Vec3; 3],
+}
+
+/// How ambient occlusion is baked onto an atlas.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AoSettings {
+    /// Rays cast from each texel.
+    pub samples: u32,
+    /// How far, in units, the model shades itself.
+    pub radius: f32,
+    /// How many texels the shading is carried past the edges of the atlas's pieces.
+    pub margin: u32,
+    /// How much of the shading shows, from 0 to 1.
+    pub opacity: f32,
+}
+
+/// A finished atlas texture: its pixels, row by row from the top, and the ambient
+/// occlusion baked into it as a picture of its own, white for open.
+pub(super) struct Baked {
+    pub rgba: Vec<u8>,
+    pub occlusion: Option<Vec<u8>>,
+}
+
+impl Atlas {
+    /// Finishes the texture: bakes ambient occlusion onto it when asked, then fills the
+    /// padding between its pieces. `progress` counts up to 1000 as the baking goes, and
+    /// setting `cancel` stops it.
+    pub(super) fn finish(mut self, ao: Option<AoSettings>, progress: &AtomicUsize, cancel: &AtomicBool) -> Result<Baked, String> {
+        let occlusion = match ao {
+            Some(settings) => Some(self.bake_occlusion(settings, progress, cancel)?),
+            None => None,
+        };
+        self.canvas.spread(self.padding + 2);
+        Ok(Baked {
+            rgba: self.canvas.finish(),
+            occlusion,
+        })
+    }
+
+    /// Works out how open each painted texel is, on every processor, darkens the atlas by
+    /// it and returns it as a grey picture.
+    fn bake_occlusion(&mut self, settings: AoSettings, progress: &AtomicUsize, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+        let (width, height) = (self.canvas.width, self.canvas.height);
+        let tree = Tree::new(self.placed.iter().map(|placed| placed.positions).collect());
+        let mut seen = vec![false; width * height];
+        let mut points: Vec<(usize, Vec3, Vec3)> = Vec::new();
+        for placed in &self.placed {
+            let [a, b, c] = placed.positions;
+            let normal = (b - a).cross(c - a).normalize_or(Vec3::Z);
+            inside_texels(placed.pixels, width, height, |at, weights| {
+                if !std::mem::replace(&mut seen[at], true) {
+                    let point = a * weights[0] as f32 + b * weights[1] as f32 + c * weights[2] as f32;
+                    points.push((at, point, normal));
+                }
+            });
+        }
+        let workers = thread::available_parallelism().map_or(1, usize::from);
+        let share = points.len().div_ceil(workers).max(1);
+        let done = AtomicUsize::new(0);
+        let total = points.len().max(1);
+        let parts: Vec<Vec<f32>> = thread::scope(|scope| {
+            let workers: Vec<_> = points
+                .chunks(share)
+                .map(|part| {
+                    let (tree, done) = (&tree, &done);
+                    scope.spawn(move || {
+                        part.iter()
+                            .enumerate()
+                            .map(|(number, (at, point, normal))| {
+                                if cancel.load(Ordering::Relaxed) {
+                                    return 1.0;
+                                }
+                                if number % 256 == 0 {
+                                    let finished = done.fetch_add(256, Ordering::Relaxed);
+                                    progress.store((finished * 1000 / total).min(1000), Ordering::Relaxed);
+                                }
+                                tree.openness(*point, *normal, settings.samples.max(1), settings.radius.max(0.01), *at as u32)
+                            })
+                            .collect()
+                    })
+                })
+                .collect();
+            workers.into_iter().map(|worker| worker.join().unwrap_or_default()).collect()
+        });
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".to_owned());
+        }
+        let mut open = vec![f32::NAN; width * height];
+        for ((at, _, _), value) in points.iter().zip(parts.iter().flatten()) {
+            open[*at] = *value;
+        }
+        for _ in 0..settings.margin {
+            let before = open.clone();
+            for y in 0..height {
+                for x in 0..width {
+                    let at = y * width + x;
+                    if !before[at].is_nan() {
+                        continue;
+                    }
+                    let near = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)]
+                        .into_iter()
+                        .filter(|(x, y)| *x < width && *y < height)
+                        .map(|(x, y)| before[y * width + x])
+                        .filter(|value| !value.is_nan());
+                    let (sum, count) = near.fold((0.0, 0.0), |(sum, count), value| (sum + value, count + 1.0));
+                    if count > 0.0 {
+                        open[at] = sum / count;
+                    }
+                }
+            }
+        }
+        let opacity = settings.opacity.clamp(0.0, 1.0);
+        for (color, value) in self.canvas.colors.iter_mut().zip(&open) {
+            if !value.is_nan() {
+                let shade = 1.0 - opacity * (1.0 - value);
+                for channel in &mut color[..3] {
+                    *channel *= shade;
+                }
+            }
+        }
+        progress.store(1000, Ordering::Relaxed);
+        Ok(open
+            .iter()
+            .flat_map(|value| {
+                let grey = if value.is_nan() { 255 } else { (value * 255.0).round().clamp(0.0, 255.0) as u8 };
+                [grey, grey, grey, 255]
+            })
+            .collect())
+    }
+}
+
+/// Calls `visit` for every texel whose middle lies in a triangle with corners at
+/// `pixels`, with the texel's number and the weight of each corner there.
+fn inside_texels(pixels: [DVec2; 3], width: usize, height: usize, mut visit: impl FnMut(usize, [f64; 3])) {
+    let [a, b, c] = pixels;
+    let area = (b - a).perp_dot(c - a);
+    if area.abs() < 1e-9 {
+        return;
+    }
+    let (low, high) = (a.min(b).min(c), a.max(b).max(c));
+    for y in (low.y.floor().max(0.0) as usize)..(high.y.ceil().max(0.0) as usize).min(height) {
+        for x in (low.x.floor().max(0.0) as usize)..(high.x.ceil().max(0.0) as usize).min(width) {
+            let point = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+            let weights = [(c - b).perp_dot(point - b), (a - c).perp_dot(point - c), (b - a).perp_dot(point - a)]
+                .map(|edge| edge / area);
+            if weights.iter().all(|weight| *weight >= 0.0) {
+                visit(y * width + x, weights);
+            }
+        }
+    }
 }
 
 /// One corner of a triangle on its way into the atlas.
@@ -371,11 +532,16 @@ impl Editor {
         let (places, scale) = fit(&charts, width, height, padding)?;
         let mut canvas = Canvas::new(width as usize, height as usize);
         let mut primitive = Primitive::default();
+        let mut placed = Vec::new();
         let texel = DVec2::new(1.0 / f64::from(width), 1.0 / f64::from(height));
         for (chart, place) in charts.iter().zip(&places) {
             for triangle in &chart.triangles {
                 let pixels = triangle.corners.map(|corner| *place + (corner.place - chart.min) * scale + DVec2::splat(0.5));
                 canvas.paint(triangle, pixels, &paints[triangle.material], options.atlas_bilinear);
+                placed.push(Placed {
+                    pixels,
+                    positions: triangle.corners.map(|corner| Vec3::from_array(corner.position)),
+                });
                 for (corner, pixel) in triangle.corners.iter().zip(pixels) {
                     let uv = pixel * texel;
                     let index = primitive.positions.len() as u32;
@@ -386,12 +552,13 @@ impl Editor {
                 }
             }
         }
-        canvas.spread(padding as usize + 2);
         Ok(Atlas {
             primitive,
             width,
             height,
-            rgba: canvas.finish(),
+            canvas,
+            placed,
+            padding: padding as usize,
             cutout: paints.iter().any(|paint| matches!(paint.alpha, AlphaMode::Test(_))),
             translucent: paints.iter().any(|paint| paint.alpha.see_through()),
             charts: charts.len(),
