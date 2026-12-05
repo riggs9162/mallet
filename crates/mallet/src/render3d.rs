@@ -3085,6 +3085,13 @@ impl Renderer3D {
             0.0,
             true,
         );
+        let see_through = |cells: &HashMap<[i32; 3], CellFaces>| {
+            dirty
+                .iter()
+                .filter_map(|cell| cells.get(cell))
+                .any(|cell| !cell.translucent.is_empty())
+        };
+        let translucent_changed = see_through(&faces.cells) || see_through(&rebuilt);
         faces.cells.retain(|cell, _| !dirty.contains(cell));
         faces.opaque.chunks.retain(|chunk| !dirty.contains(&chunk.cell));
         let apart = faces.opaque.chunks.iter().filter(|chunk| chunk.own.is_some()).count();
@@ -3101,6 +3108,9 @@ impl Renderer3D {
                 }
             }
             faces.cells.extend(rebuilt);
+        }
+        if !translucent_changed {
+            return;
         }
         faces.translucent = faces
             .cells
