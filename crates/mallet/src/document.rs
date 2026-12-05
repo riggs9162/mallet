@@ -1,6 +1,7 @@
 //! A map file on disk, VMF or Mallet's own `.mallet`, together with its parsed map and
 //! undo history.
 
+use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 use std::fs;
@@ -10,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use mallet_format::FormatError;
 use mallet_vmf::edit::History;
-use mallet_vmf::{Vmf, VmfError};
+use mallet_vmf::{TopLevel, Vmf, VmfError};
 use serde::{Deserialize, Serialize};
 
 /// The two kinds of map file Mallet reads and writes.
@@ -229,9 +230,16 @@ impl Document {
     }
 
     /// Writes the VMF a compile reads to `path`: the map as it is now, cut down to its
-    /// cordon when that is switched on (see [`mallet_vmf::cordon::cordoned`]).
+    /// cordon when that is switched on (see [`mallet_vmf::cordon::cordoned`]). When the
+    /// copy goes into a folder below the map's, its instances name their maps from there
+    /// (see [`with_instances_from`]), since VBSP looks for them beside the VMF it reads.
     pub fn export_for_compile(&self, path: &Path) -> Result<(), DocumentError> {
         let cut = mallet_vmf::cordon::cordoned(&self.vmf, mallet_vmf::cordon::DEFAULT_MATERIAL);
+        let map_folder = self.path.as_deref().and_then(Path::parent);
+        let cut = match (map_folder, path.parent()) {
+            (Some(map_folder), Some(copy_folder)) => with_instances_from(cut, map_folder, copy_folder),
+            _ => cut,
+        };
         let bytes = encode(&cut, self.encoding, MapFormat::Vmf);
         write_file(path, &bytes, false)
     }
@@ -299,6 +307,45 @@ fn text_encoding(meta: Option<&str>) -> TextEncoding {
     meta.and_then(|meta| serde_json::from_str::<MalletMeta>(meta).ok())
         .unwrap_or_default()
         .text_encoding
+}
+
+/// The map with every instance that names a map beside it naming that map from
+/// `copy_folder` instead, a folder below `map_folder`: `instances/door.vmf` becomes
+/// `../instances/door.vmf` one folder down. VBSP opens an instance relative to the VMF it
+/// compiles, and takes neither a full path nor a map it cannot find there. An instance
+/// whose map is not beside this one is left alone, for VBSP to find through the game's
+/// instance folder. Borrows the map when nothing needs to change.
+fn with_instances_from<'a>(vmf: Cow<'a, Vmf>, map_folder: &Path, copy_folder: &Path) -> Cow<'a, Vmf> {
+    let Ok(below) = copy_folder.strip_prefix(map_folder) else {
+        return vmf;
+    };
+    let up = "../".repeat(below.components().count());
+    if up.is_empty() {
+        return vmf;
+    }
+    let moved: Vec<(usize, String)> = vmf
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(at, item)| {
+            let TopLevel::Entity(entity) = item else { return None };
+            let file = mallet_vmf::instance::instance_file(entity).filter(|_| mallet_vmf::instance::is_instance(entity))?;
+            map_folder
+                .join(file)
+                .is_file()
+                .then(|| (at, format!("{up}{}", file.replace('\\', "/"))))
+        })
+        .collect();
+    if moved.is_empty() {
+        return vmf;
+    }
+    let mut vmf = vmf.into_owned();
+    for (at, file) in moved {
+        if let TopLevel::Entity(entity) = &mut vmf.items[at] {
+            entity.set("file", file);
+        }
+    }
+    Cow::Owned(vmf)
 }
 
 /// A map as the bytes of a file in `format`, with the keyvalues Hammer works out as it
