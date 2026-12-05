@@ -22,7 +22,7 @@ window, menu bar, About window and MCP server's `serverInfo` the same picture.
 ## Lossless loading and saving
 
 A VMF is parsed into `Vmf`, whose world, entities, solids and sides are typed while every
-other block (`versioninfo`, `visgroups`, `connections`, `hidden`, cordons and so on) is kept
+other block (`versioninfo`, `visgroups`, `connections`, `hidden`, `cordons` and so on) is kept
 verbatim, as is a face's `dispinfo` until a displacement tool changes it (see
 [Displacements](#displacements)). Saving writes the same structure back, so
 opening and saving a map changes nothing except number formatting that parses back to the
@@ -839,6 +839,33 @@ brush's middle, the camera, an axis or a picked face) and, for Adaptive, the off
 brush's size in the world at the depth under its middle; the window and `sculpt_displacement`
 both use it.
 
+## Cordon
+
+`mallet_vmf::cordon` reads and writes Hammer's cordon in both layouts: the older
+top-level `cordon` block (`mins`, `maxs`, `active`) and the newer `cordons` block, whose
+own `active` switches cordoning on and whose `cordon` children each hold a `name`, an
+`active` and a `box`. `cordon(vmf)` gives the first cordon as a `Cordon { bounds, active }`,
+or `None` when there is none or its box is inside out, as Hammer writes one that was
+never set. `set_cordon` returns an `Edit::SetCordons` holding the whole replacement block
+in the layout the map already has, so a cordon change is one undo step like any other
+edit and other cordons and boxes in the block are kept.
+
+`cordoned(vmf, material)` is the map a compile reads: a copy without the world brushes
+whose bounds miss the box, the brush entities none of whose brushes reach it and the
+point entities whose origin is outside it, plus six world brushes from `wall_boxes` with
+fresh ids, and with the cordon switched off so a compiler that knows cordons does not
+apply it twice. It borrows the map when the cordon is off. Only compiles use it:
+`Document::export_for_compile` writes it, and `Editor::compile_vmf_path` sends a map with
+an active cordon to the compile folder even when it is a VMF, since the map's own file
+must keep the whole map. `start_leak_check` writes its copy the same way.
+
+In the editor (`editor/cordon.rs`) `Tool::Cordon` reuses the selection's handle
+machinery: `handle_box` returns the cordon, and the `NewCordon`, `MoveCordon` and
+`ResizeCordon` drags mirror the Block tool's, filling `Editor::cordon_preview` while the
+mouse is down and applying one edit on release. `display_overlay` puts
+`Editor::shown_cordon` in `Overlay::cordon`, which all four draw paths outline; being
+part of the overlay, it invalidates the cached view images by itself.
+
 ## Compiling
 
 `compile` turns a `Preset` (a list of `Step`s with options from a per-tool catalog,
@@ -1387,6 +1414,7 @@ Tools:
 | `edit_displacements` | Sew, Subdivide, Noise, Invert Alpha, the elevation, scale and power attributes, collision flags, Reset Shape, Reset Alpha, Smooth and Blend by slope or height |
 | `undo`, `redo` | Step the shared history |
 | `set_grid`, `center_views` | Grid size, Snap to Grid and Show Grid, and framing |
+| `set_cordon` | The cordon's box and whether it is on; `get_status` reports it |
 | `set_viewport_type` | Switch a viewport slot between 3D (textured, wireframe, lighting preview) and 2D types |
 | `list_lights` | The map's lights as the lighting preview reads them, the sky light, fog, sky, texture lights in use, the latest frame's lighting numbers and, optionally, the lighting entity catalogue |
 | `sound_preview` | What the sound preview plays: the soundscape entity in charge, every voice with its volume, distance and the gain of each speaker, the scripts read and the mix's peak level; optionally the map's sound entities, the game's soundscape names and what one soundscape plays; turns the preview on or off, listens to a soundscape by name and reloads the scripts |

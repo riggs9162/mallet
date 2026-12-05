@@ -247,6 +247,7 @@ These follow Hammer++'s default keybindings.
 | Ctrl+Shift+V | Paste Special: several copies, each moved and turned from the one before, renamed or grouped |
 | Shift+S / Shift+B / Shift+E / Shift+A | Selection tool / Block tool / Entity tool / Texture application |
 | Shift+C | Camera tool: drag with the left button in a 3D view to turn the camera where you look, and with the right button to slide it across the view. In a 2D view every camera of the map shows as a blue circle with a line to where it looks: drag from empty space to put the camera there, aimed where the drag ends (hold Shift to add another camera instead), drag a circle or a line's end to move or re-aim that camera (Ctrl moves both), Page Up and Page Down switch cameras and Delete removes the one shown. Cameras are saved in the map, as Hammer saves them |
+| Shift+K / Ctrl+Shift+K | Cordon tool: draw, move and resize the map's cordon box in the 2D views / switch the cordon on or off. See [Cordon](#cordon) |
 | Shift+G | Magnify tool: left-click a 2D view to zoom in and right-click to zoom out, around the cursor |
 | Alt+Enter or double-click | Object Properties for the selection: keyvalues, outputs, inputs and flags from the game's FGD. Angles get Hammer's compass with Up and Down, models a Browse... button, and colours a colour picker; fields apply when you leave them, and Apply applies what is still being typed. Turn SmartEdit off to see every key as plain text. Fields that name something suggest it as you type: classes, the map's targetnames, the class's keys, a key's choices, and output and input names with their help. Up and Down pick a suggestion, Enter, Tab or a click takes it, and without one picked the field keeps what you typed. Choosing a class with world brushes selected ties just those brushes to a new entity of that class, as Ctrl+T does; the world itself always stays `worldspawn` |
 | F9 / Shift+F9 | Run Map: Hammer's normal compile dialog, or the compile window after Expert... / compile again with the preset used last |
@@ -881,6 +882,38 @@ Mallet estimates the hole without the BSP: walking out from the entity, it is wh
 number of rays that get past the map's sealing world brushes jumps most, which happens
 where the line crosses a wall through a gap. Treat it as a pointer and follow the line
 to confirm. It looks at the map itself, not the brushes that instances place.
+
+### Cordon
+
+A cordon is Hammer's box for compiling one part of a map: with it switched on, a compile
+takes only the brushes and entities that reach inside the box, so a room can be compiled
+and tested in seconds while the rest of the map waits.
+
+- Tools > Cordon Tool (Shift+K, or the crop button on the toolbar) edits the box in the
+  2D views. Drag in empty space to draw a new one, drag a handle to resize it, or drag
+  inside it to move it. Its depth along the view you draw in comes from the cordon the
+  map already has, then from the selection. Escape goes back to the Selection tool.
+- Map > Cordon (Ctrl+Shift+K, or the box button on the toolbar) switches the cordon on
+  and off. A map without one gets Hammer's first cordon, a 2048 unit cube around the
+  origin, and drawing a map's first cordon switches it on.
+- The box is drawn in red in every view while it is on, and in dull red while the Cordon
+  tool edits one that is off. Every change to it can be undone.
+- A cordoned compile keeps a brush whole when any part of it is inside the box, a brush
+  entity when any of its brushes is, and a point entity when its origin is. Six skybox
+  brushes close the box so the cut does not leak. Entities the whole map needs, such as
+  `light_environment`, a fog controller or the player start, have to stand inside the box
+  to be compiled.
+- Your map file always holds the whole map. The compilers read a cut-down copy in the
+  `mallet_compile` folder beside it (or the folder Mallet Options names), and the BSP and
+  logs land there too. Check for Leaks follows the cordon as well.
+- The status bar says "inside the cordon only" when a compile starts cordoned. Finish a
+  map with the cordon off: a cordoned compile cannot see leaks outside the box.
+- The cordon is saved in the map the way Hammer saves it, in the newer `cordons` layout
+  or the older `cordon` one, whichever the map already uses, so it opens in Hammer too.
+  Mallet edits the first cordon of a map; further cordons from Hammer++ are kept as they
+  are and left out of the compile.
+
+Objects outside the cordon stay visible in the views; Hammer hides them.
 
 ### Packing content
 
