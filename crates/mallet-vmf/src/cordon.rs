@@ -112,7 +112,9 @@ pub fn set_cordon(vmf: &Vmf, cordon: &Cordon) -> Edit {
 /// The map as a cordoned compile reads it: brushes and entities outside the cordon are
 /// left out, six brushes of `material` seal the box so the cut does not leak, and the
 /// cordon itself is switched off so a compiler that knows cordons does not apply it
-/// again. Borrows the map when its cordon is off or missing.
+/// again. The sealing brushes take ids the whole map does not use, so nothing that is
+/// kept can name one of them by mistake. Borrows the map when its cordon is off or
+/// missing.
 ///
 /// As in Hammer, a brush that reaches into the box stays whole, a brush entity stays
 /// whole when any of its brushes does, and a point entity stays when its origin is inside
@@ -122,6 +124,7 @@ pub fn cordoned<'a>(vmf: &'a Vmf, material: &str) -> Cow<'a, Vmf> {
         return Cow::Borrowed(vmf);
     };
     let bounds = cordon.bounds;
+    let mut ids = IdAllocator::for_map(vmf);
     let mut cut = vmf.clone();
     cut.items.retain_mut(|item| match item {
         TopLevel::World(world) => {
@@ -134,7 +137,6 @@ pub fn cordoned<'a>(vmf: &'a Vmf, material: &str) -> Cow<'a, Vmf> {
         TopLevel::Entity(entity) => entity_reaches(entity, &bounds),
         _ => true,
     });
-    let mut ids = IdAllocator::for_map(&cut);
     let walls: Vec<Solid> = wall_boxes(&bounds)
         .iter()
         .filter_map(|wall| box_solid(wall.min, wall.max, material, &mut ids))
@@ -300,7 +302,7 @@ mod tests {
         );
         assert!(vmf.block(CORDONS_BLOCK).is_none());
         assert_eq!(vmf.block(CORDON_BLOCK).unwrap().get("maxs"), Some("(32 32 32)"));
-        assert_eq!(cordon(&vmf).unwrap().active, false);
+        assert!(!cordon(&vmf).unwrap().active);
     }
 
     #[test]
@@ -365,8 +367,8 @@ mod tests {
         assert_eq!(materials.iter().filter(|name| *name == DEFAULT_MATERIAL).count(), 6);
         let classes: Vec<&str> = cut.entities().map(Entity::classname).collect();
         assert_eq!(classes, ["info_player_start"]);
-        assert_eq!(cordon(&cut).unwrap().active, false);
-        assert_eq!(cordon(&vmf).unwrap().active, true);
+        assert!(!cordon(&cut).unwrap().active);
+        assert!(cordon(&vmf).unwrap().active);
         let mut seen = std::collections::BTreeSet::new();
         assert!(cut.world().unwrap().solids().all(|solid| seen.insert(solid.id().unwrap())));
     }
