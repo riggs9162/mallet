@@ -1,14 +1,18 @@
 //! Map > Map Logic: every output in the map in one list, so the whole of a map's logic
 //! can be read, searched and checked without opening entities one at a time. Rows show
 //! the same colours and marks as the Outputs tab; a click selects the entity that fires
-//! the output and a double-click opens it there.
+//! the output and a double-click opens it there. The Graph view draws the same outputs as
+//! arrows between cards, one card to an entity.
 
 use eframe::egui::{self, RichText, Sense};
 use egui_phosphor::regular as icon;
 
+use super::logic_graph::{self, GraphState};
 use super::properties::{delay_text, fires, list_header, list_row, status, target_cell, Cell, INPUT_COLOR, OUTPUT_COLOR};
 use super::MalletApp;
 use crate::editor::{Editor, SelectMode};
+use std::sync::Arc;
+
 use crate::logic::{self, LogicIndex, Severity, Wire};
 use crate::scene::Owner;
 
@@ -27,12 +31,19 @@ pub(super) struct LogicWindow {
     /// The picked output: the entity that fires it and its place among that entity's
     /// outputs.
     picked: Option<(u32, usize)>,
+    /// Whether the outputs are drawn as a graph instead of listed.
+    graph_view: bool,
+    graph: GraphState,
 }
 
-/// What a click in the list asks for.
-enum Click {
+/// What a click in the list or the graph asks for.
+pub(super) enum Click {
+    /// Select these entities.
     Select(Vec<u32>),
+    /// Edit this output of an entity.
     Open(u32, mallet_vmf::Connection),
+    /// Edit an entity's outputs.
+    Edit(u32),
 }
 
 impl MalletApp {
@@ -79,6 +90,13 @@ impl MalletApp {
                 editor.center_2d_on_selection();
                 self.show_output(editor, connection);
             }
+            Some(Click::Edit(source)) => {
+                editor.select([Owner::Entity(source)], SelectMode::Replace);
+                editor.center_2d_on_selection();
+                editor.properties_open = true;
+                editor.properties_world = false;
+                editor.properties_tab = Some("outputs".to_owned());
+            }
             None => {}
         }
     }
@@ -124,13 +142,17 @@ fn cells(logic: &LogicIndex, wire: &Wire) -> Vec<Cell> {
     ]
 }
 
-fn draw(ui: &mut egui::Ui, state: &mut LogicWindow, logic: &LogicIndex, selected: &[u32]) -> Option<Click> {
+fn draw(ui: &mut egui::Ui, state: &mut LogicWindow, logic: &Arc<LogicIndex>, selected: &[u32]) -> Option<Click> {
     let mut click = None;
     ui.horizontal(|ui| {
+        ui.selectable_value(&mut state.graph_view, false, format!("{} List", icon::LIST_BULLETS));
+        ui.selectable_value(&mut state.graph_view, true, format!("{} Graph", icon::FLOW_ARROW))
+            .on_hover_text("Draw the outputs as arrows between the entities");
+        ui.separator();
         ui.add(
             egui::TextEdit::singleline(&mut state.filter)
                 .hint_text(format!("{} Filter by entity, output, target, input or value", icon::MAGNIFYING_GLASS))
-                .desired_width(300.0),
+                .desired_width(260.0),
         );
         ui.checkbox(&mut state.problems_only, "Problems only");
         ui.checkbox(&mut state.selection_only, "Selection only")
@@ -157,6 +179,42 @@ fn draw(ui: &mut egui::Ui, state: &mut LogicWindow, logic: &LogicIndex, selected
         .picked
         .and_then(|(source, row)| logic.outputs_of(source).find(|wire| wire.row == row));
     let footer = if picked.is_some() { 64.0 } else { 24.0 };
+    if state.graph_view {
+        let height = (ui.available_height() - footer).max(120.0);
+        click = logic_graph::draw(ui, &mut state.graph, logic, &rows, selected, &mut state.picked, height);
+    } else {
+        list(ui, state, logic, &rows, footer, &mut click);
+    }
+    match picked {
+        Some(wire) => {
+            ui.label(logic::sentence(&wire.connection));
+            for issue in &wire.issues {
+                let color = match issue.kind.severity() {
+                    Severity::Error => ui.visuals().error_fg_color,
+                    Severity::Warning => ui.visuals().warn_fg_color,
+                };
+                ui.label(RichText::new(format!("{} {}", icon::WARNING, issue.text)).color(color));
+            }
+        }
+        None if logic.wires.is_empty() => {
+            ui.label(RichText::new("No entity in the map has an output yet.").weak());
+        }
+        None => {
+            ui.label(RichText::new("Click an output to select its entity. Double-click to edit it.").weak());
+        }
+    }
+    click
+}
+
+/// The outputs as a list of rows.
+fn list(
+    ui: &mut egui::Ui,
+    state: &mut LogicWindow,
+    logic: &LogicIndex,
+    rows: &[&Wire],
+    footer: f32,
+    click: &mut Option<Click>,
+) {
     egui::Frame::group(ui.style())
         .inner_margin(egui::Margin::same(4))
         .show(ui, |ui| {
@@ -178,46 +236,27 @@ fn draw(ui: &mut egui::Ui, state: &mut LogicWindow, logic: &LogicIndex, selected
                             response.on_hover_text(wire.issue_text())
                         };
                         if response.double_clicked() {
-                            click = Some(Click::Open(wire.source, wire.connection.clone()));
+                            *click = Some(Click::Open(wire.source, wire.connection.clone()));
                         } else if response.clicked() {
                             state.picked = Some((wire.source, wire.row));
-                            click = Some(Click::Select(vec![wire.source]));
+                            *click = Some(Click::Select(vec![wire.source]));
                         }
                         response.context_menu(|ui| {
                             if ui.button("Edit this output").clicked() {
-                                click = Some(Click::Open(wire.source, wire.connection.clone()));
+                                *click = Some(Click::Open(wire.source, wire.connection.clone()));
                                 ui.close_menu();
                             }
                             if ui.button("Go to the entity that fires it").clicked() {
-                                click = Some(Click::Select(vec![wire.source]));
+                                *click = Some(Click::Select(vec![wire.source]));
                                 ui.close_menu();
                             }
                             let go = ui.add_enabled(!wire.targets.is_empty(), egui::Button::new("Go to its target"));
                             if go.clicked() {
-                                click = Some(Click::Select(wire.targets.clone()));
+                                *click = Some(Click::Select(wire.targets.clone()));
                                 ui.close_menu();
                             }
                         });
                     }
                 });
         });
-    match picked {
-        Some(wire) => {
-            ui.label(logic::sentence(&wire.connection));
-            for issue in &wire.issues {
-                let color = match issue.kind.severity() {
-                    Severity::Error => ui.visuals().error_fg_color,
-                    Severity::Warning => ui.visuals().warn_fg_color,
-                };
-                ui.label(RichText::new(format!("{} {}", icon::WARNING, issue.text)).color(color));
-            }
-        }
-        None if logic.wires.is_empty() => {
-            ui.label(RichText::new("No entity in the map has an output yet.").weak());
-        }
-        None => {
-            ui.label(RichText::new("Click an output to select its entity. Double-click to edit it.").weak());
-        }
-    }
-    click
 }

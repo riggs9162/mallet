@@ -13,6 +13,7 @@ mod entity_report;
 mod entity_tools;
 pub(crate) use compile_window::count;
 mod leak_panel;
+mod logic_graph;
 mod logic_lines;
 mod logic_window;
 mod map_dialogs;
