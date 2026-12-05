@@ -3045,6 +3045,7 @@ impl Renderer3D {
                 let dirty: HashSet<[i32; 3]> = changed
                     .iter()
                     .filter_map(|at| scene.meshes.get(*at))
+                    .filter(|mesh| !mesh.faces.is_empty())
                     .map(|mesh| &mesh.bounds)
                     .chain(&previous)
                     .filter(|bounds| !bounds.is_empty())

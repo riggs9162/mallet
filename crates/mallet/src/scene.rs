@@ -591,25 +591,41 @@ impl ModelWires {
         models: &ModelCache,
         transform: impl Fn(&WireMesh) -> Option<DMat4>,
     ) -> WireGroups {
-        let mut groups = WireGroups::new();
+        let mut placed: HashMap<&'a str, Option<Vec<DMat4>>> = HashMap::new();
         for mesh in meshes {
             let (Some(instance), Some(transform)) = (&mesh.model, transform(mesh)) else {
                 continue;
             };
-            let Some(Some(model)) = models.get(&instance.key) else {
-                continue;
+            let key = instance.key.as_str();
+            let list = match placed.get_mut(key) {
+                Some(list) => list,
+                None => {
+                    let drawn = self.has_edges(key, models);
+                    placed.entry(key).or_insert(drawn.then(Vec::new))
+                }
             };
-            let address = Arc::as_ptr(model) as usize;
-            if self.local.get(&instance.key).is_none_or(|(built, _)| *built != address) {
-                self.local
-                    .insert(instance.key.clone(), (address, model_wire_edges(model).into()));
+            if let Some(list) = list {
+                list.push(transform);
             }
-            if self.local[&instance.key].1.is_empty() {
-                continue;
-            }
-            groups.entry(instance.key.clone()).or_default().push(transform);
         }
-        groups
+        placed
+            .into_iter()
+            .filter_map(|(key, list)| Some((key.to_owned(), list?)))
+            .collect()
+    }
+
+    /// Whether the model `key` is loaded and has edges to draw, making them when it was
+    /// not seen before or was loaded again.
+    fn has_edges(&mut self, key: &str, models: &ModelCache) -> bool {
+        let Some(Some(model)) = models.get(key) else {
+            return false;
+        };
+        let address = Arc::as_ptr(model) as usize;
+        if self.local.get(key).is_none_or(|(built, _)| *built != address) {
+            self.local
+                .insert(key.to_owned(), (address, model_wire_edges(model).into()));
+        }
+        !self.local[key].1.is_empty()
     }
 }
 
@@ -974,7 +990,8 @@ pub struct Retexture {
     pub to: u64,
     pub meshes: Vec<usize>,
     /// Each mesh's bounds before the change, in the order of `meshes`, so a renderer
-    /// also rebuilds where a reshaped mesh was; empty for a mesh that is new.
+    /// also rebuilds where a reshaped mesh was; empty for a mesh that is new or had no
+    /// faces to draw there.
     pub previous: Vec<Bounds>,
 }
 
@@ -1518,7 +1535,8 @@ impl Scene {
         };
         step.note(&self.meshes[at]);
         step.changed.push(at);
-        step.previous.push(self.meshes[at].bounds);
+        let old = &self.meshes[at];
+        step.previous.push(if old.faces.is_empty() { Bounds::EMPTY } else { old.bounds });
         let Some(mut mesh) = mesh else {
             self.meshes[at] = WireMesh::hole();
             return;
