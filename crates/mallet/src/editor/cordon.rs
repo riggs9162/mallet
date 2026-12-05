@@ -105,6 +105,8 @@ impl Editor {
 mod tests {
     use glam::DVec3;
 
+    use mallet_vmf::edit::Edit;
+
     use super::*;
     use crate::editor::SelectMode;
     use crate::scene::Owner;
@@ -167,13 +169,48 @@ mod tests {
         editor.select_picked([inside], SelectMode::Replace);
         editor.move_selection(DVec3::new(0.0, 0.0, 256.0)).unwrap();
         assert!(!drawn(&editor).contains(&inside));
+        assert!(!editor.selection.contains(&inside));
         editor.step_history(false).unwrap();
         assert!(drawn(&editor).contains(&inside));
+        assert!(editor.scene.meshes.iter().all(|mesh| !mesh.selected));
 
         editor.set_cordon(Cordon { active: false, ..cordon }).unwrap();
         assert_eq!(drawn(&editor), everything);
         editor.step_history(false).unwrap();
         assert!(!drawn(&editor).contains(&outside) && !drawn(&editor).contains(&far));
+    }
+
+    #[test]
+    fn a_brush_entity_is_shown_or_hidden_whole() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let first = editor.create_block(DVec3::splat(-16.0), DVec3::splat(16.0)).unwrap();
+        let second = editor
+            .create_block(DVec3::new(32.0, -16.0, -16.0), DVec3::new(48.0, 16.0, 16.0))
+            .unwrap();
+        editor.select_picked([Owner::Solid(first), Owner::Solid(second)], SelectMode::Replace);
+        editor.tie_to_new_entity("func_detail").unwrap();
+        editor
+            .set_cordon(Cordon {
+                bounds: Bounds {
+                    min: DVec3::splat(-64.0),
+                    max: DVec3::splat(64.0),
+                },
+                active: true,
+            })
+            .unwrap();
+        let brushes = |editor: &Editor| editor.scene.meshes.iter().filter(|mesh| mesh.solid.is_some()).count();
+        let away = |solid: u32, distance: f64| Edit::Translate {
+            solids: vec![solid],
+            offset: DVec3::new(0.0, 0.0, distance),
+        };
+        assert_eq!(brushes(&editor), 2);
+        editor.apply_edit(&away(first, 512.0)).unwrap();
+        assert_eq!(brushes(&editor), 2);
+        editor.apply_edit(&away(second, 512.0)).unwrap();
+        assert_eq!(brushes(&editor), 0);
+        editor.apply_edit(&away(first, -512.0)).unwrap();
+        assert_eq!(brushes(&editor), 2);
     }
 
     #[test]

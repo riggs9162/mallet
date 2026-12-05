@@ -1165,7 +1165,7 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "set_cordon",
-            "Set the map's cordon, Hammer's box that limits a compile to the brushes and entities that reach              inside it, sealed by six skybox brushes so the cut does not leak. Give \"min\" and \"max\" to place the              box and \"active\" to switch it on or off; a map without a cordon starts with a 2048 unit cube around              the origin. Undoable. get_status reports the cordon. Finish a map with the cordon off: a cordoned              compile hides leaks outside the box.",
+            "Set the map's cordon, Hammer's box that limits a compile to the brushes and entities that reach              inside it, sealed by six skybox brushes so the cut does not leak. While it is on, everything outside the \n             box is also hidden from the views and from picking, in the user's window too. Give \"min\" and \"max\" to place the              box and \"active\" to switch it on or off; a map without a cordon starts with a 2048 unit cube around              the origin. Undoable. get_status reports the cordon. Finish a map with the cordon off: a cordoned              compile hides leaks outside the box.",
             json!({
                 "active": { "type": "boolean", "description": "Whether compiles are limited to the cordon." },
                 "min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "The box's smallest corner, [x, y, z]." },
