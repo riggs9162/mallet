@@ -1057,8 +1057,13 @@ changes, never for selection changes or camera moves:
   the loading threads read up to 64 frames of the texture, each gets a bind group that
   shares the material's uniform, and the same pass makes the current one the material's
   bind group. While such a material is loaded the 3D views redraw as they do for
-  animated sprites. Proxies on other values, such as `$texture2transform`, `Sine` and
-  the game-driven ones, are not read.
+  animated sprites.
+- `UnlitTwoTexture` materials multiply their base texture by `$texture2`, which takes the
+  place of the gloss mask in the material's bind group, and a `TextureScroll` on
+  `$texture2transform` scrolls it through the second pair of numbers of the uniform's
+  scroll. A material shown by its `%tooltexture` keeps to that one texture. Proxies on
+  other values, such as `Sine`, `TextureTransform` and the game-driven ones, and a
+  scroll's `texturescale` are not read.
 - Materials carry their alpha mode from the VMT: `$alphatest` faces are cut out in the
   shader at `$alphatestreference`, and `$translucent` faces (or `$alpha` below 1) are kept
   out of the chunks, sorted back to front each frame and blended without writing depth.
