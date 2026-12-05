@@ -80,7 +80,9 @@ where sight should end: at corners, doors and the ends of corridors.
   every area see every other over the rooftops.
 - Cordon compiles box off a region to iterate quickly on one area: `set_cordon` with
   `min`, `max` and `active` places the box, and every compile then takes only what
-  reaches inside it, sealed with skybox brushes. Keep the player start and the
+  reaches inside it, sealed with skybox brushes. While it is on, the views and
+  screenshots show only what is inside the box, for you and for the user. Keep the
+  player start and the
   `light_environment` inside the box. They hide leaks elsewhere, so always finish with
   `set_cordon` `active: false` and an uncordoned compile.
 
