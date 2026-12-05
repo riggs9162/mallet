@@ -20,7 +20,8 @@ use mallet_content::{load_collision, Material, MaterialLoader, ModelVariant, Sur
 use mallet_kv::{Block, Item};
 use mallet_vmf::geometry::{solid_faces, Bounds};
 use mallet_vmf::hull::{convex_hull, convex_parts};
-use mallet_vmf::{Entity, Solid, Vmf};
+use mallet_vmf::transform::angles_matrix;
+use mallet_vmf::{format_vec3, parse_vec3, Entity, Solid, Vmf};
 use serde::{Deserialize, Serialize};
 
 use super::{Editor, MoveOptions, SelectMode};
@@ -173,6 +174,9 @@ pub struct BuiltModel {
     pub model: String,
     /// Where the model's origin is in the map.
     pub origin: DVec3,
+    /// The `angles` the entity placed with the model gets: a lone brush entity's own,
+    /// which the model is built square to.
+    pub angles: String,
     /// The objects the model was made from.
     pub owners: Vec<Owner>,
     pub triangles: usize,
@@ -311,7 +315,10 @@ impl Editor {
             }
             let mut qc = String::new();
             let _ = writeln!(qc, "$modelname \"{name}.mdl\"");
-            let _ = writeln!(qc, "$staticprop");
+            let physics_prop = options.classname.trim().to_ascii_lowercase().starts_with("prop_physics");
+            if !physics_prop {
+                let _ = writeln!(qc, "$staticprop");
+            }
             let _ = writeln!(qc, "$body \"Body\" \"{reference}\"");
             let _ = writeln!(qc, "$surfaceprop \"{}\"", source.surfaceprop);
             for directory in &directories {
@@ -324,6 +331,16 @@ impl Editor {
                 let _ = writeln!(qc, "$illumposition {:.3} {:.3} {:.3}", illum.x, illum.y, illum.z);
             }
             let _ = writeln!(qc, "$sequence \"idle\" \"{reference}\"");
+            if physics_prop {
+                let base = prop_data_base(&source.surfaceprop);
+                let _ = writeln!(qc, "$keyvalues
+{{
+	\"prop_data\"
+	{{
+		\"base\" \"{base}\"
+	}}
+}}");
+            }
             if !source.pieces.is_empty() {
                 let _ = writeln!(qc, "$collisionmodel \"{physics}\"\n{{");
                 if options.concave {
@@ -349,6 +366,7 @@ impl Editor {
                 qc: qc_path,
                 model: format!("models/{name}.mdl"),
                 origin: source.origin,
+                angles: source.angles.clone(),
                 owners: unit.owners.clone(),
                 triangles: source
                     .primitives
@@ -492,7 +510,7 @@ impl Editor {
             }
             let keys = [
                 ("model".to_owned(), model.model.clone()),
-                ("angles".to_owned(), "0 0 0".to_owned()),
+                ("angles".to_owned(), model.angles.clone()),
             ];
             placed.push(Owner::Entity(self.create_entity(
                 &build.options.classname,
@@ -571,8 +589,20 @@ impl Editor {
             PropperOrigin::Base => DVec3::new(center.x, center.y, if bounds.is_empty() { 0.0 } else { bounds.min.z }),
             PropperOrigin::Map => DVec3::ZERO,
         };
-        let scale = DVec3::from_array(options.scale.map(|axis| if axis == 0.0 { 1.0 } else { axis }));
-        let space = Space::new(model_turn() * DMat4::from_scale(scale) * DMat4::from_translation(-origin));
+        let brush_entity = match unit.owners.as_slice() {
+            [Owner::Entity(id)] => vmf.entity_by_id(*id).filter(|entity| entity.solids().next().is_some()),
+            _ => None,
+        };
+        let angles = brush_entity
+            .and_then(|entity| parse_vec3(entity.get("angles")?))
+            .filter(|angles| angles.is_finite() && *angles != DVec3::ZERO);
+        let own_scale = brush_entity
+            .and_then(|entity| entity.get("modelscale")?.trim().parse::<f64>().ok())
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(1.0);
+        let unturn = angles.map_or(DMat4::IDENTITY, |angles| DMat4::from_mat3(angles_matrix(angles).transpose()));
+        let scale = DVec3::from_array(options.scale.map(|axis| if axis == 0.0 { 1.0 } else { axis })) * own_scale;
+        let space = Space::new(model_turn() * DMat4::from_scale(scale) * unturn * DMat4::from_translation(-origin));
         let mut primitives: BTreeMap<String, Primitive> = BTreeMap::new();
         let mut areas: HashMap<String, f64> = HashMap::new();
         let mut brush_materials = BTreeSet::new();
@@ -660,6 +690,7 @@ impl Editor {
             brush_materials,
             pieces,
             origin,
+            angles: angles.map_or_else(|| "0 0 0".to_owned(), format_vec3),
             space,
             illum: illum.map(|point| DVec3::from_array(space.point(point).map(f64::from))),
             surfaceprop,
@@ -771,16 +802,22 @@ impl Editor {
         } else {
             (own_directory.to_owned(), short.to_owned())
         };
-        if changed && !options.relocate_materials {
-            notes.push(format!(
-                "The material {material} was written over with its version for models, so brushes that use it will                  look wrong. Relocate materials avoids that."
-            ));
-        }
         if options.relocate_materials || changed {
             let path = game_dir.join("materials").join(&directory).join(format!("{short}.vmt"));
             let writing = |error: std::io::Error| format!("could not write {}: {error}", path.display());
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(writing)?;
+            }
+            if !options.relocate_materials {
+                let backup = path.with_extension("vmt.before_propper");
+                if path.is_file() && !backup.exists() {
+                    fs::copy(&path, &backup).map_err(writing)?;
+                }
+                notes.push(format!(
+                    "The material {material} now has its version for models in the game folder, so brushes that use \
+                     it will look wrong; a file that was there before is kept beside it as .vmt.before_propper. \
+                     Relocate materials avoids this."
+                ));
             }
             fs::write(&path, mallet_kv::write_block(&block)).map_err(writing)?;
         }
@@ -796,6 +833,8 @@ struct Source {
     pieces: Vec<Piece>,
     /// The model's origin in the map.
     origin: DVec3,
+    /// The `angles` of the entity placed with the model.
+    angles: String,
     space: Space,
     /// `$illumposition`, in the model's space.
     illum: Option<DVec3>,
@@ -806,6 +845,28 @@ struct Source {
 /// model stands in the map as its geometry did.
 fn model_turn() -> DMat4 {
     DMat4::from_rotation_z(-std::f64::consts::FRAC_PI_2)
+}
+
+/// The prop data a physics prop of this surface property is based on, which the game
+/// needs before it lets the model be a `prop_physics`.
+fn prop_data_base(surfaceprop: &str) -> &'static str {
+    let surface = surfaceprop.to_ascii_lowercase();
+    let made_of = |words: &[&str]| words.iter().any(|word| surface.contains(word));
+    if made_of(&["metal", "chain", "weapon", "canister", "computer"]) {
+        "Metal.Medium"
+    } else if made_of(&["wood"]) {
+        "Wooden.Medium"
+    } else if made_of(&["glass"]) {
+        "Glass.Window"
+    } else if made_of(&["plastic", "rubber"]) {
+        "Plastic.Medium"
+    } else if made_of(&["cardboard", "paper"]) {
+        "Cardboard.Medium"
+    } else if made_of(&["flesh"]) {
+        "Flesh.Small"
+    } else {
+        "Stone.Medium"
+    }
 }
 
 /// A folder named in a setting: as it is when it is a full path, in the game folder
