@@ -321,6 +321,14 @@ pub struct MalletApp {
     texture_previews: chrome::TexturePreviews,
     /// Frame timing overlay in the camera viewport's bottom-right corner.
     net_graph: NetGraph,
+    /// The frame rate limit's time between frames, as the last frame read it from the
+    /// options, and when the next frame may start under it.
+    frame_budget: Option<Duration>,
+    next_frame: Instant,
+    /// Milliseconds the last frame waited for its turn under the frame rate limit.
+    frame_wait_ms: f32,
+    /// The same for the frame before it, whose time the window reports this frame.
+    last_frame_wait_ms: f32,
     /// The compile window's preset, tab and other state.
     compile: compile_window::CompileWindowState,
     /// The Mallet Options window's section.
@@ -449,6 +457,10 @@ impl MalletApp {
             closing: None,
             texture_previews: chrome::TexturePreviews::new(),
             net_graph: NetGraph::default(),
+            frame_budget: None,
+            next_frame: Instant::now(),
+            frame_wait_ms: 0.0,
+            last_frame_wait_ms: 0.0,
             compile: compile_window::CompileWindowState::default(),
             logo: None,
             face_edit: texture_tool::FaceEditState::default(),
@@ -2583,7 +2595,11 @@ impl MalletApp {
 
     fn frame(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame, editor: &mut Editor) {
         let update_started = Instant::now();
-        editor.timings.previous_frame_cpu_ms = frame.info().cpu_usage.map_or(0.0, |seconds| seconds * 1000.0);
+        let waited = std::mem::take(&mut self.last_frame_wait_ms);
+        editor.timings.previous_frame_cpu_ms =
+            (frame.info().cpu_usage.map_or(0.0, |seconds| seconds * 1000.0) - waited).max(0.0);
+        self.last_frame_wait_ms = self.frame_wait_ms;
+        self.frame_budget = editor.config.view.frame_budget();
         let interval = ctx.input(|input| input.unstable_dt);
         if editor.gpu_info.is_empty() {
             if let Some(render_state) = frame.wgpu_render_state() {
@@ -2666,11 +2682,31 @@ impl MalletApp {
     }
 }
 
+impl MalletApp {
+    /// Waits until the frame rate limit lets the next frame start. The editor is not
+    /// held meanwhile, so tool calls go on as the window waits.
+    fn pace_frame(&mut self) {
+        let now = Instant::now();
+        let Some(budget) = self.frame_budget else {
+            self.next_frame = now;
+            self.frame_wait_ms = 0.0;
+            return;
+        };
+        let wait = self.next_frame.saturating_duration_since(now).min(budget);
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+        self.frame_wait_ms = wait.as_secs_f32() * 1000.0;
+        self.next_frame = (now + wait).max(self.next_frame) + budget;
+    }
+}
+
 impl eframe::App for MalletApp {
     /// Draws one frame. An error in it does not just close the window: the editor is
     /// still held here, so [`crate::crash::stop`] can copy the unsaved maps to the
     /// autosave folder and say what happened before Mallet ends.
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.pace_frame();
         let shared = Arc::clone(&self.editor);
         let mut editor = editor::lock(&shared);
         let drawn = panic::catch_unwind(AssertUnwindSafe(|| self.frame(ctx, frame, &mut editor)));

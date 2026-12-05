@@ -330,6 +330,10 @@ large maps lighter to look around in. What comes out from behind a wall can show
 a frame or two late while the camera moves; a view at rest always shows everything it
 should. Options > Viewports > Occlusion culling turns it off.
 
+Options > Viewports > Frame rate limit caps how many frames Mallet draws each second, from
+10 to 1000, which keeps the graphics card cool and quiet while flying around with vertical
+sync off. It starts at 0, which is no limit.
+
 On a large map the 2D views are a wall of lines. Map > Only What the Camera Sees in 2D, or
 the binoculars button on the toolbar, makes them show only what the 3D view sees: what is
 in its view and not hidden behind something else, so standing in a room leaves that room
@@ -1079,7 +1083,7 @@ by action or by key.
 - **Compiling**: how compiles run, the folder `.mallet` maps compile in and how much
   compiler output the compile window keeps.
 - **Viewports**: draw distance (5000 units at first), field of view, how strongly the
-  shaded textured view shades faces, hiding props past their
+  shaded textured view shades faces, the frame rate limit, hiding props past their
   fade distance, lower levels of detail for distant props, occlusion culling, the 3D camera's preview in the 2D views
   and how far it reaches, where the map border shows (the 2D views, the 3D views, and
   whether brushes and props in front of it hide it in 3D, which they do at first) and

@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -1154,6 +1155,8 @@ pub struct ViewOptions {
     pub draw_distance: f64,
     /// Horizontal field of view of the 3D view, in degrees.
     pub fov: f64,
+    /// The most frames Mallet draws each second, from 10 to 1000; 0 for no limit.
+    pub fps_limit: u32,
     /// How strongly 3D Shaded Textured darkens faces that point away from its light, from
     /// 0 for none to 1 for the most.
     pub shade_strength: f64,
@@ -1220,6 +1223,7 @@ impl Default for ViewOptions {
             occlusion_culling: true,
             draw_distance: crate::view3d::DEFAULT_DRAW_DISTANCE,
             fov: crate::view3d::DEFAULT_FOV,
+            fps_limit: 0,
             shade_strength: DEFAULT_SHADE_STRENGTH,
             camera_preview: true,
             camera_preview_length: DEFAULT_CAMERA_PREVIEW_LENGTH,
@@ -1246,6 +1250,12 @@ impl Default for ViewOptions {
 }
 
 impl ViewOptions {
+    /// The least time between the starts of two frames under the frame rate limit, or
+    /// `None` when there is no limit.
+    pub fn frame_budget(&self) -> Option<Duration> {
+        (self.fps_limit > 0).then(|| Duration::from_secs_f64(1.0 / f64::from(self.fps_limit.clamp(10, 1000))))
+    }
+
     /// How strongly 3D Shaded Textured shades faces, from 0 to 1.
     pub fn shade_strength(&self) -> f32 {
         finite_or(self.shade_strength, DEFAULT_SHADE_STRENGTH).clamp(0.0, 1.0) as f32

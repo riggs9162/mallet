@@ -452,6 +452,20 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
                 changed
             },
         );
+        form.row(
+            ui,
+            "Frame rate limit",
+            "The most frames drawn each second, which keeps the graphics card cool and quiet. 0 is no limit.",
+            |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut view.fps_limit)
+                        .range(0..=1000)
+                        .speed(1.0)
+                        .suffix(" fps"),
+                )
+                .changed()
+            },
+        );
         form.toggle(ui, "Net graph", "Show frame timings in the 3D view.", &mut view.net_graph);
     });
     form.card(ui, "Camera", |ui, form| {
