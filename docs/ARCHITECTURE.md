@@ -659,9 +659,13 @@ collision model. `Carver::from_points` turns a point set into a carver whose cut
 cut brush's own material. A brush is cut only when the model itself reaches into it: a
 probe carver, the model's box drawn in by a unit, must take something out of it, so a
 door standing a hair deep in its floor leaves the floor alone while padding and snapping
-only widen the hole. For each brush that is cut, `through_points` stretches the shapes
-along the direction in which that brush is thinnest, read from its faces, until they pass
-right through it, unless either side lies more than 64 units away. A box whose edges run
+only widen the hole; the pieces of a collision model are drawn in towards their middles
+the same way. For each brush that is cut, `through_points` stretches the shapes until
+they pass right through it, unless either side lies more than 64 units away. Shapes that
+already pass through the brush where it is thinnest stay as they are. A flat prop, whose
+box is at least three times as far along its other edges as across, is stretched across
+itself, so a door cuts the trim above it the way it cuts its wall; any other is stretched
+along the direction in which the brush is thinnest, read from its faces. A box whose edges run
 along the world's axes has each side moved onto the coarsest grid line within 2 units,
 trying the grid and then its halves down to whole units. The pieces go through the same
 loop as Carve's (`carve_brushes`), which renumbers their sides and points overlays at the
