@@ -189,7 +189,10 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [ ] Path tool: place and chain path entities such as `path_track` and `path_corner`. Hammer
 - [ ] Sprinkle tool with presets. Hammer (CS:GO), H++
 - [ ] Physics tool: drag, explode and shoot props, ragdolls and brushes, keeping their poses. H++
-- [ ] Propper++: turn selected brushes, displacements and props into one combined model, compiled with its collision model, and put it in the map as a prop in their place. H++
+- [x] Propper: turn selected brushes, displacements and props into a model compiled by StudioMDL with its collision model, and put it in the map as a prop in their place, with Propper++'s settings, Build Only and Compile Only, collision for every model of a mass conversion and a choice of origin. H++
+- [ ] Propper prop combine: split meshes at the vertex limit, keep levels of detail when combining props, and set up skins in the window. H++
+- [ ] Propper lightmap atlas: one texture for the whole model with its own UVs, baked from the materials, displacement blends included. H++
+- [ ] Propper ambient occlusion baked onto the atlas. H++
 - [x] `editor_text`: 3D text placed in the map, which only the editor shows. H++
 - [x] Apply Current Texture to selected brushes (Shift+T). Hammer
 
