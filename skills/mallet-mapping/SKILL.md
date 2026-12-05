@@ -69,7 +69,8 @@ These are the faults that are cheap to prevent and costly to repair.
 - **Stay on the grid**, powers of two, 90 and 45 degree world geometry. Off-grid
   vertices become leaks, seams and invalid brushes.
 - **Never carve. Never keep a hollowed box.** Build walls as separate butting brushes
-  and cut openings by building around them or clipping.
+  and cut openings by building around them or clipping. The one exception is
+  `carve_with_props`, which cuts a clean opening around a door or window prop.
 - **Nodraw every face no player can see**, from the first brush.
 - **Seal with world brushes; detail everything else.** Structure that separates areas is
   world geometry. Everything small, angled or decorative is `func_detail`. Displacements,

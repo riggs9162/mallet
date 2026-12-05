@@ -103,7 +103,7 @@ floor area over the real-world size, and keep ceilings generous.
 - Butt brushes against each other; never overlap world brushes and never leave slivers.
 - Avoid brushes thinner than 1 unit and faces smaller than a few units across.
 - Keep brushes convex and simple. Many simple brushes beat one clever one.
-- Do not carve, and do not keep hollowed boxes. See `mallet-workflow.md`.
+- Do not carve with brushes, and do not keep hollowed boxes. See `mallet-workflow.md`.
 - Build big surfaces as big brushes. A floor is one brush, not a tiled field of small
   ones, unless a split is wanted for lightmaps or visibility.
 
