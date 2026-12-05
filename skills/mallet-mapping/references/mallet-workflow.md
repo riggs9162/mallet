@@ -128,8 +128,10 @@ Never leave a prop floating or sunk: always derive Z from a trace, never from a 
   defaults, spawnflags, inputs and outputs. Read the class before setting keys.
 - `create_entity` for point entities; `tie_to_entity` with a `classname` for brush entities
   (`func_door`, `trigger_multiple`, `func_areaportal`).
-- `set_entity_keys` changes many entities at once; `set_entity_outputs` **replaces** the
-  whole output list, so read with `get_entity` first and send the full list back.
+- `set_entity_keys` changes many entities at once. `add_entity_outputs` adds outputs and
+  reports what each reaches and any issue; `set_entity_outputs` **replaces** the whole
+  output list, so read with `get_entity` first and send the full list back.
+  `list_connections` lists the map's outputs with their issues.
 - Name everything that is targeted. Use a consistent scheme such as
   `area_thing_role` (`lobby_door_main`, `lobby_relay_alarm`).
 

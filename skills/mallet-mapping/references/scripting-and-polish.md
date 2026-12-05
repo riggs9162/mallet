@@ -31,9 +31,17 @@ class and game.
 - **Wildcards** (`lobby_light_*`) fire many entities with one output.
 - **State** goes in `logic_branch`, `math_counter` or `logic_case`, not in guesses about
   whether a door is open.
-- `set_entity_outputs` replaces an entity's whole list: read with `get_entity`, edit, and
-  write the full list back. `check_for_problems` reports outputs that target names that
-  do not exist.
+- `add_entity_outputs` adds outputs and answers with what each one reaches and anything
+  wrong with it; read the answer and fix every issue before moving on.
+  `set_entity_outputs` replaces an entity's whole list: read with `get_entity`, edit, and
+  write the full list back.
+- `list_connections` reads the map's logic: all of it, one entity's (`entity`), a
+  `filter`, or `problems_only`. Run it with `problems_only` after wiring. It reports
+  targets nothing is called, outputs a class does not fire, inputs a target does not
+  take, and parameters of the wrong type or missing. `check_for_problems` lists the same.
+- A target is matched by name first and by class only when no entity has that name.
+  Leave `parameter` out to pass the value the output carries (`OutValue` of a
+  `math_counter`); an output that carries none needs the parameter written.
 - **Debug in game**: `developer 2` logs every output as it fires; `ent_messages_draw 1`
   draws them in the world; `ent_fire name Input` fires one by hand; `ent_text` shows an
   entity's state. An entities-only compile turns an I/O fix round in seconds.
