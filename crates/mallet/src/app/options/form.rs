@@ -14,9 +14,11 @@ const ROW_PADDING: f32 = 7.0;
 /// The width of a row's name column in the small popups that share these rows.
 const COMPACT_LABEL_WIDTH: f32 = 120.0;
 
-/// The card being drawn: its title, and whether a row has drawn it yet.
+/// The card being drawn: its title, the width its rows share, and whether a row has drawn
+/// it yet.
 struct Card {
     title: String,
+    width: f32,
     drawn: bool,
 }
 
@@ -106,6 +108,7 @@ impl Form {
         child.set_width(inner.width());
         self.card = Some(Card {
             title: title.to_owned(),
+            width: inner.width(),
             drawn: false,
         });
         add(&mut child, self);
@@ -176,7 +179,8 @@ impl Form {
         let changed = if self.compact {
             compact_row(ui, name, help, add)
         } else {
-            full_row(ui, name, help, add)
+            let width = self.card.as_ref().map_or_else(|| ui.available_width(), |card| card.width);
+            full_row(ui, width, name, help, add)
         };
         self.dirty |= changed;
         changed
@@ -207,8 +211,16 @@ impl Form {
     }
 }
 
-fn full_row(ui: &mut egui::Ui, name: &str, help: &str, add: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
-    let width = ui.available_width();
+/// A row `width` wide. The width comes from the card and not from the space left in `ui`,
+/// which grows when an earlier row's control overflows and would make each row wider than
+/// the last.
+fn full_row(
+    ui: &mut egui::Ui,
+    width: f32,
+    name: &str,
+    help: &str,
+    add: impl FnOnce(&mut egui::Ui) -> bool,
+) -> bool {
     let gap = 16.0;
     let label_width = (width * 0.48).clamp(150.0, 340.0);
     let control_width = (width - label_width - gap).max(120.0);

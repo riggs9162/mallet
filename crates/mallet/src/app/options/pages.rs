@@ -223,6 +223,16 @@ pub(super) fn game(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, comm
     });
 }
 
+/// The space a single-line text field adds around its text, left and right together.
+const PATH_FIELD_MARGIN: f32 = 8.0;
+
+/// How wide a button showing only `glyph` is drawn.
+fn icon_button_width(ui: &egui::Ui, glyph: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(glyph.to_owned(), font, Color32::PLACEHOLDER);
+    text.size().x + 2.0 * ui.spacing().button_padding.x
+}
+
 /// The Compile tools page: one row per compiler, with the copies found on this computer.
 pub(super) fn tools(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
     form.card(ui, "Programs", |ui, form| {
@@ -245,7 +255,9 @@ pub(super) fn tools(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
                 let mut changed = false;
                 ui.horizontal(|ui| {
                     let mut path = chosen.clone();
-                    let width = (ui.available_width() - 64.0).max(120.0);
+                    let buttons = icon_button_width(ui, icon::FOLDER_OPEN) + icon_button_width(ui, icon::CARET_DOWN);
+                    let margins = 2.0 * ui.spacing().item_spacing.x + PATH_FIELD_MARGIN;
+                    let width = (ui.available_width() - buttons - margins).max(120.0);
                     if path_field(ui, &mut path, width, "exe") {
                         editor.config.tools.set(tool, path);
                         changed = true;
