@@ -232,6 +232,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Ask to save each map with unsaved changes when Mallet closes. Hammer
 - [ ] Precise vertex data saved alongside planes so brushes never drift, with an option to turn it off. H++
 - [ ] Diff Map File against another VMF. Hammer
+- [x] Export Selection: write the selected brushes, displacements and props as a glTF model (.glb or .gltf) with their textures
 - [ ] Export to DXF and OBJ, and Export Again (Alt+B). Hammer
 - [ ] Open RMF and MAP files from older Hammers. Hammer (low priority)
 - [ ] Undo levels setting. Hammer
