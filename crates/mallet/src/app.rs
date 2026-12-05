@@ -13,6 +13,7 @@ mod entity_report;
 mod entity_tools;
 pub(crate) use compile_window::count;
 mod leak_panel;
+mod logic_lines;
 mod map_dialogs;
 mod asset_browser;
 mod model_browser;
@@ -386,6 +387,8 @@ pub struct MalletApp {
     problems: problems_window::ProblemsDialog,
     /// The Entity Report's filters.
     entity_report: entity_report::EntityReport,
+    /// The connection lines of the selection, kept until the map or selection changes.
+    logic_lines: logic_lines::LineCache,
     /// What Discord shows about this Mallet.
     presence: Presence,
     /// Looking for, installing and restarting into a newer Mallet.
@@ -474,6 +477,7 @@ impl MalletApp {
             run_map_open: false,
             problems: problems_window::ProblemsDialog::default(),
             entity_report: entity_report::EntityReport::default(),
+            logic_lines: Default::default(),
             presence: Presence::start(),
             updates: update_window::Updates::default(),
             recovery: recovery::Recovery::find(),
@@ -763,6 +767,8 @@ impl MalletApp {
                     menu_toggle(ui, keymap, "Tool Textures", tools, Action::ToggleToolTextures, &mut chosen);
                     let helpers = editor.config.view.helpers;
                     menu_toggle(ui, keymap, "Editor Helpers", helpers, Action::ToggleHelpers, &mut chosen);
+                    let connections = editor.config.view.connections;
+                    menu_toggle(ui, keymap, "Show Connections", connections, Action::ToggleConnections, &mut chosen);
                     let nodraw = editor.config.view.nodraw;
                     menu_toggle(ui, keymap, "Nodraw", nodraw, Action::ToggleNodraw, &mut chosen);
                     let sky = editor.config.view.sky_textures;
@@ -1451,6 +1457,10 @@ impl MalletApp {
                 let full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
                 painter.image(texture, rect, full, egui::Color32::WHITE);
                 leak_panel::draw_leak_3d(&painter, &editor.camera, rect, editor);
+                if editor.config.view.connections {
+                    let lines = self.logic_lines.lines(editor);
+                    logic_lines::draw_3d(&painter, &editor.camera, rect, &lines);
+                }
                 let label = match style {
                     CameraStyle::Textured | CameraStyle::Lit if editor.materials.is_none() => "camera (no game set)",
                     _ => editor.layout[slot].label(),
@@ -1896,6 +1906,10 @@ impl MalletApp {
             }
         }
         leak_panel::draw_leak_2d(&painter, &view, rect, editor);
+        if editor.config.view.connections {
+            let lines = self.logic_lines.lines(editor);
+            logic_lines::draw_2d(&painter, &view, rect, &lines);
+        }
         camera_tool::draw_cameras(&painter, &view, rect, editor);
         if let Some(position) = response.hover_pos() {
             let point = snap(view.to_world(rect, position), editor.snap_step());
@@ -3466,6 +3480,12 @@ fn run(action: Action, editor: &mut Editor) {
                 "Hiding the collapsed displacement vertices"
             }
             .to_owned();
+        }
+        Action::ToggleConnections => {
+            let shown = !editor.config.view.connections;
+            editor.config.view.connections = shown;
+            editor.save_config();
+            editor.message = format!("Connection lines {}", if shown { "shown" } else { "hidden" });
         }
         Action::ToggleWalkableTriangles => {
             let shown = !editor.config.view.walkable_triangles;

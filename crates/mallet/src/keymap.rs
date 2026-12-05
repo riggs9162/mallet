@@ -174,6 +174,9 @@ pub enum Action {
     ReloadInstances,
     /// List the map's entities with filters, as Hammer's Entity Report does.
     EntityReport,
+    /// Show or hide the lines between the selected entities and the entities their
+    /// outputs reach, as Hammer's Show Connections does.
+    ToggleConnections,
     /// Find entities by name, as Hammer's Find Entities does.
     FindEntities,
     /// Open the Transform dialog.

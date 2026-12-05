@@ -1115,6 +1115,8 @@ pub struct ViewOptions {
     /// they are too steep to walk on, yellow where they are too steep to build on, as Hammer
     /// tags them.
     pub walkable_triangles: bool,
+    /// Draw lines between the selected entities and the entities their outputs reach.
+    pub connections: bool,
     /// Draw every prop model's triangles as a cyan wireframe in the 2D views.
     pub model_wireframes: bool,
     /// Show and let be clicked in the 2D views only what the 3D camera sees.
@@ -1195,6 +1197,7 @@ impl Default for ViewOptions {
             net_graph: true,
             collapsed_vertices: false,
             walkable_triangles: false,
+            connections: true,
             model_wireframes: false,
             only_seen_2d: false,
             tool_textures: true,
