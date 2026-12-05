@@ -2457,6 +2457,7 @@ impl Editor {
         changed_materials.dedup();
         let decals_before = self.decal_sizes.len();
         self.decal_sizes.retain(|key, _| {
+            let key = key.strip_prefix(crate::rope::SIZE_PREFIX).unwrap_or(key);
             let key = key.strip_prefix("materials/").unwrap_or(key);
             let key = key.strip_suffix(".vmt").unwrap_or(key);
             changed_materials.binary_search_by(|changed| changed.as_str().cmp(key)).is_err()
@@ -2659,15 +2660,20 @@ impl Editor {
 
     /// Looks up the size of every decal texture in the map that has not been seen yet,
     /// so the scene can draw each `infodecal` as large as the game does: the texture's
-    /// size times the material's `$decalscale`.
+    /// size times the material's `$decalscale`. Rope textures are looked up as well,
+    /// in texels, so a rope's texture repeats along it as often as in the game.
     fn ensure_decal_sizes<'a>(&mut self, entities: impl Iterator<Item = &'a Entity>) {
         let Some(materials) = &mut self.materials else {
             return;
         };
         let mut missing: Vec<String> = entities
-            .filter(|entity| entity.classname().eq_ignore_ascii_case(DECAL_CLASS))
-            .filter_map(|entity| entity.get("texture"))
-            .map(decal_key)
+            .filter_map(|entity| {
+                if crate::rope::is_rope(entity) {
+                    return Some(crate::rope::size_key(&crate::rope::material(entity)));
+                }
+                let decal = entity.classname().eq_ignore_ascii_case(DECAL_CLASS);
+                entity.get("texture").filter(|_| decal).map(decal_key)
+            })
             .filter(|key| !key.is_empty() && !self.decal_sizes.contains_key(key))
             .collect();
         missing.sort();
@@ -2675,11 +2681,19 @@ impl Editor {
         if missing.is_empty() {
             return;
         }
-        let names: Vec<&str> = missing.iter().map(String::as_str).collect();
+        let names: Vec<&str> = missing
+            .iter()
+            .map(|key| key.strip_prefix(crate::rope::SIZE_PREFIX).unwrap_or(key))
+            .collect();
         let sizes: Vec<Option<DVec2>> = materials
             .materials(&names)
             .iter()
-            .map(|material| picture_size(material, f64::from(material.decal_scale)))
+            .zip(&missing)
+            .map(|(material, key)| {
+                let rope = key.starts_with(crate::rope::SIZE_PREFIX);
+                let scale = if rope { 1.0 } else { f64::from(material.decal_scale) };
+                picture_size(material, scale)
+            })
             .collect();
         self.decal_sizes.extend(missing.into_iter().zip(sizes));
     }
