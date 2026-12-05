@@ -216,7 +216,8 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] Model fade preview with start and end fade distances. Hammer
 - [ ] 2D skybox and 3D skybox in the textured view, toggled from the toolbar. H++
 - [ ] Fog preview in the textured view, with View > Set Fog Preview choosing the controller. H++
-- [ ] Material proxies: animated, scrolling and other proxy-driven textures. H++
+- [x] Material proxies: animated, scrolling, turning and pulsing textures, for every proxy that time alone drives. H++
+- [x] Detail textures, blend modulate textures, self-illum masks, refracting glass and modulate materials in the 3D views.
 - [ ] Render effects: `rendercolor`, `renderamt`, render modes and bodygroups. H++
 - [ ] Particle systems drawn for `info_particle_system`, all or only selected ones. H++
 - [x] Smoke drawn for `func_smokevolume`, moving and fading near walls as in the game.

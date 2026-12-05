@@ -1049,21 +1049,40 @@ changes, never for selection changes or camera moves:
   colour on screen, in the textured view and the lighting preview alike; with
   `$blendtintbybasealpha` only as far as the texture's alpha says. The colour is part of
   the material uniform, which the model shaders read. A `$selfillum` material with a
-  `$selfillummask` does not glow, as the editor does not load that mask.
-- Two material proxies play in both 3D views. `TextureScroll` on `$basetexturetransform`
-  becomes a scroll rate in the material; each frame `Renderer3D::animate_materials`
-  writes how far it has scrolled into the material uniform, which the vertex shaders add
-  to the texture coordinates. `AnimatedTexture` on `$basetexture` becomes a frame rate;
+  `$selfillummask` and no bump map glows where the mask is bright; the mask is the
+  seventh binding of the material's bind group. `$selfillumfresnel` packs
+  `$selfillumfresnelminmaxexp` as the engine does and scales the glow by the angle the
+  surface is seen at.
+- `$detail` textures are the sixth binding of the material's bind group. Both fragment
+  shaders run the engine's `TextureCombine` for `$detailblendmode` 0 to 9 in `detailed`,
+  on coordinates scaled by `$detailscale`; mode 0's texture is uploaded as plain numbers
+  and the others as colours, as the engine samples them. Modes 5 and 6 are added after
+  lighting. `WorldTwoTextureBlend` is drawn as mode 2 at full strength.
+- A blend's second texture carries its `$blendmodulatetexture` in the seventh binding;
+  `blend_edge` turns a displacement vertex's blend share into the engine's
+  `smoothstep(g - r, g + r, share)`.
+- `Refract` materials without a base texture are given a flat picture of their
+  `$refracttint` and blended faintly, and are no longer taken for water. `Modulate`
+  materials become alpha blends as `DecalModulate` ones do, with white as the clear colour
+  unless `$mod2x` is set.
+- Material proxies play in both 3D views. `mallet_content::Motion` reads a VMT's
+  `Proxies` into steps over variable slots and runs those that time alone drives:
+  `Sine`, `LinearRamp`, `CurrentTime`, the arithmetic ones, `Equals`, `Clamp`, `Abs`,
+  `Frac`, `TextureScroll` and `TextureTransform`. Each frame
+  `Renderer3D::animate_materials` asks it for `$basetexturetransform`,
+  `$texture2transform`, `$alpha`, `$color` and `$selfillumtint` and writes them into the
+  material uniform: two 2 by 2 matrices and their offsets, which the vertex shaders apply
+  to the texture coordinates, and a pulse the fragment shaders multiply by. A material
+  whose proxies drive its base transform leaves the static one out of its faces'
+  coordinates. `AnimatedTexture` on `$basetexture` becomes a frame rate;
   the loading threads read up to 64 frames of the texture, each gets a bind group that
   shares the material's uniform, and the same pass makes the current one the material's
   bind group. While such a material is loaded the 3D views redraw as they do for
   animated sprites.
 - `UnlitTwoTexture` materials multiply their base texture by `$texture2`, which takes the
-  place of the gloss mask in the material's bind group, and a `TextureScroll` on
-  `$texture2transform` scrolls it through the second pair of numbers of the uniform's
-  scroll. A material shown by its `%tooltexture` keeps to that one texture. Proxies on
-  other values, such as `Sine`, `TextureTransform` and the game-driven ones, and a
-  scroll's `texturescale` are not read.
+  place of the gloss mask in the material's bind group and is read at its own
+  coordinates, moved by the uniform's second matrix. A material shown by a `%tooltexture`
+  other than its base texture keeps to that one texture and runs no proxies.
 - Materials carry their alpha mode from the VMT: `$alphatest` faces are cut out in the
   shader at `$alphatestreference`, and `$translucent` faces (or `$alpha` below 1) are kept
   out of the chunks, sorted back to front each frame and blended without writing depth.
