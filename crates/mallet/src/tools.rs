@@ -26,6 +26,7 @@ use crate::face_pick::PickMode;
 use crate::faces::{FaceChange, FaceInfo, FaceValues};
 use crate::input::{self, InputFrame};
 use crate::mcp::ToolResult;
+use crate::editor::{PropperOptions, PropperOrigin};
 use crate::gltf_export::{GltfOptions, GltfOrigin};
 use crate::prop_brushes::{PropBrushOptions, PropShape};
 use mallet_vmf::texture::Justify;
@@ -309,6 +310,43 @@ fn editor_definitions() -> Value {
                 "keep_props": { "type": "boolean" }
             }),
             &["shape"],
+        ),
+        tool(
+            "propper",
+            "Propper: turn the selected brushes, displacements and props into compiled models, as Hammer++'s \
+             Propper++ does. Each group or brush entity of the selection becomes one model, and so does each \
+             object in neither; group the selection first for a single model. Writes a QC, a reference SMD and \
+             a collision SMD into source_dir and model versions of the brush materials into material_dir, runs \
+             StudioMDL, then puts an entity with the model where the geometry was and keeps the geometry in the \
+             hidden Propper VisGroup, as one undo step. Every setting but model is optional and starts as in the \
+             Propper window; $vmf in a path stands for the map's name. Needs a game folder and StudioMDL, and \
+             writes into the game folder. Returns each model's path, triangle count and collision pieces, notes \
+             on what went wrong and the compiler's last lines.",
+            json!({
+                "model": { "type": "string", "description": "Model path and name under models/, without .mdl, such as propper/mychair." },
+                "compile": { "type": "boolean", "description": "False only writes the files, to edit them before compiling." },
+                "suffix_existing": { "type": "boolean", "description": "Name the model _0, _1 and so on instead of writing over one of that name. Default true." },
+                "source_dir": { "type": "string" },
+                "material_dir": { "type": "string" },
+                "physics": { "type": "string", "description": "A targetname whose brushes are the collision, \"$self\" (default) or \"\" for none." },
+                "classname": { "type": "string" },
+                "surfaceprop": { "type": "string" },
+                "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                "mass": { "type": "number" },
+                "smoothing": { "type": "number", "description": "Degrees; 0 keeps brush faces flat." },
+                "origin": { "type": "string", "enum": ["auto", "center", "base", "map"] },
+                "relocate_materials": { "type": "boolean" },
+                "rename_shaders": { "type": "boolean" },
+                "remove_bump": { "type": "boolean" },
+                "concave": { "type": "boolean" },
+                "remove_bad_faces": { "type": "boolean" },
+                "skip_nodraw": { "type": "boolean" },
+                "create_entity": { "type": "boolean" },
+                "move_to_visgroup": { "type": "boolean", "description": "False deletes the geometry once the model has taken its place." },
+                "cast_texture_shadows": { "type": "boolean" },
+                "displacement_collision": { "type": "boolean" }
+            }),
+            &["model"],
         ),
         tool(
             "export_selection",
@@ -1526,12 +1564,13 @@ fn check_discard(editor: &Editor, index: usize, args: &Value) -> Result<(), Stri
 
 /// Tools that select objects or work on the selected ones. The texture tool selects faces
 /// in place of objects, so a call to one of these leaves it for the selection tool.
-const OBJECT_TOOLS: [&str; 32] = [
+const OBJECT_TOOLS: [&str; 33] = [
     "select",
     "select_visgroup",
     "move_selection",
     "clone_selection",
     "props_to_brushes",
+    "propper",
     "export_selection",
     "copy_selection",
     "cut_selection",
@@ -2238,6 +2277,79 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             let brushes = editor.props_to_brushes(shape, options)?;
             Ok(ToolResult::json(&json!({
                 "brushes": brushes,
+                "message": editor.message,
+                "selection": selection_json(editor),
+            })))
+        }
+        "propper" => {
+            let mut options = PropperOptions {
+                model: string_arg(args, "model")?.to_owned(),
+                ..PropperOptions::default()
+            };
+            let text = |key: &str, slot: &mut String| -> Result<(), String> {
+                if let Some(value) = optional_string(args, key)? {
+                    *slot = value.to_owned();
+                }
+                Ok(())
+            };
+            text("source_dir", &mut options.source_dir)?;
+            text("material_dir", &mut options.material_dir)?;
+            text("physics", &mut options.physics)?;
+            text("classname", &mut options.classname)?;
+            text("surfaceprop", &mut options.surfaceprop)?;
+            let flag = |key: &str, slot: &mut bool| -> Result<(), String> {
+                if let Some(value) = optional_flag(args, key)? {
+                    *slot = value;
+                }
+                Ok(())
+            };
+            flag("suffix_existing", &mut options.suffix_existing)?;
+            flag("relocate_materials", &mut options.relocate_materials)?;
+            flag("rename_shaders", &mut options.rename_shaders)?;
+            flag("remove_bump", &mut options.remove_bump)?;
+            flag("concave", &mut options.concave)?;
+            flag("remove_bad_faces", &mut options.remove_bad_faces)?;
+            flag("skip_nodraw", &mut options.skip_nodraw)?;
+            flag("create_entity", &mut options.create_entity)?;
+            flag("move_to_visgroup", &mut options.move_to_visgroup)?;
+            flag("cast_texture_shadows", &mut options.cast_texture_shadows)?;
+            flag("displacement_collision", &mut options.displacement_collision)?;
+            if let Some(scale) = optional_numbers::<3>(args, "scale")? {
+                options.scale = scale;
+            }
+            if let Some(mass) = optional_number(args, "mass")? {
+                options.mass = mass.to_string();
+            }
+            if let Some(smoothing) = optional_number(args, "smoothing")? {
+                options.smoothing = smoothing;
+            }
+            if let Some(origin) = optional_string(args, "origin")? {
+                options.origin = PropperOrigin::parse(origin)?;
+            }
+            let build = editor.propper_build(&options)?;
+            let models: Vec<Value> = build
+                .models
+                .iter()
+                .map(|model| {
+                    json!({
+                        "model": model.model,
+                        "qc": model.qc.display().to_string(),
+                        "triangles": model.triangles,
+                        "collision_pieces": model.collision_pieces,
+                    })
+                })
+                .collect();
+            let notes = build.notes.clone();
+            let folder = build.folder.display().to_string();
+            let compiled = optional_flag(args, "compile")? != Some(false);
+            let log = if compiled { editor.propper_compile_now()? } else { Vec::new() };
+            let tail = log.len().saturating_sub(12);
+            Ok(ToolResult::json(&json!({
+                "models": models,
+                "folder": folder,
+                "compiled": compiled,
+                "notes": notes,
+                "compiler_output": &log[tail..],
                 "message": editor.message,
                 "selection": selection_json(editor),
             })))
