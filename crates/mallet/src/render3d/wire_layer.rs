@@ -45,6 +45,8 @@ struct Drawn {
     matrix: Mat4,
     /// The [`ModelWires::still_key`] of the wireframes drawn.
     key: u64,
+    /// The [`ModelWires::edges_version`] of the models' edges they were drawn from.
+    edges: u64,
     groups: Arc<WireGroups>,
 }
 
@@ -256,7 +258,10 @@ impl Renderer3D {
         }
         let mut slot_layer = self.wire_layers[slot].take();
         let layer = self.wire_layer_pipelines.layer(&self.device, &mut slot_layer, pixels);
-        let followed = layer.drawn.as_ref().filter(|drawn| drawn.matrix == matrix);
+        let followed = layer
+            .drawn
+            .as_ref()
+            .filter(|drawn| drawn.matrix == matrix && drawn.edges == wires.edges_version);
         if followed.is_some_and(|drawn| drawn.key == wires.still_key) {
             self.wire_layers[slot] = slot_layer;
             return true;
@@ -322,6 +327,7 @@ impl Renderer3D {
         layer.drawn = Some(Drawn {
             matrix,
             key: wires.still_key,
+            edges: wires.edges_version,
             groups: Arc::clone(&wires.still),
         });
         self.wire_layers[slot] = slot_layer;

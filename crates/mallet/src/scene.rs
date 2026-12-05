@@ -495,6 +495,11 @@ pub type WireGroups = BTreeMap<String, Vec<DMat4>>;
 pub struct ModelWires {
     /// Each loaded model's own edges by model key.
     local: HashMap<String, LocalWires>,
+    /// Changes whenever a model's own edges are made again, as when the model was loaded
+    /// again, so what was drawn from the old edges is drawn anew.
+    pub edges_version: u64,
+    /// The [`Self::edges_version`] that [`Self::still`] was last worked out with.
+    still_edges: u64,
     /// What [`Self::still`] was last worked out from.
     still_input: u64,
     /// Changes whenever [`Self::still`] does, and only then.
@@ -541,9 +546,10 @@ impl ModelWires {
         if !self.built || still_input != self.still_input {
             let standing = scene.meshes_2d().filter(|mesh| !(hiding && mesh.selected));
             let still = self.groups(standing, models, |mesh| mesh.model.as_ref().map(|model| model.transform));
-            if !self.built || still != *self.still {
+            if !self.built || still != *self.still || self.still_edges != self.edges_version {
                 self.still = Arc::new(still);
                 self.still_key = next_generation();
+                self.still_edges = self.edges_version;
             }
             self.still_input = still_input;
         }
@@ -624,6 +630,7 @@ impl ModelWires {
         if self.local.get(key).is_none_or(|(built, _)| *built != address) {
             self.local
                 .insert(key.to_owned(), (address, model_wire_edges(model).into()));
+            self.edges_version = next_generation();
         }
         !self.local[key].1.is_empty()
     }
