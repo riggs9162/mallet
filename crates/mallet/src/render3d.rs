@@ -4207,6 +4207,7 @@ const TRANSLUCENT_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
     constant: -8,
     slope_scale: -1.0,
     clamp: 0.0,
+                shadowless: false,
 };
 
 #[allow(clippy::too_many_arguments)]

@@ -568,8 +568,9 @@ struct Blockers {
 impl Casters {
     /// Sorts the map's opaque, sky and alpha-tested faces into chunks, by zone and by which
     /// cube the middle of each triangle falls in. Tool, translucent and entity box faces
-    /// never block light, and are left out.
-    fn build(renderer: &Renderer3D, skybox: Option<&Bounds>, key: u64) -> Self {
+    /// never block light, and are left out, as are the `shadowless` faces of brush
+    /// entities that do not cast shadows.
+    fn build(renderer: &Renderer3D, skybox: Option<&Bounds>, shadowless: &HashSet<u32>, key: u64) -> Self {
         let mut buckets: HashMap<(Zone, [i32; 3]), CasterBucket> = HashMap::new();
         for cell in renderer.faces.iter().flat_map(|faces| faces.cells.values()) {
             for (texture_key, vertices) in &cell.by_texture {
@@ -581,6 +582,9 @@ impl Casters {
                 let sky = texture.surface == Surface::Sky;
                 let tested = !sky && matches!(texture.alpha, AlphaMode::Test(_));
                 for triangle in vertices.as_chunks::<3>().0 {
+                    if shadowless.contains(&triangle[0].face) {
+                        continue;
+                    }
                     let corners = triangle.iter().map(|vertex| Vec3::from(vertex.position));
                     let middle = corners.clone().sum::<Vec3>() / 3.0;
                     let zone = zone_of(skybox, middle.as_dvec3());
@@ -2332,7 +2336,7 @@ impl LitState {
         if self.casters.as_ref().is_some_and(|casters| casters.key == key) {
             return;
         }
-        self.casters = Some(Casters::build(renderer, skybox.as_ref(), key));
+        self.casters = Some(Casters::build(renderer, skybox.as_ref(), &scene.shadowless_faces(), key));
     }
 
     /// Rebuilds the instance buffer of every prop that blocks light when the geometry

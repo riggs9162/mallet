@@ -115,6 +115,7 @@ impl Editor {
             text: None,
             origin: None,
             first_face: None,
+            shadowless: false,
             decal: false,
             instanced: false,
         });

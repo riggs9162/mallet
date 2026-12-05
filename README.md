@@ -555,7 +555,9 @@ left off, and flickering or pulsing appearances can play. Shadows come from the 
 from sky light and from the lights nearest and brightest around the camera, and many
 more lights past those get small shadow maps, drawn a few each frame; only lights past
 those shine through walls. Lights stop at sky faces, as VRAD stops them, while sunlight
-comes in through them. A 3D skybox gets its own sun shadows, so it and the map never
+comes in through them. Props and brush entities with Disable Shadows set
+(`disableshadows`) cast none, and neither do brush entities whose `vrad_brush_cast_shadows`
+is 0. A 3D skybox gets its own sun shadows, so it and the map never
 shadow each other. Bounced light is not traced, so a "fake bounce" adds a little light
 around each light instead.
 

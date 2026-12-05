@@ -634,6 +634,7 @@ impl WireMesh {
             text: None,
             origin: None,
             first_face: None,
+            shadowless: false,
             decal: false,
             instanced: false,
         }
@@ -860,6 +861,9 @@ pub struct WireMesh {
     /// mesh, so a renderer can keep data for each face; `None` for meshes made outside
     /// [`Scene::build`].
     pub first_face: Option<u32>,
+    /// A brush entity told not to cast shadows, whose faces let light through in the
+    /// lighting preview.
+    pub shadowless: bool,
     /// The picture of an overlay or decal on brush faces. As in Hammer++, clicks and
     /// boxes pick the entity by its node, not its picture, except with the Overlay and
     /// Decal tools; the texture tool and tools that look for a surface see through it too.
@@ -1515,6 +1519,17 @@ impl Scene {
         }
     }
 
+    /// The numbers of the faces that let light through in the lighting preview because
+    /// their brush entity does not cast shadows.
+    pub fn shadowless_faces(&self) -> HashSet<u32> {
+        self.meshes
+            .iter()
+            .filter(|mesh| mesh.shadowless)
+            .filter_map(|mesh| Some((mesh.first_face?, mesh.faces.len() as u32)))
+            .flat_map(|(first, count)| first..first.saturating_add(count))
+            .collect()
+    }
+
     /// Takes the next `count` face numbers and returns the first.
     fn number_faces(&mut self, count: usize) -> u32 {
         let first = self.next_face;
@@ -1887,6 +1902,7 @@ impl Scene {
             }
             mesh.selected = old.selected;
             mesh.first_face = old.first_face;
+            mesh.shadowless = old.shadowless;
             for (face, old_face) in mesh.faces.iter_mut().zip(&old.faces) {
                 face.selected = old_face.selected;
             }
@@ -2488,7 +2504,17 @@ fn owned_brush_mesh(entity: &Entity, solid: &Solid, class: Option<&EntityClass>)
         let color = entity.editor_color().or_else(|| class.and_then(|class| class.color));
         (color.or_else(|| solid.editor_color()), entity.id().map(Owner::Entity))
     };
-    brush_mesh(solid, to_color(color), owner)
+    let mut mesh = brush_mesh(solid, to_color(color), owner)?;
+    mesh.shadowless = !is_worldspawn(entity) && shadows_off(entity);
+    Some(mesh)
+}
+
+/// Whether an entity's keys tell it not to cast shadows: `disableshadows` set, or
+/// `vrad_brush_cast_shadows` cleared, which keeps a brush entity out of the compiled
+/// lightmaps' shadows.
+fn shadows_off(entity: &Entity) -> bool {
+    let key_is = |key: &str, wanted: &str| entity.get(key).is_some_and(|value| value.trim() == wanted);
+    key_is("disableshadows", "1") || key_is("vrad_brush_cast_shadows", "0")
 }
 
 /// The mesh of an entity without brushes: its loaded model, outlined by the model's
@@ -2531,6 +2557,7 @@ fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache)
             text: None,
             origin: Some(origin),
             first_face: None,
+            shadowless: false,
             decal: false,
             instanced: false,
         });
@@ -2568,7 +2595,6 @@ fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache)
             (edges, bounds)
         }
     };
-    let shadows_off = entity.get("disableshadows").is_some_and(|value| value.trim() == "1");
     Some(WireMesh {
         color,
         edges,
@@ -2582,7 +2608,7 @@ fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache)
         model: Some(ModelInstance {
             key,
             transform,
-            casts_shadows: own_model && !shadows_off,
+            casts_shadows: own_model && !shadows_off(entity),
             helper: !own_model,
             fade_max: if own_model { fade_distance(entity) } else { 0.0 },
         }),
@@ -2590,6 +2616,7 @@ fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache)
         text: None,
         origin: Some(origin),
         first_face: None,
+        shadowless: false,
         decal: false,
         instanced: false,
     })
@@ -2634,6 +2661,7 @@ fn text_mesh(text: WorldText, color: Color32, owner: Option<Owner>) -> WireMesh 
         origin: Some(text.origin),
         text: Some(text),
         first_face: None,
+        shadowless: false,
         decal: false,
         instanced: false,
     }
@@ -2840,6 +2868,7 @@ fn brush_mesh(solid: &Solid, color: Color32, owner: Option<Owner>) -> Option<Wir
         text: None,
         origin: None,
         first_face: None,
+        shadowless: false,
         decal: false,
         instanced: false,
     })
@@ -2973,6 +3002,7 @@ fn decal_mesh(
         text: None,
         origin: entity.origin(),
         first_face: None,
+        shadowless: false,
         decal: true,
         instanced: false,
     }
@@ -3168,6 +3198,7 @@ mod tests {
             text: None,
             origin: None,
             first_face: None,
+            shadowless: false,
             decal: false,
             instanced: false,
         }
