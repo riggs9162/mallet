@@ -7,6 +7,7 @@ pub mod breakable;
 pub mod build;
 pub mod carve;
 pub mod clip;
+pub mod cordon;
 pub mod displacement;
 pub mod edit;
 pub mod geometry;

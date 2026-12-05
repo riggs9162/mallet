@@ -141,8 +141,45 @@ pub enum Edit {
     },
     /// Replaces the map's `visgroups` block, the list of its VisGroups. `None` removes it.
     SetVisGroups(Option<Block>),
+    /// Replaces the map's cordon block, whichever of `cordons` and `cordon` it has, with
+    /// this one. `None` removes it. See [`crate::cordon`].
+    SetCordons(Option<Block>),
     /// Several edits applied in order and undone in reverse as a single step.
     Batch(Vec<Edit>),
+}
+
+/// The position of the first top-level block with one of these names.
+fn top_block_position(vmf: &Vmf, names: &[&str]) -> Option<usize> {
+    vmf.items.iter().position(|item| {
+        matches!(item, TopLevel::Other(block) if names.iter().any(|name| block.name.eq_ignore_ascii_case(name)))
+    })
+}
+
+/// Puts `block` where the first top-level block with one of `names` is, or at
+/// `insert_at` when the map has none, and returns the block it replaced. `None` removes
+/// the block instead.
+fn replace_top_block(
+    vmf: &mut Vmf,
+    names: &[&str],
+    block: &Option<Block>,
+    insert_at: impl FnOnce(&Vmf) -> usize,
+) -> Option<Block> {
+    match (top_block_position(vmf, names), block) {
+        (Some(index), Some(block)) => match std::mem::replace(&mut vmf.items[index], TopLevel::Other(block.clone())) {
+            TopLevel::Other(old) => Some(old),
+            _ => None,
+        },
+        (Some(index), None) => match vmf.items.remove(index) {
+            TopLevel::Other(old) => Some(old),
+            _ => None,
+        },
+        (None, Some(block)) => {
+            let at = insert_at(vmf);
+            vmf.items.insert(at, TopLevel::Other(block.clone()));
+            None
+        }
+        (None, None) => None,
+    }
 }
 
 /// Why an edit could not be applied.
@@ -304,6 +341,7 @@ impl Edit {
                 touched.grouping = true;
                 true
             }
+            Self::SetCordons(_) => true,
         }
     }
 
@@ -516,34 +554,15 @@ impl Edit {
             }
             Self::SetEditors { solids, entities } => set_editors(vmf, solids, entities),
             Self::SetVisGroups(block) => {
-                let position = vmf.items.iter().position(
-                    |item| matches!(item, TopLevel::Other(block) if block.name.eq_ignore_ascii_case("visgroups")),
-                );
-                let previous = match (position, block) {
-                    (Some(index), Some(block)) => {
-                        match std::mem::replace(&mut vmf.items[index], TopLevel::Other(block.clone())) {
-                            TopLevel::Other(old) => Some(old),
-                            _ => None,
-                        }
-                    }
-                    (Some(index), None) => match vmf.items.remove(index) {
-                        TopLevel::Other(old) => Some(old),
-                        _ => None,
-                    },
-                    (None, Some(block)) => {
-                        let at = vmf
-                            .items
-                            .iter()
-                            .position(
-                                |item| matches!(item, TopLevel::Other(block) if block.name.eq_ignore_ascii_case("versioninfo")),
-                            )
-                            .map_or(0, |index| index + 1);
-                        vmf.items.insert(at, TopLevel::Other(block.clone()));
-                        None
-                    }
-                    (None, None) => None,
-                };
+                let previous = replace_top_block(vmf, &["visgroups"], block, |vmf| {
+                    top_block_position(vmf, &["versioninfo"]).map_or(0, |index| index + 1)
+                });
                 Ok(Self::SetVisGroups(previous))
+            }
+            Self::SetCordons(block) => {
+                let names = [crate::cordon::CORDONS_BLOCK, crate::cordon::CORDON_BLOCK];
+                let previous = replace_top_block(vmf, &names, block, |vmf| vmf.items.len());
+                Ok(Self::SetCordons(previous))
             }
             Self::Batch(edits) => {
                 let mut inverses = Vec::with_capacity(edits.len());
