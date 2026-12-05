@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use glam::DVec3;
 
 use crate::geometry::{faces_bounds, solid_faces, Bounds, Plane};
-use crate::{parse_numbers, parse_vec3, Entity, Vmf};
+use crate::{parse_numbers, parse_vec3, Entity, Solid, Vmf};
 
 /// Where a lighting class belongs in the catalogue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -810,7 +810,7 @@ impl MapLighting {
             lighting.sky.name = world.get("skyname").unwrap_or_default().trim().to_owned();
         }
         let mut sun_glow = None;
-        let mut world_brushes: Option<WorldBrushes> = None;
+        let mut world_brushes: Option<WorldBrushes<'_>> = None;
         for entity in vmf.entities() {
             let classname = entity.classname().to_ascii_lowercase();
             let Some(origin) = entity.origin() else {
@@ -1285,12 +1285,14 @@ fn angle_vectors(angles: DVec3) -> DVec3 {
 /// The brushes the engine's traces against the world hit, for where a light_dynamic's
 /// spot lands: world and func_detail brushes, leaving out those made only of tool
 /// textures traces pass through.
-struct WorldBrushes {
-    brushes: Vec<(Bounds, Vec<Plane>)>,
+struct WorldBrushes<'a> {
+    /// Each brush's planes, with the brush itself for its bounds, which are only worked
+    /// out for the few brushes a trace's line passes through.
+    brushes: Vec<(Vec<Plane>, &'a Solid)>,
 }
 
-impl WorldBrushes {
-    fn new(vmf: &Vmf) -> Self {
+impl<'a> WorldBrushes<'a> {
+    fn new(vmf: &'a Vmf) -> Self {
         let details = vmf
             .entities()
             .filter(|entity| entity.classname().eq_ignore_ascii_case("func_detail"));
@@ -1300,13 +1302,12 @@ impl WorldBrushes {
             .chain(details)
             .flat_map(|entity| entity.solids())
             .filter(|solid| solid.sides().any(|side| !passable(&side.material)))
-            .filter_map(|solid| {
-                let bounds = faces_bounds(&solid_faces(solid));
-                let planes: Vec<Plane> = solid
+            .map(|solid| {
+                let planes = solid
                     .sides()
                     .filter_map(|side| Plane::from_points(side.plane))
                     .collect();
-                (!bounds.is_empty()).then_some((bounds, planes))
+                (planes, solid)
             })
             .collect();
         Self { brushes }
@@ -1317,8 +1318,12 @@ impl WorldBrushes {
     fn trace(&self, from: DVec3, delta: DVec3) -> Option<f64> {
         self.brushes
             .iter()
-            .filter(|(bounds, _)| segment_meets_box(from, delta, bounds))
-            .filter_map(|(_, planes)| enter_convex(from, delta, planes))
+            .filter_map(|(planes, solid)| Some((enter_convex(from, delta, planes)?, solid)))
+            .filter(|(_, solid)| {
+                let bounds = faces_bounds(&solid_faces(solid));
+                !bounds.is_empty() && segment_meets_box(from, delta, &bounds)
+            })
+            .map(|(fraction, _)| fraction)
             .min_by(f64::total_cmp)
     }
 }
