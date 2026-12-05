@@ -45,10 +45,22 @@ struct Material {
 // alpha.z of a material holds its flags; this one says its texture is multiplied by a
 // second one ($texture2 of UnlitTwoTexture).
 const FLAG_TWO_TEXTURES: u32 = 2048u;
+// The material is a blend's second texture with a $blendmodulatetexture.
+const FLAG_BLEND_MODULATE: u32 = 8192u;
 
 @group(1) @binding(2) var<uniform> material: Material;
 @group(1) @binding(4) var second_texture: texture_2d<f32>;
 @group(1) @binding(5) var detail_texture: texture_2d<f32>;
+@group(1) @binding(6) var modulate_texture: texture_2d<f32>;
+
+// How much of a blend's second texture shows where a displacement's blend is `share`,
+// as $blendmodulatetexture shapes the edge: its green is where the second texture takes
+// over, its red how soft the edge is. Never quite 0, which would read as an opaque face.
+fn blend_edge(share: f32, modulate: vec4<f32>) -> f32 {
+    let low = clamp(modulate.g - modulate.r, 0.0, 1.0);
+    let high = max(clamp(modulate.g + modulate.r, 0.0, 1.0), low + 0.001);
+    return max(smoothstep(low, high, share), 0.00001);
+}
 
 // Texture coordinates moved by one of a material's transforms.
 fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
@@ -186,6 +198,11 @@ fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
     let second_texel = textureSample(second_texture, face_sampler, input.second_uv);
     let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
     let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
+    let modulate = textureSample(modulate_texture, face_sampler, input.uv);
+    var alpha = input.alpha;
+    if ((u32(material.alpha.z) & FLAG_BLEND_MODULATE) != 0u) {
+        alpha.y = blend_edge(alpha.y, modulate);
+    }
     let combined = detailed(select(first_texel, first_texel * second_texel, two_textures), pattern);
     let texel = vec4<f32>((combined.rgb + detail_glow(pattern)) * material.pulse.rgb, combined.a);
     var tint = vec3<f32>(1.0);
@@ -201,7 +218,7 @@ fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
         rgb = water_shade(input.color.rgb, input.world, input.normal, input.water);
     }
     rgb = mix(rgb, vec3<f32>(1.0, 0.0, 0.0), input.highlight);
-    return pulsed(premultiplied(rgb, base.a, input.alpha), input.alpha);
+    return pulsed(premultiplied(rgb, base.a, alpha), alpha);
 }
 
 struct ModelIn {

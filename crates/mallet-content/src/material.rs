@@ -535,6 +535,8 @@ pub struct Material {
     pub model_tint: [f32; 3],
     /// `$blendtintbybasealpha`: the tint shows as much as the texture's alpha says.
     pub tint_by_alpha: bool,
+    /// `$halflambert` on a model: light wraps around it, so its unlit side is not black.
+    pub half_lambert: bool,
     /// The proxies that move, pulse or recolour the material over time, when it has
     /// any the editor runs.
     pub motion: Option<Arc<Motion>>,
@@ -567,6 +569,7 @@ impl Material {
             gloss: None,
             model_tint: [1.0; 3],
             tint_by_alpha: false,
+            half_lambert: false,
             motion: None,
             frame_rate: 0.0,
             two_textures: false,
@@ -649,6 +652,12 @@ struct Properties {
     /// `$color2`, which only models read.
     color2: Option<[f32; 3]>,
     blend_tint_by_base_alpha: Option<bool>,
+    half_lambert: Option<bool>,
+    mod2x: Option<bool>,
+    /// `$blendmodulatetexture`, which shapes the edge between a blend's two textures.
+    blend_modulate: Option<String>,
+    /// `$refracttint`, the colour a `Refract` material gives what is seen through it.
+    refract_tint: Option<[f32; 3]>,
     /// The proxies the editor runs.
     motion: Option<Arc<Motion>>,
     /// The frame rate of an `AnimatedTexture` proxy on `$basetexture`.
@@ -867,6 +876,11 @@ const DEFAULT_FRESNEL_RANGES: [f32; 3] = [0.0, 0.5, 1.0];
 const DEFAULT_RIM_EXPONENT: f32 = 4.0;
 /// The exponent that turns a colour on screen into an amount of light.
 const SCREEN_GAMMA: f32 = 2.2;
+/// How much a `Refract` material without a picture hides of what is behind it. The game
+/// bends the view through it instead, which the editor does not draw.
+const REFRACT_OPACITY: f32 = 0.2;
+/// The side, in pixels, of the picture made for such a material.
+const REFRACT_SIDE: u32 = 64;
 /// `$detailscale` when a material leaves it out.
 const DEFAULT_DETAIL_SCALE: f32 = 4.0;
 
@@ -1036,9 +1050,10 @@ impl Properties {
         let flag = |key: &str| number(key).map(|value| value != 0.0);
         let shader = (!block.name.eq_ignore_ascii_case("patch")).then(|| block.name.to_ascii_lowercase());
         let water = shader.as_deref().is_some_and(|shader| shader.starts_with("water"))
-            || ["$abovewater", "$underwater", "$refractamount", "$reflectamount"]
-                .iter()
-                .any(|key| block.get(key).is_some());
+            || shader.as_deref() != Some("refract")
+                && ["$abovewater", "$underwater", "$refractamount", "$reflectamount"]
+                    .iter()
+                    .any(|key| block.get(key).is_some());
         Self {
             texture: block
                 .get("%tooltexture")
@@ -1092,6 +1107,10 @@ impl Properties {
             color: block.get("$color").and_then(material_color),
             color2: block.get("$color2").and_then(material_color),
             blend_tint_by_base_alpha: flag("$blendtintbybasealpha"),
+            half_lambert: flag("$halflambert"),
+            mod2x: flag("$mod2x"),
+            blend_modulate: texture_key(block, "$blendmodulatetexture"),
+            refract_tint: block.get("$refracttint").and_then(material_color),
             motion: Motion::read(block).map(Arc::new),
             frame_rate: animation_frame_rate(block),
             texture2: texture_key(block, "$texture2"),
@@ -1161,6 +1180,10 @@ impl Properties {
             color: other.color.or(self.color),
             color2: other.color2.or(self.color2),
             blend_tint_by_base_alpha: other.blend_tint_by_base_alpha.or(self.blend_tint_by_base_alpha),
+            half_lambert: other.half_lambert.or(self.half_lambert),
+            mod2x: other.mod2x.or(self.mod2x),
+            blend_modulate: other.blend_modulate.or(self.blend_modulate),
+            refract_tint: other.refract_tint.or(self.refract_tint),
             motion: other.motion.or(self.motion),
             frame_rate: other.frame_rate.or(self.frame_rate),
             texture2: other.texture2.or(self.texture2),
@@ -1207,20 +1230,29 @@ impl Properties {
     }
 
     /// The material's `$detail` texture with the shaders' defaults for the keys left
-    /// out, for the shaders that draw one. `VertexLitGeneric` takes `$detailtint` as a
+    /// out, for the shaders that draw one. `WorldTwoTextureBlend` always lays it over the
+    /// base texture by its own alpha. `VertexLitGeneric` takes `$detailtint` as a
     /// colour on screen, the brush shaders as it is written. Not shown under a
     /// `%tooltexture`.
     fn detail(&self) -> Option<Detail> {
         let shader = self.shader.as_deref()?;
         let draws = matches!(
             shader,
-            "vertexlitgeneric" | "lightmappedgeneric" | "worldvertextransition" | "unlitgeneric"
+            "vertexlitgeneric" | "lightmappedgeneric" | "worldvertextransition" | "unlitgeneric" | "worldtwotextureblend"
         );
         if !draws || self.tool_texture == Some(true) {
             return None;
         }
         self.detail.as_ref()?;
         let tint = self.detail_tint.unwrap_or([1.0; 3]);
+        if shader == "worldtwotextureblend" {
+            return Some(Detail {
+                scale: self.detail_scale.unwrap_or([DEFAULT_DETAIL_SCALE; 2]),
+                factor: 1.0,
+                blend: DetailBlend::Over,
+                tint: [1.0; 3],
+            });
+        }
         Some(Detail {
             scale: self.detail_scale.unwrap_or([DEFAULT_DETAIL_SCALE; 2]),
             factor: self.detail_factor.unwrap_or(1.0),
@@ -1251,12 +1283,28 @@ impl Properties {
     }
 
     /// Whether the material darkens and lightens what is under it instead of covering
-    /// it, as the `DecalModulate` shader of stains, cracks and scorch marks does.
+    /// it, as the `DecalModulate` shader of stains, cracks and scorch marks and the
+    /// `Modulate` shader do.
     fn modulates(&self) -> bool {
-        self.shader.as_deref() == Some("decalmodulate")
+        matches!(self.shader.as_deref(), Some("decalmodulate" | "modulate"))
+    }
+
+    /// Whether the material multiplies what is under it by its colour as it is, so white
+    /// leaves it alone: the `Modulate` shader without `$mod2x`.
+    fn multiplies(&self) -> bool {
+        self.shader.as_deref() == Some("modulate") && self.mod2x != Some(true)
+    }
+
+    /// Whether the material is glass or a heat haze that bends what is seen through it
+    /// and has no picture of its own, as `Refract` materials without a base texture are.
+    fn refracts(&self) -> bool {
+        self.shader.as_deref() == Some("refract") && self.texture.is_none()
     }
 
     fn alpha_mode(&self) -> AlphaMode {
+        if self.refracts() {
+            return AlphaMode::Blend(REFRACT_OPACITY);
+        }
         let opacity = self.alpha.unwrap_or(1.0).clamp(0.0, 1.0);
         if self.additive == Some(true) && !self.modulates() {
             AlphaMode::Add {
@@ -1277,7 +1325,7 @@ impl Properties {
         let unlit = self
             .shader
             .as_deref()
-            .is_some_and(|shader| matches!(shader, "unlitgeneric" | "unlittwotexture" | "sky" | "sprite"));
+            .is_some_and(|shader| matches!(shader, "unlitgeneric" | "unlittwotexture" | "sky" | "sprite" | "refract"));
         let shows_tool_texture = self.tool_texture == Some(true);
         let two_textures =
             !shows_tool_texture && self.shader.as_deref() == Some("unlittwotexture") && self.texture2.is_some();
@@ -1319,6 +1367,7 @@ impl Properties {
             gloss: self.gloss(),
             model_tint: self.model_tint(),
             tint_by_alpha: self.blend_tint_by_base_alpha == Some(true),
+            half_lambert: self.half_lambert == Some(true) && self.shader.as_deref() == Some("vertexlitgeneric"),
             motion,
             frame_rate: self.frame_rate.filter(|_| !shows_tool_texture).unwrap_or(0.0).max(0.0),
             two_textures,
@@ -1431,6 +1480,23 @@ fn render_water_thumbnail(rgba: &mut [u8], water: Water) {
             pixel[channel] = (shaded.clamp(0.0, 1.0) * 255.0).round() as u8;
         }
         pixel[3] = 255;
+    }
+}
+
+/// Rewrites the pixels of a material that multiplies the surface by its colour so that
+/// blending them by alpha looks alike: white becomes clear, and darker pixels a tint as
+/// opaque as they are dark. A blend cannot multiply, so the tint is the one that is right
+/// over a white surface.
+fn multiply_to_blend(rgba: &mut [u8]) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let color = [pixel[0], pixel[1], pixel[2]].map(|channel| f32::from(channel) / 255.0);
+        let darkest = color.into_iter().fold(1.0, f32::min);
+        let alpha = 1.0 - darkest;
+        let tint = color.map(|channel| if alpha > 0.0 { ((channel - darkest) / alpha).clamp(0.0, 1.0) } else { 1.0 });
+        for (channel, value) in pixel.iter_mut().zip(tint) {
+            *channel = (value * 255.0).round() as u8;
+        }
+        pixel[3] = (alpha * 255.0).round() as u8;
     }
 }
 
@@ -1658,6 +1724,8 @@ impl MaterialLoader {
         };
         let mips = if properties.modulates() {
             self.image(&properties).map(Mips::from_image)
+        } else if properties.refracts() {
+            Some(refract_picture(properties.refract_tint.unwrap_or([1.0; 3])))
         } else {
             properties
                 .texture
@@ -1735,6 +1803,16 @@ impl MaterialLoader {
         vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
     }
 
+    /// `$blendmodulatetexture` of a material that blends two textures, as
+    /// [`MaterialLoader::load_mips`] loads the first: its green is where along the blend
+    /// the second texture takes over, its red how soft that edge is.
+    pub fn load_blend_modulate(&self, material: &str, blocks: bool) -> Option<Mips> {
+        let properties = self.properties(&material_key(material), 0)?;
+        properties.second_texture.as_ref()?;
+        let file = self.texture_file(properties.blend_modulate.as_ref()?)?;
+        vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
+    }
+
     /// Animation frame `frame` of a sprite material's texture, as [`MaterialLoader::load_mips`]
     /// loads the first. `None` for a frame the texture does not have, and for materials
     /// that are not sprites, whose frames the editor never shows.
@@ -1809,7 +1887,9 @@ impl MaterialLoader {
     fn image(&self, properties: &Properties) -> Option<Image> {
         let file = self.texture_file(properties.texture.as_ref()?)?;
         let mut image = vtf::load(|start, length| file.read(start, length), MAX_TEXTURE_SIDE).ok()?;
-        if properties.modulates() {
+        if properties.multiplies() {
+            multiply_to_blend(&mut image.rgba);
+        } else if properties.modulates() {
             modulate_to_blend(&mut image.rgba);
         }
         Some(image)
@@ -2229,6 +2309,20 @@ pub(crate) fn material_color(text: &str) -> Option<[f32; 3]> {
         [r, g, b, ..] => Some([r * scale, g * scale, b * scale]),
         _ => None,
     }
+}
+
+/// The picture the editor shows for a `Refract` material that has none: its tint, plain.
+fn refract_picture(tint: [f32; 3]) -> Mips {
+    let pixel = tint.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let data = [pixel[0], pixel[1], pixel[2], 255].repeat((REFRACT_SIDE * REFRACT_SIDE) as usize);
+    Mips::from_rgba(
+        (REFRACT_SIDE, REFRACT_SIDE),
+        vtf::Level {
+            width: REFRACT_SIDE,
+            height: REFRACT_SIDE,
+            data,
+        },
+    )
 }
 
 /// Reads two numbers a VMT writes as `[x y]`, or one number that counts for both.

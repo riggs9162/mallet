@@ -138,6 +138,8 @@ const FLAG_INVERT_MASK: u32 = 512u;
 const FLAG_BUMPED: u32 = 1024u;
 const FLAG_TWO_TEXTURES: u32 = 2048u;
 const FLAG_GLOW_FRESNEL: u32 = 4096u;
+const FLAG_BLEND_MODULATE: u32 = 8192u;
+const FLAG_HALF_LAMBERT: u32 = 16384u;
 
 const MASK_TEXTURE: u32 = 1u;
 const MASK_INVERSE_BASE_ALPHA: u32 = 2u;
@@ -691,6 +693,15 @@ fn detail_glow(pattern: vec4<f32>) -> vec3<f32> {
     return select(vec3<f32>(0.0), material.detail.z * pattern.rgb * material.detail_tint.rgb, glows);
 }
 
+// How much of a blend's second texture shows where a displacement's blend is `share`,
+// as $blendmodulatetexture shapes the edge: its green is where the second texture takes
+// over, its red how soft the edge is. Never quite 0, which would read as an opaque face.
+fn blend_edge(share: f32, modulate: vec4<f32>) -> f32 {
+    let low = clamp(modulate.g - modulate.r, 0.0, 1.0);
+    let high = max(clamp(modulate.g + modulate.r, 0.0, 1.0), low + 0.001);
+    return max(smoothstep(low, high, share), 0.00001);
+}
+
 // How much of a $selfillum material's own colour shows instead of the light on it, for
 // each colour: by the texture's alpha, by $selfillummask, or on models with
 // $selfillumfresnel by the alpha and the angle `facing` the surface is seen at. With
@@ -775,6 +786,7 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
         let glow_facing = dot(normal, normalize(frame.eye.xyz - input.world));
         let shiny = (flags & (FLAG_PHONG | FLAG_REFLECTS)) != 0u;
         var gloss = no_gloss();
+        gloss.wrap = (flags & (FLAG_PHONG | FLAG_HALF_LAMBERT)) != 0u;
         var facing = 1.0;
         if (shiny) {
             if ((flags & FLAG_BUMPED) != 0u && (flags & FLAG_BASE_ALPHA_MASK) == 0u) {
@@ -783,7 +795,6 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
             let toward_eye = normalize(frame.eye.xyz - input.world);
             facing = dot(normal, toward_eye);
             gloss.on = true;
-            gloss.wrap = (flags & FLAG_PHONG) != 0u;
             gloss.reflected = 2.0 * normal * facing - toward_eye;
             gloss.exponent = select(1.0 + 149.0 * gloss_texel.r, material.phong.x, material.phong.x >= 0.0);
             gloss.rim_exponent = material.phong.z;
@@ -811,8 +822,12 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
         color = fogged(color, input.world);
     }
     color = mix(color, vec3<f32>(1.0, 0.0, 0.0), input.highlight);
-    let shown = premultiplied(color, texel.a, input.alpha);
-    return select(shown, shown * material.pulse.w, input.alpha.y != 0.0);
+    var alpha = input.alpha;
+    if ((flags & FLAG_BLEND_MODULATE) != 0u) {
+        alpha.y = blend_edge(alpha.y, vec4<f32>(glow_mask, 1.0));
+    }
+    let shown = premultiplied(color, texel.a, alpha);
+    return select(shown, shown * material.pulse.w, alpha.y != 0.0);
 }
 
 // Colour multiplied by opacity, with alpha the share of what is behind that is hidden:

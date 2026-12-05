@@ -319,6 +319,10 @@ struct MaterialFacts {
     detail: Option<Detail>,
     /// The glow shows where a mask texture is bright, not by the texture's alpha.
     self_illum_mask: bool,
+    /// Light wraps around the model the material is on.
+    half_lambert: bool,
+    /// A blend's second texture whose edge a modulate texture shapes.
+    blend_modulate: bool,
     /// How the glow changes with the angle a model is seen at.
     self_illum_fresnel: Option<GlowFresnel>,
 }
@@ -346,6 +350,8 @@ const FLAG_INVERT_MASK: u32 = 512;
 const FLAG_BUMPED: u32 = 1024;
 const FLAG_TWO_TEXTURES: u32 = 2048;
 const FLAG_GLOW_FRESNEL: u32 = 4096;
+const FLAG_BLEND_MODULATE: u32 = 8192;
+const FLAG_HALF_LAMBERT: u32 = 16384;
 
 impl MaterialFacts {
     fn opaque() -> Self {
@@ -368,6 +374,8 @@ impl MaterialFacts {
             detail: None,
             self_illum_mask: false,
             self_illum_fresnel: None,
+            half_lambert: false,
+            blend_modulate: false,
         }
     }
 
@@ -398,7 +406,9 @@ impl MaterialFacts {
             | flag(phong.is_some_and(|phong| phong.invert_mask), FLAG_INVERT_MASK)
             | flag(gloss.bumped, FLAG_BUMPED)
             | flag(self.two_textures, FLAG_TWO_TEXTURES)
-            | flag(self.self_illum_fresnel.is_some(), FLAG_GLOW_FRESNEL);
+            | flag(self.self_illum_fresnel.is_some(), FLAG_GLOW_FRESNEL)
+            | flag(self.blend_modulate, FLAG_BLEND_MODULATE)
+            | flag(self.half_lambert, FLAG_HALF_LAMBERT);
         let mask = match reflection.map(|reflection| reflection.mask).unwrap_or_default() {
             ReflectionMask::None => 0.0,
             ReflectionMask::Texture => 1.0,
@@ -2818,10 +2828,17 @@ impl Renderer3D {
                 .spawn(move || {
                     while let Some(key) = keys.get(next.fetch_add(1, Ordering::Relaxed)) {
                         if let Some((material, layer)) = split_layer_key(key) {
-                            let loaded = loader
-                                .load_layer_mips(material, layer, blocks)
-                                .map(|mips| (mips, MaterialFacts::opaque()));
-                            if sender.send((key.clone(), loaded, GlossMaps::default())).is_err() {
+                            let modulate = (layer == 2).then(|| loader.load_blend_modulate(material, blocks)).flatten();
+                            let facts = MaterialFacts {
+                                blend_modulate: modulate.is_some(),
+                                ..MaterialFacts::opaque()
+                            };
+                            let loaded = loader.load_layer_mips(material, layer, blocks).map(|mips| (mips, facts));
+                            let maps = GlossMaps {
+                                glow_mask: modulate,
+                                ..GlossMaps::default()
+                            };
+                            if sender.send((key.clone(), loaded, maps)).is_err() {
                                 return;
                             }
                             continue;
@@ -2859,6 +2876,8 @@ impl Renderer3D {
                                     two_textures: material.two_textures,
                                     detail: material.detail,
                                     self_illum_mask: material.self_illum_mask,
+                                    half_lambert: material.half_lambert,
+                                    blend_modulate: false,
                                     self_illum_fresnel: material.self_illum_fresnel,
                                 };
                                 mips.map(|mips| (mips, facts))
