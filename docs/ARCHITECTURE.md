@@ -859,6 +859,12 @@ apply it twice. It borrows the map when the cordon is off. Only compiles use it:
 an active cordon to the compile folder even when it is a VMF, since the map's own file
 must keep the whole map. `start_leak_check` writes its copy the same way.
 
+VBSP opens a `func_instance` map relative to the VMF it compiles and takes no full
+path, so a copy in a folder below the map's would lose every instance.
+`document::with_instances_from` gives each instance whose map exists beside the open map
+a `file` that climbs back out (`../instances/door.vmf`); other instances are left for
+VBSP to find through the game's instance folder. This covers `.mallet` maps too.
+
 In the editor (`editor/cordon.rs`) `Tool::Cordon` reuses the selection's handle
 machinery: `handle_box` returns the cordon, and the `NewCordon`, `MoveCordon` and
 `ResizeCordon` drags mirror the Block tool's, filling `Editor::cordon_preview` while the

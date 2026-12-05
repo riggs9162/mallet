@@ -162,8 +162,8 @@ pub enum Tool {
     Overlay,
     /// Hammer's Decal tool (Shift+D): place decals on brush faces.
     Decal,
-    /// Hammer's Edit Cordon Bounds (Shift+K): draw, move and resize the map's cordon in
-    /// the 2D views.
+    /// Hammer's Edit Cordon Bounds, on Shift+K in Mallet: draw, move and resize the map's
+    /// cordon in the 2D views.
     Cordon,
 }
 
