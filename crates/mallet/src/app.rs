@@ -14,6 +14,7 @@ mod entity_tools;
 pub(crate) use compile_window::count;
 mod leak_panel;
 mod logic_lines;
+mod logic_window;
 mod map_dialogs;
 mod asset_browser;
 mod model_browser;
@@ -387,6 +388,7 @@ pub struct MalletApp {
     problems: problems_window::ProblemsDialog,
     /// The Entity Report's filters.
     entity_report: entity_report::EntityReport,
+    logic_window: logic_window::LogicWindow,
     /// The connection lines of the selection, kept until the map or selection changes.
     logic_lines: logic_lines::LineCache,
     /// What Discord shows about this Mallet.
@@ -477,6 +479,7 @@ impl MalletApp {
             run_map_open: false,
             problems: problems_window::ProblemsDialog::default(),
             entity_report: entity_report::EntityReport::default(),
+            logic_window: Default::default(),
             logic_lines: Default::default(),
             presence: Presence::start(),
             updates: update_window::Updates::default(),
@@ -707,6 +710,7 @@ impl MalletApp {
                     });
                     ui.separator();
                     menu_item(ui, keymap, "Entity Report...", Action::EntityReport, &mut chosen);
+                    menu_item(ui, keymap, "Map Logic...", Action::MapLogic, &mut chosen);
                     menu_item(ui, keymap, "Check for Problems...", Action::CheckForProblems, &mut chosen);
                     ui.separator();
                     menu_item(ui, keymap, "Check for Leaks", Action::CheckForLeaks, &mut chosen);
@@ -2588,6 +2592,7 @@ impl MalletApp {
         self.problems_window(ctx, editor);
         self.leak_window(ctx, editor);
         self.entity_report_window(ctx, editor);
+        self.logic_window(ctx, editor);
         self.properties_window(ctx, editor);
         self.run_map_window(ctx, editor);
         self.compile_window(ctx, editor);

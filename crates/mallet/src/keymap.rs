@@ -174,6 +174,8 @@ pub enum Action {
     ReloadInstances,
     /// List the map's entities with filters, as Hammer's Entity Report does.
     EntityReport,
+    /// List every output in the map, with what each reaches and what is wrong with it.
+    MapLogic,
     /// Show or hide the lines between the selected entities and the entities their
     /// outputs reach, as Hammer's Show Connections does.
     ToggleConnections,

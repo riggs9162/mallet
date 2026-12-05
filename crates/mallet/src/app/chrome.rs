@@ -356,9 +356,10 @@ impl MalletApp {
                     }
                 }
                 ui.separator();
-                let checks: [(&str, &str, Action); 3] = [
+                let checks: [(&str, &str, Action); 4] = [
                     (icon::WARNING, "Check for Problems", Action::CheckForProblems),
                     (icon::LIST_MAGNIFYING_GLASS, "Entity Report", Action::EntityReport),
+                    (icon::FLOW_ARROW, "Map Logic: every output in the map and what it reaches", Action::MapLogic),
                     (icon::GLOBE, "Map Properties: the map's worldspawn", Action::MapProperties),
                 ];
                 for (glyph, name, action) in checks {
@@ -824,6 +825,7 @@ impl MalletApp {
             Action::MapInformation => self.open_map_information(),
             Action::CheckForProblems => self.check_for_problems(editor),
             Action::EntityReport => self.open_entity_report(),
+            Action::MapLogic => self.open_logic_window(),
             Action::FindEntities => self.open_find_entities(),
             Action::CreateBlock if editor.tool == Tool::Block && editor.block_shape == Shape::Arch => {
                 self.open_arch_dialog(editor)
