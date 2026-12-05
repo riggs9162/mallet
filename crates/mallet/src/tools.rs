@@ -414,7 +414,7 @@ fn editor_definitions() -> Value {
             "tie_to_entity",
             "Hammer's Tie to Entity (Ctrl+T): make the selected world brushes, and the brushes of selected brush \
              entities, into one new brush entity of classname (func_detail unless given) with the class's \
-             default keyvalues, or with into, add them to that brush entity instead. Emptied entities are \
+             default keyvalues, or with into, add them to that brush entity instead. A selected brush that belongs to a brush entity leaves it for the new one. Emptied entities are \
              removed. Selects the entity. Undoable. Returns its id.",
             json!({
                 "classname": { "type": "string", "description": "Class of the new entity, such as func_door; default func_detail." },

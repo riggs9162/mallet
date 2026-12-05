@@ -1,6 +1,8 @@
 //! Hammer's Tie to Entity (Ctrl+T) and Move to World (Ctrl+Shift+W): turning world
 //! brushes into a brush entity such as `func_detail` or `func_door`, and back.
 
+use std::collections::BTreeMap;
+
 use mallet_content::ClassKind;
 use mallet_vmf::edit::Edit;
 use mallet_vmf::{Entity, EntityItem, IdAllocator, Solid};
@@ -29,8 +31,9 @@ impl Editor {
 
     /// Ties the selected world brushes, and the brushes of selected brush entities, to a
     /// new entity of `classname` with the class's default keyvalues, and selects it.
-    /// The brush entities whose brushes moved are removed. One undo step. Returns the new
-    /// entity's id.
+    /// A brush picked out of a brush entity in Solids mode leaves that entity for the new
+    /// one. The brush entities left without a brush are removed. One undo step. Returns
+    /// the new entity's id.
     pub fn tie_to_new_entity(&mut self, classname: &str) -> Result<u32, String> {
         let classname = classname.trim();
         if classname.is_empty() {
@@ -154,18 +157,24 @@ impl Editor {
         Ok(count)
     }
 
-    /// The brushes Tie to Entity moves: every selected world brush and every brush of
-    /// the selected brush entities other than `keep`, with the ids of those entities.
+    /// The brushes Tie to Entity moves: every selected world brush, every brush of the
+    /// selected brush entities other than `keep`, and the brushes picked one by one out
+    /// of other brush entities in Solids mode. With them come the ids of the entities
+    /// left without a brush, which are the selected ones and those picked clean.
     fn solids_to_tie(&self, keep: Option<u32>) -> Result<(Vec<Solid>, Vec<u32>), String> {
         let vmf = &self.document.as_ref().ok_or("no map is open")?.vmf;
-        vmf.world().ok_or("the map has no world")?;
+        let world = vmf.world().ok_or("the map has no world")?;
         let mut solids = Vec::new();
         let mut emptied = Vec::new();
+        let mut picked: BTreeMap<u32, Vec<&Solid>> = BTreeMap::new();
         for owner in &self.selection {
             match *owner {
                 Owner::Solid(id) => {
-                    if let Some(solid) = vmf.world_solid(id) {
+                    let Some((entity, solid)) = vmf.solid_with_owner(id) else { continue };
+                    if std::ptr::eq(entity, world) {
                         solids.push(solid.clone());
+                    } else if let Some(entity) = entity.id() {
+                        picked.entry(entity).or_default().push(solid);
                     }
                 }
                 Owner::Entity(id) if Some(id) != keep => {
@@ -177,6 +186,15 @@ impl Editor {
                 }
                 Owner::Entity(_) => {}
             }
+        }
+        for (id, brushes) in picked {
+            if Some(id) == keep || emptied.contains(&id) {
+                continue;
+            }
+            if brushes.len() == find_entity(vmf, id)?.solids().count() {
+                emptied.push(id);
+            }
+            solids.extend(brushes.into_iter().cloned());
         }
         if solids.is_empty() {
             return Err("select some brushes to tie to an entity".to_owned());

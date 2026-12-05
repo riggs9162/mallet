@@ -3199,6 +3199,37 @@ mod scene_update_tests {
     }
 
     #[test]
+    fn a_brush_picked_out_of_a_brush_entity_is_tied_to_its_own_entity() {
+        let (mut editor, brushes, _) = editor_with_grid();
+        editor.select([Owner::Solid(brushes[1]), Owner::Solid(brushes[2])], SelectMode::Replace);
+        let detail = editor.tie_to_new_entity("func_detail").unwrap();
+
+        editor.select([Owner::Solid(brushes[1])], SelectMode::Replace);
+        let split = editor.tie_to_new_entity("func_detail").unwrap();
+        check(&editor, "tying one brush of a brush entity");
+        let ids = |editor: &Editor, entity| -> Vec<u32> {
+            editor.entity(entity).unwrap().solids().filter_map(Solid::id).collect()
+        };
+        assert_ne!(split, detail);
+        assert_eq!(ids(&editor, split), [brushes[1]]);
+        assert_eq!(ids(&editor, detail), [brushes[2]]);
+
+        editor.select([Owner::Solid(brushes[2])], SelectMode::Replace);
+        let last = editor.tie_to_new_entity("func_detail").unwrap();
+        check(&editor, "tying the last brush of a brush entity");
+        assert_eq!(ids(&editor, last), [brushes[2]]);
+        assert!(editor.entity(detail).is_none(), "the emptied entity is removed");
+
+        editor.select([Owner::Solid(brushes[1])], SelectMode::Replace);
+        editor.tie_to_existing_entity(last).unwrap();
+        assert_eq!(ids(&editor, last), [brushes[2], brushes[1]]);
+        assert!(editor.entity(split).is_none());
+        assert!(editor.step_history(false).unwrap());
+        check(&editor, "undoing the join");
+        assert_eq!(ids(&editor, split), [brushes[1]]);
+    }
+
+    #[test]
     fn entity_keys_overlays_and_decals_update_the_scene_in_place() {
         let (mut editor, brushes, lights) = editor_with_grid();
         editor.set_key_on(&[lights[0]], "origin", "8 16 320").unwrap();
