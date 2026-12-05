@@ -10,10 +10,11 @@ struct Uniforms {
 };
 
 // How bright a surface facing `normal` is drawn: those facing up are brightest, as in
-// Hammer's shaded textured mode.
-fn facing_shade(normal: vec3<f32>) -> f32 {
+// Hammer's shaded textured mode. `least` is the weakest the shading gets whatever the view
+// asks for, for surfaces whose shape only shading shows.
+fn facing_shade(normal: vec3<f32>, least: f32) -> f32 {
     let facing = dot(normal, normalize(vec3<f32>(0.3, 0.5, 1.0)));
-    return clamp(1.0 - uniforms.shade.x * 0.5 * (1.0 - facing), 0.1, 1.0);
+    return clamp(1.0 - max(uniforms.shade.x, least) * 0.5 * (1.0 - facing), 0.1, 1.0);
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -37,7 +38,9 @@ struct FaceIn {
     @location(3) highlight: f32,
     @location(4) alpha: vec2<f32>,
     @location(5) normal: vec3<f32>,
-    // rgb: the water's tint; w: its reflectivity, zero when the face is not water.
+    // rgb: the water's tint; w: its reflectivity, zero when the face is not water. Then x
+    // is the least the face is shaded by its direction, which the untextured boxes of
+    // point entities set so they never draw as flat shapes.
     @location(7) water: vec4<f32>,
 };
 
@@ -58,7 +61,7 @@ struct FaceOut {
 // Faces are shaded by direction when the view asks for it.
 @vertex
 fn vs_face(input: FaceIn) -> FaceOut {
-    let shade = facing_shade(input.normal);
+    let shade = facing_shade(input.normal, select(0.0, input.water.x, input.water.w == 0.0));
     var out: FaceOut;
     out.clip = uniforms.view_proj * vec4<f32>(input.position, 1.0);
     out.uv = input.uv;
@@ -147,7 +150,7 @@ fn vs_model(input: ModelIn) -> FaceOut {
     let model = mat4x4<f32>(input.column0, input.column1, input.column2, input.column3);
     let world = model * vec4<f32>(input.position, 1.0);
     let normal = normalize((model * vec4<f32>(input.normal, 0.0)).xyz);
-    let shade = facing_shade(normal);
+    let shade = facing_shade(normal, 0.0);
     var out: FaceOut;
     out.clip = uniforms.view_proj * world;
     out.uv = input.uv;

@@ -3956,10 +3956,11 @@ fn triangulate(
     out: &mut Vec<FaceVertex>,
 ) {
     let color = [tint[0], tint[1], tint[2], 1.0];
-    let water = texture
-        .facts
-        .water
-        .map_or([0.0; 4], |water| [water.tint[0], water.tint[1], water.tint[2], water.reflectivity]);
+    let water = match (&face.material, texture.facts.water) {
+        (None, _) => [BOX_SHADE, 0.0, 0.0, 0.0],
+        (Some(_), Some(water)) => [water.tint[0], water.tint[1], water.tint[2], water.reflectivity],
+        (Some(_), None) => [0.0; 4],
+    };
     let normal = remap
         .map_or(face.normal, |remap| {
             remap.matrix.transform_vector3(face.normal).normalize_or(face.normal)
@@ -4085,6 +4086,10 @@ fn displacement_triangles(
         out.push(vertex(c));
     }
 }
+
+/// The least an untextured face, such as a side of a point entity's box, is shaded by its
+/// direction, so the box keeps its shape in the view that shades nothing else.
+const BOX_SHADE: f32 = 0.8;
 
 /// Floats in the view uniform the textured shaders read: the matrix, the eye, then the
 /// shading.
