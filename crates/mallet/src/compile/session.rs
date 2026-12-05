@@ -101,7 +101,7 @@ impl Editor {
     }
 
     /// The VMF the compilers read for the open map: the map itself, or its copy in the
-    /// compile folder for a `.mallet` map and for any map whose cordon is switched on,
+    /// compile folder for a `.mallet` map and for any map with a cordon in effect,
     /// since the map's own file always holds the whole map.
     pub fn compile_vmf_path(&self) -> Result<PathBuf, String> {
         let document = self.document.as_ref().ok_or("no map is open")?;
@@ -270,14 +270,14 @@ impl Editor {
             "Compiling {} with {}{}",
             context.map_name(),
             preset.name,
-            if cordoned { ", inside the cordon only" } else { "" }
+            if cordoned { ", inside the cordons only" } else { "" }
         );
         Ok(())
     }
 
     /// Writes the VMF the compilers read, when that is not the map's own file: for a
-    /// `.mallet` map, and for a map whose cordon is switched on, which is cut down to the
-    /// cordon. The copy is of the map as it is now, saved or not.
+    /// `.mallet` map, and for a map with a cordon in effect, which is cut down to its
+    /// cordons. The copy is of the map as it is now, saved or not.
     fn write_compile_copy(&self, context: &Context) -> Result<(), String> {
         let Some(document) = &self.document else {
             return Ok(());

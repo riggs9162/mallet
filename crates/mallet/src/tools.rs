@@ -1199,11 +1199,26 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "set_cordon",
-            "Set the map's cordon, Hammer's box that limits a compile to the brushes and entities that reach              inside it, sealed by six skybox brushes so the cut does not leak. While it is on, everything outside the \n             box is also hidden from the views and from picking, in the user's window too. Give \"min\" and \"max\" to place the              box and \"active\" to switch it on or off; a map without a cordon starts with a 2048 unit cube around              the origin. Undoable. get_status reports the cordon. Finish a map with the cordon off: a cordoned              compile hides leaks outside the box.",
+            "Add, change or remove one of the map's cordons, Hammer's boxes that limit a compile to the brushes and \
+             entities that reach inside one of them, sealed by skybox brushes so the cut does not leak. A map may \
+             hold several cordons, each with a name and its own switch, under one switch for all of them. While any \
+             is in effect, everything outside all of them is also hidden from the views and from picking, in the \
+             user's window too. A cordon is named by \"index\", its place in the list get_status reports; without \
+             one the call changes the picked cordon, and makes the map's first when it has none. Give \"min\" and \
+             \"max\" to place its box, \"name\" to rename it and \"active\" to switch it on or off; switching one \
+             on switches cordons on as well unless \"enabled\" says otherwise. \"add\": true makes a new cordon \
+             instead, a 2048 unit cube around the origin unless a box is given, and \"remove\": true removes one. \
+             \"enabled\" switches all cordons on or off. One undo step. Finish a map with cordons off: a cordoned \
+             compile hides leaks outside the boxes.",
             json!({
-                "active": { "type": "boolean", "description": "Whether compiles are limited to the cordon." },
+                "index": { "type": "integer", "minimum": 0, "description": "The cordon's place in the list. Omit for the picked cordon." },
+                "name": { "type": "string", "description": "The name the cordon is listed under." },
+                "active": { "type": "boolean", "description": "Whether this cordon takes part in compiles." },
                 "min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "The box's smallest corner, [x, y, z]." },
-                "max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "The box's largest corner, [x, y, z]." }
+                "max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "The box's largest corner, [x, y, z]." },
+                "add": { "type": "boolean", "description": "Add a new cordon with what is given instead of changing one." },
+                "remove": { "type": "boolean", "description": "Remove the cordon." },
+                "enabled": { "type": "boolean", "description": "Whether cordons are switched on for the map." }
             }),
             &[],
         ),
@@ -2588,32 +2603,8 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             )))
         }
         "set_cordon" => {
-            let active = optional_flag(args, "active")?;
-            let min = optional_numbers::<3>(args, "min")?;
-            let max = optional_numbers::<3>(args, "max")?;
-            if active.is_none() && min.is_none() && max.is_none() {
-                return Err("give \"active\", or \"min\" and \"max\"".to_owned());
-            }
-            if min.is_some() != max.is_some() {
-                return Err("give both \"min\" and \"max\"".to_owned());
-            }
-            let mut cordon = editor.cordon().unwrap_or_default();
-            if let (Some(min), Some(max)) = (min, max) {
-                let (a, b) = (DVec3::from_array(min), DVec3::from_array(max));
-                cordon.bounds = Bounds {
-                    min: a.min(b),
-                    max: a.max(b),
-                };
-            }
-            if let Some(active) = active {
-                cordon.active = active;
-            }
-            editor.set_cordon(cordon)?;
-            Ok(ToolResult::json(&json!({
-                "active": cordon.active,
-                "min": cordon.bounds.min.to_array(),
-                "max": cordon.bounds.max.to_array(),
-            })))
+            set_cordon(editor, args)?;
+            Ok(ToolResult::json(&cordons_status(editor)))
         }
         "center_views" => {
             editor.fit_2d();
@@ -2793,11 +2784,7 @@ fn status_json(editor: &Editor) -> Value {
             Tool::Decal => "decal",
             Tool::Cordon => "cordon",
         },
-        "cordon": editor.cordon().map(|cordon| json!({
-            "active": cordon.active,
-            "min": cordon.bounds.min.to_array(),
-            "max": cordon.bounds.max.to_array(),
-        })),
+        "cordons": cordons_status(editor),
         "clip": {
             "points": editor.clipper.points.iter().map(|point| point.to_array()).collect::<Vec<_>>(),
             "keep": match editor.clipper.keep {
@@ -4121,6 +4108,116 @@ fn leak_report(editor: &Editor) -> String {
         lines.push("The line may be out of date: the map changed after it was traced.".to_owned());
     }
     lines.join("\n")
+}
+
+/// The map's cordons as get_status and set_cordon report them.
+fn cordons_status(editor: &Editor) -> Value {
+    let set = editor.cordons();
+    json!({
+        "enabled": set.enabled,
+        "in_effect": editor.cordoned(),
+        "picked": editor.picked_cordon().map(|(index, _)| index),
+        "list": set.list.iter().enumerate().map(|(index, cordon)| json!({
+            "index": index,
+            "name": cordon.name,
+            "active": cordon.active,
+            "min": cordon.bounds.min.to_array(),
+            "max": cordon.bounds.max.to_array(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// Runs the set_cordon tool: adds, changes or removes one cordon and sets the switch
+/// for all of them, as one undo step.
+fn set_cordon(editor: &mut Editor, args: &Value) -> Result<(), String> {
+    use mallet_vmf::cordon::{Change, Cordon};
+    let index = match args.get("index") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .ok_or("\"index\" must be a whole number from 0")?,
+        ),
+    };
+    let name = optional_string(args, "name")?.map(str::trim);
+    let active = optional_flag(args, "active")?;
+    let enabled = optional_flag(args, "enabled")?;
+    let add = optional_flag(args, "add")?.unwrap_or(false);
+    let remove = optional_flag(args, "remove")?.unwrap_or(false);
+    let min = optional_numbers::<3>(args, "min")?;
+    let max = optional_numbers::<3>(args, "max")?;
+    if min.is_some() != max.is_some() {
+        return Err("give both \"min\" and \"max\"".to_owned());
+    }
+    if name.is_some_and(str::is_empty) {
+        return Err("\"name\" must not be empty".to_owned());
+    }
+    if add && (remove || index.is_some()) {
+        return Err("\"add\" makes a new cordon: leave out \"index\" and \"remove\"".to_owned());
+    }
+    let changes_one = name.is_some() || active.is_some() || min.is_some();
+    if remove && changes_one {
+        return Err("\"remove\" takes only \"index\"".to_owned());
+    }
+    if !(add || remove || changes_one || enabled.is_some()) {
+        return Err("give \"active\", \"enabled\", \"name\", \"min\" and \"max\", \"add\" or \"remove\"".to_owned());
+    }
+    let bounds = min.zip(max).map(|(min, max)| {
+        let (a, b) = (DVec3::from_array(min), DVec3::from_array(max));
+        Bounds {
+            min: a.min(b),
+            max: a.max(b),
+        }
+    });
+    let set = editor.cordons();
+    let picked = editor.picked_cordon();
+    let target = match index {
+        Some(index) if index >= set.list.len() => return Err(format!("the map has no cordon {index}")),
+        Some(index) => Some(index),
+        None => picked.as_ref().map(|(index, _)| *index),
+    };
+    let mut changes = Vec::new();
+    let mut pick = None;
+    if remove {
+        let index = target.ok_or("the map has no cordon to remove")?;
+        changes.push(Change::Remove(index));
+        let was = picked.map_or(0, |(picked, _)| picked);
+        pick = Some(if index < was { was - 1 } else { was });
+    } else if add || ((changes_one || enabled == Some(true)) && target.is_none()) {
+        let at = set.list.len();
+        let mut cordon = Cordon::default();
+        if at > 0 {
+            cordon.name = format!("{} {}", mallet_vmf::cordon::DEFAULT_NAME, at + 1);
+        }
+        if let Some(name) = name {
+            cordon.name = name.to_owned();
+        }
+        cordon.bounds = bounds.unwrap_or(cordon.bounds);
+        cordon.active = active.unwrap_or(true);
+        changes.push(Change::Add(cordon));
+        pick = Some(at);
+    } else if let (true, Some(index)) = (changes_one, target) {
+        let mut cordon = set.list[index].clone();
+        if let Some(name) = name {
+            cordon.name = name.to_owned();
+        }
+        cordon.bounds = bounds.unwrap_or(cordon.bounds);
+        cordon.active = active.unwrap_or(cordon.active);
+        changes.push(Change::Set(index, cordon));
+    }
+    let first = set.list.is_empty() && !remove;
+    match enabled {
+        Some(enabled) => changes.push(Change::Enable(enabled)),
+        None if active == Some(true) || first => changes.push(Change::Enable(true)),
+        None => {}
+    }
+    editor.change_cordons(&changes)?;
+    if let Some(pick) = pick {
+        editor.cordon_picked = pick;
+        editor.cordon_preview = None;
+    }
+    Ok(())
 }
 
 fn optional_string<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, String> {

@@ -258,13 +258,13 @@ impl MalletApp {
                 let cordon_toggles = [
                     (
                         icon::BOUNDING_BOX,
-                        "Cordon: compile only what reaches inside the cordon box",
+                        "Cordon: compile only what reaches inside the cordons that are switched on",
                         Action::ToggleCordon,
-                        editor.cordon().is_some_and(|cordon| cordon.active),
+                        editor.cordons().enabled,
                     ),
                     (
                         icon::CROP,
-                        "Cordon tool: draw, move and resize the cordon box in the 2D views",
+                        "Cordon tool: draw, move and resize the picked cordon in the 2D views, click another to pick it",
                         Action::CordonTool,
                         editor.tool == Tool::Cordon,
                     ),

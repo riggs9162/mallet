@@ -307,8 +307,9 @@ pub struct Overlay {
     pub cloning: bool,
     /// The block tool's box, waiting for Enter.
     pub block: Option<Bounds>,
-    /// The map's cordon, while it is switched on or the Cordon tool is editing it.
-    pub cordon: Option<mallet_vmf::cordon::Cordon>,
+    /// The boxes of the map's cordons: the ones in effect, or all of them while the
+    /// Cordon tool is editing.
+    pub cordons: Vec<CordonOutline>,
     /// A selection rectangle being dragged in one 2D view, as two world corners.
     pub marquee: Option<(Axis2D, DVec2, DVec2)>,
     /// The box that gets resize handles in the 2D views: the selection or the pending block.
@@ -873,9 +874,10 @@ pub struct WireMesh {
 #[derive(Default)]
 pub struct Scene {
     pub meshes: Vec<WireMesh>,
-    /// The map's cordon while it is switched on. Brushes and entities outside it have no
-    /// mesh, so they are neither drawn nor picked, as in Hammer.
-    pub cordon: Option<Bounds>,
+    /// The boxes of the map's cordons that are in effect. While there are any, brushes
+    /// and entities outside all of them have no mesh, so they are neither drawn nor
+    /// picked, as in Hammer.
+    pub cordon: Vec<Bounds>,
     /// Changes whenever the geometry changes, so renderers know when to rebuild cached
     /// buffers.
     pub geometry_generation: u64,
@@ -975,15 +977,16 @@ impl Scene {
     /// Overlays and decals also get their picture, cut to the brush faces it lies on;
     /// `decals` gives the size of each decal texture.
     pub fn build(vmf: &Vmf, models: &ModelCache, game_data: Option<&GameData>, decals: &DecalSizes) -> Self {
-        Self::build_within(vmf, None, models, game_data, decals)
+        Self::build_within(vmf, Vec::new(), models, game_data, decals)
     }
 
-    /// Builds the scene as [`Scene::build`] does, leaving out what is outside `cordon`:
-    /// the brushes and entities a cordoned compile would leave out too. Hammer hides
-    /// them the same way while the cordon is switched on.
+    /// Builds the scene as [`Scene::build`] does, leaving out what is outside every box
+    /// of `cordon`: the brushes and entities a cordoned compile would leave out too.
+    /// Hammer hides them the same way while cordons are switched on. No boxes leaves
+    /// nothing out.
     pub fn build_within(
         vmf: &Vmf,
-        cordon: Option<Bounds>,
+        cordon: Vec<Bounds>,
         models: &ModelCache,
         game_data: Option<&GameData>,
         decals: &DecalSizes,
@@ -1237,7 +1240,7 @@ impl Scene {
         if !self.patches(touched) {
             return false;
         }
-        let whole_entities = self.cordon.map(|_| with_brush_owners(vmf, touched));
+        let whole_entities = (!self.cordon.is_empty()).then(|| with_brush_owners(vmf, touched));
         let touched = whole_entities.as_ref().unwrap_or(touched);
         let instances: HashSet<u32> = touched
             .entities
@@ -1378,10 +1381,10 @@ impl Scene {
                 stale.push((None, Some(entity)));
             }
         }
-        let cordon = self.cordon;
+        let cordon = self.cordon.clone();
         let pictured = |entity: &&Entity| {
             (is_overlay(entity) || is_decal(entity))
-                && cordon.is_none_or(|cordon| mallet_vmf::cordon::entity_reaches(entity, &cordon))
+                && (cordon.is_empty() || mallet_vmf::cordon::entity_reaches(entity, &cordon))
         };
         let by_side = stale
             .iter()
@@ -1413,15 +1416,13 @@ impl Scene {
     /// Whether the views show a world brush: always without a cordon, and with one when
     /// the brush reaches into it.
     fn shows_solid(&self, solid: &Solid) -> bool {
-        self.cordon
-            .is_none_or(|cordon| mallet_vmf::cordon::solid_reaches(solid, &cordon))
+        self.cordon.is_empty() || mallet_vmf::cordon::solid_reaches(solid, &self.cordon)
     }
 
     /// Whether the views show an entity other than the world: always without a cordon,
     /// and with one when a cordoned compile would keep it.
     pub fn shows_entity(&self, entity: &Entity) -> bool {
-        self.cordon
-            .is_none_or(|cordon| mallet_vmf::cordon::entity_reaches(entity, &cordon))
+        self.cordon.is_empty() || mallet_vmf::cordon::entity_reaches(entity, &self.cordon)
     }
 
     /// Whether the views show a brush of `entity`: a world brush by itself, any other
@@ -2981,10 +2982,25 @@ fn decal_mesh(
 pub const CORDON_COLOR: Color32 = Color32::from_rgb(255, 64, 32);
 /// The colour of a cordon that is switched off, shown while the Cordon tool edits it.
 pub const CORDON_OFF_COLOR: Color32 = Color32::from_rgb(140, 70, 56);
+/// The colour of the cordon the Cordon tool is editing.
+pub const CORDON_PICKED_COLOR: Color32 = Color32::from_rgb(255, 200, 64);
 
-/// The colour the views draw a cordon in.
-pub fn cordon_color(cordon: &mallet_vmf::cordon::Cordon) -> Color32 {
-    if cordon.active {
+/// One cordon box as the views draw it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CordonOutline {
+    /// The box.
+    pub bounds: Bounds,
+    /// Whether the box limits compiles: its cordon and the map's cordons are switched on.
+    pub active: bool,
+    /// Whether this is the box the Cordon tool is editing.
+    pub picked: bool,
+}
+
+/// The colour the views draw a cordon box in.
+pub fn cordon_color(cordon: &CordonOutline) -> Color32 {
+    if cordon.picked {
+        CORDON_PICKED_COLOR
+    } else if cordon.active {
         CORDON_COLOR
     } else {
         CORDON_OFF_COLOR

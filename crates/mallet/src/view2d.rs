@@ -365,7 +365,7 @@ impl View2D {
         if let Some(block) = &overlay.block {
             self.draw_edges(canvas, rect, &box_edges(block), None, style.tool);
         }
-        if let Some(cordon) = &overlay.cordon {
+        for cordon in &overlay.cordons {
             self.draw_edges(canvas, rect, &box_edges(&cordon.bounds), None, cordon_color(cordon));
         }
         if let Some(point) = overlay.entity {

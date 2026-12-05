@@ -1427,7 +1427,7 @@ impl Renderer3D {
         if let Some(block) = &overlay.block {
             push_edges(&mut outline, &box_edges(block), None, look.tool);
         }
-        if let Some(cordon) = &overlay.cordon {
+        for cordon in &overlay.cordons {
             push_edges(&mut outline, &box_edges(&cordon.bounds), None, cordon_color(cordon));
         }
         if let Some(point) = overlay.entity {
@@ -2380,7 +2380,7 @@ impl Renderer3D {
         if let Some(block) = &overlay.block {
             push_edges(&mut tools, &box_edges(block), None, look.tool);
         }
-        if let Some(cordon) = &overlay.cordon {
+        for cordon in &overlay.cordons {
             push_edges(&mut tools, &box_edges(&cordon.bounds), None, cordon_color(cordon));
         }
         if let Some(point) = overlay.entity {

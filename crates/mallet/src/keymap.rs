@@ -63,7 +63,7 @@ pub enum Action {
     MagnifyTool,
     /// Switch to the Cordon tool, Hammer's Edit Cordon Bounds.
     CordonTool,
-    /// Switch the map's cordon on or off, as Hammer's Toggle Cordon State does.
+    /// Switch the map's cordons on or off, as Hammer's Toggle Cordon State does.
     ToggleCordon,
     /// With the Camera tool, show the previous camera.
     PreviousCamera,

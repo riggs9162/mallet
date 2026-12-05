@@ -244,9 +244,9 @@ impl Document {
         write_file(path, &bytes, false)
     }
 
-    /// Whether the map's cordon is switched on, so a compile takes only part of it.
+    /// Whether a cordon is in effect, so a compile takes only part of the map.
     pub fn cordoned(&self) -> bool {
-        mallet_vmf::cordon::cordon(&self.vmf).is_some_and(|cordon| cordon.active)
+        !mallet_vmf::cordon::active_boxes(&self.vmf).is_empty()
     }
 
     /// Writes a copy like [`Document::export`] and waits until it has reached the disk,

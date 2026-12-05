@@ -699,7 +699,7 @@ impl MalletApp {
                     let half = editor.config.transform.half_grid_snap;
                     menu_toggle(ui, keymap, "Snap to Half Grid", half, Action::ToggleHalfGridSnap, &mut chosen);
                     menu_toggle(ui, keymap, "Show Grid", editor.show_grid, Action::ToggleShowGrid, &mut chosen);
-                    let cordoned = editor.cordon().is_some_and(|cordon| cordon.active);
+                    let cordoned = editor.cordons().enabled;
                     menu_toggle(ui, keymap, "Cordon", cordoned, Action::ToggleCordon, &mut chosen);
                     let wires = editor.config.view.model_wireframes;
                     menu_toggle(ui, keymap, "Model Wireframes in 2D", wires, Action::ToggleModelWireframes, &mut chosen);
@@ -1982,6 +1982,22 @@ impl MalletApp {
         show_texture(render_state, &mut self.slot_textures[slot], view, recreated)
     }
 
+    /// With the Cordon tool, a press that misses the picked cordon's box and handles
+    /// picks the cordon it lands in instead, so the drag that follows moves that one.
+    fn pick_cordon_under(view: &View2D, rect: Rect, origin: Pos2, editor: &mut Editor) {
+        if editor.tool != Tool::Cordon {
+            return;
+        }
+        let start = view.to_world(rect, origin);
+        let mode = editor.display_overlay().handle_mode;
+        let on_picked = editor.handle_box().is_some_and(|bounds| {
+            view.hit_handle(rect, &bounds, origin, mode).is_some() || box_contains(view.axis, &bounds, start)
+        });
+        if !on_picked {
+            editor.pick_cordon_at(view.axis, start);
+        }
+    }
+
     /// Chooses the drag that a left-button press at `origin` starts with the active tool:
     /// resizing from a handle, moving from inside the box, or starting a new marquee or block.
     /// With the selection tool, Ctrl always starts a marquee that toggles what it touches,
@@ -2244,6 +2260,7 @@ impl MalletApp {
         }
         let gesture = self.gesture_2d(index, response, pointer);
         if let Some(origin) = gesture.started {
+            Self::pick_cordon_under(view, rect, origin, editor);
             let drag = Self::begin_drag(index, view, rect, origin, editor, pointer.modifiers);
             if let Drag::Move { .. } = drag {
                 let pressed = view.axis.lift(view.to_world(rect, origin));
@@ -2266,6 +2283,9 @@ impl MalletApp {
         }
 
         let Some(drag) = self.drag.filter(|drag| drag.view() == index) else {
+            if let (true, Tool::Cordon, Some(position)) = (gesture.clicked, editor.tool, pointer.position) {
+                Self::pick_cordon_under(view, rect, position, editor);
+            }
             if gesture.clicked && editor.tool == Tool::Select {
                 if let Some(position) = pointer.position {
                     let tolerance = pick_tolerance(editor) / view.scale;
@@ -3516,7 +3536,7 @@ fn run(action: Action, editor: &mut Editor) {
         }
         Action::CordonTool => {
             editor.set_tool(Tool::Cordon);
-            editor.message = "Cordon tool: drag in a 2D view to draw the cordon, drag its handles to resize it or its inside to move it"
+            editor.message = "Cordon tool: drag the picked cordon's handles to resize it or its inside to move it, click another cordon to pick it, drag elsewhere to redraw it"
                 .to_owned();
         }
         Action::ToggleCordon => report(editor.toggle_cordon(), editor),

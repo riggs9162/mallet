@@ -618,7 +618,7 @@ impl Camera3D {
         if let Some(block) = &overlay.block {
             draw_edges(canvas, &box_edges(block), None, style.tool);
         }
-        if let Some(cordon) = &overlay.cordon {
+        for cordon in &overlay.cordons {
             draw_edges(canvas, &box_edges(&cordon.bounds), None, cordon_color(cordon));
         }
         draw_edges(canvas, &overlay.agent_camera, None, AGENT_CAMERA_COLOR);

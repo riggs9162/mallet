@@ -162,14 +162,14 @@ pub enum Tool {
     Overlay,
     /// Hammer's Decal tool (Shift+D): place decals on brush faces.
     Decal,
-    /// Hammer's Edit Cordon Bounds, on Shift+K in Mallet: draw, move and resize the map's
-    /// cordon in the 2D views.
+    /// Hammer's Edit Cordon Bounds, on Shift+K in Mallet: draw, move and resize the picked
+    /// one of the map's cordons in the 2D views.
     Cordon,
 }
 
-/// The instance entities of `vmf` inside `cordon`, by id: the ones whose contents the
-/// views show while the cordon is switched on.
-fn instances_within(vmf: &Vmf, cordon: &Bounds) -> HashSet<u32> {
+/// The instance entities of `vmf` inside one of the `cordon` boxes, by id: the ones whose
+/// contents the views show while cordons are switched on.
+fn instances_within(vmf: &Vmf, cordon: &[Bounds]) -> HashSet<u32> {
     vmf.entities()
         .filter(|entity| mallet_vmf::instance::is_instance(entity))
         .filter(|entity| mallet_vmf::cordon::entity_reaches(entity, cordon))
@@ -465,9 +465,13 @@ pub struct Editor {
     pub pick_mode: PickMode,
     /// Tool previews drawn over the map.
     pub overlay: Overlay,
-    /// The box a Cordon tool drag is making, until the drag ends and it becomes the
-    /// map's cordon.
+    /// The box a Cordon tool drag is making, until the drag ends and it becomes the box
+    /// of the picked cordon.
     pub cordon_preview: Option<Bounds>,
+    /// Which of the map's cordons the Cordon tool edits, by its place in the list. Undo
+    /// and other maps can leave it past the end, so it is read through
+    /// [`Editor::picked_cordon`].
+    pub cordon_picked: usize,
     /// Material applied to new brushes.
     pub material: String,
     /// Synthetic input waiting to be fed to the window, one entry per frame.
@@ -666,6 +670,7 @@ impl Default for Editor {
             message: "Open a map with File > Open or drop a .vmf or .mallet onto the window.".to_owned(),
             tool: Tool::Select,
             cordon_preview: None,
+            cordon_picked: 0,
             entity_class: ENTITY_CLASSES[0].to_owned(),
             block_shape: mallet_vmf::primitive::Shape::Block,
             block_faces: DEFAULT_FACES,
@@ -1280,14 +1285,13 @@ impl Editor {
     /// Builds the scene of `document`, with what its instances place: their maps are read
     /// and their models and decal textures loaded as the map's own are.
     fn build_scene(&mut self, document: &Document) -> Scene {
-        let cordon = mallet_vmf::cordon::active_bounds(&document.vmf);
-        let placed = match cordon {
-            Some(cordon) => {
-                let inside = instances_within(&document.vmf, &cordon);
-                self.instances
-                    .place_some(&document.vmf, document.path.as_deref(), &inside)
-            }
-            None => self.instances.place_all(&document.vmf, document.path.as_deref()),
+        let cordon = mallet_vmf::cordon::active_boxes(&document.vmf);
+        let placed = if cordon.is_empty() {
+            self.instances.place_all(&document.vmf, document.path.as_deref())
+        } else {
+            let inside = instances_within(&document.vmf, &cordon);
+            self.instances
+                .place_some(&document.vmf, document.path.as_deref(), &inside)
         };
         self.ensure_models(document.vmf.entities().chain(placed.entities()));
         self.ensure_decal_sizes(document.vmf.entities().chain(placed.entities()));
@@ -1796,7 +1800,7 @@ impl Editor {
     pub fn handle_box(&self) -> Option<Bounds> {
         match self.tool {
             Tool::Block => self.overlay.block,
-            Tool::Cordon => self.shown_cordon().map(|cordon| cordon.bounds),
+            Tool::Cordon => self.cordon_box(),
             Tool::Entity
             | Tool::Texture
             | Tool::Clip
@@ -1833,7 +1837,7 @@ impl Editor {
         };
         Overlay {
             handles: self.handle_box(),
-            cordon: self.shown_cordon(),
+            cordons: self.shown_cordons(),
             handle_mode,
             agent_camera: self.agent_camera_marker(),
             view_camera: self.view_camera_preview(),
