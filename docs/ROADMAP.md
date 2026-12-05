@@ -278,7 +278,7 @@ left. See the [README](../README.md) for how each one works.
 - Face Edit sheet with Hammer++'s UV vector editing and hotspot texturing, Apply Nodraw, random shift, justify, smoothing groups and Replace Textures.
 - Texture browser over every mounted game and addon, with Hammer's filters, keywords, Mark and Replace.
 - Prop models in 3D and 2D, placed by `origin`, `angles` and `modelscale`.
-- Hammer++'s 3D Lighting Preview, with per-luxel lighting, shadows, the 2D and 3D skybox, fog, glows and light helpers.
+- Hammer++'s 3D Lighting Preview, with per-luxel lighting, shadows, the 2D and 3D skybox, fog, glows, light helpers and the highlights and reflections of `$phong` and `$envmap` models.
 - A sound preview at the 3D camera: soundscapes chosen and played by the game's rules, and the ambient generics that play from the start.
 - CompilePal-style compile window with presets, a separate thread, a Problems tab, SourceCubemap and leak lines (Load and Unload Pointfile).
 - A Pack content compile step that finds the custom materials, models, sounds, particles and scripts a map uses and puts them into the BSP with BSPZip, as CompilePal's PACK step does.

@@ -1042,7 +1042,14 @@ changes, never for selection changes or camera moves:
   before a material is read (`settle_conditions`), as the material system settles them on
   a PC with a modern graphics card: sRGB blending, HDR and the highest GPU level hold,
   console and unknown conditions do not, and a key whose condition holds replaces the
-  plain one.
+  plain one. The keys of a fallback block named for DirectX levels, such as `>=dx90_20b`,
+  replace the material's own when the highest level is among them, so a material that
+  only names its `$basetexture` there still has one.
+- Models multiply their texture by their material's `$color2` (and `$color`), read as a
+  colour on screen, in the textured view and the lighting preview alike; with
+  `$blendtintbybasealpha` only as far as the texture's alpha says. The colour is part of
+  the material uniform, which the model shaders read. A `$selfillum` material with a
+  `$selfillummask` does not glow, as the editor does not load that mask.
 - Materials carry their alpha mode from the VMT: `$alphatest` faces are cut out in the
   shader at `$alphatestreference`, and `$translucent` faces (or `$alpha` below 1) are kept
   out of the chunks, sorted back to front each frame and blended without writing depth.
@@ -1268,6 +1275,22 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   array. Both load on worker threads.
 - Self-illuminated materials glow by their alpha, texture light materials glow in their
   light's colour, and the result is exposed, clamped or tone mapped and fogged.
+- Models shine as `VertexLitGeneric` materials do in the game, following the public SDK's
+  `skin_ps20b.fxc`, `common_vertexlitgeneric_dx9.h` and
+  `vertexlit_and_unlit_generic_ps2x.fxc`. `mallet_content` reads the `$phong`, `$rimlight`
+  and `$envmap` keys into a material's `Gloss`, and loads `$bumpmap` and the gloss mask
+  (`$phongexponenttexture` with `$phong`, otherwise `$envmapmask`) beside the base
+  texture; every material's bind group has both, with a flat bump map and a white mask
+  for materials without. Models carry no tangents, so the shader works a bump map's
+  frame out from screen-space derivatives. The light loop returns, besides the scattered
+  light, each light's highlight and rim term and the light arriving along the mirrored
+  view direction, all from the one shadow lookup. Highlights take the engine's exponent
+  (1 to 150 from the mask's red when `$phongexponent` is not set), Fresnel ranges, boost,
+  tint and mask, and `$phong` materials scatter light by the squared half Lambert term.
+  The editor has no cubemaps: a reflection is the light arriving along the mirrored
+  direction, as bright as surroundings that reflect two fifths of it, then masked, tinted
+  and given `$envmapcontrast` and `$envmapsaturation` as the shader does. Brushes and
+  baked luxels are left as they were.
 - Glows, spotlight beams and light helpers (reach spheres, cones, frusta and sun arrows)
   are built each frame around the camera. Sprites are drawn as in the textured view,
   fogged, exposed and scaled by `HDRColorScale`.
