@@ -26,7 +26,7 @@ use crate::face_pick::PickMode;
 use crate::faces::{FaceChange, FaceInfo, FaceValues};
 use crate::input::{self, InputFrame};
 use crate::mcp::ToolResult;
-use crate::editor::{PropperOptions, PropperOrigin};
+use crate::editor::{PropperOptions, PropperOrigin, PropperSkin, PropperSwap};
 use crate::gltf_export::{GltfOptions, GltfOrigin};
 use crate::prop_brushes::{PropBrushOptions, PropShape};
 use mallet_vmf::texture::Justify;
@@ -344,7 +344,13 @@ fn editor_definitions() -> Value {
                 "create_entity": { "type": "boolean" },
                 "move_to_visgroup": { "type": "boolean", "description": "False deletes the geometry once the model has taken its place." },
                 "cast_texture_shadows": { "type": "boolean" },
-                "displacement_collision": { "type": "boolean" }
+                "displacement_collision": { "type": "boolean" },
+                "keep_lods": { "type": "boolean", "description": "Keep the levels of detail of the props that go into the model. Default true." },
+                "skins": {
+                    "type": "array",
+                    "description": "The model's extra skins, after the one it is built with: each an object from a material the model uses to the material that skin shows instead, such as {\"brick/brickfloor001a\": \"brick/brickwall001a\"}.",
+                    "items": { "type": "object", "additionalProperties": { "type": "string" } }
+                }
             }),
             &["model"],
         ),
@@ -2315,6 +2321,24 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             flag("move_to_visgroup", &mut options.move_to_visgroup)?;
             flag("cast_texture_shadows", &mut options.cast_texture_shadows)?;
             flag("displacement_collision", &mut options.displacement_collision)?;
+            flag("keep_lods", &mut options.keep_lods)?;
+            if let Some(skins) = args.get("skins").filter(|skins| !skins.is_null()) {
+                let wrong = "\"skins\" must be an array of objects from material to material";
+                for skin in skins.as_array().ok_or(wrong)? {
+                    let swaps = skin
+                        .as_object()
+                        .ok_or(wrong)?
+                        .iter()
+                        .map(|(from, to)| {
+                            Ok(PropperSwap {
+                                from: from.clone(),
+                                to: to.as_str().ok_or(wrong)?.to_owned(),
+                            })
+                        })
+                        .collect::<Result<Vec<_>, String>>()?;
+                    options.skins.push(PropperSkin { swaps });
+                }
+            }
             if let Some(scale) = optional_numbers::<3>(args, "scale")? {
                 options.scale = scale;
             }
@@ -2337,6 +2361,8 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                         "qc": model.qc.display().to_string(),
                         "triangles": model.triangles,
                         "collision_pieces": model.collision_pieces,
+                        "lods": model.lods,
+                        "skins": model.skins,
                     })
                 })
                 .collect();
