@@ -193,7 +193,11 @@ their own threads. `MapSounds::read` lists the named entities once (`Named`) ins
 searching the map for every name a sound points at, which on a city map with a few
 hundred soundscapes and ambient sounds took a second per edit, and a `light_dynamic`'s
 trace measures only the brushes its line meets. A 3D drag applies an edit on every frame
-it moves, so everything a patch does is paid once per frame of the drag.
+it moves, so everything a patch does is paid once per frame of the drag. For the same
+reason `Editor::update_scene` only tells the logic index (`logic::map_changed`) to work the
+map's outputs out again when `Touched::wiring` says the edit could change them: with Show
+Connections on and an entity selected, every step of a drag used to read the outputs of
+every entity in the map.
 
 `app/instance_browser.rs` lists the maps an instance can place. On another thread it walks
 the open map's folder and every `instances` folder beside it or above it, a few levels
@@ -1134,7 +1138,9 @@ changes, never for selection changes or camera moves:
   one is drawn again over the gap, and the new ones are added. Lines are opaque and drawn
   without blending, so the result is the same image a full draw gives.
   `ModelWires::still_key` changes only when the standing placements themselves do, so an
-  edit to a brush leaves the image alone.
+  edit to a brush leaves the image alone. `ModelWires::edges_version` changes when a
+  model's edges are made again, as after the model was loaded again, and the image is
+  then drawn in full.
 - `rebuild_cells` gathers and uploads the map's translucent faces again only when one of
   the rebuilt chunks has or had some.
 - Props are instanced: each model is uploaded once, and every frame the props whose
