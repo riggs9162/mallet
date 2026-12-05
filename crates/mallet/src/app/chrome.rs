@@ -117,7 +117,7 @@ impl MalletApp {
                     &[
                         (
                             icon::SUBTRACT_SQUARE,
-                            "Carve: cut the selected brushes' shape out of the brushes they overlap",
+                            "Carve: cut the selected brushes' shape out of the brushes they overlap, or holes that fit the selected props",
                             Action::Carve,
                         ),
                         (icon::SELECTION, "Group the selected objects", Action::Group),

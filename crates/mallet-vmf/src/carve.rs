@@ -2,9 +2,10 @@
 
 use glam::DVec3;
 
-use crate::build::plane_points;
+use crate::build::{convex_solid, plane_points};
 use crate::clip::{half, ClipError};
-use crate::geometry::{faces_bounds, solid_faces, Bounds, Plane, EPSILON};
+use crate::geometry::{solid_faces, Plane, EPSILON};
+use crate::hull::convex_hull;
 use crate::{IdAllocator, Solid};
 
 /// Cuts the space `carver` fills out of `target`. See [`Carver::carve`]; to carve many
@@ -20,7 +21,65 @@ pub fn carve_solid(target: &Solid, carver: &Solid, ids: &mut IdAllocator) -> Res
 #[derive(Clone, Debug)]
 pub struct Carver {
     faces: Vec<CarverFace>,
-    bounds: Bounds,
+    frame: Frame,
+}
+
+/// The box a carver fits in. It runs along the world's axes, except around a carver that
+/// is itself a box turned off them, which it matches, so the slabs cut around that carver
+/// follow it.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    /// The unit directions of the box's edges, at right angles to each other.
+    axes: [DVec3; 3],
+    /// The lowest and highest reach of the carver along each of `axes`.
+    low: DVec3,
+    high: DVec3,
+}
+
+impl Frame {
+    /// The box along `axes` around `points`.
+    fn around(axes: [DVec3; 3], points: &[DVec3]) -> Self {
+        let mut low = DVec3::INFINITY;
+        let mut high = DVec3::NEG_INFINITY;
+        for point in points {
+            let along = DVec3::from_array(axes.map(|axis| axis.dot(*point)));
+            low = low.min(along);
+            high = high.max(along);
+        }
+        Self { axes, low, high }
+    }
+
+    /// The box around a carver with these face `normals`, corner `points` and `volume`:
+    /// along the world's axes, unless the carver is a box turned off them, which fills a
+    /// box along two of its own faces.
+    fn fitting(normals: &[DVec3], points: &[DVec3], volume: f64) -> Self {
+        let world = Self::around([DVec3::X, DVec3::Y, DVec3::Z], points);
+        if normals.len() != 6 || world.volume() <= volume * 1.001 {
+            return world;
+        }
+        for (index, first) in normals.iter().enumerate() {
+            for second in &normals[index + 1..] {
+                if first.dot(*second).abs() > 1e-6 {
+                    continue;
+                }
+                let turned = Self::around([*first, *second, first.cross(*second).normalize()], points);
+                if turned.volume() <= volume * 1.001 {
+                    return turned;
+                }
+            }
+        }
+        world
+    }
+
+    fn volume(&self) -> f64 {
+        let size = self.high - self.low;
+        size.x * size.y * size.z
+    }
+
+    fn center(&self) -> DVec3 {
+        let middle = (self.low + self.high) * 0.5;
+        self.axes[0] * middle.x + self.axes[1] * middle.y + self.axes[2] * middle.z
+    }
 }
 
 /// One face of a [`Carver`].
@@ -28,17 +87,47 @@ pub struct Carver {
 struct CarverFace {
     plane: Plane,
     points: [DVec3; 3],
-    material: String,
+    /// What new faces lying on this face are given; `None` for the material of the brush
+    /// being cut.
+    material: Option<String>,
 }
+
+/// The most sides a carver built from loose points gets; curved shapes are flattened to
+/// fit.
+const MAX_POINT_SIDES: usize = 32;
+
+/// How far, in units, a cut carried through a brush goes on past its far side, so that no
+/// skin is left there.
+const THROUGH_MARGIN: f64 = 1.0;
 
 impl Carver {
     /// Prepares a brush for carving. `None` when it encloses no volume.
     pub fn new(solid: &Solid) -> Option<Self> {
+        Self::prepare(solid, true)
+    }
+
+    /// Prepares a brush for carving whose own materials are left behind: the faces it cuts
+    /// take the material most sides of the brush being cut use. `None` when it encloses no
+    /// volume.
+    pub fn plain(solid: &Solid) -> Option<Self> {
+        Self::prepare(solid, false)
+    }
+
+    /// A carver shaped like the convex hull of `points`, for cutting with a shape that is
+    /// no brush of the map, such as a prop's box. Like [`Carver::plain`], it leaves the cut
+    /// brushes their own material. `None` when the points enclose no volume.
+    pub fn from_points(points: &[DVec3], ids: &mut IdAllocator) -> Option<Self> {
+        let hull = convex_hull(points)?;
+        let planes = hull.brush_planes(MAX_POINT_SIDES);
+        let solid = convex_solid(&planes, hull.center(), "", ids)?;
+        Self::plain(&solid)
+    }
+
+    fn prepare(solid: &Solid, materials: bool) -> Option<Self> {
         let faces = solid_faces(solid);
         if faces.len() < 4 {
             return None;
         }
-        let bounds = faces_bounds(&faces);
         let sides: Vec<_> = solid.sides().collect();
         let mut prepared: Vec<CarverFace> = Vec::with_capacity(faces.len());
         for face in &faces {
@@ -49,17 +138,23 @@ impl Carver {
             prepared.push(CarverFace {
                 plane: face.plane,
                 points: side.plane,
-                material: side.material.clone(),
+                material: materials.then(|| side.material.clone()),
             });
         }
-        Some(Self { faces: prepared, bounds })
+        let normals: Vec<DVec3> = prepared.iter().map(|face| face.plane.normal).collect();
+        let points: Vec<DVec3> = faces.iter().flat_map(|face| face.vertices.iter().copied()).collect();
+        Some(Self {
+            faces: prepared,
+            frame: Frame::fitting(&normals, &points, volume(solid)),
+        })
     }
 
     /// Cuts the space the carver fills out of `target`, keeping the rest as a few
     /// well-shaped convex pieces instead of the long slivers Hammer's Carve leaves.
     ///
-    /// The target is first cut along the sides of the carver's bounding box, so whatever
-    /// lies beyond the box stays in up to six plain slabs. What is left inside the box is
+    /// The target is first cut along the sides of the box around the carver, which is
+    /// turned with a carver that is turned off the world's axes, so whatever lies beyond
+    /// the box stays in up to six plain slabs. What is left inside the box is
     /// shared out between the carver's faces: each point goes to the face it lies furthest
     /// in front of. That gives every face at most one piece, bounded by the face itself and
     /// by the planes halfway between it and its neighbours, which run out from the carver's
@@ -77,11 +172,14 @@ impl Carver {
         if target_faces.len() < 4 {
             return Ok(None);
         }
-        let bounds = self.bounds;
-        let target_bounds = faces_bounds(&target_faces);
+        let frame = self.frame;
+        let target_points: Vec<DVec3> = target_faces
+            .iter()
+            .flat_map(|face| face.vertices.iter().copied())
+            .collect();
+        let reach = Frame::around(frame.axes, &target_points);
         let apart = (0..3).any(|axis| {
-            bounds.min[axis] >= target_bounds.max[axis] - EPSILON
-                || target_bounds.min[axis] >= bounds.max[axis] - EPSILON
+            frame.low[axis] >= reach.high[axis] - EPSILON || reach.low[axis] >= frame.high[axis] - EPSILON
         });
         if apart {
             return Ok(None);
@@ -90,14 +188,15 @@ impl Carver {
             return Err(ClipError::Displacement);
         }
         let fill = main_material(target);
-        let center = bounds.center();
+        let center = frame.center();
         let mut remaining = target.clone();
         let mut pieces = Vec::new();
         for axis in 0..3 {
-            for (sign, edge) in [(-1.0, bounds.min[axis]), (1.0, bounds.max[axis])] {
-                let mut normal = DVec3::ZERO;
-                normal[axis] = sign;
-                let plane = Plane { normal, dist: sign * edge };
+            for (sign, edge) in [(-1.0, frame.low[axis]), (1.0, frame.high[axis])] {
+                let plane = Plane {
+                    normal: frame.axes[axis] * sign,
+                    dist: sign * edge,
+                };
                 if !crosses(&remaining, &plane) {
                     continue;
                 }
@@ -105,7 +204,8 @@ impl Carver {
                     .faces
                     .iter()
                     .find(|face| same_plane(&face.plane, &plane))
-                    .map_or(fill.as_str(), |face| face.material.as_str());
+                    .and_then(|face| face.material.as_deref())
+                    .unwrap_or(fill.as_str());
                 let points = plane_points(&plane, center);
                 let [a, b, c] = points;
                 let outside = half(&remaining, [c, b, a], material, ids);
@@ -130,7 +230,7 @@ impl Carver {
     /// with `fill` on the cuts between it and its neighbours' parts.
     fn region(&self, face: &CarverFace, remaining: &Solid, fill: &str, ids: &mut IdAllocator) -> Option<Solid> {
         let [a, b, c] = face.points;
-        let mut piece = keep_behind(remaining, [c, b, a], &face.material, ids)?;
+        let mut piece = keep_behind(remaining, [c, b, a], face.material.as_deref().unwrap_or(fill), ids)?;
         let mut piece_corners = corners(&piece);
         let mut others: Vec<&CarverFace> =
             self.faces.iter().filter(|other| !std::ptr::eq(*other, face)).collect();
@@ -146,11 +246,57 @@ impl Carver {
             if lowest >= -EPSILON {
                 return None;
             }
-            piece = half(&piece, plane_points(&between, self.bounds.center()), fill, ids)?;
+            piece = half(&piece, plane_points(&between, self.frame.center()), fill, ids)?;
             piece_corners = corners(&piece);
         }
         Some(piece)
     }
+}
+
+/// Stretches convex `shapes`, each given by its corner points, until together they pass
+/// right through `target`, so that carving with them leaves a hole and not a pocket: a
+/// door a few units deep opens a doorway in the thicker wall around it.
+///
+/// They are stretched along the direction in which the brush is thinnest, taken from its
+/// faces: through a wall, or down through a floor. Shapes that already reach both sides
+/// come back as they are, and so do all of them when either side lies more than `reach`
+/// units away, as inside a large block.
+pub fn through_points(shapes: &[Vec<DVec3>], target: &Solid, reach: f64) -> Vec<Vec<DVec3>> {
+    let faces = solid_faces(target);
+    let target_points: Vec<DVec3> = faces.iter().flat_map(|face| face.vertices.iter().copied()).collect();
+    let along = |points: &[DVec3], normal: DVec3| {
+        range(points, &Plane { normal, dist: 0.0 })
+    };
+    let thinnest = faces
+        .iter()
+        .map(|face| {
+            let (low, high) = along(&target_points, face.plane.normal);
+            (face.plane.normal, low, high)
+        })
+        .min_by(|a, b| (a.2 - a.1).total_cmp(&(b.2 - b.1)));
+    let Some((normal, low, high)) = thinnest else {
+        return shapes.to_vec();
+    };
+    let shape_points: Vec<DVec3> = shapes.iter().flatten().copied().collect();
+    let (shape_low, shape_high) = along(&shape_points, normal);
+    let before = shape_low - low;
+    let after = high - shape_high;
+    if before > reach || after > reach || (before <= 0.0 && after <= 0.0) {
+        return shapes.to_vec();
+    }
+    shapes
+        .iter()
+        .map(|points| {
+            let mut stretched = points.clone();
+            if before > 0.0 {
+                stretched.extend(points.iter().map(|point| *point - normal * (before + THROUGH_MARGIN)));
+            }
+            if after > 0.0 {
+                stretched.extend(points.iter().map(|point| *point + normal * (after + THROUGH_MARGIN)));
+            }
+            stretched
+        })
+        .collect()
 }
 
 /// Volume in cubic units below which a carve counts as removing nothing, so brushes that

@@ -484,6 +484,9 @@ pub struct Editor {
     pub cordon_picked: usize,
     /// Material applied to new brushes.
     pub material: String,
+    /// How props carve the brushes around them, as the selection menu's Carve with Props
+    /// sets it and Carve uses it.
+    pub prop_carve: crate::prop_brushes::PropCarveOptions,
     /// Synthetic input waiting to be fed to the window, one entry per frame.
     pub input_queue: VecDeque<InputFrame>,
     /// Frames the window has finished, used to wait for synthetic input to take effect.
@@ -691,6 +694,7 @@ impl Default for Editor {
             pick_mode: PickMode::default(),
             overlay: Overlay::default(),
             material: DEFAULT_MATERIAL.to_owned(),
+            prop_carve: crate::prop_brushes::PropCarveOptions::default(),
             input_queue: VecDeque::new(),
             frames_drawn: 0,
             timings: FrameTimings::default(),

@@ -1,6 +1,6 @@
 //! The menus that open on a right-click in a viewport. With the selection tool, like
-//! Hammer's: what can be done to the selection, the clipboard, plus Mesh to Geometry for
-//! props and Export Selection for geometry. With the block tool: creating or cancelling the box being drawn.
+//! Hammer's: what can be done to the selection, the clipboard, plus Mesh to Geometry and
+//! Carve with Props for props and Export Selection for geometry. With the block tool: creating or cancelling the box being drawn.
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ use super::{menu_item, MalletApp};
 use crate::editor::{Editor, PasteAt, PasteOptions, SelectMode};
 use crate::gltf_export::{GltfOptions, GltfOrigin};
 use crate::keymap::Action;
-use crate::prop_brushes::{PropBrushOptions, PropShape};
+use crate::prop_brushes::{PropBrushOptions, PropCut, PropShape};
 use crate::scene::Owner;
 
 /// What the menu's Mesh to Geometry and Export Selection entries remember between uses.
@@ -35,6 +35,8 @@ impl MalletApp {
         }
         let mut chosen = None;
         let mut convert = None;
+        let mut cut = None;
+        let mut carve_options = editor.prop_carve;
         let mut paste = false;
         let mut export = None;
         let can_paste = !editor.clipboard.is_empty();
@@ -73,6 +75,42 @@ impl MalletApp {
                 ui.menu_button(label, mesh_menu)
                     .response
                     .on_disabled_hover_text("Select a prop with a model to rebuild it as brushes.");
+            });
+            let carve_menu = |ui: &mut egui::Ui| {
+                let bounds = ui
+                    .button("With Bounding Box")
+                    .on_hover_text("Cuts the box around the model out of the brushes it reaches into: a clean, square hole for a door or a window. The prop stays.");
+                if bounds.clicked() {
+                    cut = Some(PropCut::Box);
+                    ui.close_menu();
+                }
+                let collision = ui
+                    .button("With Collision Model")
+                    .on_hover_text("Cuts the prop's collision model (.phy) out instead: a hole that follows its shape, as for a pipe through a wall.");
+                if collision.clicked() {
+                    cut = Some(PropCut::Collision);
+                    ui.close_menu();
+                }
+                ui.separator();
+                ui.checkbox(&mut carve_options.through, "Cut all the way through")
+                    .on_hover_text("Carries the cut on through each brush along its thinnest direction, so a thin door opens a doorway in a thicker wall. Off leaves a pocket the size of the prop.");
+                ui.checkbox(&mut carve_options.snap, "Snap box to grid")
+                    .on_hover_text("Moves the sides of the box onto grid lines within 2 units of them while Snap to Grid is on, trying finer grids down to whole units, so a door 48.5 units wide gets a doorway of 48. A prop turned off the grid's axes is cut where it stands.");
+                ui.horizontal(|ui| {
+                    ui.label("Padding");
+                    ui.add(egui::DragValue::new(&mut carve_options.padding).speed(0.25).range(-64.0..=256.0))
+                        .on_hover_text("How far, in units, the box is grown past the model on every side, as for a door frame wider than its door.");
+                });
+            };
+            ui.add_enabled_ui(props > 0, |ui| {
+                let label = if props > 1 {
+                    format!("Carve with Props ({props} props)")
+                } else {
+                    "Carve with Prop".to_owned()
+                };
+                ui.menu_button(label, carve_menu).response.on_disabled_hover_text(
+                    "Select a prop with a model to cut a hole that fits it into the brushes around it.",
+                );
             });
             let export_menu = |ui: &mut egui::Ui| {
                 let binary = ui
@@ -141,6 +179,13 @@ impl MalletApp {
         if let Some(shape) = convert {
             if let Err(error) = editor.props_to_brushes(shape, self.context_menu.options) {
                 editor.message = format!("Mesh to Geometry: {error}");
+            }
+        }
+        editor.prop_carve = carve_options;
+        if let Some(cut) = cut {
+            editor.prop_carve.cut = cut;
+            if let Err(error) = editor.carve_with_props(editor.prop_carve) {
+                editor.message = format!("Carve with Props: {error}");
             }
         }
         if let Some(extension) = export {

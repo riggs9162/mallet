@@ -28,7 +28,7 @@ use crate::input::{self, InputFrame};
 use crate::mcp::ToolResult;
 use crate::editor::{AtlasFormat, PropperOptions, PropperOrigin, PropperSkin, PropperSwap};
 use crate::gltf_export::{GltfOptions, GltfOrigin};
-use crate::prop_brushes::{PropBrushOptions, PropShape};
+use crate::prop_brushes::{PropBrushOptions, PropCarveOptions, PropCut, PropShape};
 use mallet_vmf::texture::Justify;
 
 mod batch;
@@ -529,8 +529,29 @@ fn editor_definitions() -> Value {
             "carve",
             "Hammer's Carve (Ctrl+Shift+C): cut the shape of the selected brushes out of every other brush they \
              overlap, in the world and in brush entities. Each brush is left as slabs beyond the carver's bounds and one \
-             convex piece per carving face around the hole. New faces take the carving face's material. Undoable.",
+             convex piece per carving face around the hole. New faces take the carving face's material. With \
+             props selected and no brushes, the props carve as carve_with_props does. Undoable.",
             json!({}),
+            &[],
+        ),
+        tool(
+            "carve_with_props",
+            "Carve with Props: cut a hole that fits each selected prop into the brushes it reaches into, such as \
+             a doorway for a door or an opening for a window. The props stay in the map and stay selected. With \
+             brushes selected as well, only those are cut. shape \"box\" (the default) cuts the box around the \
+             model, grown by padding units on every side and, unless snap is false, with its sides moved onto \
+             grid lines within 2 units of them (of the grid, or of finer halves of it down to whole units) when \
+             Snap to Grid is on and the prop is not turned off the grid's axes; \
+             \"collision\" cuts the collision model (.phy), as for a pipe. Unless through is false, the cut is \
+             carried on through each brush along the brush's thinnest direction, up to 64 units either way, so \
+             a thin door opens a doorway in a thicker wall; with through false it leaves a pocket the size of \
+             the prop. Cut faces take the material of the brush they are cut into. Undoable.",
+            json!({
+                "shape": { "type": "string", "enum": ["box", "collision"] },
+                "through": { "type": "boolean" },
+                "snap": { "type": "boolean" },
+                "padding": { "type": "number", "description": "Units the box is grown by on every side; default 0." }
+            }),
             &[],
         ),
         tool(
@@ -1585,7 +1606,7 @@ fn check_discard(editor: &Editor, index: usize, args: &Value) -> Result<(), Stri
 
 /// Tools that select objects or work on the selected ones. The texture tool selects faces
 /// in place of objects, so a call to one of these leaves it for the selection tool.
-const OBJECT_TOOLS: [&str; 33] = [
+const OBJECT_TOOLS: [&str; 34] = [
     "select",
     "select_visgroup",
     "move_selection",
@@ -1606,6 +1627,7 @@ const OBJECT_TOOLS: [&str; 33] = [
     "group_selection",
     "ungroup_selection",
     "carve",
+    "carve_with_props",
     "make_hollow",
     "move_to_world",
     "delete_selection",
@@ -2545,6 +2567,22 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
         "carve" => {
             editor.carve()?;
             Ok(ToolResult::text(format!("{}. Undo with the undo tool or Ctrl+Z.", editor.message)))
+        }
+        "carve_with_props" => {
+            let defaults = PropCarveOptions::default();
+            let flag = |key: &str, default: bool| args.get(key).and_then(Value::as_bool).unwrap_or(default);
+            let options = PropCarveOptions {
+                cut: PropCut::parse(args.get("shape").and_then(Value::as_str).unwrap_or_default())?,
+                through: flag("through", defaults.through),
+                snap: flag("snap", defaults.snap),
+                padding: optional_number(args, "padding")?.unwrap_or(defaults.padding),
+            };
+            let brushes = editor.carve_with_props(options)?;
+            Ok(ToolResult::json(&json!({
+                "brushes": brushes,
+                "message": editor.message,
+                "selection": selection_json(editor),
+            })))
         }
         "make_hollow" => {
             let thickness = optional_number(args, "thickness")?.unwrap_or(crate::editor::DEFAULT_HOLLOW_WIDTH);

@@ -4,9 +4,13 @@
 //! and map one to one onto brushes, or from its visual mesh, which is split into nearly
 //! convex parts first. Either way each convex shape becomes one brush, placed where the
 //! prop's origin, angles and scale put the model.
+//!
+//! Carving with props reads the same shapes, and the box around a prop's model, without
+//! making brushes of them.
 
-use glam::DVec3;
+use glam::{DMat4, DVec3};
 use mallet_content::load_collision;
+use mallet_content::model::{load_model, Model};
 use mallet_vmf::build::convex_solid;
 use mallet_vmf::edit::Edit;
 use mallet_vmf::hull::{convex_hull, convex_parts, Hull};
@@ -69,6 +73,94 @@ impl Default for PropBrushOptions {
             detail: true,
             keep_props: false,
         }
+    }
+}
+
+/// What a prop cuts out of the brushes around it when it is carved with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropCut {
+    /// The box around the model: a clean, square hole, as for a door or a window.
+    Box,
+    /// The collision model (`.phy`): a hole that follows the prop, as for a pipe.
+    Collision,
+}
+
+impl PropCut {
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "" | "box" | "bounds" => Ok(Self::Box),
+            "collision" => Ok(Self::Collision),
+            other => Err(format!("unknown shape \"{other}\"; use box or collision")),
+        }
+    }
+}
+
+/// How props carve the brushes around them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PropCarveOptions {
+    pub cut: PropCut,
+    /// Carry the cut on through each brush along its thinnest direction, so a door a few
+    /// units deep opens a doorway in a thicker wall rather than a pocket.
+    pub through: bool,
+    /// Move the sides of a box cut onto grid lines near them, for a prop that is not
+    /// turned off the grid's axes.
+    pub snap: bool,
+    /// How far, in units, a box cut is grown past the model on every side.
+    pub padding: f64,
+}
+
+impl Default for PropCarveOptions {
+    fn default() -> Self {
+        Self {
+            cut: PropCut::Box,
+            through: true,
+            snap: true,
+            padding: 0.0,
+        }
+    }
+}
+
+/// A box turned any way in the world, such as the one around a prop's model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OrientedBox {
+    pub center: DVec3,
+    /// The unit directions of its three edges.
+    pub axes: [DVec3; 3],
+    /// Half its size along each of `axes`.
+    pub half: [f64; 3],
+}
+
+impl OrientedBox {
+    /// Its eight corners.
+    pub fn corners(&self) -> Vec<DVec3> {
+        (0..8)
+            .map(|corner| {
+                (0..3).fold(self.center, |point, axis| {
+                    let sign = if corner >> axis & 1 == 0 { -1.0 } else { 1.0 };
+                    point + self.axes[axis] * (self.half[axis] * sign)
+                })
+            })
+            .collect()
+    }
+
+    /// The box with every side moved out by `amount` units, or in when it is negative; a
+    /// side never moves in further than halfway to the middle.
+    pub fn grown(&self, amount: f64) -> Self {
+        Self {
+            half: self.half.map(|half| (half + amount).max(half * 0.5)),
+            ..*self
+        }
+    }
+
+    /// The corners of the box when its edges run along the world's axes, smallest first.
+    pub fn axis_aligned(&self) -> Option<(DVec3, DVec3)> {
+        let aligned = self.axes.iter().all(|axis| axis.abs().max_element() > 1.0 - 1e-6);
+        aligned.then(|| {
+            let reach = (0..3).fold(DVec3::ZERO, |reach, axis| {
+                reach + self.axes[axis].abs().round() * self.half[axis]
+            });
+            (self.center - reach, self.center + reach)
+        })
     }
 }
 
@@ -167,24 +259,13 @@ impl Editor {
 
     /// The convex shapes, in world space, that cover a prop.
     fn prop_hulls(&self, entity: &Entity, shape: PropShape) -> Result<Vec<Hull>, String> {
-        let path = prop_model(entity).ok_or("the entity has no model")?;
-        let origin = entity.origin().ok_or_else(|| format!("{path} has no origin"))?;
-        let transform = entity_transform(origin, entity);
-        let place = |point: [f32; 3]| transform.transform_point3(DVec3::from_array(point.map(f64::from)));
         match shape {
             PropShape::Collision => {
-                let materials = self.materials.as_ref().ok_or("choose a game folder first")?;
-                let collision = load_collision(materials.filesystem(), path)?;
-                if collision.solids.len() > 1 {
-                    return Err(format!(
-                        "{path} is a ragdoll, whose collision parts move with its bones; use the visual mesh"
-                    ));
-                }
-                let hulls: Vec<Hull> = collision
-                    .solids
+                let path = prop_model(entity).unwrap_or_default();
+                let hulls: Vec<Hull> = self
+                    .prop_collision_points(entity)?
                     .iter()
-                    .flat_map(|solid| &solid.pieces)
-                    .filter_map(|piece| convex_hull(&piece.iter().map(|point| place(*point)).collect::<Vec<_>>()))
+                    .filter_map(|piece| convex_hull(piece))
                     .collect();
                 if hulls.is_empty() {
                     return Err(format!("{path} has an empty collision model"));
@@ -192,13 +273,18 @@ impl Editor {
                 Ok(hulls)
             }
             PropShape::Mesh => {
+                let (path, transform) = prop_placement(entity)?;
                 let model = self
                     .models
                     .get(&variant_key(path, &entity_variant(entity)))
                     .cloned()
                     .flatten()
                     .ok_or_else(|| format!("{path} is not loaded"))?;
-                let positions: Vec<DVec3> = model.vertices.iter().map(|vertex| place(vertex.position)).collect();
+                let positions: Vec<DVec3> = model
+                    .vertices
+                    .iter()
+                    .map(|vertex| place(&transform, vertex.position))
+                    .collect();
                 let triangles: Vec<[u32; 3]> = model
                     .meshes
                     .iter()
@@ -215,6 +301,88 @@ impl Editor {
             }
         }
     }
+
+    /// The corner points, in world space, of each convex piece of a prop's collision model
+    /// (`.phy`).
+    pub(crate) fn prop_collision_points(&self, entity: &Entity) -> Result<Vec<Vec<DVec3>>, String> {
+        let (path, transform) = prop_placement(entity)?;
+        let materials = self.materials.as_ref().ok_or("choose a game folder first")?;
+        let collision = load_collision(materials.filesystem(), path)?;
+        if collision.solids.len() > 1 {
+            return Err(format!(
+                "{path} is a ragdoll, whose collision parts move with its bones; use the visual mesh"
+            ));
+        }
+        let pieces: Vec<Vec<DVec3>> = collision
+            .solids
+            .iter()
+            .flat_map(|solid| &solid.pieces)
+            .map(|piece| piece.iter().map(|point| place(&transform, *point)).collect())
+            .collect();
+        if pieces.is_empty() {
+            return Err(format!("{path} has an empty collision model"));
+        }
+        Ok(pieces)
+    }
+
+    /// The box around a prop's model as it is drawn, turned and scaled with the prop. A
+    /// model the views have not loaded yet is read from the game's files.
+    pub(crate) fn prop_box(&self, entity: &Entity) -> Result<OrientedBox, String> {
+        let (path, transform) = prop_placement(entity)?;
+        let cached = self
+            .models
+            .get(&variant_key(path, &entity_variant(entity)))
+            .cloned()
+            .flatten();
+        let (min, max) = match cached {
+            Some(model) => drawn_bounds(&model),
+            None => {
+                let materials = self.materials.as_ref().ok_or("choose a game folder first")?;
+                drawn_bounds(&load_model(materials.filesystem(), path)?)
+            }
+        };
+        if (max - min).min_element() <= 0.0 {
+            return Err(format!("{path} has no size to cut with"));
+        }
+        let axes = [transform.x_axis, transform.y_axis, transform.z_axis].map(|axis| axis.truncate());
+        let half = (max - min) * 0.5;
+        Ok(OrientedBox {
+            center: transform.transform_point3((min + max) * 0.5),
+            axes: axes.map(DVec3::normalize),
+            half: [0, 1, 2].map(|axis| half[axis] * axes[axis].length()),
+        })
+    }
+}
+
+/// A prop's model path and where its origin, angles and scale put the model.
+fn prop_placement(entity: &Entity) -> Result<(&str, DMat4), String> {
+    let path = prop_model(entity).ok_or("the entity has no model")?;
+    let origin = entity.origin().ok_or_else(|| format!("{path} has no origin"))?;
+    Ok((path, entity_transform(origin, entity)))
+}
+
+/// A point of a model in the world.
+fn place(transform: &DMat4, point: [f32; 3]) -> DVec3 {
+    transform.transform_point3(DVec3::from_array(point.map(f64::from)))
+}
+
+/// The smallest and largest corners, in model space, of the geometry a model draws, or of
+/// the box it was compiled with when it draws nothing.
+fn drawn_bounds(model: &Model) -> (DVec3, DVec3) {
+    let drawn = model
+        .meshes
+        .iter()
+        .flat_map(|mesh| &mesh.indices)
+        .filter_map(|index| model.vertices.get(*index as usize))
+        .map(|vertex| DVec3::from_array(vertex.position.map(f64::from)));
+    let bounds = drawn.fold(None, |bounds: Option<(DVec3, DVec3)>, point| match bounds {
+        Some((min, max)) => Some((min.min(point), max.max(point))),
+        None => Some((point, point)),
+    });
+    bounds.unwrap_or((
+        DVec3::from_array(model.min.map(f64::from)),
+        DVec3::from_array(model.max.map(f64::from)),
+    ))
 }
 
 /// The studio model an entity shows itself, such as a `prop_static`'s `model` key; not the

@@ -99,7 +99,7 @@ pub enum Action {
     /// Hammer++'s Propper++ does.
     Propper,
     /// Cut the selected brushes' shape out of the brushes they overlap, as Hammer's Carve
-    /// does.
+    /// does, or holes that fit the selected props when no brush is selected.
     Carve,
     /// Put the selected objects in a group of their own.
     Group,
