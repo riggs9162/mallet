@@ -7,9 +7,10 @@
 #
 # The judge (tools/versioning/judge_version.py) reads every commit since the newest vMAJOR.MINOR.PATCH tag and asks
 # the Copilot CLI for one bump per commit. Commits that leave the app's files alone count as none without asking.
-# The largest bump becomes the new SemVer version. The job then commits the
-# version to Cargo.toml and Cargo.lock, tags it, pushes, builds the Windows executable and publishes a GitHub release.
-# A second job then builds the Linux program from the new tag and adds it to that release.
+# The largest bump becomes the new SemVer version. The judge job then commits the
+# version to Cargo.toml and Cargo.lock, tags it and pushes. Two jobs then build from the new tag at the same time:
+# one builds the Windows executable and publishes the GitHub release, the other builds the Linux program and adds
+# it to that release once it exists.
 #
 # Run it with "linux_for" set to an existing tag to build only the Linux download and add it to that release.
 #
@@ -19,8 +20,9 @@
 # "Copilot Requests" permission. Without it the CLI tries the workflow token. If Copilot cannot be reached, each commit
 # is judged from its subject instead, and the run summary says so in the "Judged by" column.
 #
-# Mallet is tested mostly on Windows, so the release job runs on windows-latest. The Linux download is built on
-# ubuntu-22.04, so it also starts on systems a few years old.
+# The judge only reads commits and edits the version, so it runs on ubuntu-latest, which starts quickest. The
+# Windows executable is built on windows-latest. The Linux download is built on ubuntu-22.04, so it also starts on
+# systems a few years old.
 
 name: Release
 
@@ -70,14 +72,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Judge the commits, tag and publish
+  judge:
+    name: Judge the commits and tag
     if: ${{ !inputs.linux_for }}
-    runs-on: windows-latest
-    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       released: ${{ steps.judge.outputs.released }}
       tag: ${{ steps.judge.outputs.tag }}
+      version: ${{ steps.judge.outputs.version }}
     env:
       FORCED_BUMP: ${{ inputs.bump || 'auto' }}
       PREVIEW: ${{ inputs.preview && 'true' || 'false' }}
@@ -98,20 +101,13 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache the Rust build
-        uses: Swatinem/rust-cache@v2
-
       - name: Install the Copilot CLI
         shell: bash
         run: |
           set -euo pipefail
           npm install --global --no-fund --no-audit @github/copilot
-          # The npm command on Windows is a .cmd shim, which Python cannot start with an argument list.
-          # Run the package's loader with node instead.
-          loader="$(npm root -g | tr '\\' '/')/@github/copilot/npm-loader.js"
+          # Run the package's loader with node, which works the same on every runner.
+          loader="$(npm root -g)/@github/copilot/npm-loader.js"
           test -f "$loader"
           echo "COPILOT_COMMAND=node $loader" >> "$GITHUB_ENV"
 
@@ -128,11 +124,12 @@ jobs:
 
           workdir="$RUNNER_TEMP/copilot-workdir"
           mkdir -p "$workdir"
-          notes="$RUNNER_TEMP/release-notes.md"
+          notes="$RUNNER_TEMP/release-notes/release-notes.md"
+          mkdir -p "$(dirname "$notes")"
           result="$RUNNER_TEMP/version-result.env"
 
           judge=(
-            python tools/versioning/judge_version.py
+            python3 tools/versioning/judge_version.py
             --cargo-toml Cargo.toml
             --notes "$notes"
             --result "$result"
@@ -173,28 +170,58 @@ jobs:
             echo "released=true"
             echo "tag=$TAG"
             echo "version=$VERSION"
-            echo "notes=$notes"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Build the Windows executable
+      - name: Keep the release notes for the publishing job
         if: steps.judge.outputs.released == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes/release-notes.md
+          if-no-files-found: error
+          retention-days: 1
+
+  # Keeps the job id "release" so the Rust build cache saved under that id is still found.
+  release:
+    name: Build the Windows executable and publish
+    needs: judge
+    if: ${{ needs.judge.outputs.released == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ needs.judge.outputs.tag }}
+      VERSION: ${{ needs.judge.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.judge.outputs.tag }}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build the Windows executable
         shell: bash
-        env:
-          TAG: ${{ steps.judge.outputs.tag }}
         run: |
           set -euo pipefail
-          cargo build --release -p mallet
+          cargo build --release --locked -p mallet
           exe="mallet-$TAG-windows-x64.exe"
           cp target/release/mallet.exe "$exe"
           sha256sum "$exe" > "$exe.sha256"
 
+      - name: Fetch the release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes
+
       - name: Publish the GitHub release
-        if: steps.judge.outputs.released == 'true'
         shell: bash
-        env:
-          TAG: ${{ steps.judge.outputs.tag }}
-          VERSION: ${{ steps.judge.outputs.version }}
-          NOTES: ${{ steps.judge.outputs.notes }}
         run: |
           set -euo pipefail
           gh release create "$TAG" \
@@ -202,23 +229,23 @@ jobs:
             "mallet-$TAG-windows-x64.exe.sha256" \
             --verify-tag \
             --title "Mallet $VERSION" \
-            --notes-file "$NOTES"
+            --notes-file "$RUNNER_TEMP/release-notes/release-notes.md"
 
   linux:
     name: Build the Linux download
-    needs: release
-    if: ${{ always() && (needs.release.outputs.released == 'true' || inputs.linux_for) }}
+    needs: judge
+    if: ${{ always() && (needs.judge.outputs.released == 'true' || inputs.linux_for) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
-      TAG: ${{ inputs.linux_for || needs.release.outputs.tag }}
+      TAG: ${{ inputs.linux_for || needs.judge.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.linux_for || needs.release.outputs.tag }}
+          ref: ${{ inputs.linux_for || needs.judge.outputs.tag }}
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -241,9 +268,16 @@ jobs:
           tar -czf "$archive" -C target/release mallet
           sha256sum "$archive" > "$archive.sha256"
 
+      # The Windows job publishes the release and usually finishes later, so wait for the release to exist.
       - name: Add it to the GitHub release
         run: |
           set -euo pipefail
+          for attempt in $(seq 1 90); do
+            if gh release view "$TAG" > /dev/null 2>&1; then
+              break
+            fi
+            sleep 10
+          done
           gh release upload "$TAG" \
             "mallet-$TAG-linux-x64.tar.gz" \
             "mallet-$TAG-linux-x64.tar.gz.sha256" \
