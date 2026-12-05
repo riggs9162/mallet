@@ -18,3 +18,8 @@ rfd = "0.15"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# Skips the link-time optimisation pass between the app's own codegen units. It took about a
+# third of the release build and made no measurable difference to frame times.
+[profile.release]
+lto = "off"
