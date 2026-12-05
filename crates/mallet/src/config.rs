@@ -993,6 +993,7 @@ pub struct ToolPaths {
     pub bspzip: Option<PathBuf>,
     pub sourcecubemap: Option<PathBuf>,
     pub game: Option<PathBuf>,
+    pub studiomdl: Option<PathBuf>,
 }
 
 impl ToolPaths {
@@ -1005,6 +1006,7 @@ impl ToolPaths {
             ToolKind::Bspzip => self.bspzip.as_ref(),
             ToolKind::SourceCubemap => self.sourcecubemap.as_ref(),
             ToolKind::Game => self.game.as_ref(),
+            ToolKind::Studiomdl => self.studiomdl.as_ref(),
         }
     }
 
@@ -1017,6 +1019,7 @@ impl ToolPaths {
             ToolKind::Bspzip => &mut self.bspzip,
             ToolKind::SourceCubemap => &mut self.sourcecubemap,
             ToolKind::Game => &mut self.game,
+            ToolKind::Studiomdl => &mut self.studiomdl,
         };
         *slot = path;
     }
@@ -1342,10 +1345,11 @@ pub enum ToolKind {
     Bspzip,
     SourceCubemap,
     Game,
+    Studiomdl,
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 7] = [
+    pub const ALL: [ToolKind; 8] = [
         ToolKind::Vbsp,
         ToolKind::Vvis,
         ToolKind::Vrad,
@@ -1353,6 +1357,7 @@ impl ToolKind {
         ToolKind::Bspzip,
         ToolKind::SourceCubemap,
         ToolKind::Game,
+        ToolKind::Studiomdl,
     ];
 
     /// The tools that come as a set, in one folder: the compilers and BSPZip.
@@ -1371,7 +1376,7 @@ impl ToolKind {
             ToolKind::Vbsp | ToolKind::Vvis | ToolKind::Vrad | ToolKind::Bspzip => {
                 " On Linux, download the Tools++ compilers and choose one of them there, such as vbsp++; the                  others are found beside it."
             }
-            ToolKind::Vbspinfo | ToolKind::SourceCubemap | ToolKind::Game => "",
+            ToolKind::Vbspinfo | ToolKind::SourceCubemap | ToolKind::Game | ToolKind::Studiomdl => "",
         };
         format!(
             "{} was not found. Set it in Edit > Mallet Options > Compile tools.{hint}",
@@ -1400,6 +1405,7 @@ impl ToolKind {
             ToolKind::Bspzip => "BSPZip",
             ToolKind::SourceCubemap => "SourceCubemap",
             ToolKind::Game => "Game",
+            ToolKind::Studiomdl => "StudioMDL",
         }
     }
 
@@ -1413,6 +1419,7 @@ impl ToolKind {
             ToolKind::Bspzip => "bspzip",
             ToolKind::SourceCubemap => "sourcecubemap",
             ToolKind::Game => "game",
+            ToolKind::Studiomdl => "studiomdl",
         }
     }
 
@@ -1425,6 +1432,7 @@ impl ToolKind {
             ToolKind::Bspzip => "Packs files into a BSP.",
             ToolKind::SourceCubemap => "Builds cubemaps on the graphics card without starting the game.",
             ToolKind::Game => "The game to test the map in.",
+            ToolKind::Studiomdl => "Compiles models, which Propper uses to turn brushes and props into a model.",
         }
     }
 
