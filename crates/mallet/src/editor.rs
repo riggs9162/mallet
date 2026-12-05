@@ -167,6 +167,16 @@ pub enum Tool {
     Cordon,
 }
 
+/// The instance entities of `vmf` inside `cordon`, by id: the ones whose contents the
+/// views show while the cordon is switched on.
+fn instances_within(vmf: &Vmf, cordon: &Bounds) -> HashSet<u32> {
+    vmf.entities()
+        .filter(|entity| mallet_vmf::instance::is_instance(entity))
+        .filter(|entity| mallet_vmf::cordon::entity_reaches(entity, cordon))
+        .filter_map(Entity::id)
+        .collect()
+}
+
 /// Point entity classes offered by the entity tool's class list. Any other class name
 /// can be typed in.
 pub const ENTITY_CLASSES: &[&str] = &[
@@ -1214,6 +1224,12 @@ impl Editor {
             .iter()
             .copied()
             .filter(|id| self.scene.places_instance(&document.vmf, *id))
+            .filter(|id| {
+                document
+                    .vmf
+                    .entity_by_id(*id)
+                    .is_none_or(|entity| self.scene.shows_entity(entity))
+            })
             .collect();
         let placed = if instances.is_empty() {
             Placed::default()
@@ -1259,11 +1275,20 @@ impl Editor {
     /// Builds the scene of `document`, with what its instances place: their maps are read
     /// and their models and decal textures loaded as the map's own are.
     fn build_scene(&mut self, document: &Document) -> Scene {
-        let placed = self.instances.place_all(&document.vmf, document.path.as_deref());
+        let cordon = mallet_vmf::cordon::active_bounds(&document.vmf);
+        let placed = match cordon {
+            Some(cordon) => {
+                let inside = instances_within(&document.vmf, &cordon);
+                self.instances
+                    .place_some(&document.vmf, document.path.as_deref(), &inside)
+            }
+            None => self.instances.place_all(&document.vmf, document.path.as_deref()),
+        };
         self.ensure_models(document.vmf.entities().chain(placed.entities()));
         self.ensure_decal_sizes(document.vmf.entities().chain(placed.entities()));
-        let mut scene = Scene::build(
+        let mut scene = Scene::build_within(
             &document.vmf,
+            cordon,
             &self.models,
             self.game_data.as_deref(),
             &self.decal_sizes,

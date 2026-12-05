@@ -873,6 +873,9 @@ pub struct WireMesh {
 #[derive(Default)]
 pub struct Scene {
     pub meshes: Vec<WireMesh>,
+    /// The map's cordon while it is switched on. Brushes and entities outside it have no
+    /// mesh, so they are neither drawn nor picked, as in Hammer.
+    pub cordon: Option<Bounds>,
     /// Changes whenever the geometry changes, so renderers know when to rebuild cached
     /// buffers.
     pub geometry_generation: u64,
@@ -972,7 +975,21 @@ impl Scene {
     /// Overlays and decals also get their picture, cut to the brush faces it lies on;
     /// `decals` gives the size of each decal texture.
     pub fn build(vmf: &Vmf, models: &ModelCache, game_data: Option<&GameData>, decals: &DecalSizes) -> Self {
+        Self::build_within(vmf, None, models, game_data, decals)
+    }
+
+    /// Builds the scene as [`Scene::build`] does, leaving out what is outside `cordon`:
+    /// the brushes and entities a cordoned compile would leave out too. Hammer hides
+    /// them the same way while the cordon is switched on.
+    pub fn build_within(
+        vmf: &Vmf,
+        cordon: Option<Bounds>,
+        models: &ModelCache,
+        game_data: Option<&GameData>,
+        decals: &DecalSizes,
+    ) -> Self {
         let mut scene = Self {
+            cordon,
             geometry_generation: next_generation(),
             selection_generation: next_generation(),
             ..Self::default()
@@ -998,12 +1015,21 @@ impl Scene {
                 scene.entity_count += 1;
             }
             let class = game_data.and_then(|data| data.class(entity.classname()));
-            let before = parts.len();
-            parts.extend(entity.solids().map(|solid| Part::Brush(entity, solid, class)));
-            scene.solid_count += parts.len() - before;
-            if parts.len() == before && !is_world {
-                parts.push(Part::Point(entity, class));
+            let solids = entity.solids().count();
+            scene.solid_count += solids;
+            if !is_world && !scene.shows_entity(entity) {
+                continue;
             }
+            if solids == 0 && !is_world {
+                parts.push(Part::Point(entity, class));
+                continue;
+            }
+            parts.extend(
+                entity
+                    .solids()
+                    .filter(|solid| !is_world || scene.shows_solid(solid))
+                    .map(|solid| Part::Brush(entity, solid, class)),
+            );
         }
         let meshes = map_many(&parts, |part| match *part {
             Part::Brush(entity, solid, class) => owned_brush_mesh(entity, solid, class),
@@ -1027,6 +1053,7 @@ impl Scene {
         let entities: Vec<&Entity> = vmf
             .entities()
             .filter(|entity| is_overlay(entity) || is_decal(entity))
+            .filter(|entity| self.shows_entity(entity))
             .collect();
         if entities.is_empty() {
             return;
@@ -1210,6 +1237,8 @@ impl Scene {
         if !self.patches(touched) {
             return false;
         }
+        let whole_entities = self.cordon.map(|_| with_brush_owners(vmf, touched));
+        let touched = whole_entities.as_ref().unwrap_or(touched);
         let instances: HashSet<u32> = touched
             .entities
             .iter()
@@ -1259,6 +1288,10 @@ impl Scene {
         for id in &touched.solids {
             let at = by_solid.get(id).copied();
             match vmf.solid_with_owner(*id) {
+                Some((entity, solid)) if !self.shows_brush(entity, solid) => {
+                    reread |= !is_worldspawn(entity);
+                    gone.extend(at);
+                }
                 Some((entity, solid)) => {
                     reread |= !is_worldspawn(entity);
                     planned.insert(*id);
@@ -1280,6 +1313,10 @@ impl Scene {
                 continue;
             };
             if is_worldspawn(entity) {
+                continue;
+            }
+            if !self.shows_entity(entity) {
+                leftovers.extend(body);
                 continue;
             }
             let class = class_of(entity);
@@ -1341,7 +1378,11 @@ impl Scene {
                 stale.push((None, Some(entity)));
             }
         }
-        let pictured = |entity: &&Entity| is_overlay(entity) || is_decal(entity);
+        let cordon = self.cordon;
+        let pictured = |entity: &&Entity| {
+            (is_overlay(entity) || is_decal(entity))
+                && cordon.is_none_or(|cordon| mallet_vmf::cordon::entity_reaches(entity, &cordon))
+        };
         let by_side = stale
             .iter()
             .any(|(_, entity)| entity.is_some_and(is_overlay))
@@ -1367,6 +1408,30 @@ impl Scene {
         }
         self.note_changed(step.changed, step.previous);
         true
+    }
+
+    /// Whether the views show a world brush: always without a cordon, and with one when
+    /// the brush reaches into it.
+    fn shows_solid(&self, solid: &Solid) -> bool {
+        self.cordon
+            .is_none_or(|cordon| mallet_vmf::cordon::solid_reaches(solid, &cordon))
+    }
+
+    /// Whether the views show an entity other than the world: always without a cordon,
+    /// and with one when a cordoned compile would keep it.
+    pub fn shows_entity(&self, entity: &Entity) -> bool {
+        self.cordon
+            .is_none_or(|cordon| mallet_vmf::cordon::entity_reaches(entity, &cordon))
+    }
+
+    /// Whether the views show a brush of `entity`: a world brush by itself, any other
+    /// with its entity, which is shown or left out whole.
+    fn shows_brush(&self, entity: &Entity, solid: &Solid) -> bool {
+        if is_worldspawn(entity) {
+            self.shows_solid(solid)
+        } else {
+            self.shows_entity(entity)
+        }
     }
 
     /// Makes the mesh at `at` what `mesh` is and notes the change in `step`: a mesh is
@@ -2318,6 +2383,21 @@ type EdgeKey = ([i64; 3], [i64; 3]);
 
 fn quantize(point: DVec3) -> [i64; 3] {
     (point * EDGE_QUANTIZE).round().as_i64vec3().to_array()
+}
+
+/// `touched` with the brush entity of every brush it names. Under a cordon a brush
+/// entity is shown or left out whole, so moving one of its brushes across the cordon
+/// changes all of them.
+fn with_brush_owners(vmf: &Vmf, touched: &Touched) -> Touched {
+    let mut whole = touched.clone();
+    let owners = touched
+        .solids
+        .iter()
+        .filter_map(|id| vmf.solid_with_owner(*id))
+        .filter(|(entity, _)| !is_worldspawn(entity))
+        .filter_map(|(entity, _)| entity.id());
+    whole.entities.extend(owners);
+    whole
 }
 
 /// One mesh to build: a brush of the world or of an entity, or a point entity.

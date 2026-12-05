@@ -73,6 +73,12 @@ pub fn cordon(vmf: &Vmf) -> Option<Cordon> {
     })
 }
 
+/// The box of the map's cordon while it is switched on: what a compile takes and the
+/// views show.
+pub fn active_bounds(vmf: &Vmf) -> Option<Bounds> {
+    cordon(vmf).filter(|cordon| cordon.active).map(|cordon| cordon.bounds)
+}
+
 /// The edit that makes `cordon` the map's cordon, in the layout the map already uses.
 /// Switching the cordon on also switches on the first cordon of a `cordons` block, so
 /// the box that is shown is the one that compiles.
@@ -120,10 +126,9 @@ pub fn set_cordon(vmf: &Vmf, cordon: &Cordon) -> Edit {
 /// whole when any of its brushes does, and a point entity stays when its origin is inside
 /// the box. An entity without an origin stays.
 pub fn cordoned<'a>(vmf: &'a Vmf, material: &str) -> Cow<'a, Vmf> {
-    let Some(cordon) = cordon(vmf).filter(|cordon| cordon.active) else {
+    let Some(bounds) = active_bounds(vmf) else {
         return Cow::Borrowed(vmf);
     };
-    let bounds = cordon.bounds;
     let mut ids = IdAllocator::for_map(vmf);
     let mut cut = vmf.clone();
     cut.items.retain_mut(|item| match item {
@@ -190,12 +195,15 @@ pub fn box_contains(bounds: &Bounds, point: DVec3) -> bool {
 
 /// Whether a brush reaches into the box. A brush without a shape is kept, so the
 /// compiler still reports it.
-fn solid_reaches(solid: &Solid, bounds: &Bounds) -> bool {
+pub fn solid_reaches(solid: &Solid, bounds: &Bounds) -> bool {
     let own = faces_bounds(&solid_faces(solid));
     own.is_empty() || boxes_overlap(&own, bounds)
 }
 
-fn entity_reaches(entity: &Entity, bounds: &Bounds) -> bool {
+/// Whether an entity belongs to what the box holds: a brush entity when any of its
+/// brushes reaches into the box, a point entity when its origin is inside it, and an
+/// entity without an origin always.
+pub fn entity_reaches(entity: &Entity, bounds: &Bounds) -> bool {
     let mut solids = entity.solids().peekable();
     if solids.peek().is_some() {
         return solids.any(|solid| solid_reaches(solid, bounds));

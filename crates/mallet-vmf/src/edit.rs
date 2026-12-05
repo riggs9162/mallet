@@ -271,7 +271,8 @@ impl Edit {
     /// The brushes and entities the edit changes, adds, removes, hides or shows, so an
     /// editor can redraw only those. A brush counts by itself when the edit names it,
     /// and with its entity when the edit names the entity. `None` when the edit adds
-    /// something without an id, which cannot be told apart afterwards.
+    /// something without an id, which cannot be told apart afterwards, or changes the
+    /// cordon, which decides for every object whether the views show it.
     ///
     /// The edit that undoes an edit touches the same brushes and entities.
     pub fn touched(&self) -> Option<Touched> {
@@ -341,7 +342,7 @@ impl Edit {
                 touched.grouping = true;
                 true
             }
-            Self::SetCordons(_) => true,
+            Self::SetCordons(_) => false,
         }
     }
 

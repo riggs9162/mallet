@@ -106,6 +106,8 @@ mod tests {
     use glam::DVec3;
 
     use super::*;
+    use crate::editor::SelectMode;
+    use crate::scene::Owner;
 
     #[test]
     fn toggling_makes_a_default_cordon_and_undoes() {
@@ -128,6 +130,50 @@ mod tests {
         editor.step_history(false).unwrap();
         editor.step_history(false).unwrap();
         assert_eq!(editor.cordon(), None);
+    }
+
+    fn drawn(editor: &Editor) -> Vec<Owner> {
+        let mut owners: Vec<Owner> = editor.scene.meshes.iter().filter_map(|mesh| mesh.owner).collect();
+        owners.sort();
+        owners.dedup();
+        owners
+    }
+
+    #[test]
+    fn an_active_cordon_hides_what_is_outside_it() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let inside = Owner::Solid(editor.create_block(DVec3::splat(-16.0), DVec3::splat(16.0)).unwrap());
+        let outside = Owner::Solid(editor.create_block(DVec3::splat(512.0), DVec3::splat(544.0)).unwrap());
+        let near = Owner::Entity(editor.create_entity("info_target", DVec3::new(32.0, 0.0, 0.0), &[]).unwrap());
+        let far = Owner::Entity(editor.create_entity("info_target", DVec3::new(900.0, 0.0, 0.0), &[]).unwrap());
+        let everything = drawn(&editor);
+        assert_eq!(everything.len(), 4);
+        let cordon = Cordon {
+            bounds: Bounds {
+                min: DVec3::splat(-64.0),
+                max: DVec3::splat(64.0),
+            },
+            active: true,
+        };
+        editor.set_cordon(cordon).unwrap();
+        assert_eq!(drawn(&editor), {
+            let mut shown = vec![inside, near];
+            shown.sort();
+            shown
+        });
+        assert_eq!((editor.scene.solid_count, editor.scene.entity_count), (2, 2));
+
+        editor.select_picked([inside], SelectMode::Replace);
+        editor.move_selection(DVec3::new(0.0, 0.0, 256.0)).unwrap();
+        assert!(!drawn(&editor).contains(&inside));
+        editor.step_history(false).unwrap();
+        assert!(drawn(&editor).contains(&inside));
+
+        editor.set_cordon(Cordon { active: false, ..cordon }).unwrap();
+        assert_eq!(drawn(&editor), everything);
+        editor.step_history(false).unwrap();
+        assert!(!drawn(&editor).contains(&outside) && !drawn(&editor).contains(&far));
     }
 
     #[test]
