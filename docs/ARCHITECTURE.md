@@ -1050,6 +1050,15 @@ changes, never for selection changes or camera moves:
   `$blendtintbybasealpha` only as far as the texture's alpha says. The colour is part of
   the material uniform, which the model shaders read. A `$selfillum` material with a
   `$selfillummask` does not glow, as the editor does not load that mask.
+- Two material proxies play in both 3D views. `TextureScroll` on `$basetexturetransform`
+  becomes a scroll rate in the material; each frame `Renderer3D::animate_materials`
+  writes how far it has scrolled into the material uniform, which the vertex shaders add
+  to the texture coordinates. `AnimatedTexture` on `$basetexture` becomes a frame rate;
+  the loading threads read up to 64 frames of the texture, each gets a bind group that
+  shares the material's uniform, and the same pass makes the current one the material's
+  bind group. While such a material is loaded the 3D views redraw as they do for
+  animated sprites. Proxies on other values, such as `$texture2transform`, `Sine` and
+  the game-driven ones, are not read.
 - Materials carry their alpha mode from the VMT: `$alphatest` faces are cut out in the
   shader at `$alphatestreference`, and `$translucent` faces (or `$alpha` below 1) are kept
   out of the chunks, sorted back to front each frame and blended without writing depth.
