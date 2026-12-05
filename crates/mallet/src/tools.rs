@@ -331,6 +331,7 @@ fn editor_definitions() -> Value {
                 "physics": { "type": "string", "description": "A targetname whose brushes are the collision, \"$self\" (default) or \"\" for none." },
                 "classname": { "type": "string" },
                 "surfaceprop": { "type": "string" },
+                "prop_data": { "type": "string", "description": "For a prop_physics classname: the prop data base, such as Wooden.Medium; picked by the surface property when left out." },
                 "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
                 "mass": { "type": "number" },
                 "smoothing": { "type": "number", "description": "Degrees; 0 keeps brush faces flat." },
@@ -2317,6 +2318,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             text("physics", &mut options.physics)?;
             text("classname", &mut options.classname)?;
             text("surfaceprop", &mut options.surfaceprop)?;
+            text("prop_data", &mut options.prop_data)?;
             let flag = |key: &str, slot: &mut bool| -> Result<(), String> {
                 if let Some(value) = optional_flag(args, key)? {
                     *slot = value;
