@@ -78,8 +78,11 @@ where sight should end: at corners, doors and the ends of corridors.
 - Sky brushes follow the roofline: bring the sky ceiling down to just above the tallest
   thing players see, and step it with the buildings. A flat sky lid far overhead lets
   every area see every other over the rooftops.
-- Cordon compiles box off a region to iterate quickly on one area. They hide leaks
-  elsewhere, so always finish with an uncordoned compile.
+- Cordon compiles box off a region to iterate quickly on one area: `set_cordon` with
+  `min`, `max` and `active` places the box, and every compile then takes only what
+  reaches inside it, sealed with skybox brushes. Keep the player start and the
+  `light_environment` inside the box. They hide leaks elsewhere, so always finish with
+  `set_cordon` `active: false` and an uncordoned compile.
 
 ## Tool textures
 
