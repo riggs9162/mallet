@@ -535,3 +535,99 @@ fn to_rgba(format: Format, source: &[u8], width: u32, height: u32) -> Vec<u8> {
         })
         .collect()
 }
+
+/// A pixel format [`encode`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteFormat {
+    /// Compressed, without alpha: an eighth of the size of [`WriteFormat::Rgba8888`].
+    Dxt1,
+    /// Compressed, with alpha: a quarter of the size of [`WriteFormat::Rgba8888`].
+    Dxt5,
+    /// Uncompressed, without alpha.
+    Rgb888,
+    /// Uncompressed, with alpha.
+    Rgba8888,
+}
+
+impl WriteFormat {
+    /// Whether textures of this format keep their alpha.
+    pub fn has_alpha(self) -> bool {
+        matches!(self, Self::Dxt5 | Self::Rgba8888)
+    }
+
+    /// The format's number in a VTF header.
+    fn id(self) -> u32 {
+        match self {
+            Self::Rgba8888 => 0,
+            Self::Rgb888 => 2,
+            Self::Dxt1 => 13,
+            Self::Dxt5 => 15,
+        }
+    }
+
+    /// One mip level's pixels as the format stores them.
+    fn pixels(self, level: &Level) -> Vec<u8> {
+        let compressed = |format: texpresso::Format| {
+            let (width, height) = (level.width as usize, level.height as usize);
+            let mut blocks = vec![0; format.compressed_size(width, height)];
+            format.compress(&level.data, width, height, texpresso::Params::default(), &mut blocks);
+            blocks
+        };
+        match self {
+            Self::Rgba8888 => level.data.clone(),
+            Self::Rgb888 => level.data.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect(),
+            Self::Dxt1 => compressed(texpresso::Format::Bc1),
+            Self::Dxt5 => compressed(texpresso::Format::Bc3),
+        }
+    }
+}
+
+/// Writes RGBA pixels, row by row from the top, as a VTF file of version 7.2 with every
+/// mip level down to one pixel and no thumbnail. `rgba` must hold `width * height`
+/// pixels.
+pub fn encode(width: u32, height: u32, rgba: &[u8], format: WriteFormat) -> Vec<u8> {
+    const HEADER_SIZE: u32 = 80;
+    const FLAG_EIGHT_BIT_ALPHA: u32 = 0x2000;
+    const NO_THUMBNAIL: u32 = u32::MAX;
+    let mut levels = vec![Level {
+        width,
+        height,
+        data: rgba.to_vec(),
+    }];
+    while levels.last().is_some_and(|level| level.width > 1 || level.height > 1) {
+        let smaller = halve(&levels[levels.len() - 1]);
+        levels.push(smaller);
+    }
+    let pixels = (width as usize * height as usize).max(1) as f32;
+    let reflectivity = [0, 1, 2].map(|channel| {
+        let sum: f32 = rgba.chunks_exact(4).map(|pixel| f32::from(pixel[channel]) / 255.0).sum();
+        sum / pixels
+    });
+    let mut file = Vec::new();
+    file.extend_from_slice(b"VTF\0");
+    file.extend_from_slice(&7u32.to_le_bytes());
+    file.extend_from_slice(&2u32.to_le_bytes());
+    file.extend_from_slice(&HEADER_SIZE.to_le_bytes());
+    file.extend_from_slice(&(width as u16).to_le_bytes());
+    file.extend_from_slice(&(height as u16).to_le_bytes());
+    let flags = if format.has_alpha() { FLAG_EIGHT_BIT_ALPHA } else { 0 };
+    file.extend_from_slice(&flags.to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&0u16.to_le_bytes());
+    file.extend_from_slice(&[0; 4]);
+    for channel in reflectivity {
+        file.extend_from_slice(&channel.to_le_bytes());
+    }
+    file.extend_from_slice(&[0; 4]);
+    file.extend_from_slice(&1.0f32.to_le_bytes());
+    file.extend_from_slice(&format.id().to_le_bytes());
+    file.push(levels.len() as u8);
+    file.extend_from_slice(&NO_THUMBNAIL.to_le_bytes());
+    file.extend_from_slice(&[0, 0]);
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.resize(HEADER_SIZE as usize, 0);
+    for level in levels.iter().rev() {
+        file.extend(format.pixels(level));
+    }
+    file
+}
