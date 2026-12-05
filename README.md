@@ -129,7 +129,7 @@ When it does close, the new version starts with the map that was in front reopen
 
 If Mallet's folder cannot be written to, or the checksum does not match, nothing is replaced,
 and the window offers the release page to download it by hand. If a release's Linux download
-is not uploaded yet (it is built a few minutes after the Windows one), the window says so and
+is not uploaded yet (it is added shortly after the release is published), the window says so and
 asks you to try again shortly.
 
 Help > Check for Updates... checks at once and opens the same window, even for a skipped
