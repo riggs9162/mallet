@@ -1734,7 +1734,7 @@ impl MaterialLoader {
     /// Reads a material's properties. The texture is `%tooltexture` if set, as Hammer
     /// shows for tool materials, otherwise `$basetexture`. A `patch` material takes the
     /// properties of the material it includes and applies its `insert` and `replace`
-    /// blocks on top.
+    /// blocks on top, keeping the included material's shader.
     fn properties(&self, key: &str, depth: usize) -> Option<Properties> {
         let data = self.filesystem.read(&format!("materials/{key}.vmt"))?;
         let text = String::from_utf8_lossy(&data);
@@ -1756,7 +1756,10 @@ impl MaterialLoader {
             ["insert", "replace"]
                 .iter()
                 .filter_map(|name| root.blocks_named(name).next())
-                .map(|block| Properties::read(&settle_conditions(block)))
+                .map(|block| Properties {
+                    shader: None,
+                    ..Properties::read(&settle_conditions(block))
+                })
                 .fold(base, Properties::overridden_by),
         )
     }
