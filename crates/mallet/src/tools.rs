@@ -696,6 +696,40 @@ fn editor_definitions() -> Value {
             &["id", "outputs"],
         ),
         tool(
+            "add_entity_outputs",
+            "Add outputs (I/O connections) to an entity, keeping the ones it has. Undoable. Returns all of the              entity's outputs with the entities each reaches and anything wrong with it, such as a target no              entity has, an input the target's class does not take or a parameter of the wrong type.",
+            json!({
+                "id": id,
+                "outputs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "output": { "type": "string" },
+                            "target": { "type": "string", "description": "A targetname, a classname, either ending in * for any text, or a ! name such as !activator or !self." },
+                            "input": { "type": "string" },
+                            "parameter": { "type": "string", "description": "Leave out to pass the value the output carries, if any." },
+                            "delay": { "type": "number" },
+                            "refires": { "type": "integer", "description": "-1 (default) fires every time, 1 once." }
+                        },
+                        "required": ["output", "target", "input"]
+                    }
+                }
+            }),
+            &["id", "outputs"],
+        ),
+        tool(
+            "list_connections",
+            "List the map's outputs (I/O connections): for each, the entity that fires it, the target, input,              parameter, delay and refires, the ids of the entities it reaches, and any issues. Use it to read a              map's logic and to check it after wiring.",
+            json!({
+                "entity": { "type": "integer", "description": "Only outputs this entity fires or receives." },
+                "filter": { "type": "string", "description": "Only outputs whose entity name, class, output, target, input or parameter holds this text." },
+                "problems_only": { "type": "boolean", "description": "Only outputs with an issue." },
+                "limit": { "type": "integer", "minimum": 1, "description": "Most outputs to return; default 200." }
+            }),
+            &[],
+        ),
+        tool(
             "describe_entity_class",
             "Describe an entity class from the loaded FGD files: its keyvalues with types, defaults, help and \
              choices, its spawnflags, inputs and outputs, and editor size, colour and model.",
@@ -1620,6 +1654,64 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 .map(|(index, value)| connection_arg(value).map_err(|error| format!("output {index}: {error}")))
                 .collect::<Result<Vec<_>, _>>()?;
             edited(editor.set_outputs(id, outputs))
+        }
+        "add_entity_outputs" => {
+            let id = id_arg(args)?;
+            let added = args
+                .get("outputs")
+                .and_then(Value::as_array)
+                .ok_or("\"outputs\" must be an array")?
+                .iter()
+                .enumerate()
+                .map(|(index, value)| connection_arg(value).map_err(|error| format!("output {index}: {error}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut outputs = editor
+                .entity(id)
+                .ok_or_else(|| format!("no entity has id {id}"))?
+                .connections();
+            outputs.extend(added);
+            editor.set_outputs(id, outputs)?;
+            let logic = editor.logic();
+            let outputs: Vec<Value> = logic.outputs_of(id).map(|wire| wire_json(&logic, wire)).collect();
+            Ok(ToolResult::json(&json!({ "id": id, "outputs": outputs })))
+        }
+        "list_connections" => {
+            let entity = match args.get("entity") {
+                None | Some(Value::Null) => None,
+                Some(_) => Some(id_arg(&json!({ "id": args["entity"] }))?),
+            };
+            let filter = optional_string(args, "filter")?.unwrap_or("").trim().to_ascii_lowercase();
+            let problems_only = optional_flag(args, "problems_only")?.unwrap_or(false);
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(200).max(1) as usize;
+            let logic = editor.logic();
+            let matching: Vec<&crate::logic::Wire> = logic
+                .wires
+                .iter()
+                .filter(|wire| entity.is_none_or(|id| wire.source == id || wire.targets.contains(&id)))
+                .filter(|wire| !problems_only || !wire.issues.is_empty())
+                .filter(|wire| {
+                    let label = logic.label(wire.source);
+                    let connection = &wire.connection;
+                    filter.is_empty()
+                        || [
+                            connection.output.as_str(),
+                            connection.target.as_str(),
+                            connection.input.as_str(),
+                            connection.parameter.as_str(),
+                            label.map_or("", |label| label.name.as_str()),
+                            label.map_or("", |label| label.classname.as_str()),
+                        ]
+                        .iter()
+                        .any(|field| field.to_ascii_lowercase().contains(&filter))
+                })
+                .collect();
+            let connections: Vec<Value> = matching.iter().take(limit).map(|wire| wire_json(&logic, wire)).collect();
+            Ok(ToolResult::json(&json!({
+                "total": logic.wires.len(),
+                "matching": matching.len(),
+                "with_issues": logic.issue_count(),
+                "connections": connections,
+            })))
         }
         "describe_entity_class" => {
             let name = string_arg(args, "classname")?;
