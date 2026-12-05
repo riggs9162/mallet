@@ -52,6 +52,9 @@ impl LineCache {
     /// The lines for the editor's selection, worked out again only after the map or the
     /// selection changed.
     pub(super) fn lines(&mut self, editor: &Editor) -> Arc<Vec<Line>> {
+        if !editor.selection.iter().any(|owner| matches!(owner, Owner::Entity(_))) {
+            return Arc::default();
+        }
         let logic = editor.logic();
         let generations = (editor.scene.selection_generation, editor.scene.geometry_generation);
         let same = self.logic.as_ref().is_some_and(|known| Arc::ptr_eq(known, &logic));
