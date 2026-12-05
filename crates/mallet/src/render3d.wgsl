@@ -30,6 +30,13 @@ struct Material {
     // xy: how far the texture has scrolled, added to the texture coordinates; zw: how far
     // the second texture of a material with two has.
     scroll: vec4<f32>,
+    // x: how many times the texture repeats across its own size; y: the same for the
+    // second texture.
+    stretch: vec4<f32>,
+    // xy: $detailscale; z: $detailblendfactor; w: $detailblendmode, below 0 for none.
+    detail: vec4<f32>,
+    // rgb: $detailtint.
+    detail_tint: vec4<f32>,
 };
 
 // alpha.z of a material holds its flags; this one says its texture is multiplied by a
@@ -38,6 +45,42 @@ const FLAG_TWO_TEXTURES: u32 = 2048u;
 
 @group(1) @binding(2) var<uniform> material: Material;
 @group(1) @binding(4) var second_texture: texture_2d<f32>;
+@group(1) @binding(5) var detail_texture: texture_2d<f32>;
+
+// Puts a material's detail pattern onto its base texture, as the engine's TextureCombine
+// does for each $detailblendmode. Mode 5 leaves the base alone: its pattern is added
+// after lighting.
+fn detailed(base: vec4<f32>, pattern: vec4<f32>) -> vec4<f32> {
+    let mode = i32(material.detail.w);
+    let amount = material.detail.z;
+    let detail = vec4<f32>(pattern.rgb * material.detail_tint.rgb, pattern.a);
+    var out = base;
+    if (mode == 0) {
+        out = vec4<f32>(base.rgb * mix(vec3<f32>(1.0), 2.0 * detail.rgb, amount), base.a);
+    } else if (mode == 1) {
+        out = vec4<f32>(base.rgb + amount * detail.rgb, base.a);
+    } else if (mode == 2) {
+        out = vec4<f32>(mix(base.rgb, detail.rgb, amount * detail.a), base.a);
+    } else if (mode == 3) {
+        out = mix(base, detail, amount);
+    } else if (mode == 4) {
+        out = vec4<f32>(mix(base.rgb, detail.rgb, amount * (1.0 - base.a)), detail.a);
+    } else if (mode == 7) {
+        let picked = mix(detail.r, detail.a, base.a);
+        out = vec4<f32>(base.rgb * mix(1.0, 2.0 * picked, amount), base.a);
+    } else if (mode == 8) {
+        out = mix(base, base * detail, amount);
+    } else if (mode == 9) {
+        out = vec4<f32>(base.rgb, mix(base.a, base.a * detail.a, amount));
+    }
+    return out;
+}
+
+// What a detail pattern of mode 5 adds after lighting.
+fn detail_glow(pattern: vec4<f32>) -> vec3<f32> {
+    let glows = i32(material.detail.w) == 5;
+    return select(vec3<f32>(0.0), material.detail.z * pattern.rgb * material.detail_tint.rgb, glows);
+}
 
 struct FaceIn {
     @location(0) position: vec3<f32>,
@@ -127,7 +170,9 @@ fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
     let second_uv = input.uv - material.scroll.xy + material.scroll.zw;
     let second_texel = textureSample(second_texture, face_sampler, second_uv);
     let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
-    let texel = select(first_texel, first_texel * second_texel, two_textures);
+    let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
+    let combined = detailed(select(first_texel, first_texel * second_texel, two_textures), pattern);
+    let texel = vec4<f32>(combined.rgb + detail_glow(pattern), combined.a);
     var tint = vec3<f32>(1.0);
     if (input.water.w < 0.0) {
         tint = mix(tint, input.water.rgb, select(1.0, texel.a, input.water.w < -1.5));

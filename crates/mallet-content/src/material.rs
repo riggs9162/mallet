@@ -259,10 +259,104 @@ pub enum ReflectionMask {
     Phong,
 }
 
+/// A material's `$detail` texture: a small pattern repeated over the base texture to
+/// give it grain up close.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Detail {
+    /// How many times the pattern repeats across one base texture, each way
+    /// (`$detailscale`).
+    pub scale: [f32; 2],
+    /// `$detailblendfactor`, how much of the pattern shows.
+    pub factor: f32,
+    /// `$detailblendmode`, how the pattern is put onto the base texture.
+    pub blend: DetailBlend,
+    /// `$detailtint`, which the pattern is multiplied by.
+    pub tint: [f32; 3],
+}
+
+/// How a `$detail` texture is put onto the base texture, as the engine's
+/// `TextureCombine` does it for each `$detailblendmode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailBlend {
+    /// Mode 0: the base is multiplied by twice the pattern, so mid grey leaves it alone.
+    Modulate,
+    /// Mode 1: the pattern is added.
+    Add,
+    /// Mode 2: the pattern covers the base where its own alpha is high.
+    Over,
+    /// Mode 3: the base, alpha included, fades into the pattern.
+    Fade,
+    /// Mode 4: the pattern shows where the base's alpha is low.
+    Under,
+    /// Modes 5 and 6: the pattern is added after lighting, so it glows.
+    Glow,
+    /// Mode 7: the base's alpha picks between the patterns in the detail's red and
+    /// alpha, which then multiply the base as mode 0 does.
+    TwoPatterns,
+    /// Mode 8: the base is multiplied by the pattern.
+    Multiply,
+    /// Mode 9: the base's alpha is multiplied by the pattern's.
+    MaskAlpha,
+}
+
+impl DetailBlend {
+    /// The blend a `$detailblendmode` asks for; `None` for the modes that read the
+    /// pattern as a self-shadowing bump map, which the editor does not draw.
+    fn from_mode(mode: i64) -> Option<Self> {
+        match mode {
+            0 => Some(Self::Modulate),
+            1 => Some(Self::Add),
+            2 => Some(Self::Over),
+            3 => Some(Self::Fade),
+            4 => Some(Self::Under),
+            5 | 6 => Some(Self::Glow),
+            7 => Some(Self::TwoPatterns),
+            8 => Some(Self::Multiply),
+            9 => Some(Self::MaskAlpha),
+            _ => None,
+        }
+    }
+
+    /// The `$detailblendmode` number the shaders tell the blends apart by.
+    pub fn mode(self) -> u32 {
+        match self {
+            Self::Modulate => 0,
+            Self::Add => 1,
+            Self::Over => 2,
+            Self::Fade => 3,
+            Self::Under => 4,
+            Self::Glow => 5,
+            Self::TwoPatterns => 7,
+            Self::Multiply => 8,
+            Self::MaskAlpha => 9,
+        }
+    }
+
+    /// Whether the pattern's pixels are colours on screen. Mode 0 reads them as plain
+    /// numbers, as the engine does.
+    pub fn colors(self) -> bool {
+        self != Self::Modulate
+    }
+}
+
+/// How the glow of a `$selfillum` material changes with the angle it is seen at
+/// (`$selfillumfresnel`), as the engine packs `$selfillumfresnelminmaxexp`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlowFresnel {
+    pub scale: f32,
+    pub bias: f32,
+    pub exponent: f32,
+    pub brightness: f32,
+}
+
 /// The textures a material shows besides the first picture of its base texture, ready
 /// for a graphics card: those its [`Gloss`] reads, and its animation's later frames.
 #[derive(Debug, Clone, Default)]
 pub struct GlossMaps {
+    /// `$detail`.
+    pub detail: Option<Mips>,
+    /// `$selfillummask`, whose brightness says where the material glows.
+    pub glow_mask: Option<Mips>,
     /// The base texture's frames after the first, for a material an `AnimatedTexture`
     /// proxy plays.
     pub frames: Vec<Mips>,
@@ -281,6 +375,8 @@ impl GlossMaps {
         self.bump.as_ref().map_or(0, Mips::bytes)
             + self.mask.as_ref().map_or(0, Mips::bytes)
             + self.second.as_ref().map_or(0, Mips::bytes)
+            + self.detail.as_ref().map_or(0, Mips::bytes)
+            + self.glow_mask.as_ref().map_or(0, Mips::bytes)
             + self.frames.iter().map(Mips::bytes).sum::<usize>()
     }
 }
@@ -403,9 +499,17 @@ pub struct Material {
     pub alpha: AlphaMode,
     pub surface: Surface,
     /// For `$selfillum` materials, the glow's tint (`$selfillumtint`); the texture's
-    /// alpha says where it glows. `None` too for materials whose glow is masked by a
-    /// `$selfillummask` texture instead, which the editor does not show.
+    /// alpha says where it glows, or the `$selfillummask` texture when
+    /// `self_illum_mask` is set.
     pub self_illum: Option<[f32; 3]>,
+    /// The glow shows where `$selfillummask` is bright rather than by the texture's
+    /// alpha. Materials with a `$bumpmap` keep to the alpha, as the engine's shader for
+    /// them never reads the mask.
+    pub self_illum_mask: bool,
+    /// `$selfillumfresnel` on models: the glow changes with the angle it is seen at.
+    pub self_illum_fresnel: Option<GlowFresnel>,
+    /// The material's `$detail` texture, when the editor draws its blend mode.
+    pub detail: Option<Detail>,
     /// Drawn without lighting, as `UnlitGeneric` and sky materials are.
     pub unlit: bool,
     /// World units per texel of an `infodecal` that uses the material (`$decalscale`).
@@ -453,6 +557,9 @@ impl Material {
             alpha: AlphaMode::Opaque,
             surface: Surface::Normal,
             self_illum: None,
+            self_illum_mask: false,
+            self_illum_fresnel: None,
+            detail: None,
             unlit: false,
             decal_scale: 1.0,
             sprite: SpriteLook::default(),
@@ -511,6 +618,15 @@ struct Properties {
     decal_scale: Option<f32>,
     self_illum: Option<bool>,
     self_illum_tint: Option<[f32; 3]>,
+    self_illum_mask: Option<String>,
+    self_illum_fresnel: Option<bool>,
+    /// `$selfillumfresnelminmaxexp`: the least and most glow and the exponent between.
+    self_illum_fresnel_range: Option<[f32; 3]>,
+    detail: Option<String>,
+    detail_scale: Option<[f32; 2]>,
+    detail_factor: Option<f32>,
+    detail_mode: Option<f32>,
+    detail_tint: Option<[f32; 3]>,
     envmap: Option<bool>,
     /// Water materials: the `Water` shader, or one of the keys only water sets.
     water: bool,
@@ -770,6 +886,8 @@ const DEFAULT_FRESNEL_RANGES: [f32; 3] = [0.0, 0.5, 1.0];
 const DEFAULT_RIM_EXPONENT: f32 = 4.0;
 /// The exponent that turns a colour on screen into an amount of light.
 const SCREEN_GAMMA: f32 = 2.2;
+/// `$detailscale` when a material leaves it out.
+const DEFAULT_DETAIL_SCALE: f32 = 4.0;
 
 /// The VMT keys that say how a material looks as a sprite. `None` means the key was not
 /// set.
@@ -958,8 +1076,16 @@ impl Properties {
             alpha_test_reference: number("$alphatestreference"),
             alpha: number("$alpha"),
             decal_scale: number("$decalscale").filter(|scale| *scale > 0.0),
-            self_illum: flag("$selfillum").map(|glows| glows && block.get("$selfillummask").is_none()),
+            self_illum: flag("$selfillum"),
             self_illum_tint: block.get("$selfillumtint").and_then(material_color),
+            self_illum_mask: texture_key(block, "$selfillummask"),
+            self_illum_fresnel: flag("$selfillumfresnel"),
+            self_illum_fresnel_range: block.get("$selfillumfresnelminmaxexp").and_then(material_color),
+            detail: texture_key(block, "$detail"),
+            detail_scale: block.get("$detailscale").and_then(material_pair),
+            detail_factor: number("$detailblendfactor"),
+            detail_mode: number("$detailblendmode"),
+            detail_tint: block.get("$detailtint").and_then(material_color),
             envmap: block.get("$envmap").map(|value| !value.trim().is_empty()),
             water,
             water_tint: block.get("$fogcolor").and_then(material_color),
@@ -1032,6 +1158,14 @@ impl Properties {
             decal_scale: other.decal_scale.or(self.decal_scale),
             self_illum: other.self_illum.or(self.self_illum),
             self_illum_tint: other.self_illum_tint.or(self.self_illum_tint),
+            self_illum_mask: other.self_illum_mask.or(self.self_illum_mask),
+            self_illum_fresnel: other.self_illum_fresnel.or(self.self_illum_fresnel),
+            self_illum_fresnel_range: other.self_illum_fresnel_range.or(self.self_illum_fresnel_range),
+            detail: other.detail.or(self.detail),
+            detail_scale: other.detail_scale.or(self.detail_scale),
+            detail_factor: other.detail_factor.or(self.detail_factor),
+            detail_mode: other.detail_mode.or(self.detail_mode),
+            detail_tint: other.detail_tint.or(self.detail_tint),
             envmap: other.envmap.or(self.envmap),
             water: other.water || self.water,
             water_tint: other.water_tint.or(self.water_tint),
@@ -1091,6 +1225,50 @@ impl Properties {
         })
     }
 
+    /// The material's `$detail` texture with the shaders' defaults for the keys left
+    /// out, for the shaders that draw one. `VertexLitGeneric` takes `$detailtint` as a
+    /// colour on screen, the brush shaders as it is written. Not shown under a
+    /// `%tooltexture`.
+    fn detail(&self) -> Option<Detail> {
+        let shader = self.shader.as_deref()?;
+        let draws = matches!(
+            shader,
+            "vertexlitgeneric" | "lightmappedgeneric" | "worldvertextransition" | "unlitgeneric"
+        );
+        if !draws || self.tool_texture == Some(true) {
+            return None;
+        }
+        self.detail.as_ref()?;
+        let tint = self.detail_tint.unwrap_or([1.0; 3]);
+        Some(Detail {
+            scale: self.detail_scale.unwrap_or([DEFAULT_DETAIL_SCALE; 2]),
+            factor: self.detail_factor.unwrap_or(1.0),
+            blend: DetailBlend::from_mode(self.detail_mode.unwrap_or(0.0) as i64)?,
+            tint: if shader == "vertexlitgeneric" {
+                tint.map(|channel| if channel <= 1.0 { channel.max(0.0).powf(SCREEN_GAMMA) } else { channel })
+            } else {
+                tint
+            },
+        })
+    }
+
+    /// How a model's glow changes with the angle it is seen at. `VertexLitGeneric` only
+    /// draws it for materials without a `$detail` texture.
+    fn glow_fresnel(&self) -> Option<GlowFresnel> {
+        let drawn = self.shader.as_deref() == Some("vertexlitgeneric")
+            && self.self_illum == Some(true)
+            && self.self_illum_fresnel == Some(true)
+            && self.detail.is_none();
+        let [least, most, exponent] = self.self_illum_fresnel_range.unwrap_or([0.0, 1.0, 1.0]);
+        let bias = if most == 0.0 { 0.0 } else { least / most };
+        drawn.then_some(GlowFresnel {
+            scale: 1.0 - bias,
+            bias,
+            exponent,
+            brightness: most,
+        })
+    }
+
     /// Whether the material darkens and lightens what is under it instead of covering
     /// it, as the `DecalModulate` shader of stains, cracks and scorch marks does.
     fn modulates(&self) -> bool {
@@ -1131,6 +1309,12 @@ impl Properties {
                 .self_illum
                 .unwrap_or(false)
                 .then(|| self.self_illum_tint.unwrap_or([1.0; 3])),
+            self_illum_mask: self.self_illum == Some(true)
+                && self.self_illum_mask.is_some()
+                && self.gloss.bump_map.is_none()
+                && self.glow_fresnel().is_none(),
+            self_illum_fresnel: self.glow_fresnel(),
+            detail: self.detail(),
             unlit,
             decal_scale: self.decal_scale.unwrap_or(1.0),
             sprite: self.sprite.look(self.shader.as_deref(), self.alpha),
@@ -1522,7 +1706,15 @@ impl MaterialLoader {
             vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
         };
         let shines = properties.gloss().is_some();
+        let material = properties.material();
+        let detail = material.detail.and_then(|detail| {
+            let file = self.texture_file(properties.detail.as_ref()?)?;
+            let read = |start, length| file.read(start, length);
+            vtf::load_mips(read, MAX_TEXTURE_SIDE, blocks && detail.blend != DetailBlend::TwoPatterns).ok()
+        });
         GlossMaps {
+            detail,
+            glow_mask: load(properties.self_illum_mask.as_ref().filter(|_| material.self_illum_mask)),
             frames: self.animation_frames(&properties, blocks),
             second: load(properties.texture2.as_ref().filter(|_| properties.material().two_textures)),
             bump: load(properties.gloss.bump_map.as_ref().filter(|_| shines)),
@@ -2055,6 +2247,20 @@ fn material_color(text: &str) -> Option<[f32; 3]> {
         [grey] => Some([grey * scale; 3]),
         [r, g, b, ..] => Some([r * scale, g * scale, b * scale]),
         _ => None,
+    }
+}
+
+/// Reads two numbers a VMT writes as `[x y]`, or one number that counts for both.
+fn material_pair(text: &str) -> Option<[f32; 2]> {
+    let values: Vec<f32> = text
+        .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']'))
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse::<f32>().ok().filter(|value| value.is_finite()))
+        .collect::<Option<_>>()?;
+    match values.as_slice() {
+        [both] => Some([*both; 2]),
+        [x, y, ..] => Some([*x, *y]),
+        [] => None,
     }
 }
 

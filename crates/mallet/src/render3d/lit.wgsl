@@ -21,6 +21,14 @@ struct Material {
     // xy: how far the texture has scrolled, added to the texture coordinates; zw: how far
     // the second texture of a material with two has.
     scroll: vec4<f32>,
+    // x: how many times the texture repeats across its own size; y: the same for the
+    // second texture.
+    stretch: vec4<f32>,
+    // xy: $detailscale; z: $detailblendfactor; w: $detailblendmode, below 0 for none.
+    detail: vec4<f32>,
+    // rgb: $detailtint.
+    detail_tint: vec4<f32>,
+    // rgb: $selfillumtint; w: 1 when $selfillummask says where the material glows.
     self_illum: vec4<f32>,
     emissive: vec4<f32>,
     // x: $phongexponent, below 0 to read it from the gloss mask's red; y: $phongboost;
@@ -36,6 +44,9 @@ struct Material {
     // x: $envmapcontrast; y: $envmapsaturation; z: $fresnelreflection, the share of a
     // brush's reflection that shows straight on.
     reflection_look: vec4<f32>,
+    // $selfillumfresnelminmaxexp as the engine packs it: x scale, y bias, z exponent,
+    // w brightness.
+    glow: vec4<f32>,
 };
 
 // What one frame of the lighting preview needs besides the lights.
@@ -123,6 +134,7 @@ const FLAG_BASE_ALPHA_MASK: u32 = 256u;
 const FLAG_INVERT_MASK: u32 = 512u;
 const FLAG_BUMPED: u32 = 1024u;
 const FLAG_TWO_TEXTURES: u32 = 2048u;
+const FLAG_GLOW_FRESNEL: u32 = 4096u;
 
 const MASK_TEXTURE: u32 = 1u;
 const MASK_INVERSE_BASE_ALPHA: u32 = 2u;
@@ -143,6 +155,8 @@ const SURROUNDINGS: f32 = 0.4;
 // $phongexponenttexture for materials with $phong, $envmapmask for the others that
 // shine, and $texture2 for UnlitTwoTexture, which multiplies the base texture by it.
 @group(1) @binding(4) var gloss_texture: texture_2d<f32>;
+@group(1) @binding(5) var detail_texture: texture_2d<f32>;
+@group(1) @binding(6) var glow_mask_texture: texture_2d<f32>;
 @group(2) @binding(0) var<uniform> frame: Frame;
 @group(2) @binding(1) var<storage, read> lights: array<Light>;
 @group(2) @binding(2) var<storage, read> cells: array<vec2<u32>>;
@@ -630,6 +644,53 @@ fn glossed(lit: Lit, base: vec4<f32>, bump_alpha: f32, gloss_texel: vec4<f32>, n
     return added;
 }
 
+// Puts a material's detail pattern onto its base texture, as the engine's TextureCombine
+// does for each $detailblendmode. Mode 5 leaves the base alone: its pattern is added
+// after lighting.
+fn detailed(base: vec4<f32>, pattern: vec4<f32>) -> vec4<f32> {
+    let mode = i32(material.detail.w);
+    let amount = material.detail.z;
+    let detail = vec4<f32>(pattern.rgb * material.detail_tint.rgb, pattern.a);
+    var out = base;
+    if (mode == 0) {
+        out = vec4<f32>(base.rgb * mix(vec3<f32>(1.0), 2.0 * detail.rgb, amount), base.a);
+    } else if (mode == 1) {
+        out = vec4<f32>(base.rgb + amount * detail.rgb, base.a);
+    } else if (mode == 2) {
+        out = vec4<f32>(mix(base.rgb, detail.rgb, amount * detail.a), base.a);
+    } else if (mode == 3) {
+        out = mix(base, detail, amount);
+    } else if (mode == 4) {
+        out = vec4<f32>(mix(base.rgb, detail.rgb, amount * (1.0 - base.a)), detail.a);
+    } else if (mode == 7) {
+        let picked = mix(detail.r, detail.a, base.a);
+        out = vec4<f32>(base.rgb * mix(1.0, 2.0 * picked, amount), base.a);
+    } else if (mode == 8) {
+        out = mix(base, base * detail, amount);
+    } else if (mode == 9) {
+        out = vec4<f32>(base.rgb, mix(base.a, base.a * detail.a, amount));
+    }
+    return out;
+}
+
+// What a detail pattern of mode 5 adds after lighting.
+fn detail_glow(pattern: vec4<f32>) -> vec3<f32> {
+    let glows = i32(material.detail.w) == 5;
+    return select(vec3<f32>(0.0), material.detail.z * pattern.rgb * material.detail_tint.rgb, glows);
+}
+
+// How much of a $selfillum material's own colour shows instead of the light on it, for
+// each colour: by the texture's alpha, by $selfillummask, or on models with
+// $selfillumfresnel by the alpha and the angle `facing` the surface is seen at. With
+// the Fresnel term w is the brightness the glow is multiplied by.
+fn glow_amount(base_alpha: f32, mask: vec3<f32>, facing: f32) -> vec4<f32> {
+    if ((u32(material.alpha.z) & FLAG_GLOW_FRESNEL) != 0u) {
+        let term = pow(clamp(facing, 0.0, 1.0), material.glow.z) * material.glow.x + material.glow.y;
+        return vec4<f32>(vec3<f32>(base_alpha * clamp(term, 0.0, 1.0)), material.glow.w);
+    }
+    return vec4<f32>(select(vec3<f32>(base_alpha), mask, material.self_illum.w > 0.5), 1.0);
+}
+
 // The light baked into a face's luxels at a point on it, filtered between the four
 // nearest luxels as the engine filters lightmaps; w is 0 when the face shows none.
 fn baked(face: u32, world: vec3<f32>) -> vec4<f32> {
@@ -676,7 +737,9 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let second_uv = input.uv - material.scroll.xy + material.scroll.zw;
     let second_texel = textureSample(gloss_texture, face_sampler, second_uv);
     let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
-    let texel = select(first_texel, first_texel * second_texel, two_textures);
+    let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
+    let glow_mask = textureSample(glow_mask_texture, face_sampler, input.uv).rgb;
+    let texel = detailed(select(first_texel, first_texel * second_texel, two_textures), pattern);
     let bump_texel = textureSample(bump_texture, face_sampler, input.uv);
     let gloss_texel = textureSample(gloss_texture, face_sampler, input.uv);
     let world_x = dpdx(input.world);
@@ -698,6 +761,7 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
         if (!front) {
             normal = -normal;
         }
+        let glow_facing = dot(normal, normalize(frame.eye.xyz - input.world));
         let shiny = (flags & (FLAG_PHONG | FLAG_REFLECTS)) != 0u;
         var gloss = no_gloss();
         var facing = 1.0;
@@ -718,8 +782,10 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
         lit.around = lit.around + lightmap.rgb;
         color = base * (lit.diffuse + lightmap.rgb);
         if ((flags & FLAG_SELF_ILLUM) != 0u && (frame.options.x & 2u) != 0u) {
-            color = mix(color, base * material.self_illum.rgb, texel.a);
+            let glow = glow_amount(texel.a, glow_mask, glow_facing);
+            color = mix(color, base * material.self_illum.rgb * glow.w, glow.rgb);
         }
+        color = color + detail_glow(pattern);
         if ((flags & FLAG_EMISSIVE) != 0u && (frame.options.x & 4u) != 0u) {
             color = max(color, base * material.emissive.rgb);
         }
