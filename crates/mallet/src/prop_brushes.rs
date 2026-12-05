@@ -99,8 +99,8 @@ impl PropCut {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PropCarveOptions {
     pub cut: PropCut,
-    /// Carry the cut on through each brush along its thinnest direction, so a door a few
-    /// units deep opens a doorway in a thicker wall rather than a pocket.
+    /// Carry the cut on through each brush, so a door a few units deep opens a doorway in
+    /// a thicker wall rather than a pocket.
     pub through: bool,
     /// Move the sides of a box cut onto grid lines near them, for a prop that is not
     /// turned off the grid's axes.
@@ -150,6 +150,14 @@ impl OrientedBox {
             half: self.half.map(|half| (half + amount).max(half * 0.5)),
             ..*self
         }
+    }
+
+    /// The direction across the box when it is flat, as a door's or a window's is: at
+    /// least three times as far along its other edges as along this one.
+    pub fn flat_axis(&self) -> Option<DVec3> {
+        let mut order = [0, 1, 2];
+        order.sort_by(|a, b| self.half[*a].total_cmp(&self.half[*b]));
+        (self.half[order[0]] * 3.0 <= self.half[order[1]]).then(|| self.axes[order[0]])
     }
 
     /// The corners of the box when its edges run along the world's axes, smallest first.

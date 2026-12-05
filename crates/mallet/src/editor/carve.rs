@@ -19,10 +19,10 @@ use crate::scene::Owner;
 /// through; a brush thicker than that around the prop gets a pocket.
 const THROUGH_REACH: f64 = 64.0;
 
-/// How far, in units, the box around a prop's model must reach into a brush before the
-/// brush is cut, so that a door standing a hair deep in its floor leaves the floor whole.
-/// Padding and snapping widen the hole without bringing more brushes into it.
-const BOX_OVERLAP: f64 = 1.0;
+/// How far, in units, a prop's own shape must reach into a brush before the brush is cut,
+/// so that a door standing a hair deep in its floor leaves the floor whole. Padding and
+/// snapping widen the hole without bringing more brushes into it.
+const OVERLAP: f64 = 1.0;
 
 /// How far, in units, a side of a prop's box is moved to put it on a coarser grid line.
 const SNAP_REACH: f64 = 2.0;
@@ -43,6 +43,8 @@ struct PropCutter {
     shapes: Vec<Vec<DVec3>>,
     /// The carvers that tell which brushes the prop itself reaches into.
     probes: Vec<Carver>,
+    /// The direction across the prop when the box around its model is flat.
+    flat: Option<DVec3>,
 }
 
 impl Editor {
@@ -92,10 +94,9 @@ impl Editor {
     ///
     /// The shape is the box around the prop's model or its collision model. A box is
     /// grown by the padding and, for a prop not turned off the grid's axes while Snap to
-    /// Grid is on, has its sides moved onto grid lines near them (see [`snapped_box`]). With `through`, the
-    /// cut is carried on through each brush along the brush's thinnest direction (see
-    /// [`through_points`]). The cut faces take the material of the brush they are cut
-    /// into. One undo step; the props are left selected. Returns how many brushes were
+    /// Grid is on, has its sides moved onto grid lines near them (see [`snapped_box`]).
+    /// With `through`, the cut is carried on through each brush (see [`through_points`]).
+    /// The cut faces take the material of the brush they are cut into. One undo step; the props are left selected. Returns how many brushes were
     /// carved.
     pub fn carve_with_props(&mut self, options: PropCarveOptions) -> Result<usize, String> {
         let props = self.selected_props();
@@ -135,7 +136,7 @@ impl Editor {
                     None => {}
                     Some(Err(_)) => carvers.extend(cutter.probes.iter().cloned()),
                     Some(Ok(_)) if options.through => {
-                        let shapes = through_points(&cutter.shapes, target, THROUGH_REACH);
+                        let shapes = through_points(&cutter.shapes, target, THROUGH_REACH, cutter.flat);
                         carvers.extend(shapes.iter().filter_map(|shape| Carver::from_points(shape, ids)));
                     }
                     Some(Ok(_)) => {
@@ -174,10 +175,12 @@ impl Editor {
         options: PropCarveOptions,
         ids: &mut IdAllocator,
     ) -> Result<(PropCutter, Option<String>), String> {
-        let (shapes, probes, note) = match options.cut {
+        let (shapes, probes, flat, note) = match options.cut {
             PropCut::Collision => {
                 let shapes = self.prop_collision_points(entity)?;
-                (shapes.clone(), shapes, None)
+                let probes = shapes.iter().map(|shape| drawn_in(shape, OVERLAP)).collect();
+                let flat = self.prop_box(entity).ok().and_then(|model| model.flat_axis());
+                (shapes, probes, flat, None)
             }
             PropCut::Box => {
                 let padding = if options.padding.is_finite() { options.padding } else { 0.0 };
@@ -191,7 +194,12 @@ impl Editor {
                         None => note = Some("a prop turned off the grid was cut where it stands".to_owned()),
                     }
                 }
-                (vec![cut.corners()], vec![model.grown(-BOX_OVERLAP).corners()], note)
+                (
+                    vec![cut.corners()],
+                    vec![model.grown(-OVERLAP).corners()],
+                    model.flat_axis(),
+                    note,
+                )
             }
         };
         let probes: Vec<Carver> = probes
@@ -201,8 +209,25 @@ impl Editor {
         if probes.is_empty() {
             return Err("a prop has no shape to cut with".to_owned());
         }
-        Ok((PropCutter { shapes, probes }, note))
+        Ok((PropCutter { shapes, probes, flat }, note))
     }
+}
+
+/// The corner points of a convex shape moved `amount` units towards its middle, or halfway
+/// there when they are nearer than twice that.
+fn drawn_in(points: &[DVec3], amount: f64) -> Vec<DVec3> {
+    let middle = points.iter().copied().sum::<DVec3>() / points.len().max(1) as f64;
+    points
+        .iter()
+        .map(|point| {
+            let away = *point - middle;
+            let length = away.length();
+            if length <= f64::EPSILON {
+                return *point;
+            }
+            middle + away * ((length - amount).max(length * 0.5) / length)
+        })
+        .collect()
 }
 
 /// The box between two corners with each side moved onto a grid line near it: a line of

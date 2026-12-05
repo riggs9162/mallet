@@ -543,9 +543,11 @@ fn editor_definitions() -> Value {
              grid lines within 2 units of them (of the grid, or of finer halves of it down to whole units) when \
              Snap to Grid is on and the prop is not turned off the grid's axes; \
              \"collision\" cuts the collision model (.phy), as for a pipe. Unless through is false, the cut is \
-             carried on through each brush along the brush's thinnest direction, up to 64 units either way, so \
-             a thin door opens a doorway in a thicker wall; with through false it leaves a pocket the size of \
-             the prop. Cut faces take the material of the brush they are cut into. Undoable.",
+             carried on through each brush, up to 64 units either way, so a thin door opens a doorway in a \
+             thicker wall: a flat prop cuts along its own thin direction, any other where the brush is \
+             thinnest, and one already passing through is cut as it stands. With through false it leaves a \
+             pocket the size of the prop. A brush the prop reaches less than a unit into, such as the floor \
+             under a door, is left whole. Cut faces take the material of the brush they are cut into. Undoable.",
             json!({
                 "shape": { "type": "string", "enum": ["box", "collision"] },
                 "through": { "type": "boolean" },

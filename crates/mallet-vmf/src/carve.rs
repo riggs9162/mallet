@@ -257,30 +257,40 @@ impl Carver {
 /// right through `target`, so that carving with them leaves a hole and not a pocket: a
 /// door a few units deep opens a doorway in the thicker wall around it.
 ///
-/// They are stretched along the direction in which the brush is thinnest, taken from its
-/// faces: through a wall, or down through a floor. Shapes that already reach both sides
-/// come back as they are, and so do all of them when either side lies more than `reach`
-/// units away, as inside a large block.
-pub fn through_points(shapes: &[Vec<DVec3>], target: &Solid, reach: f64) -> Vec<Vec<DVec3>> {
+/// Shapes that already pass through the brush where it is thinnest, as a pipe through a
+/// wall does, come back as they are. Otherwise a flat shape, whose thin direction is given
+/// as `flat`, is stretched that way: a door goes through its wall and through the trim
+/// above it alike. Any other shape is stretched along the direction in which the brush is
+/// thinnest, taken from its faces: through a wall, or down through a floor. Nothing is
+/// stretched when either side of the brush lies more than `reach` units away, as inside a
+/// large block.
+pub fn through_points(shapes: &[Vec<DVec3>], target: &Solid, reach: f64, flat: Option<DVec3>) -> Vec<Vec<DVec3>> {
     let faces = solid_faces(target);
     let target_points: Vec<DVec3> = faces.iter().flat_map(|face| face.vertices.iter().copied()).collect();
-    let along = |points: &[DVec3], normal: DVec3| {
-        range(points, &Plane { normal, dist: 0.0 })
+    let shape_points: Vec<DVec3> = shapes.iter().flatten().copied().collect();
+    let along = |points: &[DVec3], normal: DVec3| range(points, &Plane { normal, dist: 0.0 });
+    let short = |normal: DVec3| {
+        let (low, high) = along(&target_points, normal);
+        let (shape_low, shape_high) = along(&shape_points, normal);
+        (shape_low - low, high - shape_high)
     };
     let thinnest = faces
         .iter()
         .map(|face| {
             let (low, high) = along(&target_points, face.plane.normal);
-            (face.plane.normal, low, high)
+            (face.plane.normal, high - low)
         })
-        .min_by(|a, b| (a.2 - a.1).total_cmp(&(b.2 - b.1)));
-    let Some((normal, low, high)) = thinnest else {
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(normal, _)| normal);
+    let Some(thinnest) = thinnest else {
         return shapes.to_vec();
     };
-    let shape_points: Vec<DVec3> = shapes.iter().flatten().copied().collect();
-    let (shape_low, shape_high) = along(&shape_points, normal);
-    let before = shape_low - low;
-    let after = high - shape_high;
+    let (before, after) = short(thinnest);
+    if before <= 0.0 && after <= 0.0 {
+        return shapes.to_vec();
+    }
+    let normal = flat.unwrap_or(thinnest);
+    let (before, after) = short(normal);
     if before > reach || after > reach || (before <= 0.0 && after <= 0.0) {
         return shapes.to_vec();
     }

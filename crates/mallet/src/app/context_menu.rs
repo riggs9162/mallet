@@ -93,7 +93,7 @@ impl MalletApp {
                 }
                 ui.separator();
                 ui.checkbox(&mut carve_options.through, "Cut all the way through")
-                    .on_hover_text("Carries the cut on through each brush along its thinnest direction, so a thin door opens a doorway in a thicker wall. Off leaves a pocket the size of the prop.");
+                    .on_hover_text("Carries the cut on through each brush, so a thin door opens a doorway in a thicker wall. A flat prop cuts along its own thin direction, any other where the brush is thinnest. Off leaves a pocket the size of the prop.");
                 ui.checkbox(&mut carve_options.snap, "Snap box to grid")
                     .on_hover_text("Moves the sides of the box onto grid lines within 2 units of them while Snap to Grid is on, trying finer grids down to whole units, so a door 48.5 units wide gets a doorway of 48. A prop turned off the grid's axes is cut where it stands.");
                 ui.horizontal(|ui| {
