@@ -228,6 +228,19 @@ impl Document {
         write_file(path, &bytes, false)
     }
 
+    /// Writes the VMF a compile reads to `path`: the map as it is now, cut down to its
+    /// cordon when that is switched on (see [`mallet_vmf::cordon::cordoned`]).
+    pub fn export_for_compile(&self, path: &Path) -> Result<(), DocumentError> {
+        let cut = mallet_vmf::cordon::cordoned(&self.vmf, mallet_vmf::cordon::DEFAULT_MATERIAL);
+        let bytes = encode(&cut, self.encoding, MapFormat::Vmf);
+        write_file(path, &bytes, false)
+    }
+
+    /// Whether the map's cordon is switched on, so a compile takes only part of it.
+    pub fn cordoned(&self) -> bool {
+        mallet_vmf::cordon::cordon(&self.vmf).is_some_and(|cordon| cordon.active)
+    }
+
     /// Writes a copy like [`Document::export`] and waits until it has reached the disk,
     /// for copies made to keep a map from being lost.
     pub fn export_durable(&self, path: &Path) -> Result<(), DocumentError> {

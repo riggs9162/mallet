@@ -9,7 +9,7 @@ use glam::DVec3;
 
 use super::{plan, save_presets, CompileJob, Context, Outcome, Preset, Step, StepKind};
 use crate::config::{self, ToolKind};
-use crate::document::MapFormat;
+use crate::document::{Document, MapFormat};
 use crate::editor::Editor;
 use crate::leak::read_pointfile;
 
@@ -100,8 +100,9 @@ impl Editor {
         Ok(Context { vmf, game_dir })
     }
 
-    /// The VMF the compilers read for the open map: the map itself, or for a `.mallet`
-    /// map its copy in the compile folder.
+    /// The VMF the compilers read for the open map: the map itself, or its copy in the
+    /// compile folder for a `.mallet` map and for any map whose cordon is switched on,
+    /// since the map's own file always holds the whole map.
     pub fn compile_vmf_path(&self) -> Result<PathBuf, String> {
         let document = self.document.as_ref().ok_or("no map is open")?;
         let path = document
@@ -109,8 +110,8 @@ impl Editor {
             .clone()
             .ok_or("save the map first, so the compilers have a map to read")?;
         let vmf = match document.format() {
-            MapFormat::Vmf => path,
-            MapFormat::Mallet => {
+            MapFormat::Vmf if !document.cordoned() => path,
+            MapFormat::Vmf | MapFormat::Mallet => {
                 let name = path.file_stem().unwrap_or_default();
                 let folder = path
                     .parent()
@@ -164,7 +165,7 @@ impl Editor {
         }
         let document = self.document.as_ref().ok_or("no map is open")?;
         document
-            .export(&copy)
+            .export_for_compile(&copy)
             .map_err(|error| format!("could not write {} for VBSP: {error}", copy.display()))?;
         let vbsp = leak_check_step(
             self.compile_presets
@@ -264,24 +265,31 @@ impl Editor {
             self.config.compile.last_preset = preset.name.clone();
             let _ = self.config.save();
         }
-        self.message = format!("Compiling {} with {}", context.map_name(), preset.name);
+        let cordoned = self.document.as_ref().is_some_and(Document::cordoned);
+        self.message = format!(
+            "Compiling {} with {}{}",
+            context.map_name(),
+            preset.name,
+            if cordoned { ", inside the cordon only" } else { "" }
+        );
         Ok(())
     }
 
-    /// Writes the VMF the compilers read, when the map itself is a `.mallet` file. The copy
-    /// is of the map as it is now, saved or not.
+    /// Writes the VMF the compilers read, when that is not the map's own file: for a
+    /// `.mallet` map, and for a map whose cordon is switched on, which is cut down to the
+    /// cordon. The copy is of the map as it is now, saved or not.
     fn write_compile_copy(&self, context: &Context) -> Result<(), String> {
         let Some(document) = &self.document else {
             return Ok(());
         };
-        if document.format() != MapFormat::Mallet {
+        if document.format() != MapFormat::Mallet && !document.cordoned() {
             return Ok(());
         }
         if let Some(folder) = context.vmf.parent() {
             fs::create_dir_all(folder).map_err(|error| format!("could not create {}: {error}", folder.display()))?;
         }
         document
-            .export(&context.vmf)
+            .export_for_compile(&context.vmf)
             .map_err(|error| format!("could not write {} for the compilers: {error}", context.vmf.display()))
     }
 
