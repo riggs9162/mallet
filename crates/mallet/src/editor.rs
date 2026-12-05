@@ -1225,8 +1225,11 @@ impl Editor {
     /// Brings the wireframes up to the map after an edit. `touched` is what the edit
     /// changed where it stands, as [`Edit::touched`] gives it: only those brushes and
     /// entities are built again. Without it, or when that is not enough, everything is.
+    /// The map's logic is worked out again only after an edit that may have changed it.
     fn update_scene(&mut self, touched: Option<Touched>) {
-        crate::logic::map_changed();
+        if touched.as_ref().is_none_or(|touched| touched.wiring) {
+            crate::logic::map_changed();
+        }
         if !touched.is_some_and(|touched| self.patch_scene(&touched)) {
             self.rebuild_scene();
         }

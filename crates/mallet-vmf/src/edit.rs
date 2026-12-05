@@ -265,6 +265,10 @@ pub struct Touched {
     /// removes, hides or shows something, replaces brushes, whose materials sort them
     /// into automatic groups, sets a `classname`, or sets `editor` or other blocks.
     pub grouping: bool,
+    /// Whether the edit may change which entity's outputs reach which: it adds, removes,
+    /// hides or shows an entity, sets a `targetname`, a `classname` or an `id`, or sets
+    /// outputs.
+    pub wiring: bool,
 }
 
 impl Edit {
@@ -285,10 +289,14 @@ impl Edit {
             Self::SetKey { entity, key, .. } | Self::RemoveKey { entity, key } => {
                 touched.entities.insert(*entity);
                 touched.grouping |= key.eq_ignore_ascii_case("classname");
+                touched.wiring |= ["classname", "targetname", "id"]
+                    .iter()
+                    .any(|read| key.eq_ignore_ascii_case(read));
                 true
             }
             Self::SetConnections { entity, .. } => {
                 touched.entities.insert(*entity);
+                touched.wiring = true;
                 true
             }
             Self::Translate { solids, .. } | Self::Rescale { solids, .. } | Self::Transform { solids, .. } => {
@@ -324,16 +332,19 @@ impl Edit {
             }
             Self::AddEntity { entity, .. } => {
                 touched.grouping = true;
+                touched.wiring = true;
                 touched.entities.extend(entity.id());
                 entity.id().is_some()
             }
             Self::RemoveEntity { entity } | Self::AddBlock { entity, .. } | Self::RemoveBlock { entity, .. } => {
                 touched.grouping = true;
+                touched.wiring = true;
                 touched.entities.insert(*entity);
                 true
             }
             Self::SetHidden { solids, entities, .. } => {
                 touched.grouping = true;
+                touched.wiring = true;
                 touched.solids.extend(solids);
                 touched.entities.extend(entities);
                 true
