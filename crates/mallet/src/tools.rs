@@ -353,6 +353,12 @@ fn editor_definitions() -> Value {
                 "atlas_padding": { "type": "integer", "description": "Pixels between the pieces of the atlas; default 4." },
                 "atlas_bilinear": { "type": "boolean" },
                 "atlas_old_algorithm": { "type": "boolean", "description": "Lay pieces out as their textures are instead of at an even texel size." },
+                "ao": { "type": "boolean", "description": "Bake ambient occlusion onto the atlas, darkening the model's creases and corners. Needs atlas. The call waits for the bake, which takes longer the more samples and the larger the atlas." },
+                "ao_samples": { "type": "integer", "description": "Rays cast from each texel; default 64." },
+                "ao_radius": { "type": "number", "description": "How far, in units, the model shades itself; default 64." },
+                "ao_margin": { "type": "integer", "description": "Texels the shading is carried past the pieces' edges; default 2." },
+                "ao_opacity": { "type": "number", "description": "How much of the shading shows, from 0 to 1; default 0.8." },
+                "ao_texture": { "type": "boolean", "description": "Also save the shading as a texture of its own, beside the atlas with _ao." },
                 "skins": {
                     "type": "array",
                     "description": "The model's extra skins, after the one it is built with: each an object from a material the model uses to the material that skin shows instead, such as {\"brick/brickfloor001a\": \"brick/brickwall001a\"}.",
@@ -2341,6 +2347,16 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             pixels("atlas_width", &mut options.atlas_width)?;
             pixels("atlas_height", &mut options.atlas_height)?;
             pixels("atlas_padding", &mut options.atlas_padding)?;
+            pixels("ao_samples", &mut options.ao_samples)?;
+            pixels("ao_margin", &mut options.ao_margin)?;
+            flag("ao", &mut options.ao)?;
+            flag("ao_texture", &mut options.ao_texture)?;
+            if let Some(radius) = optional_number(args, "ao_radius")? {
+                options.ao_radius = radius;
+            }
+            if let Some(opacity) = optional_number(args, "ao_opacity")? {
+                options.ao_opacity = opacity;
+            }
             if let Some(format) = optional_string(args, "atlas_format")? {
                 options.atlas_format = AtlasFormat::parse(format)?;
             }
