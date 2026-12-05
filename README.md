@@ -247,7 +247,7 @@ These follow Hammer++'s default keybindings.
 | Ctrl+Shift+V | Paste Special: several copies, each moved and turned from the one before, renamed or grouped |
 | Shift+S / Shift+B / Shift+E / Shift+A | Selection tool / Block tool / Entity tool / Texture application |
 | Shift+C | Camera tool: drag with the left button in a 3D view to turn the camera where you look, and with the right button to slide it across the view. In a 2D view every camera of the map shows as a blue circle with a line to where it looks: drag from empty space to put the camera there, aimed where the drag ends (hold Shift to add another camera instead), drag a circle or a line's end to move or re-aim that camera (Ctrl moves both), Page Up and Page Down switch cameras and Delete removes the one shown. Cameras are saved in the map, as Hammer saves them |
-| Shift+K / Ctrl+Shift+K | Cordon tool: draw, move and resize the map's cordon box in the 2D views / switch the cordon on or off. These two keys are Mallet's own. See [Cordon](#cordon) |
+| Shift+K / Ctrl+Shift+K | Cordon tool: draw, move and resize the picked cordon in the 2D views / switch all the cordons on or off. These two keys are Mallet's own. See [Cordon](#cordon) |
 | Shift+G | Magnify tool: left-click a 2D view to zoom in and right-click to zoom out, around the cursor |
 | Alt+Enter or double-click | Object Properties for the selection: keyvalues, outputs, inputs and flags from the game's FGD. Angles get Hammer's compass with Up and Down, models a Browse... button, and colours a colour picker; fields apply when you leave them, and Apply applies what is still being typed. Turn SmartEdit off to see every key as plain text. Fields that name something suggest it as you type: classes, the map's targetnames, the class's keys, a key's choices, and output and input names with their help. The Outputs and Inputs tabs are described under [Map logic](#map-logic). Up and Down pick a suggestion, Enter, Tab or a click takes it, and without one picked the field keeps what you typed. Choosing a class with world brushes selected ties just those brushes to a new entity of that class, as Ctrl+T does; the world itself always stays `worldspawn` |
 | F9 / Shift+F9 | Run Map: Hammer's normal compile dialog, or the compile window after Expert... / compile again with the preset used last |
@@ -950,40 +950,59 @@ to confirm. It looks at the map itself, not the brushes that instances place.
 
 ### Cordon
 
-A cordon is Hammer's box for compiling one part of a map: with it switched on, a compile
-takes only the brushes and entities that reach inside the box, so a room can be compiled
-and tested in seconds while the rest of the map waits.
+A cordon is Hammer's box for compiling one part of a map: with cordons switched on, a compile
+takes only the brushes and entities that reach inside one of the boxes, so a room can be
+compiled and tested in seconds while the rest of the map waits. A map can hold several
+cordons, each with a name and its own switch.
 
-- Tools > Cordon Tool (Shift+K, or the crop button on the toolbar) edits the box in the
-  2D views. Drag in empty space to draw a new one, drag a handle to resize it, or drag
-  inside it to move it. Its depth along the view you draw in comes from the cordon the
-  map already has, then from the selection. Escape goes back to the Selection tool.
-- Map > Cordon (Ctrl+Shift+K, or the box button on the toolbar) switches the cordon on
-  and off. A map without one gets Hammer's first cordon, a 2048 unit cube around the
-  origin, and drawing a map's first cordon switches it on.
-- The box is drawn in red in every view while it is on, and in dull red while the Cordon
-  tool edits one that is off. Every change to it can be undone.
-- A cordoned compile keeps a brush whole when any part of it is inside the box, a brush
-  entity when any of its brushes is, and a point entity when its origin is. Six skybox
-  brushes close the box so the cut does not leak. Entities the whole map needs, such as
-  `light_environment`, a fog controller or the player start, have to stand inside the box
-  to be compiled.
+- Map > Cordon (Ctrl+Shift+K, or the box button on the toolbar) switches all the cordons on
+  and off. Switching them on in a map with no cordon adds Hammer's first one, a 2048 unit
+  cube around the origin. If every cordon is off, switching them on switches the picked one
+  on.
+- Tools > Cordon Tool (Shift+K, or the crop button on the toolbar) edits the picked cordon in
+  the 2D views. Drag in empty space to redraw its box, or to make the map's first cordon when
+  it has none, which also switches cordons on for the map. Drag a handle to resize the
+  picked cordon, or drag inside it to move it. Clicking inside another cordon's box picks
+  that one. Its depth along the view you draw in comes from the picked cordon, then from the
+  selection. Escape goes back to the Selection tool.
+- While the Cordon tool is active, every cordon is drawn: the picked one in yellow, those in
+  effect in red and those that are switched off in dull red. Outside the tool, only the
+  cordons in effect are drawn, in red. Every change to them can be undone.
+- The Cordons window (Map > Cordons...) lists the cordons. Each row has a radio button to pick
+  the cordon the Cordon tool edits, a checkbox for its own switch, a name field, its size and
+  a remove button. The checkbox at the top of the window switches all of them on or off, as
+  Map > Cordon does. Add, below the list, makes a new cordon around the selection, or a 2048
+  unit cube around the origin when nothing is selected. The first is named `cordon`, the later
+  ones `cordon 2`, `cordon 3` and so on. Add also switches to the Cordon tool, and Edit box
+  switches to it for the picked cordon.
+- A compile keeps every brush and entity that reaches inside any cordon that is switched on,
+  while cordons are on for the map. A brush is kept whole when any part of it is inside a
+  box, a brush entity when any of its brushes is, and a point entity when its origin is.
+  Skybox brushes seal each box so the cut does not leak. Where boxes overlap or touch, the
+  walls between them are left out, so that they form one space. Entities the whole map
+  needs, such as `light_environment`, a fog controller or the player start, have to stand
+  inside one of the boxes to be compiled. If cordons are on for the map but every cordon is
+  off, the whole map compiles.
 - Your map file always holds the whole map. The compilers read a cut-down copy in the
   `mallet_compile` folder beside it (or the folder Mallet Options names), and the BSP and
   logs land there too. Instances whose maps sit beside yours are still found from
-  there. Check for Leaks follows the cordon as well.
-- The status bar says "inside the cordon only" when a compile starts cordoned. Finish a
-  map with the cordon off: a cordoned compile cannot see leaks outside the box.
-- The cordon is saved in the map the way Hammer saves it, in the newer `cordons` layout
-  or the older `cordon` one, whichever the map already uses, so it opens in Hammer too.
-  Mallet edits the first cordon of a map; further cordons from Hammer++ are kept as they
-  are and left out of the compile.
+  there. Check for Leaks follows the cordons as well.
+- The status bar says "inside the cordons only" when a compile starts cordoned. Finish a
+  map with the cordons off: a cordoned compile cannot see leaks outside the boxes.
+- The cordons are saved in the map the way Hammer saves them, so the map opens in Hammer
+  too. A map with the older single-cordon layout keeps it for as long as it has one cordon,
+  with Hammer's default name, that is switched on. Adding a second cordon, renaming that one
+  or switching it off moves the map to the newer `cordons` layout in the same undo step. So
+  does a map that has neither layout. Cordons are known by their place in the list. A cordon
+  with several boxes counts in compiles and in the views with all of them, and the Cordon
+  tool edits the first. The other cordons, and any keys Mallet does not know, are left
+  exactly as they were when one cordon changes.
 
-While the cordon is on, the views show only what a cordoned compile would take, as in
-Hammer: brushes and entities outside the box are neither drawn nor picked, and the
-contents of instances outside it are left out too. Move something across the box and it
-appears or disappears at once. Switch the cordon off to see the whole map again. The
-counts in the status bar are always those of the whole map.
+While cordons are on for the map, the views show only what a cordoned compile would take, as
+in Hammer: brushes and entities outside every cordon that is switched on are neither drawn
+nor picked, and the contents of instances outside them are left out too. Move something
+across a box's edge and it appears or disappears at once. Switch the cordons off to see the
+whole map again. The counts in the status bar are always those of the whole map.
 
 ### Packing content
 

@@ -864,23 +864,35 @@ both use it.
 
 ## Cordon
 
-`mallet_vmf::cordon` reads and writes Hammer's cordon in both layouts: the older
-top-level `cordon` block (`mins`, `maxs`, `active`) and the newer `cordons` block, whose
-own `active` switches cordoning on and whose `cordon` children each hold a `name`, an
-`active` and a `box`. `cordon(vmf)` gives the first cordon as a `Cordon { bounds, active }`,
-or `None` when there is none or its box is inside out, as Hammer writes one that was
-never set. `set_cordon` returns an `Edit::SetCordons` holding the whole replacement block
-in the layout the map already has, so a cordon change is one undo step like any other
-edit and other cordons and boxes in the block are kept.
+`mallet_vmf::cordon` reads and writes Hammer's cordons in both layouts: the older top-level
+`cordon` block (`mins`, `maxs`, `active`), which holds one cordon and the switch for all of
+them, and the newer `cordons` block, whose own `active` switches cordoning on for the map and
+whose `cordon` children each hold a `name`, an `active` and one or more `box` blocks.
+`cordons(vmf)` gives a `Cordons { enabled, list }`, where each `Cordon { name, bounds, active,
+extra }` takes its first box as `bounds` and the rest as `extra`. A cordon is known by its
+place in `list`. An older-layout block whose box has no volume, as Hammer writes for a cordon
+that was never set, reads as no cordon. `active_boxes(vmf)` gives every box of every cordon
+that is switched on, while cordons are switched on for the map, and is empty when the whole
+map compiles.
 
-`cordoned(vmf, material)` is the map a compile reads: a copy without the world brushes
-whose bounds miss the box, the brush entities none of whose brushes reach it and the
-point entities whose origin is outside it, plus six world brushes from `wall_boxes` with
-fresh ids, and with the cordon switched off so a compiler that knows cordons does not
-apply it twice. It borrows the map when the cordon is off. Only compiles use it:
-`Document::export_for_compile` writes it, and `Editor::compile_vmf_path` sends a map with
-an active cordon to the compile folder even when it is a VMF, since the map's own file
-must keep the whole map. `start_leak_check` writes its copy the same way.
+`change(vmf, &[Change])` applies `Change::{Enable, Add, Remove, Set}` in order and returns one
+`Edit::SetCordons` holding the whole replacement block, so a change is one undo step like any
+other edit. The block keeps the older layout only when the map already has it and that layout
+can hold the result, which is one cordon with Hammer's default name that is switched on;
+otherwise it is written in the newer layout. Unknown keys and the other cordons are left
+exactly as they were when one cordon changes, and removing the last cordon switches cordons
+off.
+
+`cordoned(vmf, material)` is the map a compile reads: a copy without the world brushes that
+miss every box in `active_boxes`, the brush entities none of whose brushes reach one, and the
+point entities whose origin is outside them all. It adds the brushes of `sealing_boxes`, the
+six slabs around each box from `wall_boxes` less the parts inside another box, so boxes that
+overlap or touch stay open to each other, with fresh ids. The cordons are switched off in the
+copy, so a compiler that knows cordons does not apply them twice. It borrows the map when no
+cordon is in effect. Only compiles use it: `Document::export_for_compile` writes it, and
+`Editor::compile_vmf_path` sends a map with a cordon in effect to the compile folder even when
+it is a VMF, since the map's own file must keep the whole map. `start_leak_check` writes its
+copy the same way.
 
 VBSP opens a `func_instance` map relative to the VMF it compiles and takes no full
 path, so a copy in a folder below the map's would lose every instance.
@@ -888,23 +900,28 @@ path, so a copy in a folder below the map's would lose every instance.
 a `file` that climbs back out (`../instances/door.vmf`); other instances are left for
 VBSP to find through the game's instance folder. This covers `.mallet` maps too.
 
-In the editor (`editor/cordon.rs`) `Tool::Cordon` reuses the selection's handle
-machinery: `handle_box` returns the cordon, and the `NewCordon`, `MoveCordon` and
-`ResizeCordon` drags mirror the Block tool's, filling `Editor::cordon_preview` while the
-mouse is down and applying one edit on release. `display_overlay` puts
-`Editor::shown_cordon` in `Overlay::cordon`, which all four draw paths outline; being
-part of the overlay, it invalidates the cached view images by itself.
+In the editor (`editor/cordon.rs`) `Tool::Cordon` reuses the selection's handle machinery:
+`handle_box` returns `Editor::cordon_box`, the box a drag is making or else the picked
+cordon's, and the `NewCordon`, `MoveCordon` and `ResizeCordon` drags mirror the Block tool's,
+filling `Editor::cordon_preview` while the mouse is down and applying one edit on release in
+`commit_cordon_preview`. `Editor::cordon_picked` holds the place in the list of the cordon the
+tool edits, which `Editor::picked_cordon()` reads and clamps to the list. `Editor::shown_cordons`
+builds the outlines: while the Cordon tool is active every cordon is shown, the picked one in
+yellow, those in effect in red and the switched-off ones in dull red; otherwise only the
+cordons in effect are shown, in red. `display_overlay` puts them in `Overlay.cordons`, which
+all four draw paths outline; being part of the overlay, it invalidates the cached view images
+by itself.
 
-While the cordon is on, the scene holds no mesh for what is outside it, the same way it
-holds none for hidden objects, so drawing, picking and the lighting preview need no
-filter of their own. `Scene::build_within` takes the box from
-`cordon::active_bounds` and skips world brushes that miss it, brush entities none of
-whose brushes reach it, point entities, overlays and decals whose origin is outside it,
-and `Editor::build_scene` places only the instances inside it. `Scene::patch` applies the
-same test, after widening `Touched` to the brush entity of every touched brush
-(`with_brush_owners`), because a brush entity is shown or left out whole. An
-`Edit::SetCordons` reports no `Touched`, which makes `update_scene` build the scene anew
-whenever the cordon changes, also by undo.
+While cordons are on for the map, the scene holds no mesh for what is outside every box that
+`cordon::active_boxes` gives, the same way it holds none for hidden objects, so drawing,
+picking and the lighting preview need no filter of their own. Those boxes are `Scene.cordon`.
+`Scene::build_within` takes them and skips world brushes that miss them all, brush entities
+none of whose brushes reach one, point entities, overlays and decals whose origin is outside
+them all, and `Editor::build_scene` places only the instances inside one. `Scene::patch`
+applies the same test, after widening `Touched` to the brush entity of every touched brush
+(`with_brush_owners`), because a brush entity is shown or left out whole. An `Edit::SetCordons`
+reports no `Touched`, which makes `update_scene` build the scene anew whenever the cordons
+change, also by undo.
 
 ## Compiling
 
@@ -1454,7 +1471,7 @@ Tools:
 | `edit_displacements` | Sew, Subdivide, Noise, Invert Alpha, the elevation, scale and power attributes, collision flags, Reset Shape, Reset Alpha, Smooth and Blend by slope or height |
 | `undo`, `redo` | Step the shared history |
 | `set_grid`, `center_views` | Grid size, Snap to Grid and Show Grid, and framing |
-| `set_cordon` | The cordon's box and whether it is on; `get_status` reports it |
+| `set_cordon` | Add, change or remove one of the map's cordons (its name, box and switch), or switch all of them on or off; `get_status` reports the list |
 | `set_viewport_type` | Switch a viewport slot between 3D (textured, wireframe, lighting preview) and 2D types |
 | `list_lights` | The map's lights as the lighting preview reads them, the sky light, fog, sky, texture lights in use, the latest frame's lighting numbers and, optionally, the lighting entity catalogue |
 | `sound_preview` | What the sound preview plays: the soundscape entity in charge, every voice with its volume, distance and the gain of each speaker, the scripts read and the mix's peak level; optionally the map's sound entities, the game's soundscape names and what one soundscape plays; turns the preview on or off, listens to a soundscape by name and reloads the scripts |
