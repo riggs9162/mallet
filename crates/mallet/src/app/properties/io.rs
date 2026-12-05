@@ -187,7 +187,7 @@ pub(super) fn snapshot(editor: &Editor, ids: &[u32], class: Option<&EntityClass>
             }
         }
         let total: usize = lists.iter().map(|(_, list)| list.len()).sum();
-        unshared = total - rows.len() * lists.len();
+        unshared = total.saturating_sub(rows.len() * lists.len());
     }
     let inputs = match lists.as_slice() {
         [(id, _)] => logic.inputs_of(*id).cloned().collect(),
@@ -519,7 +519,7 @@ pub(super) fn outputs_tab(
         }
         if ui
             .add_enabled(any, egui::Button::new(icon::TRASH))
-            .on_hover_text("Delete the picked outputs (Delete)")
+            .on_hover_text("Delete the picked outputs")
             .clicked()
         {
             edit = Some(RowEdit::Remove(picked.clone()));
@@ -595,13 +595,6 @@ pub(super) fn outputs_tab(
         output_list(ui, state, snapshot, changes, &mut edit);
     }
 
-    let remove_key = !picked.is_empty()
-        && ui.memory(|memory| memory.focused().is_none())
-        && ui.input(|input| input.key_pressed(egui::Key::Delete));
-    if remove_key {
-        edit = Some(RowEdit::Remove(picked));
-    }
-
     if let Some(row) = state.io.current {
         ui.add_space(6.0);
         if let Some(changed) = output_editor(ui, state, snapshot, row, changes, help) {
@@ -667,7 +660,9 @@ fn output_list(
                                     state.io.current = Some(index);
                                 }
                             } else if let (true, Some(anchor)) = (modifiers.shift, state.io.current) {
-                                state.io.picked = (anchor.min(index)..=anchor.max(index)).collect();
+                                state.io.picked = (anchor.min(index)..=anchor.max(index))
+                                    .filter(|row| matches_filter(&rows[*row].connection, &state.io.filter))
+                                    .collect();
                             } else {
                                 state.io.pick_only(index);
                             }
