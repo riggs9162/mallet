@@ -944,10 +944,10 @@ impl MapSounds {
     /// Reads a map's sound entities.
     pub fn read(vmf: &Vmf) -> Self {
         let mut sounds = Self::default();
-        let entities: Vec<&Entity> = vmf.entities().collect();
-        let find = |name: &str| find_entity(&entities, name);
+        let named = Named::of(vmf);
+        let find = |name: &str| named.find(name);
         let mut proxies = Vec::new();
-        for entity in &entities {
+        for entity in vmf.entities() {
             let classname = entity.classname().to_ascii_lowercase();
             let id = entity.id().unwrap_or(0);
             if entity.solids().next().is_some() {
@@ -1026,24 +1026,45 @@ impl MapSounds {
     }
 }
 
-/// The first entity of that targetname, ignoring case, with a trailing `*` matching any
-/// ending, as the engine's `FindEntityByName`.
-fn find_entity<'a>(entities: &[&'a Entity], name: &str) -> Option<&'a Entity> {
-    let name = name.trim();
-    if name.is_empty() {
-        return None;
-    }
-    let lower = name.to_ascii_lowercase();
-    entities.iter().copied().find(|entity| {
-        let Some(targetname) = entity.get("targetname") else {
-            return false;
-        };
-        let targetname = targetname.trim().to_ascii_lowercase();
-        match lower.strip_suffix('*') {
-            Some(prefix) => targetname.starts_with(prefix),
-            None => targetname == lower,
+/// A map's entities that have a `targetname`, to find one by name without reading the
+/// whole map for every name asked for.
+struct Named<'a> {
+    /// Each named entity in map order, after its name, trimmed and in lower case.
+    entities: Vec<(String, &'a Entity)>,
+    /// The first entity of each name among [`Self::entities`].
+    first: HashMap<String, usize>,
+}
+
+impl<'a> Named<'a> {
+    fn of(vmf: &'a Vmf) -> Self {
+        let entities: Vec<(String, &Entity)> = vmf
+            .entities()
+            .filter_map(|entity| Some((entity.get("targetname")?.trim().to_ascii_lowercase(), entity)))
+            .collect();
+        let mut first = HashMap::new();
+        for (at, (name, _)) in entities.iter().enumerate() {
+            first.entry(name.clone()).or_insert(at);
         }
-    })
+        Self { entities, first }
+    }
+
+    /// The first entity of that targetname, ignoring case, with a trailing `*` matching
+    /// any ending, as the engine's `FindEntityByName`.
+    fn find(&self, name: &str) -> Option<&'a Entity> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let lower = name.to_ascii_lowercase();
+        match lower.strip_suffix('*') {
+            Some(prefix) => self
+                .entities
+                .iter()
+                .find(|(targetname, _)| targetname.starts_with(prefix))
+                .map(|(_, entity)| *entity),
+            None => self.first.get(&lower).map(|at| self.entities[*at].1),
+        }
+    }
 }
 
 /// Where the game takes an entity to be: its `origin`, or the map's origin for a brush
