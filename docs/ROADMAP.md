@@ -147,7 +147,8 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 
 - [ ] Model tab: skin, bodygroups, sequence preview and attachments for prop entities. Hammer
 - [ ] Browse buttons for sprite, material and particle keyvalues; model and sound keyvalues have theirs. Hammer
-- [ ] Mark, Mark + Add and the eyedropper on target name fields. Hammer
+- [x] Go to target (Hammer's Mark) and the eyedropper on an output's target.
+- [ ] Mark, Mark + Add and the eyedropper on target name keyvalues. Hammer
 - [ ] Copy and Paste of keyvalues between entities. Hammer
 - [x] Angles compass with Up and Down. Hammer
 - [x] Suggestions while typing classes, targetnames, keys, choice values and output and input names, also in the Entity tool and the Entity Report.
@@ -175,7 +176,12 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [ ] Replace (Ctrl+Shift+R) for keyvalues. Hammer
 - [x] Entity Report: filter by class, name or keyvalue; go to, select, properties and delete. Hammer
 - [x] Entity Report: pick several rows, follow the editor's selection, list an entity's outputs and inputs, and flag entities with problems
-- [ ] Show Connections: lines between entities that send each other outputs. Hammer
+- [x] Show Connections: lines between the selected entities and the entities their outputs reach, in the 2D and 3D views. Hammer
+- [x] Outputs checked as the game reads them: targets by name, class and wildcard, outputs and inputs the class has, and parameter types
+- [x] Outputs tab as a list with marks, an editor that says the output in words, typed parameters, copy and paste between entities, and outputs shared by several entities
+- [x] Map Logic: every output in the map in one window, with filters
+- [ ] Show Connections for every entity at once, and for keyvalues that name entities
+- [ ] A graph view of a map's logic
 - [ ] Overlays on displacements following the displaced surface. Hammer
 - [ ] Overlay handles in the 2D views, and rotating an overlay from a handle. Hammer
 - [ ] Path tool: place and chain path entities such as `path_track` and `path_corner`. Hammer
@@ -259,6 +265,7 @@ left. See the [README](../README.md) for how each one works.
 - Overlay (Shift+O) and Decal (Shift+D) tools, with overlays and decals drawn on their faces in 3D and outlined in 2D.
 - Transform dialog, Snap Selected to Grid (and individually), Flip Objects, Align Objects, texture lock and texture scale lock, arrow-key nudging.
 - Object Properties from the FGD: keyvalues with typed editors, SmartEdit, Apply, outputs, inputs and flags, for several entities at once, with suggestions as you type classes, names, keys and outputs.
+- Map logic: outputs listed with marks for what is wrong, edited with typed parameters, copied between entities, drawn as connection lines in the views and listed for the whole map in Map Logic.
 - Picking brush faces for side list keyvalues, such as overlay and cubemap faces, by clicking them in the 3D view.
 - Face Edit sheet with Hammer++'s UV vector editing and hotspot texturing, Apply Nodraw, random shift, justify, smoothing groups and Replace Textures.
 - Texture browser over every mounted game and addon, with Hammer's filters, keywords, Mark and Replace.

@@ -484,8 +484,26 @@ Classes that belong to the editor and to no game are written in `fgd::EDITOR_CLA
 and read before the game's files, so every game has them and a file that lists one
 replaces it. So far that is `editor_text`, which Hammer++ reads from its own FGD.
 
-Outputs are `Connection`s read from and written to an entity's `connections` block, keeping
-the separator the map uses, and change through the undoable `Edit::SetConnections`.
+Outputs are `Connection`s read from and written to an entity's `connections` block, and
+change through the undoable `Edit::SetConnections`. A value with fields left off the end
+reads with the game's defaults, and a comma separated value with too many fields keeps
+the commas in its parameter, so no output is dropped by an edit. Writing keeps the
+separator the map uses, and switches a block to the escape character when a field holds a
+comma.
+
+`mallet_vmf::io::TargetPattern` finds what a target reaches as the game does: entities
+with a matching targetname, or with a matching classname when no name matches, with a
+trailing `*` for any text; names starting with `!` are only known in game.
+
+`logic::LogicIndex` is the map's logic worked out once: every output as a `Wire` with its
+source, the entities it reaches and its `Issue`s (missing target, output or input the
+FGD class lacks, parameter of the wrong type or missing, no target or input, a quotation
+mark). `Editor::logic` caches it until the map or the game data changes. The Outputs and
+Inputs tabs, Map Logic, the Entity Report's links, Check for Problems, the connection
+lines and the `get_entity`, `add_entity_outputs` and `list_connections` tools all read
+it, so they agree. Targets inside an instance (the instance's name before or after a
+dash) are not reported missing, and inputs every entity takes (`Kill`, `AddOutput`,
+`FireUser1` and the rest) are known without the FGD listing them.
 
 ## Object Properties
 
@@ -498,9 +516,11 @@ world brushes are selected ties those brushes to a new entity instead
 (`Editor::set_class_of_targets`). Tabs: Keyvalues,
 with an editor per FGD type (choices, colour pickers, target names from the map, a model
 Browse... button, and for angles a compass with Up and Down) and SmartEdit, which turned
-off shows every key as plain text; Outputs, with named-target checks and pickers for the
-class's outputs and the target's inputs; Inputs, listing the outputs elsewhere that name
-this entity; and Flags. Help for the hovered key shows at the bottom. Text fields commit
+off shows every key as plain text; Outputs and Inputs (`app/properties/io.rs`), rows
+from the logic index with an editor for the picked output, where several entities show
+the outputs they share and an edit becomes one `Edit::Batch`; and Flags. Map > Map Logic
+(`app/logic_window.rs`) lists every wire with the same rows, and View > Show Connections
+(`app/logic_lines.rs`) draws the selection's wires in the views. Help for the hovered key shows at the bottom. Text fields commit
 when they lose focus, and every change is an undoable edit; Apply commits whatever is
 still being typed, as Hammer's Apply does.
 
@@ -1444,6 +1464,8 @@ Tools:
 | `set_camera`, `set_view_2d` | Aim the 3D camera, pan and zoom the 2D views |
 | `screenshot` | PNG of one or all viewports, rendered offscreen at full size or scaled down, or of the whole window (`window`) |
 | `set_entity_outputs` | Replace an entity's outputs |
+| `add_entity_outputs` | Add outputs to an entity and report what each reaches and anything wrong with it |
+| `list_connections` | Every output in the map, or those of one entity, a filter or with issues only |
 | `describe_entity_class`, `list_entity_classes` | Entity classes from the FGD files |
 | `set_fgds` | Read entity classes from chosen FGD files |
 | `show_properties` | Open or close Object Properties on a tab |

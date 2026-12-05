@@ -249,7 +249,7 @@ These follow Hammer++'s default keybindings.
 | Shift+C | Camera tool: drag with the left button in a 3D view to turn the camera where you look, and with the right button to slide it across the view. In a 2D view every camera of the map shows as a blue circle with a line to where it looks: drag from empty space to put the camera there, aimed where the drag ends (hold Shift to add another camera instead), drag a circle or a line's end to move or re-aim that camera (Ctrl moves both), Page Up and Page Down switch cameras and Delete removes the one shown. Cameras are saved in the map, as Hammer saves them |
 | Shift+K / Ctrl+Shift+K | Cordon tool: draw, move and resize the map's cordon box in the 2D views / switch the cordon on or off. These two keys are Mallet's own. See [Cordon](#cordon) |
 | Shift+G | Magnify tool: left-click a 2D view to zoom in and right-click to zoom out, around the cursor |
-| Alt+Enter or double-click | Object Properties for the selection: keyvalues, outputs, inputs and flags from the game's FGD. Angles get Hammer's compass with Up and Down, models a Browse... button, and colours a colour picker; fields apply when you leave them, and Apply applies what is still being typed. Turn SmartEdit off to see every key as plain text. Fields that name something suggest it as you type: classes, the map's targetnames, the class's keys, a key's choices, and output and input names with their help. Up and Down pick a suggestion, Enter, Tab or a click takes it, and without one picked the field keeps what you typed. Choosing a class with world brushes selected ties just those brushes to a new entity of that class, as Ctrl+T does; the world itself always stays `worldspawn` |
+| Alt+Enter or double-click | Object Properties for the selection: keyvalues, outputs, inputs and flags from the game's FGD. Angles get Hammer's compass with Up and Down, models a Browse... button, and colours a colour picker; fields apply when you leave them, and Apply applies what is still being typed. Turn SmartEdit off to see every key as plain text. Fields that name something suggest it as you type: classes, the map's targetnames, the class's keys, a key's choices, and output and input names with their help. The Outputs and Inputs tabs are described under [Map logic](#map-logic). Up and Down pick a suggestion, Enter, Tab or a click takes it, and without one picked the field keeps what you typed. Choosing a class with world brushes selected ties just those brushes to a new entity of that class, as Ctrl+T does; the world itself always stays `worldspawn` |
 | F9 / Shift+F9 | Run Map: Hammer's normal compile dialog, or the compile window after Expert... / compile again with the preset used last |
 | Ctrl+F9 | Check for Leaks: run VBSP alone and show the leak line if the map leaks |
 | Ctrl+Shift+L | Go to Leak: point the camera at the hole the leak line gets out through |
@@ -300,7 +300,7 @@ These follow Hammer++'s default keybindings.
 | 1 to 9 and 0 over a 2D view | Preset zooms: 5 is one pixel per unit, each key below halves it and each above doubles it |
 | 1 / 2 over the 3D view | Draw less / more of the map, like Hammer's far clipping plane |
 | Ctrl+Shift+F | Find Entities: the Entity Report with its name filter ready. Map > Entity Report lists the map's entities by class, name or keyvalue (a trailing `*` matches the start), each suggesting the classes, names, keys and values the map uses as you type, with Go to, Select All, Properties and Delete. Ctrl and Shift pick several rows, which follow the editor's selection. With one picked, it lists the entity's outputs and the outputs that fire into it, each a link to the other end. Rows with problems carry a warning, and Only with problems lists just those |
-| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, unused keyvalues, lightmap scales of 0, displacements whose lightmaps are more than 125 luxels a side, duplicate ids, brushes that touch or cross the map border at ±16384, props whose class loses their model and the leak a loaded leak line shows, with Go to Error, Fix and Fix All (Map menu) |
+| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, outputs the class does not fire, inputs the target does not take and parameters of the wrong type (see [Map logic](#map-logic)), unused keyvalues, lightmap scales of 0, displacements whose lightmaps are more than 125 luxels a side, duplicate ids, brushes that touch or cross the map border at ±16384, props whose class loses their model and the leak a loaded leak line shows, with Go to Error, Fix and Fix All (Map menu) |
 | Ctrl+Shift+G | Go to Brush Number: select a brush by its number and centre the views on it; View > Go to Coordinates centres them on a point |
 | Ctrl+Shift+S | Sound Browser: list, play and pick the game's sound files and game sounds |
 | Mouse wheel | Zoom a 2D view around the cursor (with Ctrl, every 2D view zooms to match), or move the 3D camera along its view, 60 units a notch |
@@ -333,6 +333,59 @@ With occlusion culling off, or a wireframe 3D view, everything in the camera's v
 hidden or not. Screenshots taken by connected programs follow the setting too. View > 3D draw distance
 sets how far the 3D view draws, like Hammer's back clipping plane. For the best
 speed on large maps, run the release build (`cargo build --release -p mallet`).
+
+## Map logic
+
+Entities talk through outputs and inputs: when a button's `OnPressed` output fires, it
+sends `Open` to a door. Mallet shows that logic the same way everywhere, so a mistake is
+seen where it is made.
+
+**Outputs tab** (Object Properties). Each output is one row: the output in orange, its
+target, the input in blue, the parameter, the delay and how often it fires. A green tick
+means the output is sound, a yellow triangle that it works but looks unintended, and a
+red cross that it does nothing; hover the row to read why. A target that reaches several
+entities is bold with their number, one that reaches nothing is red, and names only the
+game knows (`!activator`, `!self`) or names inside an instance are slanted. Unlike
+Hammer, classnames and `name*` wildcards are matched as the game matches them (names
+first, then classes), so they are not flagged by mistake.
+
+Click a row to edit it under the list. The editor says the output in words ("When
+OnPressed fires, send Open to lobby_door after 2 s, once only") and offers only what
+fits: the outputs the class fires, the names and classes in the map, the inputs the
+target takes, and a parameter field for the type the input reads, with a colour button
+for colours, a tick box for on and off, and entity names where the input wants one. An
+empty parameter passes the value the output carries, when it carries one. The eyedropper
+takes the target from a click on a named entity in any view, and the arrow beside it
+goes to the target. Double-click a row to go to its target, as Hammer's Mark does.
+
+Ctrl and Shift pick several rows. Duplicate, Delete, Copy and Paste work on all of them,
+and Paste adds the copied outputs to whatever is selected, so one entity's logic can be
+given to another. The arrows move an output up or down, and Filter narrows a long list.
+With several entities selected the tab shows the outputs they all share, and a change
+goes to every one of them.
+
+**Inputs tab.** Every output in the map that reaches the entity, by its name, a wildcard
+or its class, with the entity it comes from. Double-click one to go to that entity's
+Outputs tab with the output picked. Under the list, Inputs this entity takes lists what
+the class accepts, with the type of value each reads.
+
+**What is checked.** A target nothing in the map is called, an output the class does not
+fire, an input the target's class does not take, a parameter of the wrong type (text
+where a number belongs), a missing parameter the output cannot supply, an output with no
+target or no input, and a quotation mark in any field, which would stop Hammer and the
+compilers reading the map. The checks need the game's FGD; without it only targets are
+checked. Check for Problems (Alt+P) lists the same findings.
+
+**Map > Map Logic** lists every output in the map in one window, with the same colours
+and marks. Filter by entity, output, target, input or value, show only the outputs with
+problems, or only those the selection fires or receives. Click a row to select the
+entity that fires it, and double-click to edit the output.
+
+**View > Show Connections** draws a line from each selected entity to every entity its
+outputs reach, in orange, and from every entity whose outputs reach it, in blue, in the
+2D and 3D views. Arrows point the way the input travels, a line with a problem is red,
+and with only a few lines each is labelled with its output and input. It is on by
+default and draws nothing while no entity with logic is selected.
 
 ## Instances
 
