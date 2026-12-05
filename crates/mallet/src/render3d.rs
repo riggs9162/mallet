@@ -35,7 +35,7 @@ use eframe::wgpu::{self, util::DeviceExt};
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use mallet_content::vtf::{Encoding, Level, Mips};
 use mallet_content::{
-    AlphaMode, Detail, GlowFresnel, Gloss, GlossMaps, MaterialLoader, Materials, ReflectionMask, SpriteLook, Surface, TextureTransform,
+    AlphaMode, Detail, GlowFresnel, Gloss, GlossMaps, MaterialLoader, Motion, Materials, ReflectionMask, SpriteLook, Surface, TextureTransform,
     Water,
 };
 use mallet_vmf::displacement::Surface as DisplacementSurface;
@@ -288,7 +288,7 @@ struct GpuTexture {
 }
 
 /// What a material is, besides its texture.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct MaterialFacts {
     alpha: AlphaMode,
     surface: Surface,
@@ -309,13 +309,12 @@ struct MaterialFacts {
     /// the texture's alpha says.
     model_tint: [f32; 3],
     tint_by_alpha: bool,
-    /// How far the texture scrolls each second, in widths and heights of itself.
-    scroll: [f32; 2],
+    /// The proxies that move, pulse or recolour the material over time.
+    motion: Option<Arc<Motion>>,
     /// How many frames of the texture show each second; zero for one that stands still.
     frame_rate: f32,
-    /// The texture is multiplied by a second one, which scrolls this far each second.
+    /// The texture is multiplied by a second one.
     two_textures: bool,
-    second_scroll: [f32; 2],
     /// The pattern repeated over the texture.
     detail: Option<Detail>,
     /// The glow shows where a mask texture is bright, not by the texture's alpha.
@@ -325,10 +324,15 @@ struct MaterialFacts {
 }
 
 /// Numbers in a material's uniform, as the shaders read it.
-const MATERIAL_UNIFORM_LEN: usize = 56;
-/// Where the scroll, two numbers for each of the two textures, starts in a material's
-/// uniform, in bytes.
-const SCROLL_UNIFORM_OFFSET: u64 = 32;
+const MATERIAL_UNIFORM_LEN: usize = 64;
+/// Where what a material's proxies drive starts in its uniform, in bytes: the two
+/// textures' transforms and the pulse.
+const MOTION_UNIFORM_OFFSET: u64 = 32;
+/// Where the self-illum tint is in a material's uniform, in bytes.
+const GLOW_UNIFORM_OFFSET: u64 = 128;
+/// What the proxies' part of a material's uniform holds when nothing moves: the two
+/// textures in place, at full colour and opacity.
+const STILL: [f32; 16] = [1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
 
 const FLAG_SELF_ILLUM: u32 = 1;
 const FLAG_UNLIT: u32 = 4;
@@ -358,10 +362,9 @@ impl MaterialFacts {
             gloss: None,
             model_tint: [1.0; 3],
             tint_by_alpha: false,
-            scroll: [0.0; 2],
+            motion: None,
             frame_rate: 0.0,
             two_textures: false,
-            second_scroll: [0.0; 2],
             detail: None,
             self_illum_mask: false,
             self_illum_fresnel: None,
@@ -370,9 +373,9 @@ impl MaterialFacts {
 
     /// The material uniform the shaders read, four numbers a row: the alpha mode as
     /// [`alpha_uniform`] puts it, the lighting flags and where reflections show; the
-    /// colour models multiply the texture by; how far the two textures have scrolled,
-    /// which [`Renderer3D::animate_materials`] writes each frame; how much larger each
-    /// of the two is drawn; the detail pattern and its tint; the self-illum tint; the
+    /// colour models multiply the texture by; the two textures' transforms and the
+    /// pulse, which [`Renderer3D::animate_materials`] writes each frame for materials
+    /// with proxies; the detail pattern and its tint; the self-illum tint; the
     /// colour of the texture light it is, if any; then how it shines and glows, as
     /// `lit.wgsl` lists it. Sky, nodraw and the other tool textures are unlit, so the
     /// lighting preview draws them full bright as Hammer++ does.
@@ -412,37 +415,37 @@ impl MaterialFacts {
         uniform[..4].copy_from_slice(&[test, blend, flags as f32, mask]);
         uniform[4..7].copy_from_slice(&self.model_tint);
         uniform[7] = f32::from(u8::from(self.tint_by_alpha));
-        uniform[12..14].copy_from_slice(&[1.0; 2]);
-        uniform[19] = -1.0;
+        uniform[8..24].copy_from_slice(&STILL);
+        uniform[27] = -1.0;
         if let Some(detail) = self.detail {
-            uniform[16..18].copy_from_slice(&detail.scale);
-            uniform[18] = detail.factor;
-            uniform[19] = detail.blend.mode() as f32;
-            uniform[20..23].copy_from_slice(&detail.tint);
+            uniform[24..26].copy_from_slice(&detail.scale);
+            uniform[26] = detail.factor;
+            uniform[27] = detail.blend.mode() as f32;
+            uniform[28..31].copy_from_slice(&detail.tint);
         }
-        uniform[24..27].copy_from_slice(&self.self_illum.unwrap_or([1.0; 3]));
-        uniform[27] = f32::from(u8::from(self.self_illum_mask));
-        uniform[28..31].copy_from_slice(&glow);
-        uniform[32..36].copy_from_slice(&[
+        uniform[32..35].copy_from_slice(&self.self_illum.unwrap_or([1.0; 3]));
+        uniform[35] = f32::from(u8::from(self.self_illum_mask));
+        uniform[36..39].copy_from_slice(&glow);
+        uniform[40..44].copy_from_slice(&[
             phong.and_then(|phong| phong.exponent).unwrap_or(-1.0),
             phong.map_or(0.0, |phong| phong.boost),
             rim.map_or(1.0, |rim| rim.exponent),
             rim.map_or(0.0, |rim| rim.boost),
         ]);
-        uniform[36..40].copy_from_slice(&[
+        uniform[44..48].copy_from_slice(&[
             (middle - low) * 2.0,
             middle,
             (high - middle) * 2.0,
             rim.map_or(0.0, |rim| rim.mask),
         ]);
-        uniform[40..43].copy_from_slice(&phong.map_or([1.0; 3], |phong| phong.tint));
-        uniform[43] = reflection.map_or(0.0, |reflection| reflection.fresnel);
-        uniform[44..47].copy_from_slice(&reflection.map_or([0.0; 3], |reflection| reflection.tint));
-        uniform[48] = reflection.map_or(0.0, |reflection| reflection.contrast);
-        uniform[49] = reflection.map_or(1.0, |reflection| reflection.saturation);
-        uniform[50] = reflection.map_or(1.0, |reflection| reflection.straight_on);
+        uniform[48..51].copy_from_slice(&phong.map_or([1.0; 3], |phong| phong.tint));
+        uniform[51] = reflection.map_or(0.0, |reflection| reflection.fresnel);
+        uniform[52..55].copy_from_slice(&reflection.map_or([0.0; 3], |reflection| reflection.tint));
+        uniform[56] = reflection.map_or(0.0, |reflection| reflection.contrast);
+        uniform[57] = reflection.map_or(1.0, |reflection| reflection.saturation);
+        uniform[58] = reflection.map_or(1.0, |reflection| reflection.straight_on);
         if let Some(fresnel) = self.self_illum_fresnel {
-            uniform[52..56].copy_from_slice(&[fresnel.scale, fresnel.bias, fresnel.exponent, fresnel.brightness]);
+            uniform[60..64].copy_from_slice(&[fresnel.scale, fresnel.bias, fresnel.exponent, fresnel.brightness]);
         }
         uniform
     }
@@ -1309,20 +1312,32 @@ impl Renderer3D {
         self.device.poll(wgpu::Maintain::Wait);
     }
 
-    /// Moves every scrolling material's texture to where it is now and shows every
-    /// animated material's current frame, as the game's `TextureScroll` and
-    /// `AnimatedTexture` proxies do.
+    /// Runs every loaded material's proxies for this moment, so textures scroll, turn
+    /// and pulse as in the game, and shows every animated material's current frame.
     fn animate_materials(&mut self) {
         let now = self.started.elapsed().as_secs_f64();
         let mut animating = false;
         for texture in self.textures.values_mut().flatten() {
-            let [across, down] = texture.facts.scroll;
-            let [second_across, second_down] = texture.facts.second_scroll;
-            let rates = [across, down, second_across, second_down];
-            if rates != [0.0; 4] {
-                let scrolled = rates.map(|rate| (f64::from(rate) * now).fract() as f32);
+            if let Some(motion) = &texture.facts.motion {
+                let moved = motion.at(now);
+                let mut driven = STILL;
+                if let Some(base) = moved.base {
+                    driven[..4].copy_from_slice(&[base.matrix[0][0], base.matrix[0][1], base.matrix[1][0], base.matrix[1][1]]);
+                    driven[8..10].copy_from_slice(&base.offset);
+                }
+                if let Some(second) = moved.second {
+                    let [across, down] = second.matrix;
+                    driven[4..8].copy_from_slice(&[across[0], across[1], down[0], down[1]]);
+                    driven[10..12].copy_from_slice(&second.offset);
+                }
+                driven[12..15].copy_from_slice(&moved.color.unwrap_or([1.0; 3]));
+                driven[15] = moved.alpha.unwrap_or(1.0);
                 self.queue
-                    .write_buffer(&texture.material, SCROLL_UNIFORM_OFFSET, bytemuck::cast_slice(&scrolled));
+                    .write_buffer(&texture.material, MOTION_UNIFORM_OFFSET, bytemuck::cast_slice(&driven));
+                if let Some(glow) = moved.glow {
+                    self.queue
+                        .write_buffer(&texture.material, GLOW_UNIFORM_OFFSET, bytemuck::cast_slice(&glow));
+                }
                 animating = true;
             }
             if texture.frames.len() > 1 {
@@ -2839,10 +2854,9 @@ impl Renderer3D {
                                     gloss: material.gloss,
                                     model_tint: material.model_tint,
                                     tint_by_alpha: material.tint_by_alpha,
-                                    scroll: material.scroll,
+                                    motion: material.motion.clone(),
                                     frame_rate: material.frame_rate,
                                     two_textures: material.two_textures,
-                                    second_scroll: material.second_scroll,
                                     detail: material.detail,
                                     self_illum_mask: material.self_illum_mask,
                                     self_illum_fresnel: material.self_illum_fresnel,

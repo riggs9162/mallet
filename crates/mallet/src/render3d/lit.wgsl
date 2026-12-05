@@ -18,12 +18,15 @@ struct View {
 struct Material {
     alpha: vec4<f32>,
     color: vec4<f32>,
-    // xy: how far the texture has scrolled, added to the texture coordinates; zw: how far
-    // the second texture of a material with two has.
-    scroll: vec4<f32>,
-    // x: how many times the texture repeats across its own size; y: the same for the
-    // second texture.
-    stretch: vec4<f32>,
+    // The texture's transform, as its proxies leave $basetexturetransform: xy the row
+    // that gives u, zw the row that gives v.
+    base_matrix: vec4<f32>,
+    // The same for the second texture of a material with two ($texture2transform).
+    second_matrix: vec4<f32>,
+    // What the transforms add: xy for the texture, zw for the second one.
+    offsets: vec4<f32>,
+    // What proxies make of the material now: rgb its $color, w its $alpha.
+    pulse: vec4<f32>,
     // xy: $detailscale; z: $detailblendfactor; w: $detailblendmode, below 0 for none.
     detail: vec4<f32>,
     // rgb: $detailtint.
@@ -156,6 +159,11 @@ const SURROUNDINGS: f32 = 0.4;
 // shine, and $texture2 for UnlitTwoTexture, which multiplies the base texture by it.
 @group(1) @binding(4) var gloss_texture: texture_2d<f32>;
 @group(1) @binding(5) var detail_texture: texture_2d<f32>;
+
+// Texture coordinates moved by one of a material's transforms.
+fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(dot(matrix.xy, uv), dot(matrix.zw, uv)) + offset;
+}
 @group(1) @binding(6) var glow_mask_texture: texture_2d<f32>;
 @group(2) @binding(0) var<uniform> frame: Frame;
 @group(2) @binding(1) var<storage, read> lights: array<Light>;
@@ -206,13 +214,16 @@ struct LitOut {
     // 1 for models, 0 for brushes.
     @location(6) model: f32,
     @location(7) @interpolate(flat) face: u32,
+    // Where the second texture of a material with two is read.
+    @location(8) second_uv: vec2<f32>,
 };
 
 @vertex
 fn vs_lit_face(input: FaceIn) -> LitOut {
     var out: LitOut;
     out.clip = view.view_proj * vec4<f32>(input.position, 1.0);
-    out.uv = input.uv + material.scroll.xy;
+    out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
+    out.second_uv = placed(input.uv, material.second_matrix, material.offsets.zw);
     out.tint = input.color;
     out.highlight = input.highlight;
     out.alpha = input.alpha;
@@ -229,7 +240,8 @@ fn vs_lit_model(input: ModelIn) -> LitOut {
     let world = model * vec4<f32>(input.position, 1.0);
     var out: LitOut;
     out.clip = view.view_proj * world;
-    out.uv = input.uv + material.scroll.xy;
+    out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
+    out.second_uv = placed(input.uv, material.second_matrix, material.offsets.zw);
     out.tint = vec4<f32>(input.tint.rgb, 1.0);
     out.highlight = input.tint.a;
     out.alpha = material.alpha.xy;
@@ -734,8 +746,7 @@ fn tonemap(color: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let first_texel = textureSample(face_texture, face_sampler, input.uv);
-    let second_uv = input.uv - material.scroll.xy + material.scroll.zw;
-    let second_texel = textureSample(gloss_texture, face_sampler, second_uv);
+    let second_texel = textureSample(gloss_texture, face_sampler, input.second_uv);
     let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
     let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
     let glow_mask = textureSample(glow_mask_texture, face_sampler, input.uv).rgb;
@@ -749,7 +760,7 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
     if (input.alpha.x > 0.0 && texel.a < input.alpha.x) {
         discard;
     }
-    var albedo = texel.rgb;
+    var albedo = texel.rgb * material.pulse.rgb;
     if (input.model > 0.5) {
         albedo = mix(albedo, albedo * material.color.rgb, select(1.0, texel.a, material.color.w > 0.5));
     }
@@ -800,7 +811,8 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
         color = fogged(color, input.world);
     }
     color = mix(color, vec3<f32>(1.0, 0.0, 0.0), input.highlight);
-    return premultiplied(color, texel.a, input.alpha);
+    let shown = premultiplied(color, texel.a, input.alpha);
+    return select(shown, shown * material.pulse.w, input.alpha.y != 0.0);
 }
 
 // Colour multiplied by opacity, with alpha the share of what is behind that is hidden:
@@ -899,7 +911,7 @@ struct ShadowOut {
 fn vs_shadow_face(input: FaceIn) -> ShadowOut {
     var out: ShadowOut;
     out.clip = view.view_proj * vec4<f32>(input.position, 1.0);
-    out.uv = input.uv + material.scroll.xy;
+    out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
     out.alpha = input.alpha.x;
     return out;
 }
@@ -909,7 +921,7 @@ fn vs_shadow_model(input: ModelIn) -> ShadowOut {
     let model = mat4x4<f32>(input.column0, input.column1, input.column2, input.column3);
     var out: ShadowOut;
     out.clip = view.view_proj * (model * vec4<f32>(input.position, 1.0));
-    out.uv = input.uv + material.scroll.xy;
+    out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
     out.alpha = material.alpha.x;
     return out;
 }

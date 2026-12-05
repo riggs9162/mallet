@@ -27,12 +27,15 @@ fn facing_shade(normal: vec3<f32>, least: f32) -> f32 {
 struct Material {
     alpha: vec4<f32>,
     color: vec4<f32>,
-    // xy: how far the texture has scrolled, added to the texture coordinates; zw: how far
-    // the second texture of a material with two has.
-    scroll: vec4<f32>,
-    // x: how many times the texture repeats across its own size; y: the same for the
-    // second texture.
-    stretch: vec4<f32>,
+    // The texture's transform, as its proxies leave $basetexturetransform: xy the row
+    // that gives u, zw the row that gives v.
+    base_matrix: vec4<f32>,
+    // The same for the second texture of a material with two ($texture2transform).
+    second_matrix: vec4<f32>,
+    // What the transforms add: xy for the texture, zw for the second one.
+    offsets: vec4<f32>,
+    // What proxies make of the material now: rgb its $color, w its $alpha.
+    pulse: vec4<f32>,
     // xy: $detailscale; z: $detailblendfactor; w: $detailblendmode, below 0 for none.
     detail: vec4<f32>,
     // rgb: $detailtint.
@@ -46,6 +49,11 @@ const FLAG_TWO_TEXTURES: u32 = 2048u;
 @group(1) @binding(2) var<uniform> material: Material;
 @group(1) @binding(4) var second_texture: texture_2d<f32>;
 @group(1) @binding(5) var detail_texture: texture_2d<f32>;
+
+// Texture coordinates moved by one of a material's transforms.
+fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(dot(matrix.xy, uv), dot(matrix.zw, uv)) + offset;
+}
 
 // Puts a material's detail pattern onto its base texture, as the engine's TextureCombine
 // does for each $detailblendmode. Mode 5 leaves the base alone: its pattern is added
@@ -107,6 +115,8 @@ struct FaceOut {
     // their material multiplies the texture by, with w -1, or -2 when it shows only as
     // much as the texture's alpha says.
     @location(6) water: vec4<f32>,
+    // Where the second texture of a material with two is read.
+    @location(7) second_uv: vec2<f32>,
 };
 
 // Faces are shaded by direction when the view asks for it.
@@ -115,7 +125,8 @@ fn vs_face(input: FaceIn) -> FaceOut {
     let shade = facing_shade(input.normal, select(0.0, input.water.x, input.water.w == 0.0));
     var out: FaceOut;
     out.clip = uniforms.view_proj * vec4<f32>(input.position, 1.0);
-    out.uv = input.uv + material.scroll.xy;
+    out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
+    out.second_uv = placed(input.uv, material.second_matrix, material.offsets.zw);
     out.color = vec4<f32>(input.color.rgb * shade, input.color.a);
     out.highlight = input.highlight;
     out.alpha = input.alpha;
@@ -164,15 +175,19 @@ fn premultiplied(rgb: vec3<f32>, coverage: f32, alpha: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(rgb * opacity, select(opacity, 0.0, alpha.y < 0.0));
 }
 
+// A see-through material's colour faded by what its proxies make of $alpha.
+fn pulsed(color: vec4<f32>, alpha: vec2<f32>) -> vec4<f32> {
+    return select(color, color * material.pulse.w, alpha.y != 0.0);
+}
+
 @fragment
 fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
     let first_texel = textureSample(face_texture, face_sampler, input.uv);
-    let second_uv = input.uv - material.scroll.xy + material.scroll.zw;
-    let second_texel = textureSample(second_texture, face_sampler, second_uv);
+    let second_texel = textureSample(second_texture, face_sampler, input.second_uv);
     let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
     let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
     let combined = detailed(select(first_texel, first_texel * second_texel, two_textures), pattern);
-    let texel = vec4<f32>(combined.rgb + detail_glow(pattern), combined.a);
+    let texel = vec4<f32>((combined.rgb + detail_glow(pattern)) * material.pulse.rgb, combined.a);
     var tint = vec3<f32>(1.0);
     if (input.water.w < 0.0) {
         tint = mix(tint, input.water.rgb, select(1.0, texel.a, input.water.w < -1.5));
@@ -186,7 +201,7 @@ fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
         rgb = water_shade(input.color.rgb, input.world, input.normal, input.water);
     }
     rgb = mix(rgb, vec3<f32>(1.0, 0.0, 0.0), input.highlight);
-    return premultiplied(rgb, base.a, input.alpha);
+    return pulsed(premultiplied(rgb, base.a, input.alpha), input.alpha);
 }
 
 struct ModelIn {
@@ -210,7 +225,8 @@ fn vs_model(input: ModelIn) -> FaceOut {
     let shade = facing_shade(normal, 0.0);
     var out: FaceOut;
     out.clip = uniforms.view_proj * world;
-    out.uv = input.uv + material.scroll.xy;
+    out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
+    out.second_uv = placed(input.uv, material.second_matrix, material.offsets.zw);
     out.color = vec4<f32>(input.tint.rgb * shade, 1.0);
     out.highlight = input.tint.a;
     out.alpha = material.alpha.xy;

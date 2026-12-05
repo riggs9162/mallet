@@ -6,6 +6,7 @@ use std::sync::Arc;
 use mallet_kv::{Block, Item, Pair};
 
 use crate::filesystem::GameFile;
+use crate::motion::Motion;
 use crate::vpk::normalize;
 use crate::vtf::{self, Image, Mips};
 use crate::GameFs;
@@ -534,18 +535,15 @@ pub struct Material {
     pub model_tint: [f32; 3],
     /// `$blendtintbybasealpha`: the tint shows as much as the texture's alpha says.
     pub tint_by_alpha: bool,
-    /// How far a `TextureScroll` proxy moves the base texture each second, in widths
-    /// and heights of the texture; zero for materials that stay put.
-    pub scroll: [f32; 2],
+    /// The proxies that move, pulse or recolour the material over time, when it has
+    /// any the editor runs.
+    pub motion: Option<Arc<Motion>>,
     /// How many frames of the base texture an `AnimatedTexture` proxy shows each second;
     /// zero for materials that show the first frame only.
     pub frame_rate: f32,
     /// An `UnlitTwoTexture` material with a `$texture2`: its base texture is multiplied
     /// by that second texture.
     pub two_textures: bool,
-    /// How far a `TextureScroll` proxy moves `$texture2` each second, as `scroll` says
-    /// it for the base texture.
-    pub second_scroll: [f32; 2],
 }
 
 impl Material {
@@ -569,10 +567,9 @@ impl Material {
             gloss: None,
             model_tint: [1.0; 3],
             tint_by_alpha: false,
-            scroll: [0.0; 2],
+            motion: None,
             frame_rate: 0.0,
             two_textures: false,
-            second_scroll: [0.0; 2],
         }
     }
 }
@@ -600,6 +597,7 @@ pub struct MaterialLoader {
 struct Properties {
     texture: Option<String>,
     /// Set with `texture`: whether it is the `%tooltexture` rather than `$basetexture`.
+    /// A `%tooltexture` that names the base texture itself does not count.
     tool_texture: Option<bool>,
     /// `$basetexturetransform`.
     base_transform: Option<TextureTransform>,
@@ -651,24 +649,12 @@ struct Properties {
     /// `$color2`, which only models read.
     color2: Option<[f32; 3]>,
     blend_tint_by_base_alpha: Option<bool>,
-    /// What a `TextureScroll` proxy on `$basetexturetransform` adds to the texture
-    /// coordinates each second.
-    scroll: Option<[f32; 2]>,
+    /// The proxies the editor runs.
+    motion: Option<Arc<Motion>>,
     /// The frame rate of an `AnimatedTexture` proxy on `$basetexture`.
     frame_rate: Option<f32>,
     /// `$texture2`, which `UnlitTwoTexture` multiplies the base texture by.
     texture2: Option<String>,
-    /// What a `TextureScroll` proxy on `$texture2transform` adds to that texture's
-    /// coordinates each second.
-    second_scroll: Option<[f32; 2]>,
-}
-
-/// What a material's proxies do to its textures, each `None` when no proxy does it.
-#[derive(Debug, Default, Clone, Copy)]
-struct TextureProxies {
-    scroll: Option<[f32; 2]>,
-    frame_rate: Option<f32>,
-    second_scroll: Option<[f32; 2]>,
 }
 
 /// `animatedtextureframerate` when a proxy leaves it out.
@@ -676,29 +662,24 @@ const DEFAULT_FRAME_RATE: f32 = 15.0;
 /// The most frames of an animated material the editor loads.
 const MAX_ANIMATION_FRAMES: u32 = 64;
 
-/// What the material's `Proxies` do to its textures: the scroll a `TextureScroll` gives
-/// the base texture or `$texture2`, and the frame rate of an `AnimatedTexture` on the
-/// base texture. Proxies that drive other values are not read.
-fn texture_proxies(block: &Block) -> TextureProxies {
-    let mut proxies = TextureProxies::default();
-    for proxy in block.blocks_named("proxies").flat_map(Block::blocks) {
-        let number = |key: &str| proxy.get(key).and_then(|value| value.trim().parse::<f32>().ok());
-        let drives = |key: &str, target: &str| proxy.get(key).is_some_and(|name| name.trim().eq_ignore_ascii_case(target));
-        let scrolled = || {
-            let rate = number("texturescrollrate").unwrap_or(1.0);
-            let angle = number("texturescrollangle").unwrap_or(0.0).to_radians();
-            Some([rate * angle.cos(), rate * angle.sin()])
-        };
-        match proxy.name.to_ascii_lowercase().as_str() {
-            "texturescroll" if drives("texturescrollvar", "$basetexturetransform") => proxies.scroll = scrolled(),
-            "texturescroll" if drives("texturescrollvar", "$texture2transform") => proxies.second_scroll = scrolled(),
-            "animatedtexture" if drives("animatedtexturevar", "$basetexture") => {
-                proxies.frame_rate = Some(number("animatedtextureframerate").unwrap_or(DEFAULT_FRAME_RATE));
-            }
-            _ => {}
-        }
-    }
-    proxies
+/// The frame rate of an `AnimatedTexture` proxy on the base texture, if the material
+/// has one. The other proxies are [`Motion`]'s.
+fn animation_frame_rate(block: &Block) -> Option<f32> {
+    block
+        .blocks_named("proxies")
+        .flat_map(Block::blocks)
+        .filter(|proxy| proxy.name.eq_ignore_ascii_case("animatedtexture"))
+        .find(|proxy| {
+            proxy
+                .get("animatedtexturevar")
+                .is_some_and(|name| name.trim().eq_ignore_ascii_case("$basetexture"))
+        })
+        .map(|proxy| {
+            proxy
+                .get("animatedtextureframerate")
+                .and_then(|value| value.trim().parse::<f32>().ok())
+                .unwrap_or(DEFAULT_FRAME_RATE)
+        })
 }
 
 /// The VMT keys that say how a material shines. `None` means the key was not set.
@@ -1054,7 +1035,6 @@ impl Properties {
         let number = |key: &str| block.get(key).and_then(|value| value.trim().parse::<f32>().ok());
         let flag = |key: &str| number(key).map(|value| value != 0.0);
         let shader = (!block.name.eq_ignore_ascii_case("patch")).then(|| block.name.to_ascii_lowercase());
-        let proxies = texture_proxies(block);
         let water = shader.as_deref().is_some_and(|shader| shader.starts_with("water"))
             || ["$abovewater", "$underwater", "$refractamount", "$reflectamount"]
                 .iter()
@@ -1065,7 +1045,8 @@ impl Properties {
                 .or_else(|| block.get("$basetexture"))
                 .map(|name| normalize(name).trim_end_matches(".vtf").to_owned()),
             tool_texture: (block.get("%tooltexture").is_some() || block.get("$basetexture").is_some())
-                .then(|| block.get("%tooltexture").is_some()),
+                .then(|| texture_key(block, "%tooltexture") != texture_key(block, "$basetexture"))
+                .map(|differs| differs && block.get("%tooltexture").is_some()),
             base_transform: block.get("$basetexturetransform").and_then(TextureTransform::parse),
             second_texture: texture_key(block, "$basetexture2"),
             third_texture: texture_key(block, "$basetexture3"),
@@ -1111,10 +1092,9 @@ impl Properties {
             color: block.get("$color").and_then(material_color),
             color2: block.get("$color2").and_then(material_color),
             blend_tint_by_base_alpha: flag("$blendtintbybasealpha"),
-            scroll: proxies.scroll,
-            frame_rate: proxies.frame_rate,
+            motion: Motion::read(block).map(Arc::new),
+            frame_rate: animation_frame_rate(block),
             texture2: texture_key(block, "$texture2"),
-            second_scroll: proxies.second_scroll,
         }
     }
 
@@ -1181,16 +1161,17 @@ impl Properties {
             color: other.color.or(self.color),
             color2: other.color2.or(self.color2),
             blend_tint_by_base_alpha: other.blend_tint_by_base_alpha.or(self.blend_tint_by_base_alpha),
-            scroll: other.scroll.or(self.scroll),
+            motion: other.motion.or(self.motion),
             frame_rate: other.frame_rate.or(self.frame_rate),
             texture2: other.texture2.or(self.texture2),
-            second_scroll: other.second_scroll.or(self.second_scroll),
         }
     }
 
-    /// The colour models multiply the texture by, as [`Material::model_tint`] says.
+    /// The colour models multiply the texture by, as [`Material::model_tint`] says. A
+    /// `$color` that a proxy drives is left to the proxy.
     fn model_tint(&self) -> [f32; 3] {
-        let color = self.color.unwrap_or([1.0; 3]);
+        let driven = self.motion.as_ref().is_some_and(|motion| motion.colors());
+        let color = self.color.filter(|_| !driven).unwrap_or([1.0; 3]);
         let color2 = match self.shader.as_deref() {
             Some("vertexlitgeneric") => self.color2.unwrap_or([1.0; 3]),
             _ => [1.0; 3],
@@ -1300,6 +1281,7 @@ impl Properties {
         let shows_tool_texture = self.tool_texture == Some(true);
         let two_textures =
             !shows_tool_texture && self.shader.as_deref() == Some("unlittwotexture") && self.texture2.is_some();
+        let motion = self.motion.clone().filter(|_| !shows_tool_texture);
         Material {
             texture: None,
             size: None,
@@ -1329,7 +1311,7 @@ impl Properties {
                 .shader
                 .as_deref()
                 .is_some_and(|shader| matches!(shader, "lightmapped_4wayblend" | "multiblend")),
-            base_transform: if self.tool_texture == Some(true) {
+            base_transform: if shows_tool_texture || motion.as_ref().is_some_and(|motion| motion.moves_base()) {
                 TextureTransform::IDENTITY
             } else {
                 self.base_transform.unwrap_or_default()
@@ -1337,10 +1319,9 @@ impl Properties {
             gloss: self.gloss(),
             model_tint: self.model_tint(),
             tint_by_alpha: self.blend_tint_by_base_alpha == Some(true),
-            scroll: self.scroll.filter(|_| !shows_tool_texture).unwrap_or([0.0; 2]),
+            motion,
             frame_rate: self.frame_rate.filter(|_| !shows_tool_texture).unwrap_or(0.0).max(0.0),
             two_textures,
-            second_scroll: self.second_scroll.filter(|_| two_textures).unwrap_or([0.0; 2]),
         }
     }
 
@@ -2235,7 +2216,7 @@ pub fn parallel_map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync
 
 /// A material colour such as `[1 0.5 0.5]` or `{255 128 128}`: square brackets hold 0 to 1
 /// values, braces 0 to 255 ones.
-fn material_color(text: &str) -> Option<[f32; 3]> {
+pub(crate) fn material_color(text: &str) -> Option<[f32; 3]> {
     let bytes = text.trim().starts_with('{');
     let values: Vec<f32> = text
         .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '{' | '}'))
@@ -2251,7 +2232,7 @@ fn material_color(text: &str) -> Option<[f32; 3]> {
 }
 
 /// Reads two numbers a VMT writes as `[x y]`, or one number that counts for both.
-fn material_pair(text: &str) -> Option<[f32; 2]> {
+pub(crate) fn material_pair(text: &str) -> Option<[f32; 2]> {
     let values: Vec<f32> = text
         .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']'))
         .filter(|part| !part.is_empty())

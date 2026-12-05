@@ -10,6 +10,7 @@ pub mod fgd;
 pub mod filesystem;
 pub mod material;
 pub mod model;
+mod motion;
 pub mod physics;
 pub mod pose;
 pub mod sound;
@@ -25,6 +26,7 @@ pub use material::{
     parallel_map, AlphaMode, Detail, DetailBlend, GlowFresnel, Gloss, GlossMaps, Material, MaterialDetails, MaterialInfo, MaterialLoader, Materials,
     Phong, Reflection, ReflectionMask, Rim, SpriteLook, SpriteOrientation, Surface, Texture, TextureTransform, Water,
 };
+pub use motion::{Motion, Moved};
 pub use model::{
     load_model, load_model_variant, prop_traits, BodyGroup, Model, ModelDetails, ModelMesh, ModelVariant, ModelVertex,
     PropData, PropTraits, PROP_CLASSES,
