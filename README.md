@@ -298,7 +298,7 @@ These follow Hammer++'s default keybindings.
 | Shift+R | Show or hide the grid in the 2D views (Map > Show Grid). As in Hammer, the grid stops at the map border at ±16384 units, which every view outlines in its own colour, so you can see where the compilers stop accepting brushes. In the 3D view, brushes and props in front of the border hide it. Options > Viewports can hide it in either kind of view, draw it over everything in 3D, or let the grid run past it |
 | Ctrl+E / Ctrl+R (or Ctrl+Shift+E) | Centre the 2D views / the 3D view on the selection, or on the whole map with nothing selected |
 | Shift+Z | Maximize the viewport under the mouse, or bring the four views back (View > Maximize Active View) |
-| F2 / F3 / F4 / F5 / Ctrl+F5 | Show the top, side or front 2D view, the 3D textured view or the lighting preview in the viewport under the mouse; Tab switches a 2D viewport to the next 2D view |
+| F2 / F3 / F4 / F5 / Shift+F5 / Ctrl+F5 | Show the top, side or front 2D view, the 3D textured view, the 3D shaded textured view or the lighting preview in the viewport under the mouse; Tab switches a 2D viewport to the next 2D view |
 | 1 to 9 and 0 over a 2D view | Preset zooms: 5 is one pixel per unit, each key below halves it and each above doubles it |
 | 1 / 2 over the 3D view | Draw less / more of the map, like Hammer's far clipping plane |
 | Ctrl+Shift+F | Find Entities: the Entity Report with its name filter ready. Map > Entity Report lists the map's entities by class, name or keyvalue (a trailing `*` matches the start), each suggesting the classes, names, keys and values the map uses as you type, with Go to, Select All, Properties and Delete. Ctrl and Shift pick several rows, which follow the editor's selection. With one picked, it lists the entity's outputs and the outputs that fire into it, each a link to the other end. Rows with problems carry a warning, and Only with problems lists just those |
@@ -311,10 +311,15 @@ These follow Hammer++'s default keybindings.
 | Hold the right button in the 3D view | Mouselook while held: once the mouse moves, the cursor hides and stays in the view, a crosshair shows in the middle, and letting go puts the cursor back. A right-click that does not move still opens the menu or applies a texture |
 | Space + right drag in the 3D view | Slide the camera across its view, with the drag |
 | Z | Toggle mouselook in the 3D view (Escape leaves it); the cursor stays in the view and returns afterwards. Clicks and right-clicks act on what the crosshair points at, so you can select objects and faces and apply textures while flying |
-| Click a viewport's label | Switch that viewport between 3D Textured, 3D Wireframe, 3D Lighting Preview and the 2D Top, Front and Side views |
+| Click a viewport's label | Switch that viewport between 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and the 2D Top, Front and Side views |
 | W A S D, R / F | Fly the 3D camera forward, back and sideways along its view, and R / F straight up and down. It speeds up to the camera speed and stops the moment the keys are let go. A key pressed with Ctrl or Alt, such as the S of Ctrl+S, does not move it until released |
 | Arrow keys over the 3D view | Turn the camera left and right and look up and down |
 | Alt (in mouselook) | Crouch: fly at a third of the camera speed. Alt with W A S D moves instead of starting a shortcut |
+
+As in Hammer, 3D Textured shows every texture at full brightness, and 3D Shaded Textured
+darkens faces by which way they point, so the shape of a blockout reads at a glance: faces
+that point up are brightest. The camera starts in the shaded view. Options > Viewports >
+Shading strength sets how dark the faces pointing away get, from none to nearly black.
 
 View > Net Graph toggles a frame timing overlay in the 3D view's bottom-right corner:
 frame rate, CPU time per frame, how many chunks and props culling left to draw, how many of
@@ -1073,7 +1078,8 @@ by action or by key.
   builds, and for a game that ships no compilers those of the game it builds on.
 - **Compiling**: how compiles run, the folder `.mallet` maps compile in and how much
   compiler output the compile window keeps.
-- **Viewports**: draw distance (5000 units at first), field of view, hiding props past their
+- **Viewports**: draw distance (5000 units at first), field of view, how strongly the
+  shaded textured view shades faces, hiding props past their
   fade distance, lower levels of detail for distant props, occlusion culling, the 3D camera's preview in the 2D views
   and how far it reaches, where the map border shows (the 2D views, the 3D views, and
   whether brushes and props in front of it hide it in 3D, which they do at first) and

@@ -269,7 +269,10 @@ const GAP_COLOR: Color32 = Color32::from_gray(30);
 /// What one of the four viewport slots shows. Click a viewport's label to change it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewMode {
+    /// Textures at full brightness, as Hammer's 3D Textured.
     Textured,
+    /// Textures darkened by which way each face points, as Hammer's 3D Shaded Textured.
+    Shaded,
     Wireframe,
     /// The textured camera lit by the map's lights, as Hammer++'s 3D Lighting Preview.
     Lighting,
@@ -279,8 +282,9 @@ pub enum ViewMode {
 }
 
 impl ViewMode {
-    pub const ALL: [ViewMode; 6] = [
+    pub const ALL: [ViewMode; 7] = [
         Self::Textured,
+        Self::Shaded,
         Self::Wireframe,
         Self::Lighting,
         Self::Top,
@@ -292,6 +296,7 @@ impl ViewMode {
     pub fn label(self) -> &'static str {
         match self {
             Self::Textured => "camera (textured)",
+            Self::Shaded => "camera (shaded textured)",
             Self::Wireframe => "camera (wireframe)",
             Self::Lighting => "camera (lighting preview)",
             Self::Top => "top (x/y)",
@@ -304,6 +309,7 @@ impl ViewMode {
     pub fn menu_label(self) -> &'static str {
         match self {
             Self::Textured => "3D Textured",
+            Self::Shaded => "3D Shaded Textured",
             Self::Wireframe => "3D Wireframe",
             Self::Lighting => "3D Lighting Preview",
             Self::Top => "2D Top (x/y)",
@@ -318,7 +324,7 @@ impl ViewMode {
             Self::Top => Some(0),
             Self::Front => Some(1),
             Self::Side => Some(2),
-            Self::Textured | Self::Wireframe | Self::Lighting => None,
+            Self::Textured | Self::Shaded | Self::Wireframe | Self::Lighting => None,
         }
     }
 
@@ -326,6 +332,7 @@ impl ViewMode {
     pub fn camera_style(self) -> Option<CameraStyle> {
         match self {
             Self::Textured => Some(CameraStyle::Textured),
+            Self::Shaded => Some(CameraStyle::Shaded),
             Self::Wireframe => Some(CameraStyle::Wireframe),
             Self::Lighting => Some(CameraStyle::Lit),
             Self::Top | Self::Front | Self::Side => None,
@@ -336,6 +343,7 @@ impl ViewMode {
     pub fn key(self) -> &'static str {
         match self {
             Self::Textured => "textured",
+            Self::Shaded => "shaded",
             Self::Wireframe => "wireframe",
             Self::Lighting => "lighting",
             Self::Top => "top",
@@ -662,7 +670,7 @@ impl Default for Editor {
             document: None,
             scene: Scene::default(),
             views: default_views(),
-            layout: [ViewMode::Textured, ViewMode::Top, ViewMode::Front, ViewMode::Side],
+            layout: [ViewMode::Shaded, ViewMode::Top, ViewMode::Front, ViewMode::Side],
             maximized: None,
             active_slot: 0,
             properties_world: false,
@@ -2848,6 +2856,7 @@ impl Editor {
             model_lods: self.config.view.model_lods,
             occlusion: self.config.view.occlusion_culling,
             brush_cells: self.config.view.occlusion_culling && self.config.view.only_seen_2d,
+            shade: (self.config.view.shade_strength() * 100.0).round() as u8,
         }
     }
 

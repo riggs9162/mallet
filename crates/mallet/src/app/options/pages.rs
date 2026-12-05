@@ -437,6 +437,21 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             "Skip brushes and props hidden behind what is in front of them. They can show a frame late as the camera moves.",
             &mut view.occlusion_culling,
         );
+        form.row(
+            ui,
+            "Shading strength",
+            "How much 3D Shaded Textured darkens faces that point away from its light.",
+            |ui| {
+                let mut percent = view.shade_strength * 100.0;
+                let changed = ui
+                    .add(egui::Slider::new(&mut percent, 0.0..=100.0).integer().suffix("%"))
+                    .changed();
+                if changed {
+                    view.shade_strength = percent / 100.0;
+                }
+                changed
+            },
+        );
         form.toggle(ui, "Net graph", "Show frame timings in the 3D view.", &mut view.net_graph);
     });
     form.card(ui, "Camera", |ui, form| {

@@ -1107,6 +1107,8 @@ impl CompileOptions {
 
 /// Default reach of the 3D camera's view pyramid in the 2D views, in units.
 pub const DEFAULT_CAMERA_PREVIEW_LENGTH: f64 = 256.0;
+/// How strongly 3D Shaded Textured shades faces until the options say otherwise.
+pub const DEFAULT_SHADE_STRENGTH: f64 = 0.9;
 
 /// How the viewports look and move.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1152,6 +1154,9 @@ pub struct ViewOptions {
     pub draw_distance: f64,
     /// Horizontal field of view of the 3D view, in degrees.
     pub fov: f64,
+    /// How strongly 3D Shaded Textured darkens faces that point away from its light, from
+    /// 0 for none to 1 for the most.
+    pub shade_strength: f64,
     /// Draw the 3D view's camera and what it sees in the 2D views.
     pub camera_preview: bool,
     /// How far ahead of the camera its view pyramid reaches in the 2D views, in units.
@@ -1215,6 +1220,7 @@ impl Default for ViewOptions {
             occlusion_culling: true,
             draw_distance: crate::view3d::DEFAULT_DRAW_DISTANCE,
             fov: crate::view3d::DEFAULT_FOV,
+            shade_strength: DEFAULT_SHADE_STRENGTH,
             camera_preview: true,
             camera_preview_length: DEFAULT_CAMERA_PREVIEW_LENGTH,
             camera_speed: crate::view3d::DEFAULT_MOVE_SPEED,
@@ -1236,6 +1242,13 @@ impl Default for ViewOptions {
             map_border_through: false,
             grid_stops_at_border: true,
         }
+    }
+}
+
+impl ViewOptions {
+    /// How strongly 3D Shaded Textured shades faces, from 0 to 1.
+    pub fn shade_strength(&self) -> f32 {
+        finite_or(self.shade_strength, DEFAULT_SHADE_STRENGTH).clamp(0.0, 1.0) as f32
     }
 }
 

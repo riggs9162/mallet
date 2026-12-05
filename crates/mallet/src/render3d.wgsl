@@ -4,7 +4,17 @@ struct Uniforms {
     view_proj: mat4x4<f32>,
     // xyz: the camera's position; w: 1 when there is a camera, 0 for the 2D views.
     eye: vec4<f32>,
+    // x: how strongly faces darken as they point away from the light, from 0 for full
+    // brightness to 1.
+    shade: vec4<f32>,
 };
+
+// How bright a surface facing `normal` is drawn: those facing up are brightest, as in
+// Hammer's shaded textured mode.
+fn facing_shade(normal: vec3<f32>) -> f32 {
+    let facing = dot(normal, normalize(vec3<f32>(0.3, 0.5, 1.0)));
+    return clamp(1.0 - uniforms.shade.x * 0.5 * (1.0 - facing), 0.1, 1.0);
+}
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 @group(1) @binding(0) var face_texture: texture_2d<f32>;
@@ -45,11 +55,10 @@ struct FaceOut {
     @location(6) water: vec4<f32>,
 };
 
-// Faces are shaded by direction like Hammer's textured mode: those facing up are
-// brightest.
+// Faces are shaded by direction when the view asks for it.
 @vertex
 fn vs_face(input: FaceIn) -> FaceOut {
-    let shade = clamp(0.6 + 0.4 * dot(input.normal, normalize(vec3<f32>(0.3, 0.5, 1.0))), 0.35, 1.0);
+    let shade = facing_shade(input.normal);
     var out: FaceOut;
     out.clip = uniforms.view_proj * vec4<f32>(input.position, 1.0);
     out.uv = input.uv;
@@ -138,7 +147,7 @@ fn vs_model(input: ModelIn) -> FaceOut {
     let model = mat4x4<f32>(input.column0, input.column1, input.column2, input.column3);
     let world = model * vec4<f32>(input.position, 1.0);
     let normal = normalize((model * vec4<f32>(input.normal, 0.0)).xyz);
-    let shade = clamp(0.6 + 0.4 * dot(normal, normalize(vec3<f32>(0.3, 0.5, 1.0))), 0.35, 1.0);
+    let shade = facing_shade(normal);
     var out: FaceOut;
     out.clip = uniforms.view_proj * world;
     out.uv = input.uv;

@@ -37,7 +37,7 @@ Never build blind. After every meaningful batch:
 - `screenshot` with `viewport: "camera"` from **player eye height** (floor + 64), looking the
   way a player would arrive. Editor fly-cam angles flatter a map and hide scale errors.
 - Switch a viewport with `set_viewport_type` to `lighting` to judge light, `textured` to judge
-  materials, `wireframe` to judge brush count and overlaps.
+  materials, `shaded` to judge shapes, `wireframe` to judge brush count and overlaps.
 - Use `top` for layout proportions and alignment; `front` and `side` for heights.
 - Judge each picture against the stage's exit gate, name what is wrong, fix, look again.
 

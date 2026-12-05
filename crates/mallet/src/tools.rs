@@ -1310,12 +1310,13 @@ fn editor_definitions() -> Value {
         tool(
             "set_viewport_type",
             "Change what one of the four viewports shows, like clicking its label. Slots are 0 top-left, \
-             1 top-right, 2 bottom-left, 3 bottom-right. lighting is the 3D Lighting Preview: the map lit by its \
+             1 top-right, 2 bottom-left, 3 bottom-right. shaded is 3D Shaded Textured: textures darkened by which \
+             way each face points, as strongly as \"view\": {\"shade_strength\"} in set_settings says. lighting is the 3D Lighting Preview: the map lit by its \
              lights with shadows, sky light, texture lights, the skybox and fog, set up in Mallet Options > \
              Lighting preview (get_settings and set_settings under \"lighting\").",
             json!({
                 "slot": { "type": "integer", "minimum": 0, "maximum": 3 },
-                "type": { "type": "string", "enum": ["textured", "wireframe", "lighting", "top", "front", "side"] }
+                "type": { "type": "string", "enum": ["textured", "shaded", "wireframe", "lighting", "top", "front", "side"] }
             }),
             &["slot", "type"],
         ),

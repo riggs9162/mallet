@@ -204,7 +204,8 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] Editor sprites for point entities (`iconsprite()`), such as logic and ambient entity icons. Hammer
 - [ ] Show Helpers: spheres, cones, lines and angles the FGD's helpers describe, in every view. Hammer
 - [ ] Toggles for models in 2D and entity names in 2D. Hammer
-- [ ] 3D Shaded Textured, 3D Filled Polygons and Draw Materials Opaque modes. Hammer
+- [x] 3D Shaded Textured, with the shading's strength in the options. Hammer
+- [ ] 3D Filled Polygons and Draw Materials Opaque modes. Hammer
 - [x] Toggle editor objects: tool textures (Ctrl+Shift+F2) and editor models and sprites (Alt+O) in the textured view. H++
 - [ ] Show nodraw faces, collision model wireframe and detail sprites toggles. Hammer
 - [x] Props past their fade distance hidden, and distant props drawn with their models' lower levels of detail, as the game does. Mallet
@@ -266,7 +267,7 @@ left. See the [README](../README.md) for how each one works.
 
 - Lossless VMF loading and saving, the `.mallet` format, map tabs, recent maps and Windows file types.
 - Games of the Alien Swarm engine branch, such as Lambda Wars: their packed content, their models, the FGD their `gameinfo.txt` names, and compilers borrowed from Alien Swarm.
-- Hammer's four-viewport layout with 3D Textured, 3D Wireframe, 3D Lighting Preview and 2D Top, Front and Side views.
+- Hammer's four-viewport layout with 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and 2D Top, Front and Side views.
 - Selection, Block, Entity and Texture Application tools; scale, rotate and skew handles; the Hammer++ 3D gizmo and pivot.
 - Overlay (Shift+O) and Decal (Shift+D) tools, with overlays and decals drawn on their faces in 3D and outlined in 2D.
 - Transform dialog, Snap Selected to Grid (and individually), Flip Objects, Align Objects, texture lock and texture scale lock, arrow-key nudging.

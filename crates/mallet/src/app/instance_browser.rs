@@ -109,7 +109,7 @@ enum Look {
 impl Look {
     fn style(self) -> CameraStyle {
         match self {
-            Self::Textured => CameraStyle::Textured,
+            Self::Textured => CameraStyle::Shaded,
             Self::Lit => CameraStyle::Lit,
             Self::Wireframe => CameraStyle::Wireframe,
         }

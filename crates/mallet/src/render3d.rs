@@ -137,10 +137,13 @@ pub struct ViewFilter {
     /// Also ask which 256-unit cells of brushes are hidden, for the 2D views to show only
     /// what the camera sees. Chunks alone are too coarse for that.
     pub brush_cells: bool,
+    /// How strongly [`CameraStyle::Shaded`] darkens faces that point away from its light,
+    /// in hundredths from 0 to 100.
+    pub shade: u8,
 }
 
-/// One corner of a brush face on the GPU. The textured view shades it by its normal, as
-/// Hammer does; the lighting preview lights it.
+/// One corner of a brush face on the GPU. The shaded textured view shades it by its
+/// normal, as Hammer does; the lighting preview lights it.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct FaceVertex {
@@ -482,7 +485,11 @@ struct CellFaces {
 /// How the camera viewport draws the map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CameraStyle {
+    /// Textures at full brightness.
     Textured,
+    /// Textures darkened by which way each face points, as strongly as
+    /// [`ViewFilter::shade`] says.
+    Shaded,
     Wireframe,
     /// Textured and lit by the map's lights, as the game would light it.
     Lit,
@@ -1408,6 +1415,11 @@ impl Renderer3D {
         }
         let lit = style == CameraStyle::Lit;
         let textured = style != CameraStyle::Wireframe;
+        let shade = if style == CameraStyle::Shaded {
+            f32::from(filter.shade.min(100)) / 100.0
+        } else {
+            0.0
+        };
         if lit {
             self.sync_texture_lights(lighting.texture_lights);
             let state = self.lit.get_or_insert_with(|| {
@@ -1678,7 +1690,7 @@ impl Renderer3D {
         self.queue.write_buffer(
             &target.uniform_buffer,
             0,
-            bytemuck::cast_slice(&view_uniform(matrix, Some(camera.position.as_vec3()))),
+            bytemuck::cast_slice(&view_uniform(matrix, Some(camera.position.as_vec3()), shade)),
         );
         if textured {
             self.sky.prepare(&self.queue, scene, lit && lighting.options.glows);
@@ -1687,7 +1699,7 @@ impl Renderer3D {
             self.queue.write_buffer(
                 &target.skybox_uniform_buffer,
                 0,
-                bytemuck::cast_slice(&view_uniform(view.matrix, Some(view.eye))),
+                bytemuck::cast_slice(&view_uniform(view.matrix, Some(view.eye), shade)),
             );
             let mut pass = begin_pass(&mut encoder, target, &look);
             pass.set_bind_group(0, &target.skybox_uniform_group, &[]);
@@ -1741,7 +1753,7 @@ impl Renderer3D {
                     || (opens_on_skybox && key != WHITE_KEY && self.texture_for(key).surface == Surface::Sky)
             };
             match (style, &self.faces) {
-                (CameraStyle::Textured, Some(faces)) => {
+                (CameraStyle::Textured | CameraStyle::Shaded, Some(faces)) => {
                     pass.set_pipeline(&self.face_pipeline);
                     stats.chunks = faces.opaque.chunks.len();
                     for (mesh, skipped) in self.opaque_faces() {
@@ -2497,7 +2509,7 @@ impl Renderer3D {
         self.queue.write_buffer(
             &target.uniform_buffer,
             0,
-            bytemuck::cast_slice(&view_uniform(matrix, None)),
+            bytemuck::cast_slice(&view_uniform(matrix, None, 0.0)),
         );
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("mallet 2d"),
@@ -4074,18 +4086,22 @@ fn displacement_triangles(
     }
 }
 
-/// Floats in the view uniform the textured shaders read: the matrix, then the eye.
-const VIEW_UNIFORM_LEN: usize = 20;
+/// Floats in the view uniform the textured shaders read: the matrix, the eye, then the
+/// shading.
+const VIEW_UNIFORM_LEN: usize = 24;
 
 /// The view uniform: the matrix, then the camera's position with 1 in w when there is a
 /// camera, so water can work out how it is seen. Without one (the 2D views), w is 0.
-fn view_uniform(matrix: Mat4, eye: Option<Vec3>) -> [f32; VIEW_UNIFORM_LEN] {
+/// `shade` is how strongly faces darken as they point away from the light, from 0 for
+/// full brightness to 1.
+fn view_uniform(matrix: Mat4, eye: Option<Vec3>, shade: f32) -> [f32; VIEW_UNIFORM_LEN] {
     let mut data = [0.0; VIEW_UNIFORM_LEN];
     data[..16].copy_from_slice(&matrix.to_cols_array());
     if let Some(eye) = eye {
         data[16..19].copy_from_slice(&eye.to_array());
         data[19] = 1.0;
     }
+    data[20] = shade;
     data
 }
 
@@ -4191,6 +4207,7 @@ fn selected_face_meshes(scene: &Scene) -> Vec<WireMesh> {
                 edges,
                 selected: true,
                 first_face: None,
+                shadowless: false,
                 ..mesh.clone()
             }
         })
@@ -4207,7 +4224,6 @@ const TRANSLUCENT_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
     constant: -8,
     slope_scale: -1.0,
     clamp: 0.0,
-                shadowless: false,
 };
 
 #[allow(clippy::too_many_arguments)]

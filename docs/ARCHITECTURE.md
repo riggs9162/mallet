@@ -1012,8 +1012,11 @@ SourceCubemap, on `PATH` and in the usual install folders.
 
 ## Drawing
 
-Each of the four viewport slots shows a `ViewMode`: 3D Textured, 3D Wireframe, 3D Lighting
-Preview, or the 2D Top, Front or Side view, switched by clicking the slot's label. 3D slots share the one
+Each of the four viewport slots shows a `ViewMode`: 3D Textured, 3D Shaded Textured, 3D
+Wireframe, 3D Lighting Preview, or the 2D Top, Front or Side view, switched by clicking the
+slot's label. The two textured modes share their pipelines: the view uniform carries how
+strongly `facing_shade` in `render3d.wgsl` darkens faces by their normal, which is zero for
+3D Textured and `view.shade_strength` for 3D Shaded Textured. 3D slots share the one
 camera; 2D slots showing the same view share its pan and zoom. MCP tools name viewports
 `camera`, `top`, `front` and `side` and act on the first slot showing that view.
 

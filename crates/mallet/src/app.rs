@@ -166,6 +166,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::ViewSide,
     Action::ViewFront,
     Action::ViewTextured,
+    Action::ViewShaded,
     Action::ViewLighting,
     Action::GoToBrush,
     Action::SoundBrowser,
@@ -753,6 +754,7 @@ impl MalletApp {
                         menu_item(ui, keymap, "Next 2D View", Action::NextViewType, &mut chosen);
                         ui.separator();
                         menu_item(ui, keymap, "3D Textured", Action::ViewTextured, &mut chosen);
+                        menu_item(ui, keymap, "3D Shaded Textured", Action::ViewShaded, &mut chosen);
                         menu_item(ui, keymap, "3D Lighting Preview", Action::ViewLighting, &mut chosen);
                     });
                     ui.separator();
@@ -1476,7 +1478,7 @@ impl MalletApp {
                     logic_lines::draw_3d(&painter, &editor.camera, rect, &lines);
                 }
                 let label = match style {
-                    CameraStyle::Textured | CameraStyle::Lit if editor.materials.is_none() => "camera (no game set)",
+                    CameraStyle::Textured | CameraStyle::Shaded | CameraStyle::Lit if editor.materials.is_none() => "camera (no game set)",
                     _ => editor.layout[slot].label(),
                 };
                 let color = if active {
@@ -3650,6 +3652,7 @@ fn run(action: Action, editor: &mut Editor) {
         Action::ViewSide => editor.set_slot_mode(editor.active_slot, ViewMode::Side),
         Action::ViewFront => editor.set_slot_mode(editor.active_slot, ViewMode::Front),
         Action::ViewTextured => editor.set_slot_mode(editor.active_slot, ViewMode::Textured),
+        Action::ViewShaded => editor.set_slot_mode(editor.active_slot, ViewMode::Shaded),
         Action::ViewLighting => editor.set_slot_mode(editor.active_slot, ViewMode::Lighting),
         Action::NextViewType => editor.cycle_2d_view(editor.active_slot),
         Action::MapProperties => {

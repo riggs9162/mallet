@@ -158,6 +158,8 @@ pub enum Action {
     ViewFront,
     /// Show the textured 3D view in the viewport under the mouse.
     ViewTextured,
+    /// Show the shaded textured 3D view in the viewport under the mouse.
+    ViewShaded,
     /// Show the 3D lighting preview in the viewport under the mouse.
     ViewLighting,
     /// Switch the 2D viewport under the mouse to the next 2D view.
@@ -434,6 +436,7 @@ impl KeyMap {
                 (Action::ViewSide, Chord::key(Key::F3)),
                 (Action::ViewFront, Chord::key(Key::F4)),
                 (Action::ViewTextured, Chord::key(Key::F5)),
+                (Action::ViewShaded, Chord::shift(Key::F5)),
                 (Action::ViewLighting, Chord::ctrl(Key::F5)),
                 (Action::ToggleToolTextures, Chord::ctrl_shift(Key::F2)),
                 (Action::ToggleHelpers, Chord::alt(Key::O)),
