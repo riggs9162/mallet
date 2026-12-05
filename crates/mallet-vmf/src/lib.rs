@@ -15,6 +15,7 @@ pub mod hollow;
 pub mod hull;
 mod index;
 pub mod instance;
+pub mod io;
 pub mod light;
 pub mod lightmap;
 mod model;
