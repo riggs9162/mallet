@@ -12,7 +12,7 @@ use std::path::Path;
 
 use glam::{DMat3, DMat4, DVec3, DVec4};
 use mallet_content::vtf::Image;
-use mallet_content::{AlphaMode, Material, Model};
+use mallet_content::{AlphaMode, Material, Model, ModelMesh};
 use mallet_vmf::displacement::Surface;
 use mallet_vmf::TexAxis;
 use serde_json::{json, Value};
@@ -90,7 +90,7 @@ pub struct GltfSummary {
 }
 
 /// The triangles of one material.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Primitive {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -243,7 +243,7 @@ impl Editor {
                     .clone()
             };
             if let Some((model, transform)) = self.mesh_model(mesh) {
-                add_model(&mut primitives, model, transform, space);
+                add_model(&mut primitives, model, &model.meshes, transform, space);
             } else {
                 for face in mesh.faces.iter().filter(|face| textured(face)) {
                     let name = material_name(face.material.as_deref().unwrap_or_default());
@@ -363,9 +363,16 @@ fn add_displacement(primitive: &mut Primitive, surface: &Surface, uv: impl Fn(DV
 }
 
 /// Adds a prop's model where its entity stands, each of its meshes under its own material.
-pub(crate) fn add_model(primitives: &mut BTreeMap<String, Primitive>, model: &Model, transform: DMat4, space: Space) {
+/// `meshes` are the ones to add: the model's own, or those of one of its levels of detail.
+pub(crate) fn add_model(
+    primitives: &mut BTreeMap<String, Primitive>,
+    model: &Model,
+    meshes: &[ModelMesh],
+    transform: DMat4,
+    space: Space,
+) {
     let flipped = (transform.determinant() < 0.0) != space.mirrored;
-    for mesh in &model.meshes {
+    for mesh in meshes {
         let primitive = primitives.entry(material_name(&mesh.material)).or_default();
         let mut placed: BTreeMap<u32, u32> = BTreeMap::new();
         for triangle in mesh.indices.as_chunks::<3>().0 {

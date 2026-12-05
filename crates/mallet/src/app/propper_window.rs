@@ -6,7 +6,7 @@ use eframe::egui;
 use super::compile_window::open_folder;
 use super::MalletApp;
 use crate::config::ToolKind;
-use crate::editor::{Editor, PropperOptions, PropperOrigin, PROPPER_VISGROUP};
+use crate::editor::{Editor, PropperOptions, PropperOrigin, PropperSkin, PropperSwap, PROPPER_VISGROUP};
 
 /// Width of the window's text fields.
 const FIELD_WIDTH: f32 = 300.0;
@@ -58,7 +58,8 @@ impl MalletApp {
         let mut open = true;
         let mut command = None;
         let before = editor.config.propper.clone();
-        let models = editor.propper_model_count();
+        let preview = editor.propper_preview();
+        let models = preview.models;
         let built = editor.propper.build.is_some();
         let compiler = editor.tool_path(ToolKind::Studiomdl);
         let log = match &editor.propper.job {
@@ -83,6 +84,15 @@ impl MalletApp {
                         ),
                     ),
                 };
+                if preview.props > 1 {
+                    ui.label(format!(
+                        "{} props, {} draw calls now and {} as built.",
+                        preview.props, preview.draw_calls, preview.draw_calls_after
+                    ))
+                    .on_hover_text(
+                        "The game draws every material of every prop on its own. One model draws each of its                          materials once, so combining props that share materials saves the most.",
+                    );
+                }
                 if compiler.is_none() {
                     ui.colored_label(ui.visuals().error_fg_color, ToolKind::Studiomdl.missing());
                 }
@@ -90,6 +100,8 @@ impl MalletApp {
                 settings_grid(ui, options);
                 ui.separator();
                 toggles(ui, options);
+                ui.separator();
+                skins(ui, options, &preview.materials);
                 ui.separator();
                 ui.horizontal(|ui| {
                     let ready = models > 0 && !running;
@@ -308,7 +320,69 @@ fn toggles(ui: &mut egui::Ui, options: &mut PropperOptions) {
             .add_enabled(options.create_entity, egui::Checkbox::new(&mut options.move_to_visgroup, move_label))
             .on_hover_text("Keeps the selection in a hidden VisGroup once the model has taken its place. Off deletes it.");
         right
+            .checkbox(&mut options.keep_lods, "Keep levels of detail")
+            .on_hover_text("Gives the model the simpler far-away versions of the props that go into it, each at the distance its prop switched at.");
+        right
             .checkbox(&mut options.cast_texture_shadows, "$casttextureshadows")
             .on_hover_text("Lets VRAD cast shadows through the model's see-through textures with -textureshadows.");
+    });
+}
+
+/// The model's extra skins: for each, which materials it shows in place of the ones the
+/// model is built with. `materials` are the selection's, to pick the replaced one from.
+fn skins(ui: &mut egui::Ui, options: &mut PropperOptions, materials: &[String]) {
+    let title = match options.skins.len() {
+        0 => "Skins".to_owned(),
+        count => format!("Skins ({})", count + 1),
+    };
+    egui::CollapsingHeader::new(title).id_salt("propper skins").show(ui, |ui| {
+        ui.label("Skin 0 is the model as it is built. Each skin below shows other materials in place of some of its own.");
+        let mut removed_skin = None;
+        for (number, skin) in options.skins.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.strong(format!("Skin {}", number + 1));
+                if ui.small_button("Add replacement").clicked() {
+                    skin.swaps.push(PropperSwap::default());
+                }
+                if ui.small_button("Remove skin").clicked() {
+                    removed_skin = Some(number);
+                }
+            });
+            let mut removed_swap = None;
+            for (row, swap) in skin.swaps.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    let shown = if swap.from.is_empty() { "Material..." } else { swap.from.as_str() };
+                    egui::ComboBox::from_id_salt(("propper swap", number, row))
+                        .selected_text(shown.to_owned())
+                        .width(FIELD_WIDTH * 0.6)
+                        .show_ui(ui, |ui| {
+                            for material in materials {
+                                ui.selectable_value(&mut swap.from, material.clone(), material);
+                            }
+                        });
+                    ui.label("as");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut swap.to)
+                            .hint_text("brick/brickwall001a")
+                            .desired_width(FIELD_WIDTH * 0.6),
+                    )
+                    .on_hover_text("The material this skin shows instead, as the texture browser names it.");
+                    if ui.small_button("x").on_hover_text("Remove this replacement").clicked() {
+                        removed_swap = Some(row);
+                    }
+                });
+            }
+            if let Some(row) = removed_swap {
+                skin.swaps.remove(row);
+            }
+        }
+        if let Some(number) = removed_skin {
+            options.skins.remove(number);
+        }
+        if ui.button("Add skin").clicked() {
+            options.skins.push(PropperSkin {
+                swaps: vec![PropperSwap::default()],
+            });
+        }
     });
 }

@@ -6,7 +6,7 @@
 //! StudioMDL on them, then puts a prop where the geometry was and keeps the geometry in
 //! the hidden `Propper` VisGroup.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use glam::{DMat4, DVec3};
-use mallet_content::{load_collision, Material, MaterialLoader, ModelVariant, Surface};
+use mallet_content::{load_collision, Material, MaterialLoader, Model, ModelVariant, Surface};
 use mallet_kv::{Block, Item};
 use mallet_vmf::geometry::{solid_faces, Bounds};
 use mallet_vmf::hull::{convex_hull, convex_parts};
@@ -55,6 +55,17 @@ const BLEND_KEYS: [&str; 6] = [
     "$detail2",
     "$envmapmask2",
 ];
+
+/// The most vertices one mesh file of a model holds; the compiler takes no more than
+/// 65,536 a mesh, so a larger model is split over several.
+const MAX_MESH_VERTICES: usize = 60_000;
+
+/// The most levels of detail a combined model keeps.
+const MAX_LODS: usize = 6;
+
+/// How far apart, in units, the props of one model can be before their shared collision
+/// is worth a warning.
+const SPREAD_OUT: f64 = 2048.0;
 
 /// How close, in units, two vertices are to share a smoothed normal.
 const SMOOTH_GRID: f32 = 0.05;
@@ -136,6 +147,25 @@ pub struct PropperOptions {
     pub origin: PropperOrigin,
     /// Give displacements collision of their own, in a few convex pieces each.
     pub displacement_collision: bool,
+    /// Keep the levels of detail of the props that go into a model.
+    pub keep_lods: bool,
+    /// The model's extra skins, after the one it is built with.
+    pub skins: Vec<PropperSkin>,
+}
+
+/// One extra skin of a model: the materials it shows in place of others.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PropperSkin {
+    pub swaps: Vec<PropperSwap>,
+}
+
+/// A material a skin shows in place of one the model is built with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PropperSwap {
+    pub from: String,
+    pub to: String,
 }
 
 impl Default for PropperOptions {
@@ -162,6 +192,8 @@ impl Default for PropperOptions {
             cast_texture_shadows: false,
             origin: PropperOrigin::Auto,
             displacement_collision: false,
+            keep_lods: true,
+            skins: Vec::new(),
         }
     }
 }
@@ -181,6 +213,10 @@ pub struct BuiltModel {
     pub owners: Vec<Owner>,
     pub triangles: usize,
     pub collision_pieces: usize,
+    /// How many levels of detail the model has besides its full one.
+    pub lods: usize,
+    /// How many skins the model has.
+    pub skins: usize,
 }
 
 /// What Build wrote, which Compile sends to the model compiler.
@@ -222,6 +258,20 @@ pub struct PropperState {
     pub log: Vec<String>,
 }
 
+/// What a selection would become as models.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PropperPreview {
+    /// One per group or brush entity, and one per object in neither.
+    pub models: usize,
+    pub props: usize,
+    /// The draw calls the selected props take now: one per material of each prop.
+    pub draw_calls: usize,
+    /// The draw calls the models will take: one per material of each model.
+    pub draw_calls_after: usize,
+    /// Every material the selection shows, sorted.
+    pub materials: Vec<String>,
+}
+
 /// The objects that become one model.
 struct Unit {
     owners: Vec<Owner>,
@@ -234,10 +284,42 @@ struct Piece {
 }
 
 impl Editor {
-    /// How many models the selection would become: one per group or brush entity, and one
-    /// per object in neither.
-    pub fn propper_model_count(&self) -> usize {
-        self.propper_units().map_or(0, |units| units.len())
+    /// What the selection would become, for the Propper window to show before building.
+    pub fn propper_preview(&self) -> PropperPreview {
+        let units = self.propper_units().unwrap_or_default();
+        let unit_of: HashMap<Owner, usize> = units
+            .iter()
+            .enumerate()
+            .flat_map(|(index, unit)| unit.owners.iter().map(move |owner| (*owner, index)))
+            .collect();
+        let mut materials: Vec<BTreeSet<String>> = vec![BTreeSet::new(); units.len()];
+        let mut preview = PropperPreview {
+            models: units.len(),
+            ..PropperPreview::default()
+        };
+        for mesh in self.scene.meshes.iter().filter(|mesh| drawn_geometry(mesh)) {
+            let unit = mesh
+                .owner
+                .and_then(|owner| unit_of.get(&owner))
+                .or_else(|| unit_of.get(&Owner::Solid(mesh.solid?)));
+            let Some(unit) = unit else { continue };
+            match self.mesh_model(mesh) {
+                Some((model, _)) => {
+                    preview.props += 1;
+                    preview.draw_calls += model.meshes.len();
+                    materials[*unit].extend(model.meshes.iter().map(|mesh| material_name(&mesh.material)));
+                }
+                None => materials[*unit].extend(
+                    mesh.faces
+                        .iter()
+                        .filter(|face| textured(face))
+                        .map(|face| material_name(face.material.as_deref().unwrap_or_default())),
+                ),
+            }
+        }
+        preview.draw_calls_after = materials.iter().map(BTreeSet::len).sum();
+        preview.materials = materials.into_iter().flatten().collect::<BTreeSet<_>>().into_iter().collect();
+        preview
     }
 
     /// Writes the QC, SMD and material files of every model the selection makes, and
@@ -292,23 +374,90 @@ impl Editor {
             }
             let mut directories: Vec<String> = Vec::new();
             let mut names: BTreeMap<String, String> = BTreeMap::new();
-            for material in source.primitives.keys() {
-                let (directory, short) = self.model_material(
-                    material,
-                    &source,
-                    options,
-                    &material_dir,
-                    &loader,
-                    &game_dir,
-                    &mut notes,
-                )?;
+            let used: BTreeSet<&String> = source
+                .primitives
+                .keys()
+                .chain(source.lods.iter().flat_map(|(_, level)| level.keys()))
+                .collect();
+            for material in used {
+                let brush_material = source.brush_materials.contains(material);
+                let (directory, short) =
+                    self.model_material(material, brush_material, options, &material_dir, &loader, &game_dir, &mut notes)?;
                 if !directories.contains(&directory) {
                     directories.push(directory);
                 }
                 names.insert(material.clone(), short);
             }
-            let reference = format!("{file}_ref.smd");
-            fs::write(folder.join(&reference), reference_smd(&source.primitives, &names)).map_err(writing)?;
+            let mut families: Vec<Vec<String>> = Vec::new();
+            let swapped: Vec<String> = names
+                .keys()
+                .filter(|material| {
+                    options
+                        .skins
+                        .iter()
+                        .flat_map(|skin| &skin.swaps)
+                        .any(|swap| material_name(&swap.from) == **material)
+                })
+                .cloned()
+                .collect();
+            if !swapped.is_empty() {
+                families.push(swapped.iter().map(|material| names[material].clone()).collect());
+                for skin in &options.skins {
+                    let mut family = Vec::new();
+                    for material in &swapped {
+                        let swap = skin
+                            .swaps
+                            .iter()
+                            .find(|swap| material_name(&swap.from) == *material)
+                            .map(|swap| material_name(&swap.to))
+                            .filter(|to| !to.is_empty());
+                        let Some(to) = swap else {
+                            family.push(names[material].clone());
+                            continue;
+                        };
+                        let (directory, short) =
+                            self.model_material(&to, false, options, &material_dir, &loader, &game_dir, &mut notes)?;
+                        if !directories.contains(&directory) {
+                            directories.push(directory);
+                        }
+                        family.push(short);
+                    }
+                    families.push(family);
+                }
+            }
+            for swap in options.skins.iter().flat_map(|skin| &skin.swaps) {
+                let from = material_name(&swap.from);
+                if !from.is_empty() && !names.contains_key(&from) {
+                    notes.push(format!("{name} does not use {from}, so no skin replaces it."));
+                }
+            }
+            let chunks = reference_smds(&source.primitives, &names);
+            let references: Vec<String> = match chunks.len() {
+                1 => vec![format!("{file}_ref.smd")],
+                count => (1..=count).map(|chunk| format!("{file}_ref{chunk}.smd")).collect(),
+            };
+            for (reference, chunk) in references.iter().zip(&chunks) {
+                fs::write(folder.join(reference), chunk).map_err(writing)?;
+            }
+            let mut levels: Vec<(f32, String)> = Vec::new();
+            if chunks.len() > 1 {
+                if !source.lods.is_empty() {
+                    notes.push(format!(
+                        "{name} is too large for one mesh, so it was split into {} and keeps no levels of detail.",
+                        chunks.len()
+                    ));
+                }
+            } else {
+                for (level, (switch, primitives)) in source.lods.iter().enumerate() {
+                    let mut meshes = reference_smds(primitives, &names);
+                    if meshes.len() != 1 {
+                        continue;
+                    }
+                    let lod = format!("{file}_lod{}.smd", level + 1);
+                    fs::write(folder.join(&lod), meshes.remove(0)).map_err(writing)?;
+                    levels.push((*switch, lod));
+                }
+            }
             let physics = format!("{file}_phys.smd");
             if !source.pieces.is_empty() {
                 fs::write(folder.join(&physics), physics_smd(&source.pieces, source.space)).map_err(writing)?;
@@ -319,10 +468,24 @@ impl Editor {
             if !physics_prop {
                 let _ = writeln!(qc, "$staticprop");
             }
-            let _ = writeln!(qc, "$body \"Body\" \"{reference}\"");
+            for (chunk, reference) in references.iter().enumerate() {
+                let body = if references.len() == 1 { "Body".to_owned() } else { format!("Body{}", chunk + 1) };
+                let _ = writeln!(qc, "$body \"{body}\" \"{reference}\"");
+            }
+            for (switch, lod) in &levels {
+                let _ = writeln!(qc, "$lod {switch}\n{{\n\treplacemodel \"{}\" \"{lod}\"\n}}", references[0]);
+            }
             let _ = writeln!(qc, "$surfaceprop \"{}\"", source.surfaceprop);
             for directory in &directories {
                 let _ = writeln!(qc, "$cdmaterials \"{directory}\"");
+            }
+            if families.len() > 1 {
+                let _ = writeln!(qc, "$texturegroup \"skinfamilies\"\n{{");
+                for family in &families {
+                    let row: Vec<String> = family.iter().map(|material| format!("\"{material}\"")).collect();
+                    let _ = writeln!(qc, "\t{{ {} }}", row.join(" "));
+                }
+                let _ = writeln!(qc, "}}");
             }
             if options.cast_texture_shadows {
                 let _ = writeln!(qc, "$casttextureshadows");
@@ -330,16 +493,10 @@ impl Editor {
             if let Some(illum) = source.illum {
                 let _ = writeln!(qc, "$illumposition {:.3} {:.3} {:.3}", illum.x, illum.y, illum.z);
             }
-            let _ = writeln!(qc, "$sequence \"idle\" \"{reference}\"");
+            let _ = writeln!(qc, "$sequence \"idle\" \"{}\"", references[0]);
             if physics_prop {
                 let base = prop_data_base(&source.surfaceprop);
-                let _ = writeln!(qc, "$keyvalues
-{{
-	\"prop_data\"
-	{{
-		\"base\" \"{base}\"
-	}}
-}}");
+                let _ = writeln!(qc, "$keyvalues\n{{\n\t\"prop_data\"\n\t{{\n\t\t\"base\" \"{base}\"\n\t}}\n}}");
             }
             if !source.pieces.is_empty() {
                 let _ = writeln!(qc, "$collisionmodel \"{physics}\"\n{{");
@@ -362,6 +519,7 @@ impl Editor {
             }
             let qc_path = folder.join(format!("{file}.qc"));
             fs::write(&qc_path, qc).map_err(writing)?;
+            notes.extend(combine_notes(&name, &source, &loader));
             models.push(BuiltModel {
                 qc: qc_path,
                 model: format!("models/{name}.mdl"),
@@ -374,6 +532,8 @@ impl Editor {
                     .map(|primitive| primitive.indices.len() / 3)
                     .sum(),
                 collision_pieces: source.pieces.len(),
+                lods: levels.len(),
+                skins: families.len().max(1),
             });
         }
         if models.is_empty() {
@@ -624,12 +784,42 @@ impl Editor {
         if options.smoothing > 0.0 {
             smooth_normals(&mut primitives, options.smoothing);
         }
+        let brushes = primitives.clone();
+        let placed: Vec<(&Model, DMat4)> = self
+            .owned_meshes(&unit.owners)
+            .filter_map(|mesh| self.mesh_model(mesh))
+            .collect();
+        let mut switches: Vec<f32> = placed
+            .iter()
+            .flat_map(|(model, _)| &model.lods)
+            .map(|lod| lod.switch_point)
+            .filter(|switch| switch.is_finite() && *switch > 0.0)
+            .collect();
+        switches.sort_by(f32::total_cmp);
+        switches.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+        switches.truncate(MAX_LODS);
+        let lods = if options.keep_lods { switches } else { Vec::new() }
+            .into_iter()
+            .map(|switch| {
+                let mut level = brushes.clone();
+                for (model, transform) in &placed {
+                    let meshes = model
+                        .lods
+                        .iter()
+                        .rev()
+                        .find(|lod| lod.switch_point <= switch + 0.5)
+                        .map_or(&model.meshes, |lod| &lod.meshes);
+                    add_model(&mut level, model, meshes, *transform, space);
+                }
+                (switch, level)
+            })
+            .collect();
         let mut model_surfaces: HashMap<String, usize> = HashMap::new();
         for mesh in self.owned_meshes(&unit.owners) {
             let Some((model, transform)) = self.mesh_model(mesh) else {
                 continue;
             };
-            add_model(&mut primitives, model, transform, space);
+            add_model(&mut primitives, model, &model.meshes, transform, space);
             let Some(Owner::Entity(id)) = mesh.owner else {
                 continue;
             };
@@ -694,6 +884,9 @@ impl Editor {
             space,
             illum: illum.map(|point| DVec3::from_array(space.point(point).map(f64::from))),
             surfaceprop,
+            lods,
+            props: placed.len(),
+            reach: if bounds.is_empty() { 0.0 } else { bounds.size().length() },
         })
     }
 
@@ -778,7 +971,7 @@ impl Editor {
     fn model_material(
         &self,
         material: &str,
-        source: &Source,
+        brush_material: bool,
         options: &PropperOptions,
         material_dir: &str,
         loader: &MaterialLoader,
@@ -786,15 +979,15 @@ impl Editor {
         notes: &mut Vec<String>,
     ) -> Result<(String, String), String> {
         let (own_directory, short) = material.rsplit_once('/').unwrap_or(("", material));
-        if !source.brush_materials.contains(material) {
-            return Ok((own_directory.to_owned(), short.to_owned()));
-        }
         let Some(mut block) = flat_material(loader, material, 0) else {
             notes.push(format!(
                 "The material {material} was not found, so the model will show it as missing."
             ));
             return Ok((own_directory.to_owned(), short.to_owned()));
         };
+        if !brush_material && !lightmapped(&block) {
+            return Ok((own_directory.to_owned(), short.to_owned()));
+        }
         let changed = convert_material(&mut block, options);
         let (directory, short) = if options.relocate_materials {
             let flat = material.replace('/', "_");
@@ -839,6 +1032,13 @@ struct Source {
     /// `$illumposition`, in the model's space.
     illum: Option<DVec3>,
     surfaceprop: String,
+    /// The lower levels of detail, nearest first: when the game switches to each, and
+    /// what the model draws then.
+    lods: Vec<(f32, BTreeMap<String, Primitive>)>,
+    /// How many props went into the model.
+    props: usize,
+    /// How far the model reaches from corner to corner, in units.
+    reach: f64,
 }
 
 /// The turn the model compiler gives a static prop's meshes, undone ahead of it so the
@@ -977,15 +1177,18 @@ fn flat_material(loader: &MaterialLoader, material: &str, depth: usize) -> Optio
     Some(base)
 }
 
+/// Whether a material's shader is one for brushes, which models cannot be drawn with.
+fn lightmapped(block: &Block) -> bool {
+    let shader = block.name.to_ascii_lowercase();
+    shader == "lightmappedgeneric" || shader == "worldvertextransition" || shader.starts_with("water")
+}
+
 /// Makes a brush material one a model can use, as the settings ask: the shader renamed
 /// to `VertexLitGeneric`, bump maps and Phong taken out, and the compilers' `%` keys
 /// dropped. Returns whether anything changed.
 fn convert_material(block: &mut Block, options: &PropperOptions) -> bool {
     let before = block.clone();
-    let shader = block.name.to_ascii_lowercase();
-    let lightmapped =
-        shader == "lightmappedgeneric" || shader == "worldvertextransition" || shader.starts_with("water");
-    if options.rename_shaders && lightmapped {
+    if options.rename_shaders && lightmapped(block) {
         block.name = "VertexLitGeneric".to_owned();
         for item in &mut block.items {
             let Item::Pair(pair) = item else { continue };
@@ -1008,29 +1211,80 @@ fn convert_material(block: &mut Block, options: &PropperOptions) -> bool {
     *block != before
 }
 
-/// The reference mesh as an SMD file: one bone at the origin and every triangle under
-/// its material's short name. SMD counts texture rows from the bottom.
-fn reference_smd(primitives: &BTreeMap<String, Primitive>, names: &BTreeMap<String, String>) -> String {
+/// The reference mesh as SMD files: one bone at the origin and every triangle under its
+/// material's short name. A mesh with more vertices than the compiler takes is split
+/// over several files. SMD counts texture rows from the bottom.
+fn reference_smds(primitives: &BTreeMap<String, Primitive>, names: &BTreeMap<String, String>) -> Vec<String> {
+    let mut files = Vec::new();
     let mut out = smd_header();
-    for (material, primitive) in primitives {
+    let mut seen: HashSet<(usize, u32)> = HashSet::new();
+    for (number, (material, primitive)) in primitives.iter().enumerate() {
         let name = names.get(material).map_or(material.as_str(), String::as_str);
         for triangle in primitive.indices.as_chunks::<3>().0 {
+            let fresh = triangle.iter().filter(|index| !seen.contains(&(number, **index))).count();
+            if seen.len() + fresh > MAX_MESH_VERTICES {
+                out.push_str("end\n");
+                files.push(std::mem::replace(&mut out, smd_header()));
+                seen.clear();
+            }
             let _ = writeln!(out, "{name}");
             for index in triangle {
+                seen.insert((number, *index));
                 let index = *index as usize;
                 let [x, y, z] = primitive.positions[index];
                 let [nx, ny, nz] = primitive.normals[index];
                 let [u, v] = primitive.uvs[index];
-                let _ = writeln!(
-                    out,
-                    "0 {x:.6} {y:.6} {z:.6} {nx:.6} {ny:.6} {nz:.6} {u:.6} {:.6}",
-                    1.0 - v
-                );
+                let _ = writeln!(out, "0 {x:.6} {y:.6} {z:.6} {nx:.6} {ny:.6} {nz:.6} {u:.6} {:.6}", 1.0 - v);
             }
         }
     }
     out.push_str("end\n");
-    out
+    files.push(out);
+    files
+}
+
+/// What the user should know about a model that combines props: when it saves no draw
+/// calls, when its collision is spread thin, and when its lighting will look off.
+fn combine_notes(name: &str, source: &Source, loader: &MaterialLoader) -> Vec<String> {
+    let mut notes = Vec::new();
+    if source.props < 2 {
+        return notes;
+    }
+    let materials = source.primitives.len();
+    if materials > 1 {
+        notes.push(format!(
+            "{name} combines {} props but shows {materials} materials, each a draw call of its own; combining \
+             saves the most for props that share their materials.",
+            source.props
+        ));
+    }
+    if !source.pieces.is_empty() && source.reach > SPREAD_OUT {
+        notes.push(format!(
+            "{name} is {:.0} units across with collision, which the physics engine handles poorly; leave Entity name \
+             as physics mesh blank or name a simple brush entity.",
+            source.reach
+        ));
+    }
+    let blocks: Vec<Block> = source
+        .primitives
+        .keys()
+        .filter(|material| !source.brush_materials.contains(*material))
+        .filter_map(|material| flat_material(loader, material, 0))
+        .collect();
+    let has = |key: &str| blocks.iter().any(|block| block.get(key).is_some());
+    if has("$bumpmap") || has("$phong") {
+        notes.push(format!(
+            "{name} has bump mapped or Phong materials, which are lit from one point; across a shadow edge the whole \
+             model takes one side's light."
+        ));
+    }
+    if blocks.iter().any(|block| block.get("$envmap").is_some_and(|map| map.eq_ignore_ascii_case("env_cubemap"))) {
+        notes.push(format!(
+            "{name} has reflective materials, and a model reflects one cubemap only; keep it within one cubemap's \
+             area."
+        ));
+    }
+    notes
 }
 
 /// The collision mesh as an SMD file: every convex piece as its own closed shell, shaded

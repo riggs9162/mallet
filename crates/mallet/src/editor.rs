@@ -74,7 +74,7 @@ pub use displacements::{
 };
 pub use hollow::DEFAULT_HOLLOW_WIDTH;
 pub use primitives::DEFAULT_FACES;
-pub use propper::{PropperOptions, PropperOrigin, PropperState, PROPPER_VISGROUP};
+pub use propper::{PropperOptions, PropperOrigin, PropperSkin, PropperState, PropperSwap, PROPPER_VISGROUP};
 pub use visgroups::{GroupState, MoveOptions, UserGroupRow, VisGroupList};
 pub use sculpt::{SculptDirection, SculptSettings, SculptTool, DEFAULT_SCULPT_RADIUS};
 
