@@ -597,11 +597,22 @@ left off, and flickering or pulsing appearances can play. Shadows come from the 
 from sky light and from the lights nearest and brightest around the camera, and many
 more lights past those get small shadow maps, drawn a few each frame; only lights past
 those shine through walls. Lights stop at sky faces, as VRAD stops them, while sunlight
-comes in through them. Props and brush entities with Disable Shadows set
+and sky light come in through them, whatever is behind the sky: a ceiling textured with
+the 2D or 3D sky lights the room below even when the rest of its brush is nodraw. Props and brush entities with Disable Shadows set
 (`disableshadows`) cast none, and neither do brush entities whose `vrad_brush_cast_shadows`
 is 0. A 3D skybox gets its own sun shadows, so it and the map never
-shadow each other. Bounced light is not traced, so a "fake bounce" adds a little light
-around each light instead.
+shadow each other.
+
+Light bounces between surfaces as VRAD's radiosity bounces it. Faces are cut into
+patches four luxels across, as VRAD chops them, and each patch traces rays to the
+patches it sees; every surface reflects the share of light its material's
+`$reflectivity` or its texture's reflectivity gives, so a lit orange floor throws warm
+light onto the walls and ceiling around it. The bounces are worked out on worker
+threads, a few seconds on a big map, and again whenever the map or its lights change;
+the bounced light shown stays until the new one is ready. Props and displacements take
+bounced light from a grid of ambient cubes, as the game lights props from VRAD's
+ambient cubes. With Bounced light off, a "fake bounce" adds a little light around each
+light instead.
 
 Brush faces are lit per luxel by default, the way the game's lightmaps light them: once
 for every luxel of the face's lightmap scale, so a face at scale 16 gets one light value
@@ -613,8 +624,8 @@ dragged and, while appearances play, flickering lights stay live, and props are 
 lit per pixel. Set Detail to Every pixel to light faces live and sharper instead.
 
 The sun button beside the viewport's label holds the settings used most: detail,
-exposure, tone mapping, fill light, fake bounce, fog, glows, light helpers and
-which kinds of light count. Mallet Options > Lighting preview has all of them. Selected lights show how
+exposure, tone mapping, fill light, bounced light, fake bounce, fog, glows, light
+helpers and which kinds of light count. Mallet Options > Lighting preview has all of them. Selected lights show how
 far they reach, their cones or the sun's direction, and a light being dragged lights the
 map from where it is.
 
@@ -1133,7 +1144,8 @@ by action or by key.
   lights, self-illumination, lights that start dark and appearances; sun and light
   shadows with their sizes, softness, how many lights cast them, how many more get small
   shadow maps and their size, and how many directions sky light is traced from; whether
-  faces are lit per luxel or every pixel; exposure, tone mapping, fill light, fake bounce,
+  faces are lit per luxel or every pixel; exposure, tone mapping, fill light, bounced
+  light, fake bounce,
   fog, glows and light helpers; and how far lights
   reach and how many may light one spot.
 - **Sound preview**: the preview's volume, whether soundscapes and ambient generics play,

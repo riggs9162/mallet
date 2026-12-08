@@ -259,6 +259,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Leak finding: Load and Unload Pointfile, Go to Leak, a walk along the line, Check for Leaks (VBSP alone), the entity that leaks and the hole it gets out through, with what in the hole does not seal. Hammer, extended
 - [ ] Find every leak at once without compiling, by flood-filling the map from its entities. Mallet
 - [ ] Show VBSP's portal file (`.prt`) to check how VVIS sees the map. Hammer
+- [x] Bounced light in the lighting preview, worked out as VRAD's radiosity does it, with ambient cubes for props. Mallet
 - [ ] Bake through VRAD and read the lightmaps back into the lighting preview. Builds on the existing preview
 - [ ] Static prop lighting in the preview, per vertex or per texel as VRAD does it. H++
 - [ ] Raytraced preview mode. Hammer (Orange Box "3D raytrace preview", low priority)
