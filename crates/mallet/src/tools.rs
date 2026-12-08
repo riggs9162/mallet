@@ -3466,6 +3466,14 @@ fn lighting_stats_json(stats: &crate::render3d::LightingStats) -> Value {
         "shadow_map_layers": stats.shadow_layers,
         "shadow_maps_drawn_last_frame": stats.shadow_maps_drawn,
         "glows": stats.glows,
+        "bounced_light": {
+            "patches": stats.bounce_patches,
+            "ambient_cubes": stats.bounce_cubes,
+            "shown": stats.bounce_shown,
+            "working": stats.bounce_working,
+            "average_reflectivity": stats.bounce_reflectivity,
+            "average_bounced": stats.bounce_average,
+        },
     })
 }
 

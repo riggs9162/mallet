@@ -17,11 +17,17 @@
 //! texture, and lights are baked into it a batch each frame, every one with its own small
 //! shadow maps, into a second texture shown once the bake is done. Moving the camera
 //! needs no new lighting; faces are lit per pixel until the first bake is ready.
+//!
+//! Light bounced between surfaces is worked out on worker threads as VRAD's radiosity
+//! does it (see [`super::bounce`]): the direct light at every patch is drawn on the
+//! graphics card and read back, and the bounced light comes back as a patch atlas faces
+//! read like their luxels and a grid of ambient cubes for models and displacements.
 
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::hash::Hash;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
@@ -35,6 +41,7 @@ use mallet_vmf::light::{
 };
 use mallet_vmf::lightmap::{pack_rows, LuxelGrid};
 
+use super::bounce::{half, AtlasFace, BounceInput, BounceSetup, Bounced, Kind, Triangle};
 use super::{
     box_visible, frustum_planes, material_key, pipeline, signature, Batches, Depth, FaceMesh, FaceVertex, GpuTexture,
     ModelInstanceData, RenderStats, Renderer3D, Translucent, COLOR_FORMAT, WHITE_KEY,
@@ -96,6 +103,21 @@ const BAKE_TILES: u32 = 96;
 /// The most lights baked into luxels in one frame.
 const BAKE_LIGHTS: usize = 48;
 /// How the rectangles of luxels a bake lights are laid out for the bake shader.
+/// Luxels across the patches of bounced light on faces with luxels, VRAD's default chop.
+const BOUNCE_PATCH: f64 = 4.0;
+/// The most share of light any colour of a surface reflects, as VRAD clamps it.
+const MOST_REFLECTIVITY: f32 = 0.99;
+/// The most patches of bounced light in the atlas; they get coarser past it.
+const MAX_BOUNCE_PATCHES: usize = 1 << 16;
+/// Texels across a row of the target the direct light at each patch is drawn into.
+const PATCH_ROW: u32 = 1024;
+/// Format of the target the direct light at each patch is drawn into, read back.
+const PATCH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// Bytes of one patch's vertex: its point, normal and place in clip space.
+const PATCH_VERTEX: u64 = 8 * 4;
+const PATCH_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
+
 /// Where the shader reads the farthest sky faces of a sky cut, in its own bind group 2.
 const SKY_CUT_BINDING: u32 = 20;
 
@@ -150,6 +172,16 @@ pub struct LightingStats {
     pub baking: Option<f32>,
     /// Whether faces show their baked luxels.
     pub luxels_shown: bool,
+    /// Patches and ambient cubes of bounced light.
+    pub bounce_patches: usize,
+    pub bounce_cubes: usize,
+    /// Whether bounced light shows, and whether it is being worked out.
+    pub bounce_shown: bool,
+    pub bounce_working: bool,
+    /// The patches' average share of light reflected, and the average bounced light
+    /// arriving at them, as the latest bounce worked it out.
+    pub bounce_reflectivity: f32,
+    pub bounce_average: f32,
 }
 
 #[repr(C)]
@@ -184,6 +216,8 @@ struct GpuFrame {
     skybox_min: [f32; 4],
     skybox_max: [f32; 4],
     luxels: [u32; 4],
+    bounce_origin: [f32; 4],
+    bounce_size: [u32; 4],
 }
 
 /// Bytes in one glow vertex.
@@ -760,6 +794,8 @@ struct LuxelLayout {
     luxels: usize,
     /// How many times coarser than the faces ask the luxels had to be to fit.
     coarser: f64,
+    /// Each face's luxels in the atlas: left, top, width and height, by face number.
+    places: Vec<[u32; 4]>,
 }
 
 /// A face to lay luxels out for, copied from the scene for the worker thread that lays
@@ -818,7 +854,7 @@ impl LuxelFace {
 impl LuxelLayout {
     /// Lays out the luxels of `lit`, of a scene with `total` faces. Luxels get coarser
     /// everywhere when the map has too many for the atlas.
-    fn build(lit: &[LuxelFace], total: usize, key: u64) -> Self {
+    fn build(lit: &[LuxelFace], total: usize, key: u64, most: usize) -> Self {
         let mut coarser = 1.0;
         loop {
             let grids: Vec<Option<LuxelGrid>> = lit
@@ -838,8 +874,8 @@ impl LuxelLayout {
                 .map(|grid| grid.as_ref().map_or((0, 0), |grid| (grid.width, grid.height)))
                 .collect();
             let luxels: usize = sizes.iter().map(|(w, h)| *w as usize * *h as usize).sum();
-            if luxels > MAX_LUXELS {
-                coarser *= (luxels as f64 / MAX_LUXELS as f64).sqrt().max(1.1);
+            if luxels > most {
+                coarser *= (luxels as f64 / most as f64).sqrt().max(1.1);
                 continue;
             }
             let area: f64 = sizes.iter().map(|(w, h)| f64::from(w + 1) * f64::from(h + 1)).sum();
@@ -858,6 +894,7 @@ impl LuxelLayout {
             }
             let (width, height) = (strip, height.max(1));
             let mut faces = vec![GpuLuxelFace::default(); total.max(1)];
+            let mut face_places = vec![[0u32; 4]; total.max(1)];
             let mut points = vec![[0u32; 4]; width as usize * height as usize];
             let mut rects = Vec::new();
             let mut cells: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
@@ -868,6 +905,7 @@ impl LuxelLayout {
                     continue;
                 };
                 let id = &face.id;
+                face_places[*id as usize] = [*x, *y, grid.width, grid.height];
                 for j in 0..grid.height {
                     for i in 0..grid.width {
                         let point = grid.point(i, j).as_vec3();
@@ -917,6 +955,7 @@ impl LuxelLayout {
                 points,
                 luxels,
                 coarser,
+                places: face_places,
             };
         }
     }
@@ -1086,6 +1125,11 @@ pub(super) struct LitState {
     /// lights to one.
     bake_sky: wgpu::RenderPipeline,
     bake_lights: wgpu::RenderPipeline,
+    /// Draws the direct light at each patch of bounced light.
+    patch_direct: wgpu::RenderPipeline,
+    bounce: BounceState,
+    /// Stand-in for the ambient cubes while there are none.
+    blank_cubes: (wgpu::Texture, wgpu::TextureView),
     glow: wgpu::RenderPipeline,
     frame: wgpu::Buffer,
     lights: Storage,
@@ -1230,6 +1274,27 @@ impl LitState {
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Uint,
                         view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                storage(17),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 18,
+                    visibility: fragment,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 19,
+                    visibility: fragment,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
                         multisampled: false,
                     },
                     count: None,
@@ -1390,7 +1455,7 @@ impl LitState {
             &shader,
             ("vs_bake_all", "fs_bake_sky"),
             &[],
-            (wgpu::PrimitiveTopology::TriangleList, None),
+            (wgpu::PrimitiveTopology::TriangleList, None, LUXEL_FORMAT),
         );
         let bake_lights = bake_pipeline(
             device,
@@ -1401,7 +1466,21 @@ impl LitState {
             (
                 wgpu::PrimitiveTopology::TriangleStrip,
                 Some(wgpu::BlendState { color: add, alpha: add }),
+                LUXEL_FORMAT,
             ),
+        );
+        let patch_buffers = [wgpu::VertexBufferLayout {
+            array_stride: PATCH_VERTEX,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &PATCH_ATTRIBUTES,
+        }];
+        let patch_direct = bake_pipeline(
+            device,
+            &lit_layout,
+            &shader,
+            ("vs_patch", "fs_patch_direct"),
+            &patch_buffers,
+            (wgpu::PrimitiveTopology::PointList, None, PATCH_FORMAT),
         );
         let blank = |label: &str, format: wgpu::TextureFormat| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1456,6 +1535,26 @@ impl LitState {
             tile_clear: clear_pipeline(device, &solid_layout, &shader),
             bake_sky,
             bake_lights,
+            patch_direct,
+            bounce: BounceState::new(),
+            blank_cubes: {
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("mallet no ambient cubes"),
+                    size: wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D3,
+                    format: LUXEL_FORMAT,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                (texture, view)
+            },
             glow,
             frame,
             lights: Storage::new(device, "mallet lights"),
@@ -1508,7 +1607,7 @@ impl LitState {
     /// Whether lights are still waiting for their small shadow maps, or luxels are being
     /// laid out or baked.
     pub(super) fn pending(&self) -> bool {
-        self.stats.waiting > 0 || self.stats.baking.is_some() || self.luxel_loading.is_some()
+        self.stats.waiting > 0 || self.stats.baking.is_some() || self.luxel_loading.is_some() || self.bounce.pending()
     }
 
     /// Draws every small shadow map still waiting in the next frame, as screenshots need.
@@ -1555,6 +1654,217 @@ impl LitState {
                 }
                 Err(mpsc::TryRecvError::Empty) => self.cookie_loading = Some((names, receiver)),
                 Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        self.poll_bounce(device, queue, wait);
+    }
+
+    /// Starts making bounced light's patches on a worker thread when the geometry or its
+    /// textures changed; the bounced light shown stays until they are made. Lets it all
+    /// go when bounced light is off.
+    fn update_bounce(&mut self, scene: &Scene, renderer: &Renderer3D, options: &LightingOptions, settled: u64) {
+        if !options.bounced_light || scene.bounds.is_empty() {
+            if self.bounce.key.is_some() || self.bounce.gpu.is_some() {
+                self.bounce.clear();
+                self.group = None;
+                self.version += 1;
+            }
+            return;
+        }
+        let key = signature(|hasher| (scene.geometry_generation, settled).hash(hasher));
+        if settled == 0 || self.bounce.key == Some(key) {
+            return;
+        }
+        let Some((_, zones)) = self.zones else {
+            return;
+        };
+        self.bounce.cancel.store(true, Ordering::Relaxed);
+        self.bounce.cancel = Arc::new(AtomicBool::new(false));
+        self.bounce.key = Some(key);
+        let (faces, total) = LuxelFace::gather(scene, renderer);
+        let faces: Vec<LuxelFace> = faces
+            .into_iter()
+            .map(|face| LuxelFace {
+                scale: face.scale * BOUNCE_PATCH,
+                ..face
+            })
+            .collect();
+        let triangles = bounce_triangles(renderer, zones.skybox.as_ref(), &scene.shadowless_faces());
+        let cancel = Arc::clone(&self.bounce.cancel);
+        let (sender, receiver) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("mallet bounced light".to_owned())
+            .spawn(move || {
+                let _ = sender.send(build_bounce(faces, total, triangles, zones.map, &cancel));
+            });
+        self.bounce.loading = spawned.ok().map(|_| (key, receiver));
+        self.version += 1;
+    }
+
+    /// What the direct light at the patches comes from: the patches, what casts shadows,
+    /// every light, the sky light and the settings that change how they light.
+    fn bounce_key(&self, options: &LightingOptions, ambient: Option<DVec3>, settled: u64) -> u64 {
+        signature(|hasher| {
+            self.bounce.key.hash(hasher);
+            self.casters.as_ref().map(|casters| casters.key).hash(hasher);
+            self.props
+                .as_ref()
+                .filter(|_| options.prop_shadows)
+                .map(|props| (props.generation, props.models))
+                .hash(hasher);
+            for light in &self.prepared {
+                (light.key, light.casts).hash(hasher);
+                light.color.to_array().map(f64::to_bits).hash(hasher);
+            }
+            ambient.map(|color| color.to_array().map(f64::to_bits)).hash(hasher);
+            (
+                options.sky_light,
+                options.sky_sample_count(),
+                options.sun_shadows,
+                options.light_shadows,
+                options.prop_shadows,
+                options.hdr,
+                settled,
+            )
+                .hash(hasher);
+        })
+    }
+
+    /// Draws the direct light at every patch of bounced light and copies it to be read
+    /// back, when the bounced light shown is not from `wanted` lights and nothing is being
+    /// worked out. Waits for `ready`: every light's shadow maps drawn.
+    fn draw_bounce(&mut self, renderer: &Renderer3D, encoder: &mut wgpu::CommandEncoder, wanted: u64, ready: bool) {
+        self.bounce.wanted = Some(wanted);
+        let (Some(gpu), Some(group)) = (self.bounce.gpu.as_ref(), self.group.as_ref()) else {
+            return;
+        };
+        if !matches!(self.bounce.stage, BounceStage::Idle) || self.bounce.shown == Some(wanted) || !ready {
+            return;
+        }
+        if gpu.count == 0 {
+            self.bounce.shown = Some(wanted);
+            return;
+        }
+        {
+            let mut pass = luxel_pass(encoder, &gpu.target.1, wgpu::LoadOp::Clear(wgpu::Color::BLACK));
+            pass.set_pipeline(&self.patch_direct);
+            pass.set_bind_group(0, &self.local.layers[0].group, &[]);
+            pass.set_bind_group(1, &renderer.texture_for(WHITE_KEY).bind_group, &[]);
+            pass.set_bind_group(2, group, &[]);
+            pass.set_vertex_buffer(0, gpu.points.slice(..));
+            pass.draw(0..gpu.count, 0..1);
+        }
+        let [width, height] = gpu.target_size;
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &gpu.target.0,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &gpu.staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 16),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.bounce.stage = BounceStage::Drawn(wanted);
+    }
+
+    /// Takes in finished patches, reads back the direct light drawn at them and starts
+    /// bouncing it, and shows the bounced light once it is worked out; with `wait`, waits
+    /// for each step, as screenshots do.
+    fn poll_bounce(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, wait: bool) {
+        if let Some((key, receiver)) = self.bounce.loading.take() {
+            let received = if wait {
+                receiver.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
+            } else {
+                receiver.try_recv()
+            };
+            match received {
+                Ok(ready) => {
+                    self.bounce.gpu = ready.map(|ready| BounceGpu::new(device, queue, ready));
+                    self.bounce.stage = BounceStage::Idle;
+                    self.bounce.shown = None;
+                    self.group = None;
+                    self.version += 1;
+                }
+                Err(mpsc::TryRecvError::Empty) => self.bounce.loading = Some((key, receiver)),
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        let Some(gpu) = &self.bounce.gpu else {
+            return;
+        };
+        loop {
+            match std::mem::replace(&mut self.bounce.stage, BounceStage::Idle) {
+                BounceStage::Idle => break,
+                BounceStage::Drawn(key) => {
+                    let (sender, receiver) = mpsc::channel();
+                    gpu.staging.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+                        let _ = sender.send(result.is_ok());
+                    });
+                    self.bounce.stage = BounceStage::Reading(key, receiver);
+                }
+                BounceStage::Reading(key, receiver) => {
+                    let _ = device.poll(if wait {
+                        wgpu::Maintain::Wait
+                    } else {
+                        wgpu::Maintain::Poll
+                    });
+                    match receiver.try_recv() {
+                        Ok(true) => {
+                            let direct = gpu.read_direct();
+                            let setup = Arc::clone(&gpu.setup);
+                            let cancel = Arc::clone(&self.bounce.cancel);
+                            let (sender, receiver) = mpsc::channel();
+                            let spawned = std::thread::Builder::new()
+                                .name("mallet bouncing light".to_owned())
+                                .spawn(move || {
+                                    let _ = sender.send(setup.solve(&direct, &cancel));
+                                });
+                            if spawned.is_ok() {
+                                self.bounce.stage = BounceStage::Solving(key, receiver);
+                            }
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {
+                            self.bounce.stage = BounceStage::Reading(key, receiver);
+                            self.version += 1;
+                            break;
+                        }
+                        Ok(false) | Err(mpsc::TryRecvError::Disconnected) => break,
+                    }
+                }
+                BounceStage::Solving(key, receiver) => {
+                    let received = if wait {
+                        receiver.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
+                    } else {
+                        receiver.try_recv()
+                    };
+                    match received {
+                        Ok(Some(bounced)) => {
+                            gpu.upload(queue, &bounced);
+                            self.bounce.average = bounced.average;
+                            self.bounce.shown = Some(key);
+                            self.version += 1;
+                            break;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {
+                            self.bounce.stage = BounceStage::Solving(key, receiver);
+                            self.version += 1;
+                            break;
+                        }
+                        Ok(None) | Err(mpsc::TryRecvError::Disconnected) => break,
+                    }
+                }
             }
         }
     }
@@ -1688,6 +1998,7 @@ impl LitState {
             self.grid_key = Some(grid_key);
         }
         self.update_zones(scene);
+        self.update_bounce(scene, renderer, options, settled);
         self.update_casters(renderer, scene, settled);
         self.update_props(scene, renderer, options);
         let luxel_mode = options.detail == LightingDetail::Luxels && !scene.bounds.is_empty();
@@ -2164,12 +2475,21 @@ impl LitState {
         }
         let batch = bake_work.as_ref().map_or(0, |(_, _, count)| *count);
         frame.luxels = [first_bake, batch, u32::from(luxels_shown), 0];
+        if let Some(gpu) = self.bounce.gpu.as_ref().filter(|_| self.bounce.showing()) {
+            let grid = gpu.setup.cubes;
+            frame.bounce_origin = grid.origin.extend(grid.cell).to_array();
+            frame.bounce_size = [grid.size[0], grid.size[1], grid.size[2], 1];
+        }
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         if self.group.is_none() {
             self.group = Some(self.bind_group(device));
         }
         if let Some((start, rects, _)) = bake_work {
             self.bake(renderer, encoder, start, &rects, bake_list.len());
+        }
+        if options.bounced_light {
+            let wanted = self.bounce_key(options, ambient, settled);
+            self.draw_bounce(renderer, encoder, wanted, waiting == 0);
         }
         self.stats = LightingStats {
             lights: self.prepared.len(),
@@ -2199,6 +2519,20 @@ impl LitState {
                 .and_then(|luxels| luxels.bake)
                 .map(|(_, next)| next as f32 / bake_list.len().max(1) as f32),
             luxels_shown,
+            bounce_patches: self.bounce.gpu.as_ref().map_or(0, |gpu| gpu.setup.patches.len()),
+            bounce_cubes: self
+                .bounce
+                .gpu
+                .as_ref()
+                .map_or(0, |gpu| gpu.setup.cubes.size.iter().product::<u32>() as usize),
+            bounce_shown: self.bounce.showing(),
+            bounce_working: self.bounce.pending(),
+            bounce_reflectivity: self
+                .bounce
+                .gpu
+                .as_ref()
+                .map_or(0.0, |gpu| gpu.setup.average_reflectivity()),
+            bounce_average: self.bounce.average,
         };
         if self.stats.baking.is_some() {
             self.version += 1;
@@ -2285,7 +2619,7 @@ impl LitState {
             let spawned = std::thread::Builder::new()
                 .name("mallet luxel layout".to_owned())
                 .spawn(move || {
-                    let _ = sender.send(LuxelLayout::build(&faces, total, key));
+                    let _ = sender.send(LuxelLayout::build(&faces, total, key, MAX_LUXELS));
                 });
             self.luxel_loading = spawned.ok().map(|_| (key, receiver));
         }
@@ -2586,6 +2920,10 @@ impl LitState {
             Some(luxels) => (&luxels.lights[luxels.front].1, &luxels.faces.buffer, &luxels.points),
             None => (&self.blank_light.1, &self.blank_faces.buffer, &self.blank_points.1),
         };
+        let (patch_faces, bounce_light, bounce_cubes) = match &self.bounce.gpu {
+            Some(gpu) => (&gpu.faces.buffer, &gpu.light.1, &gpu.cubes.1),
+            None => (&self.blank_faces.buffer, &self.blank_light.1, &self.blank_cubes.1),
+        };
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("mallet lighting"),
             layout: &self.layout,
@@ -2612,6 +2950,9 @@ impl LitState {
                 view(14, luxel_light),
                 buffer(15, luxel_faces),
                 view(16, luxel_points),
+                buffer(17, patch_faces),
+                view(18, bounce_light),
+                view(19, bounce_cubes),
             ],
         })
     }
@@ -2864,6 +3205,389 @@ impl LitState {
             }
             stats.triangles_drawn += model.triangles * instance_range.len();
         }
+    }
+}
+
+/// What the bounce's worker hands back: the patches and their rays, and where the patches
+/// of each face with luxels sit in the patch atlas, as the shader reads it.
+struct BounceReady {
+    setup: BounceSetup,
+    faces: Vec<GpuLuxelFace>,
+}
+
+/// The textures and buffers of the bounced light, made once the patches are.
+struct BounceGpu {
+    setup: Arc<BounceSetup>,
+    faces: Storage,
+    /// One vertex for each patch, drawn as a point onto its texel of `target`.
+    points: wgpu::Buffer,
+    count: u32,
+    target: (wgpu::Texture, wgpu::TextureView),
+    target_size: [u32; 2],
+    /// Where the direct light at the patches is copied to be read back.
+    staging: wgpu::Buffer,
+    light: (wgpu::Texture, wgpu::TextureView),
+    cubes: (wgpu::Texture, wgpu::TextureView),
+}
+
+/// How far bouncing the light of one set of lights has got.
+enum BounceStage {
+    Idle,
+    /// The direct light at the patches was drawn and copied in a frame now sent to the
+    /// graphics card; it is read back once that is done.
+    Drawn(u64),
+    Reading(u64, mpsc::Receiver<bool>),
+    Solving(u64, mpsc::Receiver<Option<Bounced>>),
+}
+
+/// Light bounced between surfaces, worked out again whenever the geometry or the lights
+/// change, one change at a time.
+struct BounceState {
+    /// What the patches are made for, and the worker making them.
+    key: Option<u64>,
+    loading: Loading<u64, Option<BounceReady>>,
+    /// Tells the workers to stop when what they work on is no longer wanted.
+    cancel: Arc<AtomicBool>,
+    gpu: Option<BounceGpu>,
+    stage: BounceStage,
+    /// The lights the bounced light should come from, and those it shows.
+    wanted: Option<u64>,
+    shown: Option<u64>,
+    /// The average bounced light arriving at the patches, as last worked out.
+    average: f32,
+}
+
+impl BounceState {
+    fn new() -> Self {
+        Self {
+            key: None,
+            loading: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            gpu: None,
+            stage: BounceStage::Idle,
+            wanted: None,
+            shown: None,
+            average: 0.0,
+        }
+    }
+
+    /// Stops the workers and lets everything go, as when bounced light is turned off.
+    fn clear(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        *self = Self::new();
+    }
+
+    /// Whether bounced light is still being worked out for what is wanted.
+    fn pending(&self) -> bool {
+        self.loading.is_some()
+            || !matches!(self.stage, BounceStage::Idle)
+            || (self.gpu.is_some() && self.wanted.is_some() && self.wanted != self.shown)
+    }
+
+    /// Whether faces show bounced light.
+    fn showing(&self) -> bool {
+        self.gpu.is_some() && self.shown.is_some()
+    }
+}
+
+/// The triangles bounced light's rays test against, what each is to the light, and the
+/// share of light each lit face reflects. Faces that let light through, faces of brush
+/// entities that cast no shadows, and the 3D skybox are left out.
+fn bounce_triangles(
+    renderer: &Renderer3D,
+    skybox: Option<&Bounds>,
+    shadowless: &HashSet<u32>,
+) -> (Vec<Triangle>, HashMap<u32, Vec3>) {
+    let mut triangles = Vec::new();
+    let mut reflectivity = HashMap::new();
+    for cell in renderer.faces.iter().flat_map(|faces| faces.cells.values()) {
+        for (texture_key, vertices) in &cell.by_texture {
+            if texture_key == WHITE_KEY {
+                continue;
+            }
+            let texture = renderer.texture_for(texture_key);
+            if texture.surface == Surface::Tool || texture.alpha.see_through() {
+                continue;
+            }
+            let kind = match texture.surface {
+                Surface::Sky => Kind::Sky,
+                Surface::Normal if !texture.facts.unlit => Kind::Lit,
+                _ => Kind::Blocker,
+            };
+            let reflects = Vec3::from(texture.facts.reflectivity).clamp(Vec3::ZERO, Vec3::splat(MOST_REFLECTIVITY));
+            for triangle in vertices.as_chunks::<3>().0 {
+                let face = triangle[0].face;
+                if face == super::NO_FACE || shadowless.contains(&face) {
+                    continue;
+                }
+                let corners = triangle.map(|vertex| Vec3::from(vertex.position));
+                let middle = (corners[0] + corners[1] + corners[2]) / 3.0;
+                if matches!(zone_of(skybox, middle.as_dvec3()), Zone::Skybox) {
+                    continue;
+                }
+                let facing = Vec3::from(triangle[0].normal);
+                let geometric = (corners[1] - corners[0])
+                    .cross(corners[2] - corners[0])
+                    .normalize_or_zero();
+                let normal = if geometric.dot(facing) < 0.0 {
+                    -geometric
+                } else {
+                    geometric
+                };
+                if normal == Vec3::ZERO {
+                    continue;
+                }
+                if kind == Kind::Lit {
+                    reflectivity.insert(face, reflects);
+                }
+                triangles.push(Triangle {
+                    corners,
+                    normal,
+                    face,
+                    kind,
+                });
+            }
+        }
+    }
+    (triangles, reflectivity)
+}
+
+/// Makes bounced light's patches and traces the rays between them, on a worker thread.
+fn build_bounce(
+    faces: Vec<LuxelFace>,
+    total: usize,
+    (triangles, reflectivity): (Vec<Triangle>, HashMap<u32, Vec3>),
+    bounds: Bounds,
+    cancel: &AtomicBool,
+) -> Option<BounceReady> {
+    let layout = LuxelLayout::build(&faces, total, 0, MAX_BOUNCE_PATCHES);
+    let mut atlas_faces = HashMap::new();
+    let mut atlas_normals = HashMap::new();
+    for face in &faces {
+        let id = face.id as usize;
+        let entry = layout.faces[id];
+        if entry.normal[3] < 0.5 {
+            continue;
+        }
+        atlas_faces.insert(
+            face.id,
+            AtlasFace {
+                s: Vec4::from(entry.s),
+                t: Vec4::from(entry.t),
+                rect: layout.places[id],
+            },
+        );
+        atlas_normals.insert(face.id, face.normal.as_vec3());
+    }
+    let atlas_points = layout
+        .points
+        .iter()
+        .map(|[x, y, z, face]| {
+            (
+                Vec3::new(f32::from_bits(*x), f32::from_bits(*y), f32::from_bits(*z)),
+                *face,
+            )
+        })
+        .collect();
+    let input = BounceInput {
+        triangles,
+        reflectivity,
+        atlas_size: [layout.width, layout.height],
+        atlas_points,
+        atlas_faces,
+        atlas_normals,
+        bounds: (bounds.min.as_vec3(), bounds.max.as_vec3()),
+    };
+    let setup = BounceSetup::build(input, cancel)?;
+    Some(BounceReady {
+        setup,
+        faces: layout.faces,
+    })
+}
+
+impl BounceGpu {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, ready: BounceReady) -> Self {
+        let setup = ready.setup;
+        let count = setup.patches.len() as u32;
+        let width = PATCH_ROW;
+        let height = count.div_ceil(PATCH_ROW).max(1);
+        let vertices: Vec<f32> = setup
+            .patches
+            .iter()
+            .enumerate()
+            .flat_map(|(index, patch)| {
+                let column = index as u32 % PATCH_ROW;
+                let row = index as u32 / PATCH_ROW;
+                let x = (column as f32 + 0.5) / width as f32 * 2.0 - 1.0;
+                let y = 1.0 - (row as f32 + 0.5) / height as f32 * 2.0;
+                [
+                    patch.point.x,
+                    patch.point.y,
+                    patch.point.z,
+                    patch.normal.x,
+                    patch.normal.y,
+                    patch.normal.z,
+                    x,
+                    y,
+                ]
+            })
+            .collect();
+        let points = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mallet bounce patches"),
+            contents: if vertices.is_empty() {
+                &[0u8; PATCH_VERTEX as usize]
+            } else {
+                bytemuck::cast_slice(&vertices)
+            },
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let texture = |label: &str, size: wgpu::Extent3d, dimension, format, usage| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension,
+                format,
+                usage,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            (texture, view)
+        };
+        let flat = |width: u32, height: u32| wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let target = texture(
+            "mallet bounce direct light",
+            flat(width, height),
+            wgpu::TextureDimension::D2,
+            PATCH_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mallet bounce read back"),
+            size: u64::from(width) * u64::from(height) * 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let [atlas_width, atlas_height] = setup.atlas_size;
+        let upload = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let light = texture(
+            "mallet bounced light",
+            flat(atlas_width.max(1), atlas_height.max(1)),
+            wgpu::TextureDimension::D2,
+            LUXEL_FORMAT,
+            upload,
+        );
+        let [x, y, z] = setup.cubes.size;
+        let cubes = texture(
+            "mallet ambient cubes",
+            wgpu::Extent3d {
+                width: x * 6,
+                height: y,
+                depth_or_array_layers: z,
+            },
+            wgpu::TextureDimension::D3,
+            LUXEL_FORMAT,
+            upload,
+        );
+        let mut faces = Storage::new(device, "mallet bounce patch faces");
+        faces.write(device, queue, bytemuck::cast_slice(&ready.faces));
+        Self {
+            setup: Arc::new(setup),
+            faces,
+            points,
+            count,
+            target,
+            target_size: [width, height],
+            staging,
+            light,
+            cubes,
+        }
+    }
+
+    /// Sends the solved bounced light to its textures.
+    fn upload(&self, queue: &wgpu::Queue, bounced: &Bounced) {
+        let pack = |values: &mut dyn Iterator<Item = Vec3>| -> Vec<u16> {
+            values
+                .flat_map(|value| [half(value.x), half(value.y), half(value.z), half(1.0)])
+                .collect()
+        };
+        let [width, height] = self.setup.atlas_size;
+        if width > 0 && height > 0 && bounced.atlas.len() == (width * height) as usize {
+            let data = pack(&mut bounced.atlas.iter().copied());
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.light.0,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&data),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 8),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let [x, y, z] = self.setup.cubes.size;
+        if bounced.cubes.len() == (x * y * z) as usize {
+            let mut ordered = Vec::with_capacity(bounced.cubes.len() * 6);
+            for layer in 0..z {
+                for row in 0..y {
+                    for side in 0..6 {
+                        for column in 0..x {
+                            let cube = (column + x * (row + y * layer)) as usize;
+                            ordered.push(bounced.cubes[cube][side]);
+                        }
+                    }
+                }
+            }
+            let data = pack(&mut ordered.into_iter());
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.cubes.0,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&data),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(x * 6 * 8),
+                    rows_per_image: Some(y),
+                },
+                wgpu::Extent3d {
+                    width: x * 6,
+                    height: y,
+                    depth_or_array_layers: z,
+                },
+            );
+        }
+    }
+
+    /// The direct light at every patch from the read back buffer, which must be mapped.
+    fn read_direct(&self) -> Vec<Vec3> {
+        let data = self.staging.slice(..).get_mapped_range();
+        let values: &[f32] = bytemuck::cast_slice(&data);
+        let direct = (0..self.count as usize)
+            .map(|index| {
+                let at = index * 4;
+                Vec3::new(values[at], values[at + 1], values[at + 2])
+            })
+            .collect();
+        drop(data);
+        self.staging.unmap();
+        direct
     }
 }
 
@@ -3814,7 +4538,7 @@ fn bake_pipeline(
     shader: &wgpu::ShaderModule,
     (vertex_entry, fragment_entry): (&str, &str),
     buffers: &[wgpu::VertexBufferLayout<'_>],
-    (topology, blend): (wgpu::PrimitiveTopology, Option<wgpu::BlendState>),
+    (topology, blend, format): (wgpu::PrimitiveTopology, Option<wgpu::BlendState>, wgpu::TextureFormat),
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(fragment_entry),
@@ -3835,7 +4559,7 @@ fn bake_pipeline(
             module: shader,
             entry_point: Some(fragment_entry),
             targets: &[Some(wgpu::ColorTargetState {
-                format: LUXEL_FORMAT,
+                format,
                 blend,
                 write_mask: wgpu::ColorWrites::ALL,
             })],

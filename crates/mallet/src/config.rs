@@ -127,8 +127,12 @@ pub struct LightingOptions {
     pub detail: crate::lighting::LightingDetail,
     /// Light every surface gets, from 0 to 1, so unlit corners are not black.
     pub fill: f64,
-    /// Fakes light bouncing off walls: each light also adds this share of its light,
-    /// without turning towards surfaces, wherever it reaches. 0 turns it off.
+    /// Light bounces between surfaces as VRAD's radiosity bounces it, each surface
+    /// reflecting the share of light its texture does.
+    pub bounced_light: bool,
+    /// Fakes light bouncing off walls when bounced light is off: each light also adds
+    /// this share of its light, without turning towards surfaces, wherever it reaches. 0
+    /// turns it off.
     pub bounce: f64,
     /// light_environment and light_directional sunlight.
     pub sun: bool,
@@ -189,6 +193,7 @@ impl Default for LightingOptions {
             tonemap: crate::lighting::Tonemap::Clamp,
             detail: crate::lighting::LightingDetail::Luxels,
             fill: 0.0,
+            bounced_light: true,
             bounce: 0.15,
             sun: true,
             sky_light: true,
@@ -227,8 +232,11 @@ impl LightingOptions {
         finite_or(self.fill, 0.0).clamp(0.0, 1.0)
     }
 
-    /// The fake bounce share, from 0 to 1.
+    /// The fake bounce share, from 0 to 1; 0 while real bounced light is on.
     pub fn bounce_share(&self) -> f64 {
+        if self.bounced_light {
+            return 0.0;
+        }
         finite_or(self.bounce, 0.0).clamp(0.0, 1.0)
     }
 

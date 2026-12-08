@@ -92,6 +92,10 @@ struct Frame {
     // Luxels: x the first light of the batch being baked, y how many there are, z 1 when
     // faces show their baked luxels.
     luxels: vec4<u32>,
+    // Bounced light's ambient cubes: xyz the grid's lowest corner, w its cell size.
+    bounce_origin: vec4<f32>,
+    // xyz: cells of ambient cubes along each axis; w: 1 when bounced light shows.
+    bounce_size: vec4<u32>,
 };
 
 struct Light {
@@ -183,6 +187,14 @@ fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
 @group(2) @binding(14) var luxel_light: texture_2d<f32>;
 @group(2) @binding(15) var<storage, read> luxel_faces: array<LuxelFace>;
 @group(2) @binding(16) var luxel_points: texture_2d<u32>;
+// Where the patches of bounced light of each face sit in `bounce_light`, as
+// `luxel_faces` tells for luxels.
+@group(2) @binding(17) var<storage, read> patch_faces: array<LuxelFace>;
+// The bounced light arriving at each patch of the faces with luxels.
+@group(2) @binding(18) var bounce_light: texture_2d<f32>;
+// The ambient cubes of bounced light, for models and displacements: six blocks along x,
+// one for each side, +X, -X, +Y, -Y, +Z, -Z.
+@group(2) @binding(19) var bounce_cubes: texture_3d<f32>;
 
 struct FaceIn {
     @location(0) position: vec3<f32>,
@@ -729,6 +741,36 @@ fn baked(face: u32, world: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(textureSampleLevel(luxel_light, clamp_sampler, uv, 0.0).rgb, 1.0);
 }
 
+// One side of the ambient cubes at a point, filtered between the eight nearest.
+fn cube_side(side: u32, world: vec3<f32>) -> vec3<f32> {
+    let size = vec3<f32>(frame.bounce_size.xyz);
+    let cell = clamp((world - frame.bounce_origin.xyz) / frame.bounce_origin.w, vec3<f32>(0.5), size - vec3<f32>(0.5));
+    let at = vec3<f32>((cell.x + f32(side) * size.x) / (size.x * 6.0), cell.y / size.y, cell.z / size.z);
+    return textureSampleLevel(bounce_cubes, clamp_sampler, at, 0.0).rgb;
+}
+
+// Light bounced off other surfaces reaching a point: from the face's patches when it has
+// them, else from the ambient cubes by the way the surface faces, as the game lights
+// models from VRAD's ambient cubes.
+fn bounced_light(face: u32, world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    if (frame.bounce_size.w == 0u) {
+        return vec3<f32>(0.0);
+    }
+    if (face < arrayLength(&patch_faces)) {
+        let entry = patch_faces[face];
+        if (entry.normal.w > 0.5) {
+            let texel = vec2<f32>(dot(world, entry.s.xyz) + entry.s.w, dot(world, entry.t.xyz) + entry.t.w);
+            let uv = texel / vec2<f32>(textureDimensions(bounce_light));
+            return textureSampleLevel(bounce_light, clamp_sampler, uv, 0.0).rgb;
+        }
+    }
+    let squared = normal * normal;
+    let x = cube_side(select(1u, 0u, normal.x >= 0.0), world);
+    let y = cube_side(select(3u, 2u, normal.y >= 0.0), world);
+    let z = cube_side(select(5u, 4u, normal.z >= 0.0), world);
+    return x * squared.x + y * squared.y + z * squared.z;
+}
+
 fn fogged(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let most = frame.fog_color.w;
     if (most <= 0.0) {
@@ -801,8 +843,9 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
         }
         let lightmap = baked(input.face, input.world);
         var lit = gather(input.world, normal, input.model > 0.5, lightmap.w > 0.5, gloss);
-        lit.around = lit.around + lightmap.rgb;
-        color = base * (lit.diffuse + lightmap.rgb);
+        let bounced = bounced_light(select(NO_FACE, input.face, input.model < 0.5), input.world, normal);
+        lit.around = lit.around + lightmap.rgb + bounced;
+        color = base * (lit.diffuse + lightmap.rgb + bounced);
         if ((flags & FLAG_SELF_ILLUM) != 0u && (frame.options.x & 2u) != 0u) {
             let glow = glow_amount(texel.a, glow_mask, glow_facing);
             color = mix(color, base * material.self_illum.rgb * glow.w, glow.rgb);
@@ -914,6 +957,30 @@ fn fs_bake_lights(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f
         total = total + shine(lights[frame.luxels.x + index], world, normal, false);
     }
     return vec4<f32>(total, 0.0);
+}
+
+struct PatchOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+};
+
+// One patch of bounced light as a point on its own texel of the direct light target,
+// at `place` in clip space.
+@vertex
+fn vs_patch(@location(0) world: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) place: vec2<f32>) -> PatchOut {
+    var out: PatchOut;
+    out.world = world;
+    out.normal = normal;
+    out.clip = vec4<f32>(place, 0.0, 1.0);
+    return out;
+}
+
+// The light arriving straight from the sky and the lights at a patch of bounced light.
+@fragment
+fn fs_patch_direct(input: PatchOut) -> @location(0) vec4<f32> {
+    let lit = gather(input.world, normalize(input.normal), false, false, no_gloss());
+    return vec4<f32>(max(lit.diffuse - frame.fill.rgb, vec3<f32>(0.0)), 1.0);
 }
 
 struct ShadowOut {

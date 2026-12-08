@@ -826,11 +826,18 @@ fn lighting_look_rows(ui: &mut egui::Ui, form: &mut Form, id: &str, lighting: &m
         "Light every surface gets, so unlit corners are not black.",
         |ui| percent_slider(ui, &mut lighting.fill, 0.0..=50.0),
     );
+    form.toggle(
+        ui,
+        "Bounced light",
+        "Light bounces between surfaces as VRAD bounces it, each reflecting as much as its texture does.",
+        &mut lighting.bounced_light,
+    );
+    let faking = !lighting.bounced_light;
     form.row(
         ui,
         "Fake bounce",
-        "Fakes light bouncing off walls, which the preview does not trace.",
-        |ui| percent_slider(ui, &mut lighting.bounce, 0.0..=100.0),
+        "With bounced light off: each light also adds this share of its light wherever it reaches.",
+        |ui| ui.add_enabled_ui(faking, |ui| percent_slider(ui, &mut lighting.bounce, 0.0..=100.0)).inner,
     );
     form.toggle(ui, "Fog", "The first env_fog_controller with fog enabled.", &mut lighting.fog);
     form.toggle(

@@ -10,6 +10,7 @@
 //! GPU until it changes, so moving the camera or panning a 2D view costs almost nothing
 //! on the CPU.
 
+mod bounce;
 mod glow;
 mod lit;
 mod occlusion;
@@ -300,6 +301,9 @@ struct GpuTexture {
     material: wgpu::Buffer,
 }
 
+/// The share of light a material bounces when neither it nor its texture says.
+const DEFAULT_REFLECTIVITY: [f32; 3] = [0.25; 3];
+
 /// What a material is, besides its texture.
 #[derive(Clone, Debug)]
 struct MaterialFacts {
@@ -338,6 +342,9 @@ struct MaterialFacts {
     blend_modulate: bool,
     /// How the glow changes with the angle a model is seen at.
     self_illum_fresnel: Option<GlowFresnel>,
+    /// The share of light the material bounces in each colour, for the lighting preview's
+    /// bounced light.
+    reflectivity: [f32; 3],
 }
 
 /// Numbers in a material's uniform, as the shaders read it.
@@ -387,6 +394,7 @@ impl MaterialFacts {
             detail: None,
             self_illum_mask: false,
             self_illum_fresnel: None,
+            reflectivity: DEFAULT_REFLECTIVITY,
             half_lambert: false,
             blend_modulate: false,
         }
@@ -2915,6 +2923,7 @@ impl Renderer3D {
                                     half_lambert: material.half_lambert,
                                     blend_modulate: false,
                                     self_illum_fresnel: material.self_illum_fresnel,
+                                    reflectivity: material.reflectivity.unwrap_or(DEFAULT_REFLECTIVITY),
                                 };
                                 mips.map(|mips| (mips, facts))
                             }
