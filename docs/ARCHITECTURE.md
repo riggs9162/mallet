@@ -1466,8 +1466,11 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   does the same from a grid of ambient cubes over the map, 96 rays each, weighted onto
   each cube's six sides. Reflectivity is `$reflectivity`, else the VTF header's
   reflectivity, clamped to 0.99 as VRAD clamps it. When the lights change, the
-  graphics card draws the direct light at every patch, with the same lights and shadow
-  maps as per-pixel lighting, into a float texture that is read back; another worker
+  graphics card draws the direct light at every patch into a float texture that is read
+  back: patches on faces showing luxels take the finished luxel bake there plus the
+  lights not baked into it, as the face is lit, so the bounce does not depend on which
+  lights have shadow maps around the camera; with luxel detail it waits for the bake.
+  Other patches, and every patch with per-pixel detail, are lit per pixel. Another worker
   passes each patch's reflected light along its rays until it settles (at most 64
   bounces), and uploads the light arriving at the atlas patches and the ambient cubes.
   Faces sample the patch atlas as they sample luxels, filtered; models and displacements
