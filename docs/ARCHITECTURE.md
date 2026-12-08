@@ -363,6 +363,25 @@ toolbar (Phosphor icons) under the menus, the tab strip, the tool palette on the
 the object panel on the right. Keyboard shortcuts are ignored while a text field has
 focus.
 
+The object panel is a fixed-width `SidePanel` whose width belongs to
+`InterfaceOptions::side_panel_width` in the config rather than to egui's stored panel
+state: `side_panel_edge` drags it and saves it when the drag ends. Its sections sit in a
+vertical scroll area, rows use `horizontal_wrapped` and labels truncate, so no row can
+force the panel wider than the width the user chose.
+
+`InterfaceOptions::viewport_split` holds where the four viewports meet, as shares of the
+viewport area. `editor::quad_rects` lays the viewports out around `split_point`, which
+keeps every viewport at least `MIN_VIEWPORT_SIZE` across, and `app/splitters.rs` adds the
+drag handles on the lines and the crossing after the viewports, so they sit on top of
+them. The line handles stop short of the crossing so the crossing handle always wins.
+
+The buttons drawn over a viewport (its view type label and the camera and sun buttons)
+sense drags as well as clicks; a click-only widget would leave the press-and-drag to the
+viewport underneath, which then selected what was behind the button. The camera and
+lighting settings open in `settings_popup`, an `Area` with its own open state instead of
+an egui popup, because egui keeps only one popup open at a time and opening a drop-down
+inside a popup closed the popup.
+
 The menu bar itself is drawn by `menu_bar` in `app.rs`. Its right end holds the Discord
 button, which opens the `DISCORD_INVITE` link in the browser, as Help > Join the Discord
 does; the About window shows the same link. The invite is a constant because it never expires; the website instead reads the

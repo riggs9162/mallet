@@ -180,10 +180,24 @@ on Windows and `~/.config/Mallet/autosave` on Linux unless you choose another.
 ## Layout
 
 The window follows Hammer++: menus with an icon toolbar underneath, browser-style map
-tabs, the tool palette on the left, the four viewports, and an object panel on the right
-with the selection mode, current texture and selection details. Tools that are not built
-yet are shown greyed out. Each tab is its own map with its own views, camera, selection
-and undo history; a dot marks unsaved changes.
+tabs, the tool palette on the left, the four viewports, and an object panel on the right.
+Tools that are not built yet are shown greyed out. Each tab is its own map with its own
+views, camera, selection and undo history; a dot marks unsaved changes.
+
+Drag the lines between the viewports to resize them, or the point where the lines cross
+to move both at once; double-click a line to put it back in the middle. Drag the object
+panel's left edge to make it wider or narrower, and double-click the edge for its starting
+width. Mallet remembers both the next time it starts.
+
+The object panel has folding sections: Selection (the selection mode and the size and
+centre of what is selected), Texture, Transform, New objects (the Block and Entity tools)
+and VisGroups. It scrolls when it is taller than the window; when it is narrow, its rows
+wrap and long labels end in an ellipsis, with the whole text shown when you point at them.
+
+The label in each viewport's corner opens its menu of view types, and in a 3D view the
+camera and sun buttons beside it open the camera and lighting preview settings. Their
+drop-downs can be changed without the settings closing, and clicks on these buttons and
+menus never select what is behind them.
 
 The Discord button at the right end of the menu bar, or Help > Join the Discord, opens the
 invite to Mallet's Discord server in your browser, where you can ask questions, share maps
@@ -276,7 +290,7 @@ These follow Hammer++'s default keybindings.
 | Ctrl+T | Tie to Entity: make the selected brushes a `func_detail` and open Object Properties to choose another class, such as `func_door`; changing the class adds its default keyvalues. With a brush entity in the selection, asks whether to add the other brushes to it instead (also toEntity in the side panel). In Solids select mode, a brush picked out of a brush entity leaves that entity and becomes a new one of its own. A `func_breakable_surf` needs one glass face with four corners and nodraw on every other face; saving writes the corners the game shatters it by, as Hammer does |
 | H / Ctrl+H / U | QuickHide, as in Hammer: hide the selection / hide everything else / show every object QuickHide hid again (View menu). Hidden objects stay in the map, saved the way Hammer saves them, and each change is one undo step |
 | VisGroups in the side panel | Hammer's VisGroups: named sets of objects that show and hide together. Tick a group to show it and untick it to hide it; a dash means only part of it shows. New moves the selection to a new group, Mark selects a group's members (so does a double-click), Edit renames, recolours, adds and removes groups, and Show All shows every group. Right-click a group to add or remove the selection. The Auto tab sorts the map by itself: world geometry, displacements, tool brushes, entities, lights, props and more. View > Move Selection to VisGroup and Convert QuickHide Objects to VisGroup do what they say, and Object Properties has a VisGroups tab for the selection. Groups are saved the way Hammer saves them |
-| Ctrl+W | Switch the selection mode at the top of the side panel: Groups (a click picks a whole group or entity), Objects (one brush, or one whole entity, even inside a group) and Solids (one brush, even inside a brush entity) |
+| Ctrl+W | Switch the selection mode in the side panel's Selection section: Groups (a click picks a whole group or entity), Objects (one brush, or one whole entity, even inside a group) and Solids (one brush, even inside a brush entity) |
 | Shift+X | Clipping tool: drag a line in a 2D view, click away from it or press Shift+X again to switch between keeping one half, the other or both, Enter to clip, Esc to drop the line and then to go back to the selection tool; C switches to three-point clipping, Ctrl+drag a point moves the whole line and O shows the size of each piece |
 | Ctrl+G / Ctrl+U | Group the selected objects / break up the groups the selection is in, as in Hammer (also on the Tools and right-click menus) |
 | Ctrl+Shift+C | Carve: cut the shape of the selected brushes out of the brushes they overlap, leaving one clean wedge per carving face around the hole instead of Hammer's slivers; the new faces take the carving brush's textures. A carving box turned off the grid leaves pieces that follow it. With props selected and no brushes, the props carve instead, as Carve with Prop below |

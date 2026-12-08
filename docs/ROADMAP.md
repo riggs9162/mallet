@@ -85,7 +85,9 @@ The tools a mapper reaches for every few minutes.
 - [ ] Microgrid sizes 0.125, 0.25 and 0.5, and a custom grid size (View > Set Grid Size). H++
 - [ ] 3D grid on brush faces (P). Hammer, overhauled in H++
 - [x] Maximise and restore a viewport (Shift+Z). Hammer
-- [ ] Resizable viewports and Autosize 4 Views (Ctrl+A). Hammer
+- [x] Resizable viewports: drag the lines between them or the point where they cross; double-click a line to centre it. The layout is remembered. Hammer
+- [ ] Autosize 4 Views (Ctrl+A). Hammer
+- [x] An object panel with folding sections that scrolls, wraps and shortens long labels when narrow, and keeps the width it is dragged to. H++
 - [x] F2 to F5 switch the active viewport's type; Tab cycles 2D views. Hammer
 - [x] Preset zoom levels 1 to 9 in 2D, and Ctrl with the mouse wheel zooming every 2D view. Hammer
 - [x] Center Views on Selection (Ctrl+E) and Center 3D View on Selection (Ctrl+Shift+E). Hammer
