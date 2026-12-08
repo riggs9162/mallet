@@ -569,6 +569,12 @@ fn editor_definitions() -> Value {
             &[],
         ),
         tool(
+            "merge_brushes",
+            "Merge Brushes (Ctrl+Shift+M): join the selected brushes, world brushes or the brushes of one brush              entity, into one. With mode exact (the default) they must fill a convex shape together, such as              two boxes side by side; faces keep their materials and texture alignment, faces in one plane become              one, and overlays follow them. Brushes that do not form a convex shape fail with a message saying              how much space their convex hull would add. Mode hull wraps them in one convex brush, as a convex              collision hull, filling the gaps with the material most of their faces use. Mode parts merges only              the groups of brushes that form convex shapes and leaves the rest. Brushes with displacements are              refused. The result is selected. Undoable.",
+            json!({ "mode": { "type": "string", "enum": ["exact", "parts", "hull"] } }),
+            &[],
+        ),
+        tool(
             "move_to_world",
             "Hammer's Move to World (Ctrl+Shift+W): put the brushes of the selected brush entities back into the \
              world and remove those entities. Selects the brushes. Undoable.",
@@ -1614,7 +1620,7 @@ fn check_discard(editor: &Editor, index: usize, args: &Value) -> Result<(), Stri
 
 /// Tools that select objects or work on the selected ones. The texture tool selects faces
 /// in place of objects, so a call to one of these leaves it for the selection tool.
-const OBJECT_TOOLS: [&str; 34] = [
+const OBJECT_TOOLS: [&str; 35] = [
     "select",
     "select_visgroup",
     "move_selection",
@@ -1637,6 +1643,7 @@ const OBJECT_TOOLS: [&str; 34] = [
     "carve",
     "carve_with_props",
     "make_hollow",
+    "merge_brushes",
     "move_to_world",
     "delete_selection",
     "hide_selection",
@@ -2602,6 +2609,25 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             let thickness = optional_number(args, "thickness")?.unwrap_or(crate::editor::DEFAULT_HOLLOW_WIDTH);
             editor.make_hollow(thickness)?;
             Ok(ToolResult::json(&selection_json(editor)))
+        }
+        "merge_brushes" => {
+            let mode = match args.get("mode").and_then(Value::as_str).unwrap_or("exact") {
+                "exact" => crate::editor::MergeMode::Exact,
+                "parts" => crate::editor::MergeMode::Parts,
+                "hull" => crate::editor::MergeMode::Hull,
+                other => return Err(format!("unknown mode {other:?}; use exact, parts or hull")),
+            };
+            let made = editor.merge_brushes(mode).map_err(|failure| match failure {
+                crate::editor::MergeFailure::NotConvex { .. } => {
+                    format!("{failure}. Use mode hull to wrap them in one convex brush, or parts to merge only what fits.")
+                }
+                crate::editor::MergeFailure::Other(message) => message,
+            })?;
+            Ok(ToolResult::json(&json!({
+                "brushes": made,
+                "message": editor.message,
+                "selection": selection_json(editor),
+            })))
         }
         "move_to_world" => {
             editor.move_to_world()?;

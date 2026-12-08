@@ -53,6 +53,7 @@ mod displacements;
 mod groups;
 mod hollow;
 mod leak;
+mod merge;
 mod primitives;
 mod propper;
 mod sculpt;
@@ -73,6 +74,7 @@ pub use displacements::{
     DEFAULT_DISTANCE, DEFAULT_POWER, DEFAULT_RADIUS, MAX_SMOOTH_PASSES,
 };
 pub use hollow::DEFAULT_HOLLOW_WIDTH;
+pub use merge::{MergeFailure, MergeMode};
 pub use primitives::DEFAULT_FACES;
 pub use propper::{AtlasFormat, PropperOptions, PropperOrigin, PropperSkin, PropperState, PropperSwap, PROPPER_VISGROUP};
 pub use visgroups::{GroupState, MoveOptions, UserGroupRow, VisGroupList};

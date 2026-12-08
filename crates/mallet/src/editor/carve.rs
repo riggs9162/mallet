@@ -341,7 +341,7 @@ fn selected_solids(vmf: &Vmf, selection: &BTreeSet<Owner>) -> Result<Vec<Solid>,
 
 /// Key edits that point every entity listing carved faces in `sides`, such as overlays,
 /// at the faces those became.
-fn side_list_edits(vmf: &Vmf, faces: &HashMap<u32, Vec<u32>>) -> Vec<Edit> {
+pub(super) fn side_list_edits(vmf: &Vmf, faces: &HashMap<u32, Vec<u32>>) -> Vec<Edit> {
     vmf.entities()
         .filter_map(|entity| {
             let id = entity.id()?;
