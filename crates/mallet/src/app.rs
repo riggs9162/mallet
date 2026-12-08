@@ -3212,32 +3212,21 @@ fn camera_button(ui: &mut egui::Ui, slot: usize, rect: Rect, beside: Rect, edito
         egui::FontId::proportional(14.0),
         crate::style::current().camera,
     );
-    let popup = Id::new(("camera_settings", slot));
-    if response.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(popup));
-    }
-    egui::popup::popup_below_widget(
-        ui,
-        popup,
-        &response,
-        egui::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
-            ui.set_min_width(250.0);
-            let mut more = false;
-            let changed = options::camera_quick_settings(ui, editor, &mut more);
-            if more {
-                editor.options_open = true;
-                editor.options_section = Some("viewports".to_owned());
-                ui.memory_mut(|memory| memory.close_popup());
-            }
-            let unsaved = ui.memory(|memory| memory.data.get_temp::<bool>(popup).unwrap_or(false)) || changed;
-            let busy = ui.input(|input| input.pointer.any_down());
-            if unsaved && !busy {
-                editor.save_config();
-            }
-            ui.memory_mut(|memory| memory.data.insert_temp(popup, unsaved && busy));
-        },
-    );
+    settings_popup(ui, Id::new(("camera_settings", slot)), &response, |ui| {
+        let mut more = false;
+        let changed = options::camera_quick_settings(ui, editor, &mut more);
+        if more {
+            editor.options_open = true;
+            editor.options_section = Some("viewports".to_owned());
+        }
+        let busy = ui.input(|input| input.pointer.any_down());
+        let unsaved = ui.memory(|memory| memory.data.get_temp::<bool>(response.id).unwrap_or(false)) || changed;
+        if unsaved && !busy {
+            editor.save_config();
+        }
+        ui.memory_mut(|memory| memory.data.insert_temp(response.id, unsaved && busy));
+        more
+    });
 }
 
 /// The sun button beside a lighting preview's label, which opens the lighting settings
@@ -3264,54 +3253,85 @@ fn lighting_button(ui: &mut egui::Ui, slot: usize, rect: Rect, label: Rect, edit
         egui::FontId::proportional(14.0),
         egui::Color32::from_rgb(255, 214, 120),
     );
-    let popup = Id::new(("lighting_settings", slot));
-    if response.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(popup));
-    }
-    egui::popup::popup_below_widget(
-        ui,
-        popup,
-        &response,
-        egui::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
-            ui.set_min_width(250.0);
-            let before = editor.config.lighting.clone();
-            let mut more = false;
-            options::lighting_quick_settings(ui, editor, &mut more);
-            let stats = editor.gpu.as_ref().and_then(Renderer3D::lighting_stats);
-            if let Some(stats) = stats {
-                ui.separator();
-                let waiting = if stats.waiting > 0 {
-                    format!(", {} more coming", stats.waiting)
-                } else {
-                    String::new()
-                };
-                let luxels = match (stats.baking, stats.luxels_shown) {
-                    (Some(done), _) => format!("\nBaking {} luxels: {:.0}%", stats.luxels, done * 100.0),
-                    (None, true) => format!("\nFaces lit from {} baked luxels", stats.luxels),
-                    (None, false) => String::new(),
-                };
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} lights ({} from textures), {} with shadows and {} with small shadows{waiting}{luxels}",
-                        stats.lights, stats.texture_lights, stats.shadowed, stats.small_shadowed
-                    ))
-                    .small()
-                    .color(egui::Color32::GRAY),
-                );
-            }
-            if more {
-                editor.options_open = true;
-                editor.options_section = Some("lighting".to_owned());
-                ui.memory_mut(|memory| memory.close_popup());
-            }
-            let busy = ui.input(|input| input.pointer.any_down());
-            if editor.config.lighting != before && !busy {
-                editor.save_config();
-            }
-        },
-    );
+    settings_popup(ui, Id::new(("lighting_settings", slot)), &response, |ui| {
+        ui.set_min_width(250.0);
+        let before = editor.config.lighting.clone();
+        let mut more = false;
+        options::lighting_quick_settings(ui, editor, &mut more);
+        let stats = editor.gpu.as_ref().and_then(Renderer3D::lighting_stats);
+        if let Some(stats) = stats {
+            ui.separator();
+            let waiting = if stats.waiting > 0 {
+                format!(", {} more coming", stats.waiting)
+            } else {
+                String::new()
+            };
+            let luxels = match (stats.baking, stats.luxels_shown) {
+                (Some(done), _) => format!("\nBaking {} luxels: {:.0}%", stats.luxels, done * 100.0),
+                (None, true) => format!("\nFaces lit from {} baked luxels", stats.luxels),
+                (None, false) => String::new(),
+            };
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} lights ({} from textures), {} with shadows and {} with small shadows{waiting}{luxels}",
+                    stats.lights, stats.texture_lights, stats.shadowed, stats.small_shadowed
+                ))
+                .small()
+                .color(egui::Color32::GRAY),
+            );
+        }
+        if more {
+            editor.options_open = true;
+            editor.options_section = Some("lighting".to_owned());
+        }
+        let busy = ui.input(|input| input.pointer.any_down());
+        if editor.config.lighting != before && !busy {
+            editor.save_config();
+        }
+        more
+    });
     button
+}
+
+/// A settings panel that opens below `anchor` when it is clicked and stays open while the
+/// drop-downs inside it are used. It closes when `anchor` is clicked again, on Escape, on a
+/// press outside it while none of its drop-downs is open, or when `add_contents` returns
+/// true.
+fn settings_popup(ui: &egui::Ui, id: Id, anchor: &Response, add_contents: impl FnOnce(&mut egui::Ui) -> bool) {
+    let ctx = ui.ctx().clone();
+    let mut open = ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
+    if anchor.clicked() {
+        open = !open;
+    }
+    if !open {
+        ctx.data_mut(|data| data.remove::<bool>(id));
+        return;
+    }
+    let shown = egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(anchor.rect.left_bottom() + egui::vec2(0.0, 2.0))
+        .constrain(true)
+        .show(&ctx, |ui| {
+            egui::Frame::popup(ui.style())
+                .show(ui, |ui| {
+                    ui.set_min_width(250.0);
+                    add_contents(ui)
+                })
+                .inner
+        });
+    let inner_popup_open = ctx.memory(|memory| memory.any_popup_open());
+    let pressed_outside = ctx.input(|input| {
+        input.pointer.any_pressed()
+            && input
+                .pointer
+                .interact_pos()
+                .is_some_and(|at| !shown.response.rect.contains(at) && !anchor.rect.contains(at))
+    });
+    let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+    if shown.inner || (!inner_popup_open && (pressed_outside || escape)) {
+        open = false;
+    }
+    ctx.data_mut(|data| data.insert_temp(id, open));
 }
 
 /// A hint at the bottom of a lighting preview whose map gives off no light at all.
