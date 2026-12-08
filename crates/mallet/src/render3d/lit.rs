@@ -574,7 +574,8 @@ struct Casters {
 }
 
 /// The casters of one zone in one cube of the world. Its sky faces follow its opaque
-/// faces, so both draw at once when sky blocks the light.
+/// faces, so both draw at once when sky blocks the light, and are wound the way they
+/// face.
 struct CasterChunk {
     min: Vec3,
     max: Vec3,
@@ -603,22 +604,35 @@ struct Blockers {
 }
 
 /// Lets the sun and the sky light in through sky faces whatever lies behind them, as
-/// VRAD's rays do when the first face they hit is sky. A shadow map that does not stop at
-/// the sky is drawn in two passes: the sky faces farthest from the light into a depth
-/// texture of the map's size, then every caster but those nearer the light than that
-/// sky, such as the nodraw back of a sky brush. Texels without sky keep every caster.
+/// VRAD's rays do when the first face they hit is sky. Light only comes in through the
+/// side of a sky face the map sees, the side facing away from the light. A shadow map
+/// that does not stop at the sky finds, in each texel, the nearest such sky face (where
+/// light enters), the first sky face facing the light past it (where it would leave), and
+/// the farthest entering sky face before that, then draws every caster but those nearer
+/// the light than that sky, such as the nodraw back of a sky brush. Texels without sky
+/// keep every caster, and sky on the far side of the map cuts nothing.
 struct SkyCut {
     layout: wgpu::BindGroupLayout,
+    entry: wgpu::RenderPipeline,
+    exit: wgpu::RenderPipeline,
     far: wgpu::RenderPipeline,
     casters: CasterPipelines,
     targets: HashMap<u32, CutTarget>,
 }
 
-/// The depth texture of the farthest sky faces for shadow maps of one size.
-struct CutTarget {
+/// One depth texture of a [`SkyCut`], with the bind group the next pass reads it from.
+struct CutDepth {
     _texture: wgpu::Texture,
     view: wgpu::TextureView,
     group: wgpu::BindGroup,
+}
+
+/// The depth textures of a [`SkyCut`] for shadow maps of one size: where light enters
+/// through the sky, where it would leave, and the sky that cuts casters.
+struct CutTarget {
+    entry: CutDepth,
+    exit: CutDepth,
+    cut: CutDepth,
 }
 
 impl SkyCut {
@@ -627,32 +641,39 @@ impl SkyCut {
         if self.targets.contains_key(&size) {
             return;
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("mallet sky cut"),
-            size: wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: SHADOW_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mallet sky cut"),
-            layout: &self.layout,
-            entries: &[view_entry(SKY_CUT_BINDING, &view)],
-        });
-        self.targets.insert(
-            size,
-            CutTarget {
+        let depth = || {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("mallet sky cut"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: SHADOW_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("mallet sky cut"),
+                layout: &self.layout,
+                entries: &[view_entry(SKY_CUT_BINDING, &view)],
+            });
+            CutDepth {
                 _texture: texture,
                 view,
                 group,
+            }
+        };
+        self.targets.insert(
+            size,
+            CutTarget {
+                entry: depth(),
+                exit: depth(),
+                cut: depth(),
             },
         );
     }
@@ -700,7 +721,10 @@ impl Casters {
                             .or_default()
                             .extend_from_slice(triangle);
                     } else if sky {
-                        bucket.sky.extend(triangle.iter().map(|vertex| vertex.position));
+                        let [a, b, c] = triangle.each_ref().map(|vertex| Vec3::from(vertex.position));
+                        let facing = (b - a).cross(c - a).dot(Vec3::from(triangle[0].normal));
+                        let order = if facing < 0.0 { [a, c, b] } else { [a, b, c] };
+                        bucket.sky.extend(order.map(|corner| corner.to_array()));
                     } else {
                         bucket.solid.extend(triangle.iter().map(|vertex| vertex.position));
                     }
@@ -1396,14 +1420,22 @@ impl LitState {
             bind_group_layouts: &[uniform_layout, texture_layout, &cut_layout],
             push_constant_ranges: &[],
         });
+        let sky_pass = |layout, fragment, compare, cull| {
+            sky_pipeline(device, layout, &shader, (fragment, compare, cull), &position_buffers)
+        };
         let sky_cut = SkyCut {
-            far: depth_pipeline(
-                device,
-                &solid_layout,
-                &shader,
-                ("vs_shadow_solid", None, wgpu::CompareFunction::Greater),
-                &position_buffers,
-                SHADOW_FORMAT,
+            entry: sky_pass(&solid_layout, None, wgpu::CompareFunction::Less, wgpu::Face::Front),
+            exit: sky_pass(
+                &cut_pipeline_layout,
+                Some("fs_sky_beyond"),
+                wgpu::CompareFunction::Less,
+                wgpu::Face::Back,
+            ),
+            far: sky_pass(
+                &cut_pipeline_layout,
+                Some("fs_sky_before"),
+                wgpu::CompareFunction::Greater,
+                wgpu::Face::Front,
             ),
             casters: CasterPipelines {
                 solid: depth_pipeline(
@@ -4247,25 +4279,36 @@ fn draw_layer(
     };
     let cut = cut.filter(|_| !sky_chunks.is_empty());
     if let (Some((sky_cut, target)), Some(all)) = (cut, casters.0) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("mallet sky cut"),
-            color_attachments: &[],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &target.view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Store,
+        let passes = [
+            (&target.entry, &sky_cut.entry, None, 1.0),
+            (&target.exit, &sky_cut.exit, Some(&target.entry), 1.0),
+            (&target.cut, &sky_cut.far, Some(&target.exit), 0.0),
+        ];
+        for (depth, pipeline, reads, clear) in passes {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mallet sky cut"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth.view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
                 }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        pass.set_bind_group(0, &layer.group, &[]);
-        pass.set_pipeline(&sky_cut.far);
-        pass.set_vertex_buffer(0, all.positions.slice(..));
-        for chunk in &sky_chunks {
-            pass.draw(chunk.sky.clone(), 0..1);
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_bind_group(0, &layer.group, &[]);
+            if let Some(reads) = reads {
+                pass.set_bind_group(1, &renderer.texture_for(WHITE_KEY).bind_group, &[]);
+                pass.set_bind_group(2, &reads.group, &[]);
+            }
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, all.positions.slice(..));
+            for chunk in &sky_chunks {
+                pass.draw(chunk.sky.clone(), 0..1);
+            }
         }
     }
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -4286,7 +4329,7 @@ fn draw_layer(
     let pipelines = match cut {
         Some((sky_cut, target)) => {
             pass.set_bind_group(1, &renderer.texture_for(WHITE_KEY).bind_group, &[]);
-            pass.set_bind_group(2, &target.group, &[]);
+            pass.set_bind_group(2, &target.cut.group, &[]);
             &sky_cut.casters
         }
         None => pipelines,
@@ -4457,8 +4500,7 @@ fn volume(bounds: &Bounds) -> f64 {
 
 /// A depth-only pipeline for shadow maps, with a bias that keeps surfaces from shadowing
 /// themselves. Both sides of faces are drawn, so thin walls still block light. Without
-/// a fragment stage nothing is alpha-tested. Pipelines that keep the farthest depth,
-/// for the sky faces of a [`SkyCut`], have no bias.
+/// a fragment stage nothing is alpha-tested.
 fn depth_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -4486,15 +4528,54 @@ fn depth_pipeline(
             depth_write_enabled: true,
             depth_compare: compare,
             stencil: wgpu::StencilState::default(),
-            bias: if compare == wgpu::CompareFunction::Greater {
-                wgpu::DepthBiasState::default()
-            } else {
-                wgpu::DepthBiasState {
-                    constant: 2,
-                    slope_scale: 2.0,
-                    clamp: 0.0,
-                }
+            bias: wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
             },
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: fragment.map(|entry| wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry),
+            targets: &[],
+            compilation_options: Default::default(),
+        }),
+        multiview: None,
+        cache: None,
+    })
+}
+
+/// A pipeline drawing sky faces into a depth texture of a [`SkyCut`]: without bias, and
+/// only the faces that `cull` leaves, which works because sky faces are wound the way
+/// they face. The fragment stage, if any, reads the previous pass's depth.
+fn sky_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    (fragment, compare, cull): (Option<&str>, wgpu::CompareFunction, wgpu::Face),
+    buffers: &[wgpu::VertexBufferLayout<'_>],
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("mallet sky cut"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_shadow_solid"),
+            buffers,
+            compilation_options: Default::default(),
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: Some(cull),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: SHADOW_FORMAT,
+            depth_write_enabled: true,
+            depth_compare: compare,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
         }),
         multisample: wgpu::MultisampleState::default(),
         fragment: fragment.map(|entry| wgpu::FragmentState {
