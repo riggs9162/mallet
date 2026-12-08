@@ -476,7 +476,8 @@ fn group_row(
         if let Some(color) = color {
             swatch(ui, color);
         }
-        ui.selectable_label(selected, label)
+        ui.add(egui::Button::new(label).selected(selected).frame(false).truncate())
+            .on_hover_text(label)
     })
     .inner
 }

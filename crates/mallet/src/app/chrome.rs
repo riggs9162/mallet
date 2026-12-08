@@ -20,6 +20,10 @@ const PALETTE_WIDTH: f32 = 46.0;
 const TEXTURE_PREVIEW_SIZE: f32 = 72.0;
 /// How far into the object panel its left edge can be grabbed to resize it, in points.
 const SIDE_EDGE_GRAB: f32 = 5.0;
+/// Width of the name column of the object panel's rows, in points.
+const FIELD_NAME_WIDTH: f32 = 54.0;
+/// How far the object panel's sections indent their contents, in points.
+const SECTION_INDENT: f32 = 6.0;
 const ACTIVE_TAB: Color32 = Color32::from_gray(58);
 const INACTIVE_TAB: Color32 = Color32::from_gray(36);
 
@@ -644,8 +648,7 @@ impl MalletApp {
     /// What the Block and Entity tools make, and the brush entity buttons.
     fn new_objects_section(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
         super::new_objects::primitive_row(ui, editor);
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Entity tool");
+        field_row(ui, "Entity", "The class the Entity tool places", |ui| {
             super::new_objects::entity_class_menu(ui, editor);
             lighting_menu(ui, editor);
         });
@@ -930,6 +933,7 @@ fn side_panel_edge(ui: &mut egui::Ui, editor: &mut Editor) {
 /// A section of the object panel under a header with an icon, open until it is folded
 /// away. `id` keeps each section's state apart from the others.
 fn side_section(ui: &mut egui::Ui, id: &str, glyph: &str, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
+    ui.spacing_mut().indent = SECTION_INDENT;
     egui::CollapsingHeader::new(RichText::new(format!("{glyph}  {title}")).strong())
         .id_salt(id)
         .default_open(true)
@@ -938,6 +942,27 @@ fn side_section(ui: &mut egui::Ui, id: &str, glyph: &str, title: &str, add_conte
             add_contents(ui);
         });
     ui.add_space(2.0);
+}
+
+/// A row of the object panel: a name in a column of its own on the left, shortened with an
+/// ellipsis when it does not fit, and the row's controls after it, wrapping as a group
+/// under one another when the panel is narrow.
+pub(super) fn field_row<R>(
+    ui: &mut egui::Ui,
+    name: &str,
+    hint: &str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.horizontal(|ui| {
+        let size = Vec2::new(FIELD_NAME_WIDTH, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_size(size);
+            ui.add(egui::Label::new(RichText::new(name).color(Color32::GRAY)).truncate())
+                .on_hover_text(hint);
+        });
+        ui.horizontal_wrapped(add_contents).inner
+    })
+    .inner
 }
 
 /// A label that shortens itself with an ellipsis when the panel is too narrow for it,
@@ -959,7 +984,7 @@ fn info_grid(ui: &mut egui::Ui, id: &str, rows: &[(&str, String)]) {
 
 /// The selection section: what clicks select, and the size and centre of what is selected.
 fn selection_section(ui: &mut egui::Ui, editor: &mut Editor) {
-    ui.horizontal_wrapped(|ui| {
+    field_row(ui, "Select", "What a click selects (Ctrl+W switches)", |ui| {
         for mode in PickMode::ALL {
             let button = egui::Button::new(mode.label()).selected(editor.pick_mode == mode);
             if ui.add(button).on_hover_text(mode.hint()).clicked() {
@@ -1060,9 +1085,8 @@ fn lighting_menu(ui: &mut egui::Ui, editor: &mut Editor) {
 /// and quick flips.
 fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
     let usable = !editor.selection.is_empty() && editor.tool == Tool::Select;
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Handles")
-            .on_hover_text("What the 2D handles do; click a selected object to switch");
+    let hint = "What the 2D handles do; click a selected object to switch";
+    field_row(ui, "Handles", hint, |ui| {
         for mode in [HandleMode::Scale, HandleMode::Rotate, HandleMode::Skew] {
             let button = egui::Button::new(mode.label()).selected(editor.overlay.handle_mode == mode);
             if ui.add_enabled(usable, button).clicked() {
@@ -1070,8 +1094,9 @@ fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
             }
         }
     });
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut editor.config.transform.gizmo, "Gizmo")
+    let hint = "The transform gizmo on the selection in the 3D view";
+    field_row(ui, "Gizmo", hint, |ui| {
+        ui.add(egui::Checkbox::without_text(&mut editor.config.transform.gizmo))
             .on_hover_text("Show the transform gizmo on the selection in the 3D view");
         for mode in GizmoMode::ALL {
             let selected = editor.config.transform.gizmo_mode == mode;
@@ -1085,16 +1110,16 @@ fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
     if usable {
         let pivot = editor.pivot();
         let placed = editor.overlay.pivot.is_some();
-        ui.horizontal(|ui| {
+        field_row(ui, "Pivot", "The point rotations turn around", |ui| {
             let reset = placed
                 && ui
                     .small_button("Reset")
                     .on_hover_text("Turn around the centre again")
                     .clicked();
-            let name = if placed { "Pivot" } else { "Pivot (centre)" };
+            let centre = if placed { "" } else { " (centre)" };
             fitted_label(
                 ui,
-                format!("{name} {} {} {}", short(pivot.x), short(pivot.y), short(pivot.z)),
+                format!("{} {} {}{centre}", short(pivot.x), short(pivot.y), short(pivot.z)),
             )
             .on_hover_text("Rotations turn around the pivot. Drag it in a 2D view with the rotate handles.");
             if reset {

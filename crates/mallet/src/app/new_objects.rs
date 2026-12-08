@@ -11,12 +11,11 @@ use crate::editor::{Editor, ENTITY_CLASSES};
 /// Most classes the class list shows at once; typing narrows it.
 const MAX_CLASS_ITEMS: usize = 400;
 
-/// The Block tool's row: the shape it makes and, for round shapes, how many faces they
+/// The Block tool's rows: the shape it makes and, for round shapes, how many faces they
 /// get around, as Hammer's Objects and Faces boxes.
 pub(super) fn primitive_row(ui: &mut egui::Ui, editor: &mut Editor) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Block tool")
-            .on_hover_text("The shape the Block tool makes: drag a box in a 2D view and press Enter");
+    let hint = "The shape the Block tool makes: drag a box in a 2D view and press Enter";
+    super::chrome::field_row(ui, "Block", hint, |ui| {
         egui::ComboBox::from_id_salt("block_shape")
             .selected_text(editor.block_shape.label())
             .width(82.0)
@@ -27,14 +26,14 @@ pub(super) fn primitive_row(ui: &mut egui::Ui, editor: &mut Editor) {
             })
             .response
             .on_hover_text("Objects: block, wedge, cylinder, spike, sphere, or an arch set up in its own dialog");
-        let round = editor.block_shape.uses_faces();
-        ui.add_enabled(round, egui::Label::new("Faces"));
-        ui.add_enabled(
-            round,
-            egui::DragValue::new(&mut editor.block_faces).range(MIN_SIDES..=MAX_SIDES),
-        )
-        .on_hover_text("How many sides cylinders, spikes and spheres get around");
     });
+    if editor.block_shape.uses_faces() {
+        let hint = "How many sides cylinders, spikes and spheres get around";
+        super::chrome::field_row(ui, "Faces", hint, |ui| {
+            ui.add(egui::DragValue::new(&mut editor.block_faces).range(MIN_SIDES..=MAX_SIDES))
+                .on_hover_text(hint);
+        });
+    }
 }
 
 /// A drop-down beside the class field listing every point class of the game's FGD, or a

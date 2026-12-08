@@ -87,8 +87,8 @@ impl MalletApp {
 /// the button clicked.
 pub(super) fn brush_entity_buttons(ui: &mut egui::Ui, editor: &Editor, keymap: &crate::keymap::KeyMap) -> Option<Action> {
     let mut chosen = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Move selected");
+    let hint = "Move the selected brushes into an entity, or back into the world";
+    super::chrome::field_row(ui, "Brushes", hint, |ui| {
         let usable = !editor.selection.is_empty();
         let tie = format!(
             "Tie the selected brushes to an entity, such as func_detail or func_door ({})",
