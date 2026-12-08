@@ -31,8 +31,10 @@ use super::{Editor, MoveOptions, SelectMode};
 mod ao;
 mod atlas;
 use crate::config::ToolKind;
-use crate::gltf_export::{add_face, add_model, drawn_geometry, material_name, textured, Primitive, Space};
-use crate::scene::{entity_transform, model_key, Owner, WireMesh};
+use crate::gltf_export::{
+    add_face, add_model, decals_on, drawn_geometry, lifted, material_name, textured, Primitive, Space, DECAL_LIFT,
+};
+use crate::scene::{entity_transform, model_key, Owner, SceneFace, WireMesh};
 
 /// The VisGroup the geometry a model was made from is kept in.
 pub const PROPPER_VISGROUP: &str = "Propper";
@@ -64,6 +66,12 @@ const BLEND_KEYS: [&str; 6] = [
 /// The most vertices one mesh file of a model holds; the compiler takes no more than
 /// 65,536 a mesh, so a larger model is split over several.
 const MAX_MESH_VERTICES: usize = 60_000;
+
+/// The longest side, in pixels, of a decal's texture written out for a model.
+const MAX_DECAL_SIDE: u32 = 1024;
+
+/// The most triangles a model has after subdividing; past it the edges are left longer.
+const MAX_SUBDIVIDED: usize = 200_000;
 
 /// The most levels of detail a combined model keeps.
 const MAX_LODS: usize = 6;
@@ -184,6 +192,14 @@ pub struct PropperOptions {
     /// The prop data a physics prop is based on, such as `Wooden.Medium`; blank picks one
     /// by the surface property.
     pub prop_data: String,
+    /// Bake the overlays and decals that lie on the model's brushes into it, selected or
+    /// not.
+    pub bake_decals: bool,
+    /// Split the model's triangles until no edge is longer than `subdivide_size`, so large
+    /// faces get enough vertices for per-vertex lighting and small ones stay as they are.
+    pub subdivide: bool,
+    /// The longest edge, in units, a triangle keeps when subdividing.
+    pub subdivide_size: f64,
 }
 
 /// The pixel format of an atlas texture.
@@ -284,6 +300,9 @@ impl Default for PropperOptions {
             ao_opacity: 0.8,
             ao_texture: false,
             prop_data: String::new(),
+            bake_decals: true,
+            subdivide: false,
+            subdivide_size: 64.0,
         }
     }
 }
@@ -599,9 +618,12 @@ impl Editor {
                     names.insert(material.clone(), short.clone());
                     continue;
                 }
-                let brush_material = source.brush_materials.contains(material);
+                let kind = (
+                    source.brush_materials.contains(material),
+                    source.decal_materials.contains(material),
+                );
                 let (directory, short) =
-                    self.model_material(material, brush_material, options, &material_dir, &loader, &game_dir, &mut notes)?;
+                    self.model_material(material, kind, options, &material_dir, &loader, &game_dir, &mut notes)?;
                 if !directories.contains(&directory) {
                     directories.push(directory);
                 }
@@ -636,7 +658,7 @@ impl Editor {
                             continue;
                         };
                         let (directory, short) =
-                            self.model_material(&to, false, options, &material_dir, &loader, &game_dir, &mut notes)?;
+                            self.model_material(&to, (false, false), options, &material_dir, &loader, &game_dir, &mut notes)?;
                         if !directories.contains(&directory) {
                             directories.push(directory);
                         }
@@ -650,6 +672,27 @@ impl Editor {
                 if atlas_material.is_none() && !from.is_empty() && !names.contains_key(&from) {
                     notes.push(format!("{name} does not use {from}, so no skin replaces it."));
                 }
+            }
+            if options.subdivide {
+                let before: usize = source.primitives.values().map(|primitive| primitive.indices.len() / 3).sum();
+                let mut longest = options.subdivide_size.max(1.0) as f32;
+                let split = loop {
+                    let split: BTreeMap<String, Primitive> = source
+                        .primitives
+                        .iter()
+                        .map(|(material, primitive)| (material.clone(), subdivided(primitive, longest)))
+                        .collect();
+                    let triangles: usize = split.values().map(|primitive| primitive.indices.len() / 3).sum();
+                    if triangles <= MAX_SUBDIVIDED.max(before) {
+                        break split;
+                    }
+                    longest *= 1.5;
+                };
+                let after: usize = split.values().map(|primitive| primitive.indices.len() / 3).sum();
+                source.primitives = split;
+                notes.push(format!(
+                    "{name} was subdivided from {before} to {after} triangles, with no edge longer than {longest:.0} units."
+                ));
             }
             let chunks = reference_smds(&source.primitives, &names);
             let references: Vec<String> = match chunks.len() {
@@ -748,7 +791,7 @@ impl Editor {
                 model: format!("models/{name}.mdl"),
                 origin: source.origin,
                 angles: source.angles.clone(),
-                owners: unit.owners.clone(),
+                owners: unit.owners.iter().chain(&source.decal_owners).copied().collect(),
                 triangles: source
                     .primitives
                     .values()
@@ -1112,6 +1155,9 @@ impl Editor {
         let mut primitives: BTreeMap<String, Primitive> = BTreeMap::new();
         let mut areas: HashMap<String, f64> = HashMap::new();
         let mut brush_materials = BTreeSet::new();
+        let mut decal_materials = BTreeSet::new();
+        let mut decal_owners = Vec::new();
+        let mut targets: Vec<&SceneFace> = Vec::new();
         for mesh in self.owned_meshes(&unit.owners) {
             if self.mesh_model(mesh).is_some() {
                 continue;
@@ -1125,7 +1171,19 @@ impl Editor {
                 *areas.entry(name.clone()).or_default() += polygon_area(&face.vertices);
                 add_face(primitives.entry(name.clone()).or_default(), face, look, space);
                 brush_materials.insert(name);
+                targets.push(face);
             }
+        }
+        if options.bake_decals {
+            let found = decals_on(&self.scene.meshes, &targets);
+            for piece in &found.pieces {
+                let name = material_name(piece.face.material.as_deref().unwrap_or_default());
+                let look = looks.entry(name.clone()).or_insert_with(|| model_look(loader, &name));
+                add_face(primitives.entry(name.clone()).or_default(), &lifted(piece.face, DECAL_LIFT), look, space);
+                brush_materials.insert(name.clone());
+                decal_materials.insert(name);
+            }
+            decal_owners = found.whole;
         }
         if options.smoothing > 0.0 {
             smooth_normals(&mut primitives, options.smoothing);
@@ -1224,6 +1282,8 @@ impl Editor {
         Ok(Source {
             primitives,
             brush_materials,
+            decal_materials,
+            decal_owners,
             pieces,
             origin,
             angles: angles.map_or_else(|| "0 0 0".to_owned(), format_vec3),
@@ -1317,7 +1377,7 @@ impl Editor {
     fn model_material(
         &self,
         material: &str,
-        brush_material: bool,
+        (brush_material, decal): (bool, bool),
         options: &PropperOptions,
         material_dir: &str,
         loader: &MaterialLoader,
@@ -1334,20 +1394,48 @@ impl Editor {
         if !brush_material && !lightmapped(&block) {
             return Ok((own_directory.to_owned(), short.to_owned()));
         }
-        let changed = convert_material(&mut block, options);
-        let (directory, short) = if options.relocate_materials {
+        let mut changed = convert_material(&mut block, options);
+        let relocate = options.relocate_materials || decal;
+        if decal {
+            changed = true;
+            if block.name.eq_ignore_ascii_case("decalmodulate") {
+                let texture = loader.load_small(material, MAX_DECAL_SIDE).texture;
+                if let Some(image) = texture {
+                    let short = format!("{}_decal", material.replace('/', "_"));
+                    let folder = game_dir.join("materials").join(material_dir);
+                    let path = folder.join(format!("{short}.vtf"));
+                    let writing = |error: std::io::Error| format!("could not write {}: {error}", path.display());
+                    fs::create_dir_all(&folder).map_err(writing)?;
+                    let pixels = vtf::encode(image.pixel_width, image.pixel_height, &image.rgba, WriteFormat::Dxt5);
+                    fs::write(&path, pixels).map_err(writing)?;
+                    block.items.retain(|item| !matches!(item, Item::Pair(pair) if pair.key.eq_ignore_ascii_case("$basetexture")));
+                    block.push_pair("$basetexture", format!("{material_dir}/{short}"));
+                }
+            }
+            if !block.name.eq_ignore_ascii_case("unlitgeneric") {
+                block.name = "VertexLitGeneric".to_owned();
+            }
+            block.items.retain(|item| {
+                !matches!(item, Item::Pair(pair) if ["$decalscale", "$modelmaterial", "$decal", "$vertexcolor", "$vertexalpha"].iter().any(|key| pair.key.eq_ignore_ascii_case(key)))
+            });
+            block.push_pair("$decal", "1");
+            if block.get("$translucent").is_none() && block.get("$alphatest").is_none() {
+                block.push_pair("$translucent", "1");
+            }
+        }
+        let (directory, short) = if relocate {
             let flat = material.replace('/', "_");
             (material_dir.to_owned(), flat)
         } else {
             (own_directory.to_owned(), short.to_owned())
         };
-        if options.relocate_materials || changed {
+        if relocate || changed {
             let path = game_dir.join("materials").join(&directory).join(format!("{short}.vmt"));
             let writing = |error: std::io::Error| format!("could not write {}: {error}", path.display());
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(writing)?;
             }
-            if !options.relocate_materials {
+            if !relocate {
                 let backup = path.with_extension("vmt.before_propper");
                 if path.is_file() && !backup.exists() {
                     fs::copy(&path, &backup).map_err(writing)?;
@@ -1369,6 +1457,11 @@ struct Source {
     primitives: BTreeMap<String, Primitive>,
     /// The materials that came from brush faces, which need a version for models.
     brush_materials: BTreeSet<String>,
+    /// Those of them that are overlays' and decals', which are drawn over the faces.
+    decal_materials: BTreeSet<String>,
+    /// The overlays and decals that lie on the model's brushes with all they show, and so
+    /// go where the brushes go once the model takes their place.
+    decal_owners: Vec<Owner>,
     pieces: Vec<Piece>,
     /// The model's origin in the map.
     origin: DVec3,
@@ -1574,6 +1667,75 @@ fn convert_material(block: &mut Block, options: &PropperOptions) -> bool {
         !(key.starts_with('%') || options.remove_bump && bump || renamed && blend)
     });
     *block != before
+}
+
+/// A mesh with every triangle split in two across its longest edge, again and again,
+/// until no edge is longer than `longest`. An edge is always cut at its middle, whichever
+/// triangle it is cut for, so neighbours stay joined without gaps; small triangles are
+/// left as they are. Positions, normals and texture coordinates are carried along the
+/// edges, and corners that end up alike are shared.
+fn subdivided(primitive: &Primitive, longest: f32) -> Primitive {
+    type Corner = ([f32; 3], [f32; 3], [f32; 2]);
+    let limit = longest * longest;
+    let corner = |index: u32| -> Corner {
+        let index = index as usize;
+        (primitive.positions[index], primitive.normals[index], primitive.uvs[index])
+    };
+    let length = |a: &Corner, b: &Corner| glam::Vec3::from_array(a.0).distance_squared(glam::Vec3::from_array(b.0));
+    let between = |a: &Corner, b: &Corner| -> Corner {
+        let position = (glam::Vec3::from_array(a.0) + glam::Vec3::from_array(b.0)) * 0.5;
+        let own = glam::Vec3::from_array(a.1);
+        let normal = (own + glam::Vec3::from_array(b.1)).normalize_or(own);
+        let uv = [(a.2[0] + b.2[0]) * 0.5, (a.2[1] + b.2[1]) * 0.5];
+        (position.to_array(), normal.to_array(), uv)
+    };
+    let mut out = Primitive::default();
+    let mut shared: HashMap<[u32; 8], u32> = HashMap::new();
+    let mut emit = |out: &mut Primitive, corner: &Corner| {
+        let key = [
+            corner.0[0].to_bits(),
+            corner.0[1].to_bits(),
+            corner.0[2].to_bits(),
+            corner.1[0].to_bits(),
+            corner.1[1].to_bits(),
+            corner.1[2].to_bits(),
+            corner.2[0].to_bits(),
+            corner.2[1].to_bits(),
+        ];
+        let index = *shared.entry(key).or_insert_with(|| {
+            out.positions.push(corner.0);
+            out.normals.push(corner.1);
+            out.uvs.push(corner.2);
+            (out.positions.len() - 1) as u32
+        });
+        out.indices.push(index);
+    };
+    let mut waiting: Vec<[Corner; 3]> = primitive
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|triangle| triangle.map(corner))
+        .collect();
+    while let Some([a, b, c]) = waiting.pop() {
+        let lengths = [length(&a, &b), length(&b, &c), length(&c, &a)];
+        let widest = (0..3).max_by(|x, y| lengths[*x].total_cmp(&lengths[*y])).unwrap_or(0);
+        if lengths[widest] <= limit || !lengths[widest].is_finite() {
+            for corner in [&a, &b, &c] {
+                emit(&mut out, corner);
+            }
+            continue;
+        }
+        let (from, to, across) = match widest {
+            0 => (a, b, c),
+            1 => (b, c, a),
+            _ => (c, a, b),
+        };
+        let middle = between(&from, &to);
+        waiting.push([from, middle, across]);
+        waiting.push([middle, to, across]);
+    }
+    out
 }
 
 /// The reference mesh as SMD files: one bone at the origin and every triangle under its

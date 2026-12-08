@@ -11,7 +11,7 @@
 //! Mallet looks for newer releases and can install one in place of itself; see `update`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 mod app;
 mod autosave;

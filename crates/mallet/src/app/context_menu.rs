@@ -129,6 +129,8 @@ impl MalletApp {
                 }
                 ui.separator();
                 ui.checkbox(&mut export_options.textures, "Include textures");
+                ui.checkbox(&mut export_options.decals, "Include overlays and decals")
+                    .on_hover_text("Takes along the overlays and decals that lie on the exported brushes, without selecting them.");
                 ui.checkbox(&mut export_options.metres, "Scale to metres")
                     .on_hover_text("Sixteen units to the foot, as in the game. Off keeps one unit as one unit.");
                 ui.separator();

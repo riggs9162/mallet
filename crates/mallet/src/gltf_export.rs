@@ -6,7 +6,7 @@
 //! Source's Z-up space is turned to glTF's Y-up, which keeps every triangle facing the way
 //! it did.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -18,7 +18,7 @@ use mallet_vmf::TexAxis;
 use serde_json::{json, Value};
 
 use crate::editor::Editor;
-use crate::scene::{SceneFace, WireMesh};
+use crate::scene::{Owner, SceneFace, WireMesh};
 
 /// Metres in one Source unit: sixteen units to the foot.
 const UNIT_METRES: f64 = 0.01905;
@@ -29,6 +29,17 @@ const MAX_TEXTURE_SIDE: u32 = 1024;
 /// The texture size faces of a material without a texture are measured against, as the
 /// 3D view does.
 const MISSING_TEXTURE_SIZE: f64 = 128.0;
+
+/// How far, in units, an overlay's or decal's piece is lifted off its face in a model, so
+/// the two do not flicker through each other.
+pub(crate) const DECAL_LIFT: f64 = 0.1;
+
+/// How closely a piece's normal has to match a face's to lie on it.
+const DECAL_FACING: f64 = 0.999;
+
+/// How far, in units, a piece may be off a face's plane or past its edge and still lie on
+/// it.
+const DECAL_DEPTH: f64 = 0.5;
 
 const ARRAY_BUFFER: u32 = 34962;
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
@@ -68,6 +79,9 @@ pub struct GltfOptions {
     pub metres: bool,
     /// Where the model's origin is.
     pub origin: GltfOrigin,
+    /// Take along the overlays and decals that lie on the exported brushes, selected or
+    /// not.
+    pub decals: bool,
 }
 
 impl Default for GltfOptions {
@@ -76,6 +90,7 @@ impl Default for GltfOptions {
             textures: true,
             metres: true,
             origin: GltfOrigin::Center,
+            decals: true,
         }
     }
 }
@@ -230,6 +245,7 @@ impl Editor {
         let mut looks: BTreeMap<String, Material> = BTreeMap::new();
         let mut primitives: BTreeMap<String, Primitive> = BTreeMap::new();
         let mut objects = 0;
+        let mut targets: Vec<&SceneFace> = Vec::new();
         for mesh in self.scene.meshes.iter().filter(|mesh| exportable(mesh)) {
             let before: usize = primitives.values().map(|primitive| primitive.indices.len()).sum();
             let mut look = |name: &str| {
@@ -249,10 +265,24 @@ impl Editor {
                     let name = material_name(face.material.as_deref().unwrap_or_default());
                     let material = look(&name);
                     add_face(primitives.entry(name).or_default(), face, &material, space);
+                    targets.push(face);
                 }
             }
             let after: usize = primitives.values().map(|primitive| primitive.indices.len()).sum();
             objects += usize::from(after > before);
+        }
+        let mut pictures: BTreeSet<String> = BTreeSet::new();
+        if options.decals {
+            for piece in decals_on(&self.scene.meshes, &targets).pieces {
+                let name = material_name(piece.face.material.as_deref().unwrap_or_default());
+                let material = looks.entry(name.clone()).or_insert_with(|| match &loader {
+                    Some(loader) if options.textures => loader.load_small(&name, MAX_TEXTURE_SIDE),
+                    Some(loader) => loader.measure(&name),
+                    None => Material::missing(),
+                });
+                add_face(primitives.entry(name.clone()).or_default(), &lifted(piece.face, DECAL_LIFT), material, space);
+                pictures.insert(name);
+            }
         }
         primitives.retain(|_, primitive| !primitive.indices.is_empty());
         if primitives.is_empty() {
@@ -269,7 +299,7 @@ impl Editor {
         let name = path
             .file_stem()
             .map_or_else(|| "selection".to_owned(), |stem| stem.to_string_lossy().into_owned());
-        let summary = write_gltf(path, &name, binary, &primitives, &looks, objects)?;
+        let summary = write_gltf(path, &name, binary, &primitives, &looks, &pictures, objects)?;
         let noun = if summary.triangles == 1 { "triangle" } else { "triangles" };
         self.message = format!("Exported {} {noun} to {}", summary.triangles, path.display());
         Ok(summary)
@@ -333,11 +363,14 @@ pub(crate) fn add_face(primitive: &mut Primitive, face: &SceneFace, material: &M
     }
 }
 
-/// A point's texture coordinates on a brush face, as the game works them out.
+/// A point's texture coordinates on a brush face, as the game works them out. The axes of
+/// an overlay's or decal's piece run from 0 to 1 across its picture already.
 pub(crate) fn face_uv(face: &SceneFace, material: &Material, point: DVec3) -> [f32; 2] {
-    let size = material
-        .size
-        .map_or([MISSING_TEXTURE_SIZE; 2], |[width, height]| [f64::from(width.max(1)), f64::from(height.max(1))]);
+    let size = match material.size {
+        _ if face.decal => [1.0; 2],
+        Some([width, height]) => [f64::from(width.max(1)), f64::from(height.max(1))],
+        None => [MISSING_TEXTURE_SIZE; 2],
+    };
     let coordinate = |axis: &TexAxis, size: f64| {
         let scale = if axis.scale == 0.0 { 1.0 } else { axis.scale };
         ((point.dot(axis.axis) / scale + axis.offset) / size) as f32
@@ -345,6 +378,78 @@ pub(crate) fn face_uv(face: &SceneFace, material: &Material, point: DVec3) -> [f
     material
         .base_transform
         .apply([coordinate(&face.uaxis, size[0]), coordinate(&face.vaxis, size[1])])
+}
+
+/// The pieces of overlays and decals that lie on some faces, and the entities that lie on
+/// them with every piece they have.
+pub(crate) struct DecalsOn<'a> {
+    pub pieces: Vec<DecalPiece<'a>>,
+    pub whole: Vec<Owner>,
+}
+
+/// A piece of an overlay or decal on a brush face.
+pub(crate) struct DecalPiece<'a> {
+    pub face: &'a SceneFace,
+    /// The number, among the faces looked on, of the one the piece lies on.
+    pub target: usize,
+}
+
+/// Finds the pieces of the scene's overlays and decals that lie on `targets`: in the plane
+/// of a flat face, facing as it does, with their middle inside it. This goes by where the
+/// pieces are, so it does not matter which faces an overlay lists.
+pub(crate) fn decals_on<'a>(meshes: &'a [WireMesh], targets: &[&SceneFace]) -> DecalsOn<'a> {
+    let on = |piece: &SceneFace| {
+        let middle = piece.vertices.iter().sum::<DVec3>() / piece.vertices.len().max(1) as f64;
+        targets.iter().position(|target| {
+            let Some(first) = target.vertices.first() else {
+                return false;
+            };
+            target.displacement.is_none()
+                && target.normal.dot(piece.normal) > DECAL_FACING
+                && (middle - *first).dot(target.normal).abs() < DECAL_DEPTH
+                && inside(&target.vertices, target.normal, middle)
+        })
+    };
+    let mut found = DecalsOn {
+        pieces: Vec::new(),
+        whole: Vec::new(),
+    };
+    for mesh in meshes.iter().filter(|mesh| mesh.decal && !mesh.faces.is_empty()) {
+        let before = found.pieces.len();
+        for face in &mesh.faces {
+            if let Some(target) = on(face) {
+                found.pieces.push(DecalPiece { face, target });
+            }
+        }
+        if found.pieces.len() - before == mesh.faces.len() {
+            found.whole.extend(mesh.owner);
+        }
+    }
+    found
+}
+
+/// Whether a point in a convex polygon's plane lies inside it, or just on its edge.
+fn inside(polygon: &[DVec3], normal: DVec3, point: DVec3) -> bool {
+    let sides = (0..polygon.len()).map(|index| {
+        let (a, b) = (polygon[index], polygon[(index + 1) % polygon.len()]);
+        (b - a).cross(point - a).dot(normal)
+    });
+    let (mut left, mut right) = (false, false);
+    for side in sides {
+        left |= side > DECAL_DEPTH;
+        right |= side < -DECAL_DEPTH;
+    }
+    !(left && right)
+}
+
+/// A face moved `by` units along its normal, as a decal's piece is to stand clear of the
+/// face it lies on.
+pub(crate) fn lifted(face: &SceneFace, by: f64) -> SceneFace {
+    let mut face = face.clone();
+    for vertex in &mut face.vertices {
+        *vertex += face.normal * by;
+    }
+    face
 }
 
 /// Adds a displacement's surface: each vertex shaded by its own normal and textured from
@@ -430,6 +535,7 @@ fn write_gltf(
     binary: bool,
     primitives: &BTreeMap<String, Primitive>,
     looks: &BTreeMap<String, Material>,
+    pictures: &BTreeSet<String>,
     objects: usize,
 ) -> Result<GltfSummary, String> {
     let failed = |error: std::io::Error| format!("could not write {}: {error}", path.display());
@@ -474,6 +580,7 @@ fn write_gltf(
         }
         let mut entry = json!({ "name": material, "pbrMetallicRoughness": surface });
         match alpha {
+            AlphaMode::Opaque if pictures.contains(material) => entry["alphaMode"] = json!("BLEND"),
             AlphaMode::Opaque => {}
             AlphaMode::Test(reference) => {
                 entry["alphaMode"] = json!("MASK");

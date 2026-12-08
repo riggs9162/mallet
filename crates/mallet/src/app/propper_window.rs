@@ -376,6 +376,8 @@ fn toggles(ui: &mut egui::Ui, options: &mut PropperOptions) {
             .on_hover_text("Keeps each brush as its own collision piece. Off wraps one hull around everything.");
         left.checkbox(&mut options.remove_bad_faces, "Remove bad collision faces")
             .on_hover_text("Has the compiler drop tiny and thin collision faces ($remove2d).");
+        left.checkbox(&mut options.bake_decals, "Bake overlays and decals")
+            .on_hover_text("Bakes the overlays and decals lying on the model's brushes into it, without selecting them: painted into the atlas, or drawn just above the faces without one. Those that lie on these brushes alone go where the brushes go afterwards.");
         left.checkbox(&mut options.displacement_collision, "Collision for displacements")
             .on_hover_text("Gives each displacement a few convex collision pieces. Keep it off for large terrain.");
         right
@@ -387,6 +389,16 @@ fn toggles(ui: &mut egui::Ui, options: &mut PropperOptions) {
         right
             .add_enabled(options.create_entity, egui::Checkbox::new(&mut options.move_to_visgroup, move_label))
             .on_hover_text("Keeps the selection in a hidden VisGroup once the model has taken its place. Off deletes it.");
+        right
+            .horizontal(|ui| {
+                ui.checkbox(&mut options.subdivide, "Subdivide, longest edge");
+                ui.add_enabled(
+                    options.subdivide,
+                    egui::DragValue::new(&mut options.subdivide_size).speed(1.0).range(4.0..=4096.0),
+                );
+            })
+            .response
+            .on_hover_text("Splits triangles until no edge is longer than this many units. Large faces get the vertices that per-vertex lighting needs, small faces stay as they are. Smaller is smoother and heavier.");
         right
             .checkbox(&mut options.keep_lods, "Keep levels of detail")
             .on_hover_text("Gives the model the simpler far-away versions of the props that go into it, each at the distance its prop switched at.");

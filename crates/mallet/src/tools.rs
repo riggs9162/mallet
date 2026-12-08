@@ -347,6 +347,9 @@ fn editor_definitions() -> Value {
                 "cast_texture_shadows": { "type": "boolean" },
                 "displacement_collision": { "type": "boolean" },
                 "keep_lods": { "type": "boolean", "description": "Keep the levels of detail of the props that go into the model. Default true." },
+                "bake_decals": { "type": "boolean", "description": "Bake the overlays and decals lying on the model's brushes into it, selected or not: painted into the atlas, or drawn just above the faces without one. Default true." },
+                "subdivide": { "type": "boolean", "description": "Split triangles until no edge is longer than subdivide_size, so large faces get vertices for per-vertex lighting and small ones stay as they are." },
+                "subdivide_size": { "type": "number", "description": "The longest edge kept, in units; default 64." },
                 "atlas": { "type": "boolean", "description": "Bake every material of the model into one texture with texture coordinates of its own, so it takes one draw call and VRAD can light it with a lightmap. Leaves out levels of detail and skins." },
                 "atlas_width": { "type": "integer", "description": "A power of two; default 1024." },
                 "atlas_height": { "type": "integer", "description": "A power of two; default 1024." },
@@ -380,6 +383,7 @@ fn editor_definitions() -> Value {
              positions. Changes nothing in the map.",
             json!({
                 "origin": { "type": "string", "enum": ["center", "base", "map"] },
+                "decals": { "type": "boolean", "description": "Take along the overlays and decals lying on the exported brushes, selected or not. Default true." },
                 "path": { "type": "string", "description": "Absolute path of the file, ending .glb or .gltf." },
                 "textures": { "type": "boolean" },
                 "metres": { "type": "boolean" }
@@ -2363,6 +2367,11 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             flag("cast_texture_shadows", &mut options.cast_texture_shadows)?;
             flag("displacement_collision", &mut options.displacement_collision)?;
             flag("keep_lods", &mut options.keep_lods)?;
+            flag("bake_decals", &mut options.bake_decals)?;
+            flag("subdivide", &mut options.subdivide)?;
+            if let Some(size) = optional_number(args, "subdivide_size")? {
+                options.subdivide_size = size;
+            }
             flag("atlas", &mut options.atlas)?;
             flag("atlas_bilinear", &mut options.atlas_bilinear)?;
             flag("atlas_old_algorithm", &mut options.atlas_old_algorithm)?;
@@ -2459,6 +2468,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 textures: optional_flag(args, "textures")?.unwrap_or(defaults.textures),
                 metres: optional_flag(args, "metres")?.unwrap_or(defaults.metres),
                 origin: optional_string(args, "origin")?.map_or(Ok(defaults.origin), GltfOrigin::parse)?,
+                decals: optional_flag(args, "decals")?.unwrap_or(defaults.decals),
             };
             let summary = editor.export_selection_gltf(&path, options)?;
             Ok(ToolResult::json(&json!({

@@ -21,8 +21,8 @@ use mallet_vmf::displacement::Surface as Displacement;
 use super::ao::Tree;
 use super::{flat_material, model_look, smooth_normals, PropperOptions};
 use crate::editor::Editor;
-use crate::gltf_export::{add_face, add_model, material_name, textured, Primitive, Space};
-use crate::scene::Owner;
+use crate::gltf_export::{add_face, add_model, decals_on, face_uv, material_name, textured, Primitive, Space};
+use crate::scene::{Owner, SceneFace};
 
 /// The longest side, in pixels, of a texture the atlas is painted from.
 const MAX_SOURCE_SIDE: u32 = 2048;
@@ -71,6 +71,22 @@ pub(super) struct Atlas {
 struct Placed {
     pixels: [DVec2; 3],
     positions: [Vec3; 3],
+}
+
+impl Placed {
+    /// Where a point in the triangle's plane is in the atlas, in pixels: the triangle's
+    /// own mapping carried on past its edges, which holds for the whole flat face it is
+    /// part of.
+    fn pixel_of(&self, point: Vec3) -> DVec2 {
+        let [a, b, c] = self.positions;
+        let (first, second, to) = (b - a, c - a, point - a);
+        let (d00, d01, d11) = (first.dot(first), first.dot(second), second.dot(second));
+        let (d20, d21) = (to.dot(first), to.dot(second));
+        let scale = d00 * d11 - d01 * d01;
+        let along = f64::from((d11 * d20 - d01 * d21) / scale);
+        let across = f64::from((d00 * d21 - d01 * d20) / scale);
+        self.pixels[0] * (1.0 - along - across) + self.pixels[1] * along + self.pixels[2] * across
+    }
 }
 
 /// How ambient occlusion is baked onto an atlas.
@@ -244,6 +260,8 @@ struct Corner {
 struct Triangle {
     corners: [Corner; 3],
     material: usize,
+    /// The number of the brush face the triangle is part of, when it is.
+    face: Option<usize>,
 }
 
 /// Triangles that lie flat together.
@@ -402,7 +420,9 @@ fn parse_tint(text: &str) -> Option<[f32; 3]> {
 }
 
 /// A brush face's place in the primitive its material's faces were gathered into.
-struct FaceRange {
+struct FaceRange<'a> {
+    /// The face in the scene.
+    scene: &'a SceneFace,
     material: String,
     first_index: usize,
     index_count: usize,
@@ -443,6 +463,7 @@ impl Editor {
                 let (first_index, first_vertex) = (primitive.indices.len(), primitive.positions.len());
                 add_face(primitive, face, look, space);
                 faces.push(FaceRange {
+                    scene: face,
                     material: name,
                     first_index,
                     index_count: primitive.indices.len() - first_index,
@@ -467,7 +488,7 @@ impl Editor {
         };
         let mut charts: Vec<Chart> = Vec::new();
         let mut loose: Vec<Triangle> = Vec::new();
-        for face in &faces {
+        for (face_number, face) in faces.iter().enumerate() {
             let primitive = &brushes[&face.material];
             let alphas = face.displacement.as_ref().map(|surface| &surface.alphas);
             let blends = alphas.is_some_and(|alphas| alphas.iter().any(|alpha| *alpha > 0.0));
@@ -489,6 +510,7 @@ impl Editor {
                 .map(|triangle| Triangle {
                     corners: triangle.map(corner),
                     material,
+                    face: Some(face_number),
                 })
                 .collect();
             if options.atlas_old_algorithm {
@@ -531,6 +553,7 @@ impl Editor {
                         place: DVec2::ZERO,
                     }),
                     material,
+                    face: None,
                 });
             }
         }
@@ -547,16 +570,19 @@ impl Editor {
         let (spots, scale) = fit(&charts, width, height, padding)?;
         let mut canvas = Canvas::new(width as usize, height as usize);
         let mut primitive = Primitive::default();
-        let mut placed = Vec::new();
+        let mut placed: Vec<Placed> = Vec::new();
+        let mut anchors: HashMap<usize, usize> = HashMap::new();
         let texel = DVec2::new(1.0 / f64::from(width), 1.0 / f64::from(height));
         for (chart, spot) in charts.iter().zip(&spots) {
             for triangle in &chart.triangles {
                 let pixels = triangle.corners.map(|corner| spot.pixel((corner.place - chart.min) * scale));
                 canvas.paint(triangle, pixels, &paints[triangle.material], options.atlas_bilinear);
-                placed.push(Placed {
-                    pixels,
-                    positions: triangle.corners.map(|corner| Vec3::from_array(corner.position)),
-                });
+                let positions = triangle.corners.map(|corner| Vec3::from_array(corner.position));
+                let flat = (positions[1] - positions[0]).cross(positions[2] - positions[0]).length_squared() < 1e-6;
+                if let Some(face) = triangle.face.filter(|_| !flat) {
+                    anchors.entry(face).or_insert(placed.len());
+                }
+                placed.push(Placed { pixels, positions });
                 for (corner, pixel) in triangle.corners.iter().zip(pixels) {
                     let uv = pixel * texel;
                     let index = primitive.positions.len() as u32;
@@ -564,6 +590,33 @@ impl Editor {
                     primitive.normals.push(corner.normal);
                     primitive.uvs.push([uv.x as f32, uv.y as f32]);
                     primitive.indices.push(index);
+                }
+            }
+        }
+        if options.bake_decals {
+            let targets: Vec<&SceneFace> = faces.iter().map(|face| face.scene).collect();
+            let mut pictures: HashMap<String, (Material, Paint)> = HashMap::new();
+            for piece in decals_on(&self.scene.meshes, &targets).pieces {
+                let Some(anchor) = anchors.get(&piece.target).map(|index| &placed[*index]) else {
+                    continue;
+                };
+                let name = material_name(piece.face.material.as_deref().unwrap_or_default());
+                let (look, paint) = pictures
+                    .entry(name.clone())
+                    .or_insert_with(|| (model_look(loader, &name), Paint::new(loader, &name, false)));
+                let corners: Vec<(DVec2, DVec2)> = piece
+                    .face
+                    .vertices
+                    .iter()
+                    .map(|vertex| {
+                        let uv = face_uv(piece.face, look, *vertex);
+                        let on_model = Vec3::from_array(space.point(*vertex));
+                        (anchor.pixel_of(on_model), DVec2::new(f64::from(uv[0]), f64::from(uv[1])))
+                    })
+                    .collect();
+                for index in 1..corners.len().saturating_sub(1) {
+                    let triangle = [corners[0], corners[index], corners[index + 1]];
+                    canvas.paint_over(triangle.map(|corner| corner.0), triangle.map(|corner| corner.1), paint, options.atlas_bilinear);
                 }
             }
         }
@@ -855,6 +908,50 @@ impl Canvas {
                 let blend: f64 = (0..3).map(|corner| f64::from(triangle.corners[corner].blend) * weights[corner]).sum();
                 self.colors[at] = paint.color([uv.x, uv.y], blend.clamp(0.0, 1.0) as f32, level, bilinear);
                 self.cover[at] = cover;
+            }
+        }
+    }
+
+    /// Paints an overlay's or decal's triangle over what is painted already, as much as its
+    /// picture's alpha covers. `pixels` are its corners in the atlas and `uvs` in its
+    /// picture. Texels no face has painted are left alone.
+    fn paint_over(&mut self, pixels: [DVec2; 3], uvs: [DVec2; 3], paint: &Paint, bilinear: bool) {
+        let [a, b, c] = pixels;
+        let area = (b - a).perp_dot(c - a);
+        if area.abs() < 1e-9 {
+            return;
+        }
+        let texels = ((uvs[1] - uvs[0]).perp_dot(uvs[2] - uvs[0]) * paint.size.x * paint.size.y).abs();
+        let shrink = paint.first.as_ref().map_or(1.0, |first| paint.size.x / first.levels[0].0 as f64);
+        let level = ((texels / area.abs()).sqrt() / shrink).log2().floor().max(0.0) as usize;
+        let lengths = [(c - b).length(), (a - c).length(), (b - a).length()];
+        let low = a.min(b).min(c) - DVec2::splat(1.0);
+        let high = a.max(b).max(c) + DVec2::splat(1.0);
+        for y in (low.y.floor().max(0.0) as usize)..(high.y.ceil().max(0.0) as usize).min(self.height) {
+            for x in (low.x.floor().max(0.0) as usize)..(high.x.ceil().max(0.0) as usize).min(self.width) {
+                let at = y * self.width + x;
+                if self.cover[at] == Cover::Empty {
+                    continue;
+                }
+                let point = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+                let edges = [(c - b).perp_dot(point - b), (a - c).perp_dot(point - c), (b - a).perp_dot(point - a)]
+                    .map(|edge| edge * area.signum());
+                let outside = (0..3)
+                    .map(|edge| -edges[edge] / lengths[edge].max(1e-9))
+                    .fold(f64::NEG_INFINITY, f64::max);
+                if outside > 0.5 {
+                    continue;
+                }
+                let weights = edges.map(|edge| edge / area.abs());
+                let uv = uvs[0] * weights[0] + uvs[1] * weights[1] + uvs[2] * weights[2];
+                let picture = paint.color([uv.x.clamp(0.0, 1.0), uv.y.clamp(0.0, 1.0)], 0.0, level, bilinear);
+                let covers = match paint.alpha {
+                    AlphaMode::Test(reference) => f32::from(u8::from(picture[3] / 255.0 >= reference)),
+                    _ => (picture[3] / 255.0).clamp(0.0, 1.0),
+                };
+                for channel in 0..3 {
+                    self.colors[at][channel] += (picture[channel] - self.colors[at][channel]) * covers;
+                }
             }
         }
     }
