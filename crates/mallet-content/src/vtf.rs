@@ -216,6 +216,9 @@ struct Header {
     frames: u64,
     /// Where the mip levels start, smallest first.
     start: u64,
+    /// The share of light the picture reflects in each colour, its pixels' average, as
+    /// VRAD reads it to bounce light.
+    reflectivity: [f32; 3],
 }
 
 impl Header {
@@ -230,6 +233,7 @@ impl Header {
             data.get(at..at + 4)
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         };
+        let read_f32 = |at: usize| read_u32(at).map(f32::from_bits);
         if data.get(0..4) != Some(b"VTF\0") {
             return Err("not a VTF file".to_owned());
         }
@@ -240,6 +244,11 @@ impl Header {
         let height = u32::from(read_u16(18).ok_or_else(truncated)?);
         let flags = read_u32(20).ok_or_else(truncated)?;
         let frames = u64::from(read_u16(24).ok_or_else(truncated)?.max(1));
+        let reflectivity = [32, 36, 40].map(|at| {
+            read_f32(at)
+                .filter(|value| value.is_finite())
+                .map_or(0.0, |value| value.clamp(0.0, 1.0))
+        });
         let format_id = read_u32(52).ok_or_else(truncated)? as i32;
         let mip_count = u32::from(*data.get(56).ok_or_else(truncated)?).max(1);
         let low_format_id = read_u32(57).ok_or_else(truncated)? as i32;
@@ -282,6 +291,7 @@ impl Header {
             copies: frames * faces * depth,
             frames,
             start,
+            reflectivity,
         })
     }
 
@@ -368,6 +378,12 @@ pub fn decode(data: &[u8], max_side: u32) -> Result<Image, String> {
 pub fn size(read: impl Fn(u64, u64) -> Option<Vec<u8>>) -> Result<[u32; 2], String> {
     let header = Header::read(&read)?;
     Ok([header.width, header.height])
+}
+
+/// The share of light a VTF's picture reflects in each colour, as its header gives it.
+/// `read` gives part of the file, as for [`load`].
+pub fn reflectivity(read: impl Fn(u64, u64) -> Option<Vec<u8>>) -> Result<[f32; 3], String> {
+    Ok(Header::read(&read)?.reflectivity)
 }
 
 /// Decodes the largest size of a VTF's picture whose sides are at most `max_side` pixels.

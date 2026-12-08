@@ -546,6 +546,10 @@ pub struct Material {
     /// An `UnlitTwoTexture` material with a `$texture2`: its base texture is multiplied
     /// by that second texture.
     pub two_textures: bool,
+    /// The share of light the material bounces in each colour: `$reflectivity`, or else
+    /// the average of its texture as the texture's header gives it. `None` when neither
+    /// was read.
+    pub reflectivity: Option<[f32; 3]>,
 }
 
 impl Material {
@@ -573,6 +577,7 @@ impl Material {
             motion: None,
             frame_rate: 0.0,
             two_textures: false,
+            reflectivity: None,
         }
     }
 }
@@ -658,6 +663,8 @@ struct Properties {
     blend_modulate: Option<String>,
     /// `$refracttint`, the colour a `Refract` material gives what is seen through it.
     refract_tint: Option<[f32; 3]>,
+    /// `$reflectivity`, the share of light the material bounces in each colour.
+    reflectivity: Option<[f32; 3]>,
     /// The proxies the editor runs.
     motion: Option<Arc<Motion>>,
     /// The frame rate of an `AnimatedTexture` proxy on `$basetexture`.
@@ -1111,6 +1118,7 @@ impl Properties {
             mod2x: flag("$mod2x"),
             blend_modulate: texture_key(block, "$blendmodulatetexture"),
             refract_tint: block.get("$refracttint").and_then(material_color),
+            reflectivity: block.get("$reflectivity").and_then(material_color),
             motion: Motion::read(block).map(Arc::new),
             frame_rate: animation_frame_rate(block),
             texture2: texture_key(block, "$texture2"),
@@ -1184,6 +1192,7 @@ impl Properties {
             mod2x: other.mod2x.or(self.mod2x),
             blend_modulate: other.blend_modulate.or(self.blend_modulate),
             refract_tint: other.refract_tint.or(self.refract_tint),
+            reflectivity: other.reflectivity.or(self.reflectivity),
             motion: other.motion.or(self.motion),
             frame_rate: other.frame_rate.or(self.frame_rate),
             texture2: other.texture2.or(self.texture2),
@@ -1371,6 +1380,7 @@ impl Properties {
             motion,
             frame_rate: self.frame_rate.filter(|_| !shows_tool_texture).unwrap_or(0.0).max(0.0),
             two_textures,
+            reflectivity: self.reflectivity,
         }
     }
 
@@ -1741,8 +1751,13 @@ impl MaterialLoader {
                     vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
                 })
         };
+        let reflectivity = properties.reflectivity.or_else(|| {
+            let file = self.texture_file(properties.texture.as_ref()?)?;
+            vtf::reflectivity(|start, length| file.read(start, length)).ok()
+        });
         let material = Material {
             size: mips.as_ref().map(|mips| [mips.width, mips.height]),
+            reflectivity,
             ..properties.material()
         };
         (material, mips)
