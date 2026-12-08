@@ -261,7 +261,9 @@ const SCREENSHOT_ROUNDS: usize = 600;
 /// changes; more are checked against a list of everything in it, read once.
 const FEW_OWNERS: usize = 4;
 /// Pixels between the four viewports.
-pub const VIEWPORT_GAP: f32 = 2.0;
+pub const VIEWPORT_GAP: f32 = 4.0;
+/// Smallest a viewport gets when the lines between the viewports are dragged, in points.
+pub const MIN_VIEWPORT_SIZE: f32 = 80.0;
 /// Viewport area assumed until the window has laid itself out.
 const DEFAULT_AREA: Vec2 = Vec2::new(1600.0, 950.0);
 const GAP_COLOR: Color32 = Color32::from_gray(30);
@@ -771,7 +773,7 @@ impl Default for Editor {
             logic_cache: Default::default(),
             walkable_triangles: None,
             last_block: DEFAULT_BLOCK,
-            viewport_rects: quad_rects(Rect::from_min_size(Pos2::ZERO, DEFAULT_AREA), VIEWPORT_GAP),
+            viewport_rects: quad_rects(Rect::from_min_size(Pos2::ZERO, DEFAULT_AREA), VIEWPORT_GAP, [0.5, 0.5]),
             pixels_per_point: 1.0,
             refit_on_layout: false,
             tabs: vec![None],
@@ -3026,10 +3028,10 @@ fn canvas_for(size: Vec2) -> Result<PixmapCanvas, String> {
     PixmapCanvas::new(size.x.round() as u32, size.y.round() as u32).ok_or_else(|| "the viewport has no area".to_owned())
 }
 
-/// Splits the area into Hammer's default layout: camera top-left, top view top-right,
-/// front view bottom-left and side view bottom-right.
-pub fn quad_rects(full: Rect, gap: f32) -> [Rect; 4] {
-    let mid = full.center();
+/// Splits the area into Hammer's four slots: top-left, top-right, bottom-left and
+/// bottom-right, meeting at the shares of its width and height in `split`.
+pub fn quad_rects(full: Rect, gap: f32, split: [f32; 2]) -> [Rect; 4] {
+    let mid = split_point(full, gap, split);
     let half = gap * 0.5;
     [
         Rect::from_min_max(full.min, Pos2::new(mid.x - half, mid.y - half)),
@@ -3037,6 +3039,21 @@ pub fn quad_rects(full: Rect, gap: f32) -> [Rect; 4] {
         Rect::from_min_max(Pos2::new(full.min.x, mid.y + half), Pos2::new(mid.x - half, full.max.y)),
         Rect::from_min_max(Pos2::new(mid.x + half, mid.y + half), full.max),
     ]
+}
+
+/// Where the four viewports of `full` meet for the shares in `split`, kept far enough from
+/// the edges that every viewport stays at least [`MIN_VIEWPORT_SIZE`] across when there
+/// is room for it.
+pub fn split_point(full: Rect, gap: f32, split: [f32; 2]) -> Pos2 {
+    let along = |min: f32, max: f32, share: f32| {
+        let margin = (MIN_VIEWPORT_SIZE + gap * 0.5).min((max - min) * 0.5);
+        let share = if share.is_finite() { share } else { 0.5 };
+        (min + (max - min) * share).clamp(min + margin, max - margin)
+    };
+    Pos2::new(
+        along(full.min.x, full.max.x, split[0]),
+        along(full.min.y, full.max.y, split[1]),
+    )
 }
 
 #[cfg(test)]

@@ -777,6 +777,11 @@ pub struct InterfaceOptions {
     /// Seconds a spin arrow has to be held before it starts repeating, so a short press
     /// takes a single step.
     pub spin_delay: f64,
+    /// Width of the object panel on the right, in points. Dragging its left edge sets it.
+    pub side_panel_width: f32,
+    /// Where the four viewports meet, as a share of the viewport area's width and height.
+    /// Dragging the lines between the viewports, or the point where they cross, sets it.
+    pub viewport_split: [f32; 2],
 }
 
 impl Default for InterfaceOptions {
@@ -787,11 +792,40 @@ impl Default for InterfaceOptions {
             festive: crate::festive::FestiveMode::default(),
             spin_repeat: 4.0,
             spin_delay: 0.5,
+            side_panel_width: DEFAULT_SIDE_PANEL_WIDTH,
+            viewport_split: [0.5, 0.5],
         }
     }
 }
 
+/// Width the object panel starts at, in points.
+pub const DEFAULT_SIDE_PANEL_WIDTH: f32 = 264.0;
+
+/// Narrowest and widest the object panel can be dragged, in points.
+pub const SIDE_PANEL_WIDTHS: std::ops::RangeInclusive<f32> = 200.0..=720.0;
+
 impl InterfaceOptions {
+    /// The object panel's width, kept within [`SIDE_PANEL_WIDTHS`].
+    pub fn side_width(&self) -> f32 {
+        if self.side_panel_width.is_finite() {
+            self.side_panel_width
+                .clamp(*SIDE_PANEL_WIDTHS.start(), *SIDE_PANEL_WIDTHS.end())
+        } else {
+            DEFAULT_SIDE_PANEL_WIDTH
+        }
+    }
+
+    /// Where the viewports meet, each share kept between 0.05 and 0.95.
+    pub fn split(&self) -> [f32; 2] {
+        self.viewport_split.map(|share| {
+            if share.is_finite() {
+                share.clamp(0.05, 0.95)
+            } else {
+                0.5
+            }
+        })
+    }
+
     /// The interface scale, kept between 0.5 and 3.
     pub fn zoom(&self) -> f32 {
         if self.scale.is_finite() {

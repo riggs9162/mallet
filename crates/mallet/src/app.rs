@@ -34,6 +34,7 @@ mod select_3d;
 mod sky_browser;
 mod instance_browser;
 mod sound_browser;
+mod splitters;
 mod soundscape_browser;
 mod texture_browser;
 mod texture_paint;
@@ -1229,7 +1230,7 @@ impl MalletApp {
 
     fn viewports(&mut self, ui: &mut egui::Ui, editor: &mut Editor, frame: &eframe::Frame) {
         let area = ui.available_rect_before_wrap();
-        let mut rects = editor::quad_rects(area, VIEWPORT_GAP);
+        let mut rects = editor::quad_rects(area, VIEWPORT_GAP, editor.config.interface.split());
         if let Some(slot) = editor.maximized {
             rects[slot] = area;
         }
@@ -1294,6 +1295,9 @@ impl MalletApp {
                 (None, None) => {}
             }
             viewport_menu(ui, slot, rect, editor);
+        }
+        if editor.maximized.is_none() {
+            splitters::viewport_splitters(ui, area, editor);
         }
         editor.timings.camera_ms = camera_ms;
         editor.timings.views_2d_ms = views_ms;
