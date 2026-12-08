@@ -2723,6 +2723,9 @@ impl eframe::App for MalletApp {
         if drawn.is_err() {
             crate::crash::stop(&mut editor);
         }
+        if editor.camera.mouse_look() {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
     }
 
     /// Mallet is shutting down correctly, so its marker goes and the next start has
