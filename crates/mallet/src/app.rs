@@ -3150,7 +3150,7 @@ fn viewport_menu(ui: &mut egui::Ui, slot: usize, rect: Rect, editor: &mut Editor
     });
     let label = Rect::from_min_size(rect.left_top() + egui::vec2(3.0, 2.0), egui::vec2(width + 8.0, 19.0));
     let response = ui
-        .interact(label, Id::new(("viewport_label", slot)), Sense::click())
+        .interact(label, Id::new(("viewport_label", slot)), Sense::click_and_drag())
         .on_hover_text("Change this viewport's type");
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -3193,7 +3193,7 @@ fn viewport_menu(ui: &mut egui::Ui, slot: usize, rect: Rect, editor: &mut Editor
 fn camera_button(ui: &mut egui::Ui, slot: usize, rect: Rect, beside: Rect, editor: &mut Editor) {
     let button = Rect::from_min_size(beside.right_top() + egui::vec2(2.0, 0.0), egui::vec2(20.0, 19.0));
     let response = ui
-        .interact(button, Id::new(("camera_button", slot)), Sense::click())
+        .interact(button, Id::new(("camera_button", slot)), Sense::click_and_drag())
         .on_hover_text("Camera settings");
     let painter = ui.painter_at(rect);
     if response.hovered() {
@@ -3245,7 +3245,7 @@ fn camera_button(ui: &mut egui::Ui, slot: usize, rect: Rect, beside: Rect, edito
 fn lighting_button(ui: &mut egui::Ui, slot: usize, rect: Rect, label: Rect, editor: &mut Editor) -> Rect {
     let button = Rect::from_min_size(label.right_top() + egui::vec2(2.0, 0.0), egui::vec2(20.0, 19.0));
     let response = ui
-        .interact(button, Id::new(("lighting_button", slot)), Sense::click())
+        .interact(button, Id::new(("lighting_button", slot)), Sense::click_and_drag())
         .on_hover_text("Lighting preview settings");
     let painter = ui.painter_at(rect);
     if response.hovered() {
