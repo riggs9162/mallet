@@ -1674,7 +1674,13 @@ impl MaterialLoader {
             .texture
             .as_ref()
             .and_then(|name| self.texture_file(name))
-            .and_then(|file| vtf::load(|start, length| file.read(start, length), max_side).ok());
+            .and_then(|file| vtf::load(|start, length| file.read(start, length), max_side).ok())
+            .map(|mut image| {
+                if properties.modulates() {
+                    modulate_to_blend(&mut image.rgba);
+                }
+                image
+            });
         Material {
             size: image.as_ref().map(|image| [image.width, image.height]),
             texture: image.map(Arc::new),
