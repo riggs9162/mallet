@@ -941,6 +941,34 @@ fn vs_shadow_model(input: ModelIn) -> ShadowOut {
     return out;
 }
 
+// The farthest sky faces from the light of a shadow map drawn for the sun or the sky
+// light, which come in through sky faces whatever lies behind them.
+@group(2) @binding(20) var sky_cut: texture_depth_2d;
+
+// Whether a caster lies nearer the light than the farthest sky face in its texel, so
+// light that came in through that sky passes it.
+fn behind_sky(position: vec4<f32>) -> bool {
+    return position.z < textureLoad(sky_cut, vec2<i32>(position.xy), 0);
+}
+
+@fragment
+fn fs_shadow_cut_solid(@builtin(position) position: vec4<f32>) {
+    if (behind_sky(position)) {
+        discard;
+    }
+}
+
+@fragment
+fn fs_shadow_cut(input: ShadowOut) {
+    if (behind_sky(input.clip)) {
+        discard;
+    }
+    let coverage = textureSample(face_texture, face_sampler, input.uv).a;
+    if (input.alpha > 0.0 && coverage < input.alpha) {
+        discard;
+    }
+}
+
 @fragment
 fn fs_shadow(input: ShadowOut) {
     let coverage = textureSample(face_texture, face_sampler, input.uv).a;

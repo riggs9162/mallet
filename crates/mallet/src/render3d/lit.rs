@@ -96,6 +96,9 @@ const BAKE_TILES: u32 = 96;
 /// The most lights baked into luxels in one frame.
 const BAKE_LIGHTS: usize = 48;
 /// How the rectangles of luxels a bake lights are laid out for the bake shader.
+/// Where the shader reads the farthest sky faces of a sky cut, in its own bind group 2.
+const SKY_CUT_BINDING: u32 = 20;
+
 const RECT_ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
 /// The six faces of a cube shadow map: the way each looks and its up direction, in the
 /// order the shader picks them: +X, -X, +Y, -Y, +Z, -Z.
@@ -565,6 +568,62 @@ struct Blockers {
     sky: bool,
 }
 
+/// Lets the sun and the sky light in through sky faces whatever lies behind them, as
+/// VRAD's rays do when the first face they hit is sky. A shadow map that does not stop at
+/// the sky is drawn in two passes: the sky faces farthest from the light into a depth
+/// texture of the map's size, then every caster but those nearer the light than that
+/// sky, such as the nodraw back of a sky brush. Texels without sky keep every caster.
+struct SkyCut {
+    layout: wgpu::BindGroupLayout,
+    far: wgpu::RenderPipeline,
+    casters: CasterPipelines,
+    targets: HashMap<u32, CutTarget>,
+}
+
+/// The depth texture of the farthest sky faces for shadow maps of one size.
+struct CutTarget {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    group: wgpu::BindGroup,
+}
+
+impl SkyCut {
+    /// Makes the depth texture for shadow maps `size` texels across, if there is none.
+    fn ensure(&mut self, device: &wgpu::Device, size: u32) {
+        if self.targets.contains_key(&size) {
+            return;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mallet sky cut"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: SHADOW_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mallet sky cut"),
+            layout: &self.layout,
+            entries: &[view_entry(SKY_CUT_BINDING, &view)],
+        });
+        self.targets.insert(
+            size,
+            CutTarget {
+                _texture: texture,
+                view,
+                group,
+            },
+        );
+    }
+}
+
 impl Casters {
     /// Sorts the map's opaque, sky and alpha-tested faces into chunks, by zone and by which
     /// cube the middle of each triangle falls in. Tool, translucent and entity box faces
@@ -1020,6 +1079,7 @@ pub(super) struct LitState {
     /// Draw shadow casters into full shadow maps, and into the small ones of the atlas.
     layer_casters: CasterPipelines,
     tile_casters: CasterPipelines,
+    sky_cut: SkyCut,
     /// Clears one tile of the atlas.
     tile_clear: wgpu::RenderPipeline,
     /// Start a bake of luxel lighting with sky light and sunlight, and add a batch of
@@ -1232,7 +1292,7 @@ impl LitState {
                 device,
                 &solid_layout,
                 &shader,
-                ("vs_shadow_solid", false),
+                ("vs_shadow_solid", None, wgpu::CompareFunction::Less),
                 &position_buffers,
                 format,
             ),
@@ -1240,7 +1300,7 @@ impl LitState {
                 device,
                 &shadow_layout,
                 &shader,
-                ("vs_shadow_face", true),
+                ("vs_shadow_face", Some("fs_shadow"), wgpu::CompareFunction::Less),
                 &face_buffers,
                 format,
             ),
@@ -1248,10 +1308,70 @@ impl LitState {
                 device,
                 &shadow_layout,
                 &shader,
-                ("vs_shadow_model", true),
+                ("vs_shadow_model", Some("fs_shadow"), wgpu::CompareFunction::Less),
                 &model_buffers,
                 format,
             ),
+        };
+        let cut_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mallet sky cut"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: SKY_CUT_BINDING,
+                visibility: fragment,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let cut_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mallet sky cut casters"),
+            bind_group_layouts: &[uniform_layout, texture_layout, &cut_layout],
+            push_constant_ranges: &[],
+        });
+        let sky_cut = SkyCut {
+            far: depth_pipeline(
+                device,
+                &solid_layout,
+                &shader,
+                ("vs_shadow_solid", None, wgpu::CompareFunction::Greater),
+                &position_buffers,
+                SHADOW_FORMAT,
+            ),
+            casters: CasterPipelines {
+                solid: depth_pipeline(
+                    device,
+                    &cut_pipeline_layout,
+                    &shader,
+                    (
+                        "vs_shadow_solid",
+                        Some("fs_shadow_cut_solid"),
+                        wgpu::CompareFunction::Less,
+                    ),
+                    &position_buffers,
+                    SHADOW_FORMAT,
+                ),
+                tested: depth_pipeline(
+                    device,
+                    &cut_pipeline_layout,
+                    &shader,
+                    ("vs_shadow_face", Some("fs_shadow_cut"), wgpu::CompareFunction::Less),
+                    &face_buffers,
+                    SHADOW_FORMAT,
+                ),
+                model: depth_pipeline(
+                    device,
+                    &cut_pipeline_layout,
+                    &shader,
+                    ("vs_shadow_model", Some("fs_shadow_cut"), wgpu::CompareFunction::Less),
+                    &model_buffers,
+                    SHADOW_FORMAT,
+                ),
+            },
+            layout: cut_layout,
+            targets: HashMap::new(),
         };
         let glow = glow_pipeline(device, &glow_layout, &shader);
         let rect_buffers = [wgpu::VertexBufferLayout {
@@ -1332,6 +1452,7 @@ impl LitState {
             translucent_model: models(Depth::Translucent),
             layer_casters: casters(SHADOW_FORMAT),
             tile_casters: casters(ATLAS_FORMAT),
+            sky_cut,
             tile_clear: clear_pipeline(device, &solid_layout, &shader),
             bake_sky,
             bake_lights,
@@ -1687,6 +1808,7 @@ impl LitState {
                         *matrix,
                         (casters, props),
                         Blockers { zone: None, sky: true },
+                        None,
                     );
                     self.local.layers[layer].content = Some(content);
                     drawn += 1;
@@ -1883,6 +2005,9 @@ impl LitState {
             );
             self.group = None;
         }
+        if !suns.is_empty() {
+            self.sky_cut.ensure(device, sun_size);
+        }
         let sun_base = matrices.len() as u32;
         matrices.resize(matrices.len() + self.suns.layers.len(), Mat4::IDENTITY);
         let mut sun_offsets = [0.0f32; 2];
@@ -1919,6 +2044,10 @@ impl LitState {
                             zone: Some(*zone),
                             sky: false,
                         },
+                        self.sky_cut
+                            .targets
+                            .get(&sun_size)
+                            .map(|target| (&self.sky_cut, target)),
                     );
                     self.suns.layers[layer].content = Some(content);
                     drawn += 1;
@@ -1943,6 +2072,9 @@ impl LitState {
                 "mallet sky shadows",
             );
             self.group = None;
+        }
+        if sky_count > 0 {
+            self.sky_cut.ensure(device, sky_size);
         }
         let sky_base = matrices.len() as u32;
         let directions = sky_directions(sky_count);
@@ -1977,6 +2109,10 @@ impl LitState {
                         zone: Some(Zone::Map),
                         sky: false,
                     },
+                    self.sky_cut
+                        .targets
+                        .get(&sky_size)
+                        .map(|target| (&self.sky_cut, target)),
                 );
                 self.sky.layers[layer].content = Some(content);
                 drawn += 1;
@@ -3358,7 +3494,9 @@ fn blocks(texture: &GpuTexture) -> bool {
     !matches!(texture.surface, Surface::Sky | Surface::Tool) && !texture.alpha.see_through()
 }
 
-/// Draws one whole shadow map layer from `matrix`.
+/// Draws one whole shadow map layer from `matrix`. With a `cut`, a light that does not
+/// stop at the sky comes in through sky faces whatever lies behind them, as the
+/// [`SkyCut`] tells.
 #[allow(clippy::too_many_arguments)]
 fn draw_layer(
     renderer: &Renderer3D,
@@ -3368,10 +3506,44 @@ fn draw_layer(
     matrix: Mat4,
     casters: (Option<&Casters>, Option<&PropCasters>),
     blockers: Blockers,
+    cut: Option<(&SkyCut, &CutTarget)>,
 ) {
     renderer
         .queue
         .write_buffer(&layer.buffer, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
+    let planes = frustum_planes(matrix);
+    let wanted = |of: Zone| blockers.zone.is_none_or(|zone| zone == of);
+    let sky_chunks: Vec<&CasterChunk> = match (cut, casters.0) {
+        (Some(_), Some(all)) if !blockers.sky => all
+            .chunks
+            .iter()
+            .filter(|chunk| !chunk.sky.is_empty() && wanted(chunk.zone) && box_visible(&planes, chunk.min, chunk.max))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let cut = cut.filter(|_| !sky_chunks.is_empty());
+    if let (Some((sky_cut, target)), Some(all)) = (cut, casters.0) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("mallet sky cut"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &target.view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_bind_group(0, &layer.group, &[]);
+        pass.set_pipeline(&sky_cut.far);
+        pass.set_vertex_buffer(0, all.positions.slice(..));
+        for chunk in &sky_chunks {
+            pass.draw(chunk.sky.clone(), 0..1);
+        }
+    }
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("mallet shadow map"),
         color_attachments: &[],
@@ -3387,14 +3559,15 @@ fn draw_layer(
         occlusion_query_set: None,
     });
     pass.set_bind_group(0, &layer.group, &[]);
-    draw_casters(
-        &mut pass,
-        renderer,
-        pipelines,
-        casters,
-        &frustum_planes(matrix),
-        blockers,
-    );
+    let pipelines = match cut {
+        Some((sky_cut, target)) => {
+            pass.set_bind_group(1, &renderer.texture_for(WHITE_KEY).bind_group, &[]);
+            pass.set_bind_group(2, &target.group, &[]);
+            &sky_cut.casters
+        }
+        None => pipelines,
+    };
+    draw_casters(&mut pass, renderer, pipelines, casters, &planes, blockers);
 }
 
 /// Draws small shadow maps into their tiles of the atlas, one pass for each layer they
@@ -3560,12 +3733,13 @@ fn volume(bounds: &Bounds) -> f64 {
 
 /// A depth-only pipeline for shadow maps, with a bias that keeps surfaces from shadowing
 /// themselves. Both sides of faces are drawn, so thin walls still block light. Without
-/// a fragment stage nothing is alpha-tested.
+/// a fragment stage nothing is alpha-tested. Pipelines that keep the farthest depth,
+/// for the sky faces of a [`SkyCut`], have no bias.
 fn depth_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
-    (vertex_entry, tested): (&str, bool),
+    (vertex_entry, fragment, compare): (&str, Option<&str>, wgpu::CompareFunction),
     buffers: &[wgpu::VertexBufferLayout<'_>],
     format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
@@ -3586,18 +3760,22 @@ fn depth_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format,
             depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::Less,
+            depth_compare: compare,
             stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState {
-                constant: 2,
-                slope_scale: 2.0,
-                clamp: 0.0,
+            bias: if compare == wgpu::CompareFunction::Greater {
+                wgpu::DepthBiasState::default()
+            } else {
+                wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                }
             },
         }),
         multisample: wgpu::MultisampleState::default(),
-        fragment: tested.then_some(wgpu::FragmentState {
+        fragment: fragment.map(|entry| wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_shadow"),
+            entry_point: Some(entry),
             targets: &[],
             compilation_options: Default::default(),
         }),
