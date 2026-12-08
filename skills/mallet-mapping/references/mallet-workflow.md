@@ -160,9 +160,11 @@ Never leave a prop floating or sunk: always derive Z from a trace, never from a 
 ## Lighting preview
 
 `set_viewport_type` with `type: "lighting"` shows the map lit by its lights with shadows,
-sky light, texture lights, fog and the skybox, using VRAD's maths. `list_lights` reports
-every light's reach and brightness for LDR and HDR. Iterate on lights here; compile only to
-confirm bounce light and lightmap resolution, which the preview approximates.
+sky light, bounced light, texture lights, fog and the skybox, using VRAD's maths.
+`get_status` reports under `lighting_preview.bounced_light` whether the bounce is shown or
+still being worked out. `list_lights` reports every light's reach and brightness for LDR
+and HDR. Iterate on lights here; compile only to confirm lightmap resolution and the
+final bounce, which the preview approximates.
 
 ## Compiling and reading the result
 
