@@ -14,7 +14,7 @@ const MAX_CLASS_ITEMS: usize = 400;
 /// The Block tool's row: the shape it makes and, for round shapes, how many faces they
 /// get around, as Hammer's Objects and Faces boxes.
 pub(super) fn primitive_row(ui: &mut egui::Ui, editor: &mut Editor) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Block tool")
             .on_hover_text("The shape the Block tool makes: drag a box in a 2D view and press Enter");
         egui::ComboBox::from_id_salt("block_shape")

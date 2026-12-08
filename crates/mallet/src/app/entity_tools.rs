@@ -1,7 +1,7 @@
 //! Tie to Entity and Move to World from the window: Hammer's question when the selection
 //! already holds a brush entity, and the toEntity and toWorld buttons of the side panel.
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 use super::MalletApp;
 use crate::editor::{Editor, DEFAULT_SOLID_ENTITY};
@@ -87,8 +87,8 @@ impl MalletApp {
 /// the button clicked.
 pub(super) fn brush_entity_buttons(ui: &mut egui::Ui, editor: &Editor, keymap: &crate::keymap::KeyMap) -> Option<Action> {
     let mut chosen = None;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Move selected").small());
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Move selected");
         let usable = !editor.selection.is_empty();
         let tie = format!(
             "Tie the selected brushes to an entity, such as func_detail or func_door ({})",

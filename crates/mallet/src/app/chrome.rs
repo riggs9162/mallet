@@ -17,8 +17,9 @@ use crate::transform::{GizmoMode, HandleMode};
 const TOOLBAR_ICON_SIZE: f32 = 17.0;
 const PALETTE_ICON_SIZE: f32 = 21.0;
 const PALETTE_WIDTH: f32 = 46.0;
-const SIDE_PANEL_WIDTH: f32 = 236.0;
-const TEXTURE_PREVIEW_SIZE: f32 = 96.0;
+const TEXTURE_PREVIEW_SIZE: f32 = 72.0;
+/// How far into the object panel its left edge can be grabbed to resize it, in points.
+const SIDE_EDGE_GRAB: f32 = 5.0;
 const ACTIVE_TAB: Color32 = Color32::from_gray(58);
 const INACTIVE_TAB: Color32 = Color32::from_gray(36);
 
@@ -566,189 +567,180 @@ impl MalletApp {
         }
     }
 
-    /// The object panel on the right: selection mode, current texture and selection.
+    /// The object panel on the right: the selection, the current texture, the transform
+    /// controls, the tools' new objects and the VisGroups, each in a section that folds
+    /// away. It scrolls when it is taller than the window, its rows wrap when it is
+    /// narrow, and its left edge drags to set its width, which Mallet remembers.
     pub(super) fn side_panel(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        let width = editor.config.interface.side_width();
         egui::SidePanel::right("side_panel")
-            .resizable(true)
-            .default_width(SIDE_PANEL_WIDTH)
+            .resizable(false)
+            .exact_width(width)
             .show(ctx, |ui| {
-                ui.add_space(6.0);
-                ui.label(RichText::new("Select").strong());
-                ui.horizontal(|ui| {
-                    for mode in PickMode::ALL {
-                        let button = egui::Button::new(mode.label()).selected(editor.pick_mode == mode);
-                        if ui.add(button).on_hover_text(mode.hint()).clicked() {
-                            editor.set_pick_mode(mode);
-                        }
-                    }
-                });
-                ui.separator();
-
-                ui.label(RichText::new("Current texture").strong());
-                ui.add(egui::TextEdit::singleline(&mut editor.material).desired_width(f32::INFINITY))
-                    .on_hover_text("Material for new blocks");
-                ui.horizontal(|ui| {
-                    let preview = texture_preview(ctx, &mut self.texture_previews, editor);
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(TEXTURE_PREVIEW_SIZE), Sense::hover());
-                    match &preview {
-                        Some((texture, _)) => {
-                            let full = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-                            ui.painter().image(texture.id(), rect, full, Color32::WHITE);
-                        }
-                        None => {
-                            ui.painter().rect_filled(rect, 2.0, Color32::from_gray(45));
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "no preview",
-                                egui::FontId::proportional(11.0),
-                                Color32::GRAY,
-                            );
-                        }
-                    }
-                    ui.vertical(|ui| {
-                        if let Some((_, [width, height])) = &preview {
-                            ui.label(format!("{width}x{height}"));
-                        }
-                        if ui
-                            .button(format!("{} Browse...", icon::MAGNIFYING_GLASS))
-                            .on_hover_text("Texture browser")
-                            .clicked()
-                        {
-                            editor.texture_browser_open = true;
-                            self.texture_browser.pick = super::texture_browser::Pick::Current;
-                        }
+                side_panel_edge(ui, editor);
+                egui::ScrollArea::vertical()
+                    .id_salt("side_panel_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(4.0);
+                        side_section(ui, "side_selection", icon::CURSOR, "Selection", |ui| {
+                            selection_section(ui, editor);
+                        });
+                        side_section(ui, "side_texture", icon::IMAGE_SQUARE, "Texture", |ui| {
+                            self.texture_section(ui, editor);
+                        });
+                        side_section(ui, "side_transform", icon::ARROWS_OUT_CARDINAL, "Transform", |ui| {
+                            transform_section(ui, editor);
+                        });
+                        side_section(ui, "side_new_objects", icon::PLUS_SQUARE, "New objects", |ui| {
+                            self.new_objects_section(ui, editor);
+                        });
+                        side_section(ui, "side_visgroups", icon::STACK, "VisGroups", |ui| {
+                            self.visgroups_section(ui, editor);
+                        });
                     });
-                });
-                ui.separator();
-
-                ui.label(RichText::new("New objects").strong());
-                super::new_objects::primitive_row(ui, editor);
-                ui.horizontal(|ui| {
-                    ui.label("Entity tool");
-                    super::new_objects::entity_class_menu(ui, editor);
-                    lighting_menu(ui, editor);
-                });
-                super::new_objects::entity_class_field(ui, editor);
-                if editor.class_takes_model(&editor.entity_class) {
-                    let mut browse = false;
-                    ui.horizontal(|ui| {
-                        browse = ui
-                            .button(icon::CUBE_FOCUS)
-                            .on_hover_text("Model browser: pick the model for new props")
-                            .clicked();
-                        ui.add(
-                            egui::TextEdit::singleline(&mut editor.prop_model)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("model (the class's default)"),
-                        )
-                        .on_hover_text("Model the entity tool gives new entities of this class");
-                    });
-                    if browse {
-                        self.open_model_browser(editor, super::model_browser::Pick::NewEntity);
-                    }
-                }
-                if crate::editor::class_plays_soundscape(&editor.entity_class) {
-                    let mut browse = false;
-                    ui.horizontal(|ui| {
-                        browse = ui
-                            .button(icon::WAVEFORM)
-                            .on_hover_text("Soundscape browser: pick the soundscape for new entities")
-                            .clicked();
-                        ui.add(
-                            egui::TextEdit::singleline(&mut editor.new_soundscape)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("soundscape (the class's default)"),
-                        )
-                        .on_hover_text("Soundscape the entity tool gives new entities of this class");
-                    });
-                    if browse {
-                        self.open_soundscape_browser(editor, super::model_browser::Pick::NewEntity);
-                    }
-                }
-                if editor
-                    .entity_class
-                    .trim()
-                    .eq_ignore_ascii_case(crate::editor::AMBIENT_CLASS)
-                {
-                    let mut browse = false;
-                    ui.horizontal(|ui| {
-                        browse = ui
-                            .button(icon::SPEAKER_HIGH)
-                            .on_hover_text("Sound browser: pick the sound for new entities")
-                            .clicked();
-                        ui.add(
-                            egui::TextEdit::singleline(&mut editor.new_sound)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("sound (none)"),
-                        )
-                        .on_hover_text("Sound the entity tool gives new entities of this class");
-                    });
-                    if browse {
-                        self.open_sound_browser(editor, super::model_browser::Pick::NewEntity);
-                    }
-                }
-                if editor
-                    .entity_class
-                    .trim()
-                    .eq_ignore_ascii_case(mallet_vmf::instance::INSTANCE_CLASS)
-                {
-                    let mut browse = false;
-                    ui.horizontal(|ui| {
-                        browse = ui
-                            .button(icon::PUZZLE_PIECE)
-                            .on_hover_text("Instance browser: pick the map new instances place")
-                            .clicked();
-                        ui.add(
-                            egui::TextEdit::singleline(&mut editor.new_instance)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("file (the map to place)"),
-                        )
-                        .on_hover_text("Map the entity tool gives new func_instance entities as their file");
-                    });
-                    if browse {
-                        self.open_instance_browser(editor, super::model_browser::Pick::NewEntity);
-                    }
-                }
-                ui.label(
-                    RichText::new("Entity tool: click a surface in 3D, or place in 2D and press Enter")
-                        .small()
-                        .color(Color32::GRAY),
-                );
-                if let Some(action) = super::entity_tools::brush_entity_buttons(ui, editor, &self.keymap) {
-                    self.dispatch(action, editor);
-                }
-                ui.separator();
-
-                ui.label(RichText::new("Selection").strong());
-                let bounds = editor.scene.selection_bounds();
-                if bounds.is_empty() {
-                    ui.label(RichText::new("Nothing selected").color(Color32::GRAY));
-                } else {
-                    let (size, centre) = (bounds.size(), bounds.center());
-                    ui.label(format!("{} selected", editor.selection.len()));
-                    ui.label(format!(
-                        "Size {} x {} x {}",
-                        short(size.x),
-                        short(size.y),
-                        short(size.z)
-                    ));
-                    ui.label(format!(
-                        "Centre {} {} {}",
-                        short(centre.x),
-                        short(centre.y),
-                        short(centre.z)
-                    ));
-                }
-                ui.separator();
-
-                transform_section(ui, editor);
-                ui.separator();
-
-                egui::CollapsingHeader::new(RichText::new("VisGroups").strong())
-                    .default_open(true)
-                    .show(ui, |ui| self.visgroups_section(ui, editor));
             });
+    }
+
+    /// The current texture: its name, a preview and the texture browser.
+    fn texture_section(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
+        ui.add(egui::TextEdit::singleline(&mut editor.material).desired_width(f32::INFINITY))
+            .on_hover_text("Material for new blocks and Apply Current Texture");
+        ui.horizontal(|ui| {
+            let preview = texture_preview(ui.ctx(), &mut self.texture_previews, editor);
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(TEXTURE_PREVIEW_SIZE), Sense::hover());
+            match &preview {
+                Some((texture, _)) => {
+                    let full = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    ui.painter().image(texture.id(), rect, full, Color32::WHITE);
+                }
+                None => {
+                    ui.painter().rect_filled(rect, 2.0, Color32::from_gray(45));
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "no preview",
+                        egui::FontId::proportional(11.0),
+                        Color32::GRAY,
+                    );
+                }
+            }
+            ui.vertical(|ui| {
+                if let Some((_, [width, height])) = &preview {
+                    ui.label(RichText::new(format!("{width} x {height}")).color(Color32::GRAY));
+                }
+                if ui
+                    .button(format!("{} Browse...", icon::MAGNIFYING_GLASS))
+                    .on_hover_text("Texture browser")
+                    .clicked()
+                {
+                    editor.texture_browser_open = true;
+                    self.texture_browser.pick = super::texture_browser::Pick::Current;
+                }
+            });
+        });
+    }
+
+    /// What the Block and Entity tools make, and the brush entity buttons.
+    fn new_objects_section(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
+        super::new_objects::primitive_row(ui, editor);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Entity tool");
+            super::new_objects::entity_class_menu(ui, editor);
+            lighting_menu(ui, editor);
+        });
+        super::new_objects::entity_class_field(ui, editor);
+        if editor.class_takes_model(&editor.entity_class) {
+            let mut browse = false;
+            ui.horizontal(|ui| {
+                browse = ui
+                    .button(icon::CUBE_FOCUS)
+                    .on_hover_text("Model browser: pick the model for new props")
+                    .clicked();
+                ui.add(
+                    egui::TextEdit::singleline(&mut editor.prop_model)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("model (the class's default)"),
+                )
+                .on_hover_text("Model the entity tool gives new entities of this class");
+            });
+            if browse {
+                self.open_model_browser(editor, super::model_browser::Pick::NewEntity);
+            }
+        }
+        if crate::editor::class_plays_soundscape(&editor.entity_class) {
+            let mut browse = false;
+            ui.horizontal(|ui| {
+                browse = ui
+                    .button(icon::WAVEFORM)
+                    .on_hover_text("Soundscape browser: pick the soundscape for new entities")
+                    .clicked();
+                ui.add(
+                    egui::TextEdit::singleline(&mut editor.new_soundscape)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("soundscape (the class's default)"),
+                )
+                .on_hover_text("Soundscape the entity tool gives new entities of this class");
+            });
+            if browse {
+                self.open_soundscape_browser(editor, super::model_browser::Pick::NewEntity);
+            }
+        }
+        if editor
+            .entity_class
+            .trim()
+            .eq_ignore_ascii_case(crate::editor::AMBIENT_CLASS)
+        {
+            let mut browse = false;
+            ui.horizontal(|ui| {
+                browse = ui
+                    .button(icon::SPEAKER_HIGH)
+                    .on_hover_text("Sound browser: pick the sound for new entities")
+                    .clicked();
+                ui.add(
+                    egui::TextEdit::singleline(&mut editor.new_sound)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("sound (none)"),
+                )
+                .on_hover_text("Sound the entity tool gives new entities of this class");
+            });
+            if browse {
+                self.open_sound_browser(editor, super::model_browser::Pick::NewEntity);
+            }
+        }
+        if editor
+            .entity_class
+            .trim()
+            .eq_ignore_ascii_case(mallet_vmf::instance::INSTANCE_CLASS)
+        {
+            let mut browse = false;
+            ui.horizontal(|ui| {
+                browse = ui
+                    .button(icon::PUZZLE_PIECE)
+                    .on_hover_text("Instance browser: pick the map new instances place")
+                    .clicked();
+                ui.add(
+                    egui::TextEdit::singleline(&mut editor.new_instance)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("file (the map to place)"),
+                )
+                .on_hover_text("Map the entity tool gives new func_instance entities as their file");
+            });
+            if browse {
+                self.open_instance_browser(editor, super::model_browser::Pick::NewEntity);
+            }
+        }
+        ui.add(
+            egui::Label::new(
+                RichText::new("Click a surface in 3D, or place in 2D and press Enter")
+                    .small()
+                    .color(Color32::GRAY),
+            )
+            .wrap(),
+        );
+        if let Some(action) = super::entity_tools::brush_entity_buttons(ui, editor, &self.keymap) {
+            self.dispatch(action, editor);
+        }
     }
 
     /// Asks before closing a tab with unsaved changes; closes it straight away otherwise.
@@ -903,6 +895,101 @@ impl MalletApp {
     }
 }
 
+/// The object panel's left edge, which drags to set the panel's width and goes back to
+/// the starting width on a double-click. The width is saved once the drag ends.
+fn side_panel_edge(ui: &mut egui::Ui, editor: &mut Editor) {
+    let panel = ui.clip_rect();
+    let edge = egui::Rect::from_x_y_ranges(panel.left()..=panel.left() + SIDE_EDGE_GRAB, panel.y_range());
+    let response = ui
+        .interact(edge, ui.id().with("side_panel_edge"), Sense::click_and_drag())
+        .on_hover_text("Drag to resize the panel; double-click for the starting width");
+    if response.dragged() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            let widest = (ui.ctx().screen_rect().width() * 0.6).max(*crate::config::SIDE_PANEL_WIDTHS.start());
+            let width = (panel.right() - pointer.x).min(widest);
+            editor.config.interface.side_panel_width = width;
+            editor.config.interface.side_panel_width = editor.config.interface.side_width();
+        }
+    }
+    if response.double_clicked() {
+        editor.config.interface.side_panel_width = crate::config::DEFAULT_SIDE_PANEL_WIDTH;
+        editor.save_config();
+    } else if response.drag_stopped() {
+        editor.save_config();
+    }
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        ui.painter().vline(
+            panel.left() + 1.0,
+            panel.y_range(),
+            egui::Stroke::new(2.0_f32, Color32::from_rgb(90, 150, 220)),
+        );
+    }
+}
+
+/// A section of the object panel under a header with an icon, open until it is folded
+/// away. `id` keeps each section's state apart from the others.
+fn side_section(ui: &mut egui::Ui, id: &str, glyph: &str, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(RichText::new(format!("{glyph}  {title}")).strong())
+        .id_salt(id)
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 5.0;
+            add_contents(ui);
+        });
+    ui.add_space(2.0);
+}
+
+/// A label that shortens itself with an ellipsis when the panel is too narrow for it,
+/// showing the whole text when hovered.
+fn fitted_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(egui::Label::new(text).truncate())
+}
+
+/// A row of label and value pairs that line up in two columns.
+fn info_grid(ui: &mut egui::Ui, id: &str, rows: &[(&str, String)]) {
+    egui::Grid::new(id).num_columns(2).spacing([10.0, 3.0]).show(ui, |ui| {
+        for (name, value) in rows {
+            ui.label(RichText::new(*name).color(Color32::GRAY));
+            fitted_label(ui, value.as_str());
+            ui.end_row();
+        }
+    });
+}
+
+/// The selection section: what clicks select, and the size and centre of what is selected.
+fn selection_section(ui: &mut egui::Ui, editor: &mut Editor) {
+    ui.horizontal_wrapped(|ui| {
+        for mode in PickMode::ALL {
+            let button = egui::Button::new(mode.label()).selected(editor.pick_mode == mode);
+            if ui.add(button).on_hover_text(mode.hint()).clicked() {
+                editor.set_pick_mode(mode);
+            }
+        }
+    });
+    let bounds = editor.scene.selection_bounds();
+    if bounds.is_empty() {
+        ui.label(RichText::new("Nothing selected").color(Color32::GRAY));
+        return;
+    }
+    let (size, centre) = (bounds.size(), bounds.center());
+    info_grid(
+        ui,
+        "side_selection_info",
+        &[
+            ("Selected", editor.selection.len().to_string()),
+            (
+                "Size",
+                format!("{} x {} x {}", short(size.x), short(size.y), short(size.z)),
+            ),
+            (
+                "Centre",
+                format!("{} {} {}", short(centre.x), short(centre.y), short(centre.z)),
+            ),
+        ],
+    );
+}
+
 /// The preview texture of the current material, loaded once per material name.
 pub(super) fn texture_preview(
     ctx: &egui::Context,
@@ -972,9 +1059,8 @@ fn lighting_menu(ui: &mut egui::Ui, editor: &mut Editor) {
 /// The side panel's transform controls: the 2D handle mode, the gizmo's mode, the pivot
 /// and quick flips.
 fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
-    ui.label(RichText::new("Transform").strong());
     let usable = !editor.selection.is_empty() && editor.tool == Tool::Select;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Handles")
             .on_hover_text("What the 2D handles do; click a selected object to switch");
         for mode in [HandleMode::Scale, HandleMode::Rotate, HandleMode::Skew] {
@@ -984,7 +1070,7 @@ fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
             }
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut editor.config.transform.gizmo, "Gizmo")
             .on_hover_text("Show the transform gizmo on the selection in the 3D view");
         for mode in GizmoMode::ALL {
@@ -998,25 +1084,25 @@ fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
     });
     if usable {
         let pivot = editor.pivot();
+        let placed = editor.overlay.pivot.is_some();
         ui.horizontal(|ui| {
-            let placed = if editor.overlay.pivot.is_some() {
-                "Pivot"
-            } else {
-                "Pivot (centre)"
-            };
-            ui.label(format!(
-                "{placed} {} {} {}",
-                short(pivot.x),
-                short(pivot.y),
-                short(pivot.z)
-            ))
+            let reset = placed
+                && ui
+                    .small_button("Reset")
+                    .on_hover_text("Turn around the centre again")
+                    .clicked();
+            let name = if placed { "Pivot" } else { "Pivot (centre)" };
+            fitted_label(
+                ui,
+                format!("{name} {} {} {}", short(pivot.x), short(pivot.y), short(pivot.z)),
+            )
             .on_hover_text("Rotations turn around the pivot. Drag it in a 2D view with the rotate handles.");
-            if editor.overlay.pivot.is_some() && ui.small_button("Reset").clicked() {
+            if reset {
                 editor.set_pivot(None);
             }
         });
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
                 usable,
