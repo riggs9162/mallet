@@ -824,6 +824,8 @@ pub struct SoundscapeEntity {
     pub positions: [Option<DVec3>; 8],
     /// What is wrong with the entity, when the game would warn about it.
     pub problem: Option<String>,
+    /// The `func_instance` that places it, by entity id; `None` for the map's own.
+    pub instance: Option<u32>,
 }
 
 /// A `trigger_soundscape`: brushes that turn a soundscape on while the player is inside.
@@ -836,6 +838,8 @@ pub struct SoundscapeTrigger {
     pub volumes: Vec<Vec<Plane>>,
     pub bounds: Bounds,
     pub enabled: bool,
+    /// The `func_instance` that places it, by entity id; `None` for the map's own.
+    pub instance: Option<u32>,
 }
 
 impl SoundscapeTrigger {
@@ -883,6 +887,8 @@ pub struct AmbientGeneric {
     pub looped: bool,
     /// Uses a modulation preset or an LFO, which the preview leaves out.
     pub modulated: bool,
+    /// The `func_instance` that places it, by entity id; `None` for the map's own.
+    pub instance: Option<u32>,
 }
 
 impl AmbientGeneric {
@@ -987,6 +993,7 @@ impl MapSounds {
                 enabled: entity.get("StartDisabled").map(leading_integer).unwrap_or(0) == 0,
                 positions: positions(entity, &find),
                 problem: None,
+                instance: None,
             };
             if kind == SoundscapeKind::Proxy {
                 proxies.push((
@@ -1024,6 +1031,81 @@ impl MapSounds {
     pub fn soundscape(&self, entity: u32) -> Option<&SoundscapeEntity> {
         self.soundscapes.iter().find(|soundscape| soundscape.entity == entity)
     }
+
+    /// Takes in the soundscapes, triggers and ambient sounds that one part of the
+    /// `func_instance` with id `owner` places, read from that part as a map of its own.
+    ///
+    /// Each gets [`instanced_id`] in place of its id inside the part, so sounds of
+    /// different parts and instances never share an id with each other or with the
+    /// map's own, and keep the same id each time the instance is placed again. Brush
+    /// entities that are not solid or are detail are left out: those sets are about the
+    /// meshes of the map, which are owned by the instance entity as a whole.
+    pub fn adopt(&mut self, part: MapSounds, owner: u32, part_index: usize) {
+        let id = |entity: u32| instanced_id(owner, part_index, entity);
+        self.soundscapes.extend(part.soundscapes.into_iter().map(|soundscape| SoundscapeEntity {
+            entity: id(soundscape.entity),
+            instance: Some(owner),
+            ..soundscape
+        }));
+        self.triggers.extend(part.triggers.into_iter().map(|trigger| SoundscapeTrigger {
+            entity: id(trigger.entity),
+            soundscape: trigger.soundscape.map(id),
+            instance: Some(owner),
+            ..trigger
+        }));
+        self.ambients.extend(part.ambients.into_iter().map(|ambient| AmbientGeneric {
+            entity: id(ambient.entity),
+            instance: Some(owner),
+            ..ambient
+        }));
+    }
+
+    /// Takes away everything the `func_instance` entities `owners` placed.
+    pub fn forget_instances(&mut self, owners: &impl Fn(u32) -> bool) {
+        let kept = |instance: Option<u32>| instance.is_none_or(|owner| !owners(owner));
+        self.soundscapes.retain(|soundscape| kept(soundscape.instance));
+        self.triggers.retain(|trigger| kept(trigger.instance));
+        self.ambients.retain(|ambient| kept(ambient.instance));
+    }
+
+    /// The id to show for the sound entity `id`: the `func_instance` that places it,
+    /// which can be found and selected in the map, or `id` itself for the map's own.
+    pub fn shown_id(&self, id: u32) -> u32 {
+        let soundscape = self.soundscapes.iter().find(|soundscape| soundscape.entity == id);
+        let trigger = self.triggers.iter().find(|trigger| trigger.entity == id);
+        let ambient = self.ambients.iter().find(|ambient| ambient.entity == id);
+        soundscape
+            .map(|soundscape| soundscape.instance)
+            .or(trigger.map(|trigger| trigger.instance))
+            .or(ambient.map(|ambient| ambient.instance))
+            .flatten()
+            .unwrap_or(id)
+    }
+
+    /// Adds what `placed` holds after the map's own sound entities.
+    pub fn merge(&mut self, placed: &MapSounds) {
+        self.soundscapes.extend(placed.soundscapes.iter().cloned());
+        self.triggers.extend(placed.triggers.iter().cloned());
+        self.ambients.extend(placed.ambients.iter().cloned());
+    }
+}
+
+/// The lowest id [`instanced_id`] gives; maps number their own entities far below it.
+pub const FIRST_INSTANCED_ID: u32 = 0x8000_0000;
+
+/// The id a sound entity gets in the open map when the `func_instance` with id `owner`
+/// places it from its part `part_index`, where it has the id `entity`: always the same
+/// for the same three, and at or above [`FIRST_INSTANCED_ID`], out of the way of the
+/// ids the map's own entities have.
+pub fn instanced_id(owner: u32, part_index: usize, entity: u32) -> u32 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for value in [u64::from(owner), part_index as u64, u64::from(entity)] {
+        for byte in value.to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    FIRST_INSTANCED_ID | ((hash ^ (hash >> 32)) as u32 & !FIRST_INSTANCED_ID)
 }
 
 /// A map's entities that have a `targetname`, to find one by name without reading the
@@ -1116,6 +1198,7 @@ fn soundscape_trigger<'a>(entity: &Entity, id: u32, find: &dyn Fn(&str) -> Optio
         volumes,
         bounds,
         enabled: entity.get("StartDisabled").map(leading_integer).unwrap_or(0) == 0,
+        instance: None,
     }
 }
 
@@ -1194,6 +1277,7 @@ fn ambient_generic<'a>(entity: &Entity, id: u32, find: &dyn Fn(&str) -> Option<&
         start_silent: flags & AMBIENT_START_SILENT != 0,
         looped: flags & AMBIENT_NOT_LOOPED == 0,
         modulated: integer("preset", 0, i32::MAX) != 0 || integer("lfotype", 0, i32::MAX) != 0,
+        instance: None,
     })
 }
 

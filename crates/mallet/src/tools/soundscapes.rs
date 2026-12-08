@@ -61,7 +61,8 @@ pub fn definitions() -> Vec<Value> {
              eyes are, 64 units above the floor. Each answer is for a player who starts at that point; one \
              who walks there from a place with a soundscape keeps hearing that one where none reaches. Also \
              lists the nearest soundscape entities with their distance and whether they are in range and in \
-             sight. Use it to find places a map's soundscapes do not cover.",
+             sight. Soundscapes that instances place count too, named by their func_instance with \
+             from_instance true. Use it to find places a map's soundscapes do not cover.",
             json!({
                 "points": { "type": "array", "items": vec3, "minItems": 1, "maxItems": MAX_POINTS, "description": "Where the player's eyes are." }
             }),
@@ -72,6 +73,7 @@ pub fn definitions() -> Vec<Value> {
 
 /// A soundscape entity of the open map, as far as the soundscape tools need it.
 struct MapEntity {
+    /// The entity, or the `func_instance` that places it.
     entity: u32,
     soundscape: String,
     positions: [bool; 8],
@@ -87,7 +89,7 @@ fn map_entities(editor: &Editor) -> (Vec<MapEntity>, String) {
         .iter()
         .filter(|soundscape| !soundscape.soundscape.is_empty())
         .map(|soundscape| MapEntity {
-            entity: soundscape.entity,
+            entity: soundscape.instance.unwrap_or(soundscape.entity),
             soundscape: soundscape.soundscape.clone(),
             positions: soundscape.positions.map(|position| position.is_some()),
         })
@@ -310,7 +312,8 @@ pub fn at_points(editor: &mut Editor, args: &Value) -> Result<ToolResult, String
                 .map(|soundscape| {
                     let distance = soundscape.origin.distance(*ear);
                     let entry = json!({
-                        "entity": soundscape.entity,
+                        "entity": soundscape.instance.unwrap_or(soundscape.entity),
+                        "from_instance": soundscape.instance.is_some(),
                         "class": match soundscape.kind {
                             SoundscapeKind::Normal => "env_soundscape",
                             SoundscapeKind::Proxy => "env_soundscape_proxy",
@@ -332,12 +335,12 @@ pub fn at_points(editor: &mut Editor, args: &Value) -> Result<ToolResult, String
                 .triggers
                 .iter()
                 .filter(|trigger| trigger.enabled && trigger.touches(&hull))
-                .map(|trigger| trigger.entity)
+                .map(|trigger| trigger.instance.unwrap_or(trigger.entity))
                 .collect();
             json!({
                 "point": ear.to_array(),
                 "soundscape": heard.map(|audio| audio.soundscape.clone()),
-                "entity": heard.and_then(|audio| audio.entity),
+                "entity": heard.and_then(|audio| audio.entity).map(|id| map.shown_id(id)),
                 "inside_triggers": triggers,
                 "nearest": nearest.into_iter().take(NEAREST_LISTED).map(|(_, entry)| entry).collect::<Vec<_>>(),
             })

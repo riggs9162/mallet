@@ -1384,8 +1384,10 @@ fn editor_definitions() -> Value {
              charge and whether it is still in range and in sight, every sound playing with its volume, pitch, \
              sound level, position, distance and the gain of each speaker, and the peak level of the mix since \
              the last update. With entities, also the map's soundscape entities, trigger_soundscapes and \
-             ambient_generics as the game sets them up. With soundscapes, also the names of the game's \
-             soundscapes that contain that text, and with describe what one soundscape plays, line by line with \
+             ambient_generics as the game sets them up, those that instances place included. A sound an \
+             instance places has from_instance true and the func_instance's id as its entity. With \
+             soundscapes, also the names of the game's soundscapes that contain that text, and with describe \
+             what one soundscape plays, line by line with \
              the sound positions it needs; both need the preview on, the soundscape browser open or a soundscape \
              being listened to, so the scripts are read, which list_soundscapes and describe_soundscape do \
              not. listen plays a soundscape by name around the camera in \
@@ -3441,7 +3443,8 @@ fn sound_json(editor: &Editor, entities: bool) -> Value {
             .iter()
             .map(|soundscape| {
                 json!({
-                    "entity": soundscape.entity,
+                    "entity": soundscape.instance.unwrap_or(soundscape.entity),
+                    "from_instance": soundscape.instance.is_some(),
                     "kind": match soundscape.kind {
                         SoundscapeKind::Normal => "env_soundscape",
                         SoundscapeKind::Proxy => "env_soundscape_proxy",
@@ -3462,8 +3465,9 @@ fn sound_json(editor: &Editor, entities: bool) -> Value {
             .iter()
             .map(|trigger| {
                 json!({
-                    "entity": trigger.entity,
-                    "soundscape_entity": trigger.soundscape,
+                    "entity": trigger.instance.unwrap_or(trigger.entity),
+                    "from_instance": trigger.instance.is_some(),
+                    "soundscape_entity": trigger.soundscape.map(|id| sounds.shown_id(id)),
                     "min": point(trigger.bounds.min),
                     "max": point(trigger.bounds.max),
                     "enabled": trigger.enabled,
@@ -3475,7 +3479,8 @@ fn sound_json(editor: &Editor, entities: bool) -> Value {
             .iter()
             .map(|ambient| {
                 json!({
-                    "entity": ambient.entity,
+                    "entity": ambient.instance.unwrap_or(ambient.entity),
+                    "from_instance": ambient.instance.is_some(),
                     "targetname": ambient.targetname,
                     "origin": point(ambient.origin),
                     "sound": ambient.sound,

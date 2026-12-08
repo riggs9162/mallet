@@ -1087,7 +1087,11 @@ pub(super) fn sound(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
                 }
                 for ambient in status.ambient_generics.iter().filter(|ambient| !ambient.playing) {
                     if let Some(note) = &ambient.note {
-                        let line = format!("ambient_generic {} ({}): {note}", ambient.entity, ambient.sound);
+                        let line = if ambient.from_instance {
+                            format!("ambient_generic of instance {} ({}): {note}", ambient.entity, ambient.sound)
+                        } else {
+                            format!("ambient_generic {} ({}): {note}", ambient.entity, ambient.sound)
+                        };
                         ui.label(RichText::new(line).size(12.0).color(muted(ui)));
                     }
                 }

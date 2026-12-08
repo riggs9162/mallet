@@ -655,8 +655,11 @@ pub struct ScriptStatus {
 /// The soundscape the listener hears.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SoundscapeStatus {
-    /// The entity in charge; `None` after the last `trigger_soundscape` was left.
+    /// The entity in charge, or the `func_instance` that places it; `None` after the
+    /// last `trigger_soundscape` was left.
     pub entity: Option<u32>,
+    /// Whether `entity` is the `func_instance` that places the soundscape entity.
+    pub from_instance: bool,
     /// The soundscape the entity names.
     pub name: String,
     /// Whether the game's scripts define that soundscape.
@@ -679,7 +682,10 @@ pub struct SoundscapeStatus {
 pub struct VoiceStatus {
     /// `soundscape` or `ambient_generic`.
     pub source: &'static str,
+    /// The entity that plays it, or the `func_instance` that places that entity.
     pub entity: Option<u32>,
+    /// Whether `entity` is the `func_instance` that places the sound's entity.
+    pub from_instance: bool,
     pub wave: String,
     /// `playing`, `loading`, `missing` or `ended`.
     pub state: &'static str,
@@ -698,7 +704,10 @@ pub struct VoiceStatus {
 /// An `ambient_generic` and whether it plays.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct AmbientStatus {
+    /// The `ambient_generic`, or the `func_instance` that places it.
     pub entity: u32,
+    /// Whether `entity` is the `func_instance` that places the `ambient_generic`.
+    pub from_instance: bool,
     pub sound: String,
     pub playing: bool,
     pub note: Option<String>,
@@ -1474,8 +1483,14 @@ impl SoundPreview {
             positions: positions.unwrap_or_default(),
         });
         let audio = listening.as_ref().or(self.chooser.audio());
+        let map = &frame.scene.sounds;
+        let soundscape_entity = |id: Option<u32>| {
+            let instance = id.and_then(|id| map.soundscape(id)).and_then(|soundscape| soundscape.instance);
+            (instance.or(id), instance.is_some())
+        };
         let soundscape = audio.map(|audio| SoundscapeStatus {
-            entity: audio.entity,
+            entity: soundscape_entity(audio.entity).0,
+            from_instance: soundscape_entity(audio.entity).1,
             name: audio.soundscape.clone(),
             known: self.scripts.soundscapes.find(&audio.soundscape).is_some(),
             playing: self.player.playing().map(str::to_owned),
@@ -1488,9 +1503,16 @@ impl SoundPreview {
             .voices
             .iter()
             .map(|voice| {
-                let (source, entity) = match voice.source {
-                    VoiceSource::Soundscape => ("soundscape", audio.and_then(|audio| audio.entity)),
-                    VoiceSource::Ambient(entity) => ("ambient_generic", Some(entity)),
+                let (source, (entity, from_instance)) = match voice.source {
+                    VoiceSource::Soundscape => ("soundscape", soundscape_entity(audio.and_then(|audio| audio.entity))),
+                    VoiceSource::Ambient(entity) => {
+                        let instance = self
+                            .ambients
+                            .iter()
+                            .find(|ambient| ambient.spec.entity == entity)
+                            .and_then(|ambient| ambient.spec.instance);
+                        ("ambient_generic", (Some(instance.unwrap_or(entity)), instance.is_some()))
+                    }
                 };
                 let state = if voice.problem.is_some() {
                     "missing"
@@ -1509,6 +1531,7 @@ impl SoundPreview {
                 VoiceStatus {
                     source,
                     entity,
+                    from_instance,
                     wave: voice.wave.clone(),
                     state,
                     looping: voice.looping,
@@ -1523,9 +1546,7 @@ impl SoundPreview {
                 }
             })
             .collect();
-        let ambient_generics = frame
-            .scene
-            .sounds
+        let ambient_generics = map
             .ambients
             .iter()
             .map(|spec| {
@@ -1541,7 +1562,8 @@ impl SoundPreview {
                     None => Some("Its volume is 0.".to_owned()),
                 };
                 AmbientStatus {
-                    entity: spec.entity,
+                    entity: spec.instance.unwrap_or(spec.entity),
+                    from_instance: spec.instance.is_some(),
                     sound: spec.sound.clone(),
                     playing: running.is_some_and(|ambient| ambient.handle.is_some()),
                     note,

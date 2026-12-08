@@ -936,6 +936,9 @@ pub struct Scene {
     /// The lights, glows and beams the map's instances place, each owned by its
     /// instance entity, which [`Scene::lighting`] holds as well.
     instance_lighting: MapLighting,
+    /// The soundscapes, triggers and ambient sounds the map's instances place, each
+    /// noting its instance entity, which [`Scene::sounds`] holds as well.
+    instance_sounds: MapSounds,
     /// The entities the lights, sounds, smoke and ropes were last read with that any of
     /// them may have read, by id: all but those [`read_by_none`] names.
     read_entities: HashSet<u32>,
@@ -1163,12 +1166,14 @@ impl Scene {
             }
         }
         self.merge_instance_lighting();
+        self.sounds.merge(&self.instance_sounds);
     }
 
     /// Builds what one instance places, each part as a map of its own, and returns its
     /// meshes, given to the instance entity and drawn towards its `marker` colour. Its
-    /// lights, glows and beams join [`Scene::instance_lighting`], and what it places is
-    /// noted in [`Scene::instance_info`].
+    /// lights, glows and beams join [`Scene::instance_lighting`], its sound entities
+    /// [`Scene::instance_sounds`], and what it places is noted in
+    /// [`Scene::instance_info`].
     fn take_instance(
         &mut self,
         placed: &PlacedInstance,
@@ -1184,8 +1189,9 @@ impl Scene {
             ..InstanceInfo::default()
         };
         let mut meshes = Vec::new();
-        for part in &placed.parts {
+        for (index, part) in placed.parts.iter().enumerate() {
             let built = Scene::build(part, models, game_data, decals);
+            self.instance_sounds.adopt(built.sounds, owner, index);
             info.solids += built.solid_count;
             info.entities += built.entity_count;
             info.lights += built.lighting.lights.len();
@@ -1224,13 +1230,14 @@ impl Scene {
         meshes
     }
 
-    /// Forgets what the instance entities `ids` placed: their lights, glows and beams,
-    /// what they place and what kept them from showing.
+    /// Forgets what the instance entities `ids` placed: their lights, glows, beams and
+    /// sound entities, what they place and what kept them from showing.
     fn forget_instances(&mut self, ids: &HashSet<u32>) {
         let kept = |entity: &Option<u32>| entity.is_none_or(|id| !ids.contains(&id));
         self.instance_lighting.lights.retain(|light| kept(&light.entity));
         self.instance_lighting.glows.retain(|glow| kept(&glow.entity));
         self.instance_lighting.beams.retain(|beam| kept(&beam.entity));
+        self.instance_sounds.forget_instances(&|owner| ids.contains(&owner));
         self.instance_problems.retain(|problem| !ids.contains(&problem.entity));
         for id in ids {
             self.instance_owners.remove(id);
@@ -1496,6 +1503,7 @@ impl Scene {
             self.smoke = smoke;
             self.read_entities = read_entities;
             self.merge_instance_lighting();
+            self.sounds.merge(&self.instance_sounds);
         }
         self.note_changed(step.changed, step.previous);
         true
@@ -3176,7 +3184,7 @@ pub fn box_edges(bounds: &Bounds) -> Vec<[DVec3; 2]> {
 }
 
 /// The six outward-facing quads of an axis-aligned box, without a material.
-fn box_faces(bounds: &Bounds) -> Vec<SceneFace> {
+pub fn box_faces(bounds: &Bounds) -> Vec<SceneFace> {
     let flat_axis = TexAxis {
         axis: DVec3::ZERO,
         offset: 0.0,
