@@ -1203,6 +1203,8 @@ changes, never for selection changes or camera moves:
   treat it like any other entity.
 - Each lower level of detail of a model is uploaded as a model of its own, keyed
   `<model>#lod<n>`, with its own indices over a clone of the full model's vertex buffer.
+  `init_buffer` gives a model, level or wireframe with nothing in it a small zeroed
+  buffer, because wgpu panics when a draw slices a buffer of size zero.
   While the instance buffer is built, `PropDetail` drops props past their `fademaxdist`
   and swaps in the level the game would draw: its LOD metric is 100 over the pixel height
   of a one-unit sphere at the prop's origin, `200 * distance * tan(fov / 2) / width` with

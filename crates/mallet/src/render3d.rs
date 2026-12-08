@@ -174,6 +174,18 @@ const BLEND_SUFFIX: &str = "#blend";
 /// The textures of a blended material drawn as layers over its first.
 const BLEND_LAYERS: [usize; 3] = [2, 3, 4];
 
+/// Creates a buffer holding `contents`. wgpu panics when a draw takes a slice of an empty
+/// buffer, so empty `contents`, such as a model without triangles, get a small zeroed
+/// buffer instead; draws over it cover no vertices.
+fn init_buffer(device: &wgpu::Device, label: &str, contents: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    const EMPTY: [u8; 16] = [0; 16];
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: if contents.is_empty() { &EMPTY } else { contents },
+        usage,
+    })
+}
+
 /// The key of texture `layer`, from 2 to 4, of the material with key `key`.
 fn layer_key(key: &str, layer: usize) -> String {
     if layer == 2 {
@@ -2042,11 +2054,12 @@ impl Renderer3D {
                     .iter()
                     .flat_map(|edge| edge.map(|point| point.as_vec3().to_array()))
                     .collect();
-                let vertices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("mallet model wires"),
-                    contents: bytemuck::cast_slice(&points),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
+                let vertices = init_buffer(
+                    &self.device,
+                    "mallet model wires",
+                    bytemuck::cast_slice(&points),
+                    wgpu::BufferUsages::VERTEX,
+                );
                 let count = points.len() as u32;
                 let bounds = wire_layer::edge_bounds(edges);
                 let uploaded = ModelWireEdges {
@@ -2275,11 +2288,12 @@ impl Renderer3D {
                     uv: vertex.uv,
                 })
                 .collect();
-            let vertices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mallet model vertices"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
+            let vertices = init_buffer(
+                &self.device,
+                "mallet model vertices",
+                bytemuck::cast_slice(&vertices),
+                wgpu::BufferUsages::VERTEX,
+            );
             let mut lods = Vec::with_capacity(model.lods.len());
             for (level, lod) in model.lods.iter().enumerate() {
                 let key = lod_key(&instance.key, level + 1);
@@ -2308,11 +2322,12 @@ impl Renderer3D {
         }
         GpuModel {
             vertices,
-            indices: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mallet model indices"),
-                contents: bytemuck::cast_slice(&indices),
-                usage: wgpu::BufferUsages::INDEX,
-            }),
+            indices: init_buffer(
+                &self.device,
+                "mallet model indices",
+                bytemuck::cast_slice(&indices),
+                wgpu::BufferUsages::INDEX,
+            ),
             meshes,
             triangles: indices.len() / 3,
             lods,
