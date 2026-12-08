@@ -378,7 +378,7 @@ fn settings_grid(ui: &mut egui::Ui, options: &mut PropperOptions, picking: bool)
             if button
                 .on_hover_text(
                     "Place the origin yourself: click a surface in the 3D view to put it there, or click and drag in \
-                     the 2D views to move it along their axes. A yellow cross marks it. Escape stops.",
+                     the 2D views to move it along their axes. A yellow cross marks it, and can be dragged in the 2D views at any time. Escape stops.",
                 )
                 .clicked()
             {

@@ -491,7 +491,12 @@ impl Editor {
 
     /// Stops placing the picked origin. Returns whether it was being placed.
     pub fn stop_origin_pick(&mut self) -> bool {
-        std::mem::take(&mut self.propper.picking_origin)
+        let picking = std::mem::take(&mut self.propper.picking_origin);
+        if picking {
+            let [x, y, z] = self.config.propper.origin_point;
+            self.message = format!("The model's origin is at {x} {y} {z}");
+        }
+        picking
     }
 
     /// A click along a ray in the 3D view while placing the origin: the point of the

@@ -80,6 +80,10 @@ use crate::{mcp, tools};
 
 /// How close, in pixels, a press has to be to a clip point to drag it.
 const CLIP_POINT_REACH_PIXELS: f32 = 8.0;
+
+/// How near, in pixels, the pointer has to be to the cross at Propper's picked origin to
+/// drag it in a 2D view.
+const ORIGIN_GRAB_PIXELS: f32 = 10.0;
 /// How close, in pixels, a press has to be to the pivot to drag it.
 const PIVOT_REACH_PIXELS: f32 = 7.0;
 /// The margin, in pixels, a 2D view keeps around a nudged selection it scrolls to follow.
@@ -393,6 +397,8 @@ pub struct MalletApp {
     /// The Merge Brushes question shown when the brushes do not form a convex shape.
     merge: brush_tools::MergeDialog,
     propper: propper_window::PropperWindow,
+    /// The 2D view the cross at Propper's picked origin is being dragged in.
+    origin_drag: Option<usize>,
     /// The Arch Properties dialog and the settings it remembers.
     arch: brush_tools::ArchDialog,
     /// Go to Brush Number, Go to Coordinates and Show Information.
@@ -497,6 +503,7 @@ impl MalletApp {
             hollow: brush_tools::HollowDialog::default(),
             merge: brush_tools::MergeDialog::default(),
             propper: propper_window::PropperWindow::default(),
+            origin_drag: None,
             arch: brush_tools::ArchDialog::default(),
             map_dialogs: map_dialogs::MapDialogs::default(),
             visgroups: visgroups::VisGroupsUi::default(),
@@ -2240,6 +2247,45 @@ impl MalletApp {
     }
 
     /// Runs the active tool for a left-button click or drag in one 2D view.
+    /// Lets the cross at the origin picked for Propper's model be dragged in a 2D view,
+    /// whatever tool is in use: pressing on it and dragging moves the origin along the
+    /// view's two axes, snapped to the grid. Returns whether the pointer is busy with it.
+    fn drag_origin_mark(
+        &mut self,
+        index: usize,
+        view: &View2D,
+        rect: Rect,
+        response: &Response,
+        editor: &mut Editor,
+        pointer: &PointerState,
+    ) -> bool {
+        let Some(mark) = editor.overlay.origin_mark else {
+            self.origin_drag = None;
+            return false;
+        };
+        let at = view.to_screen(rect, view.axis.project(mark));
+        let near = |position: Pos2| position.distance(at) <= ORIGIN_GRAB_PIXELS;
+        let held = response.ctx.input(|input| input.pointer.primary_down());
+        if self.origin_drag.is_none() && response.is_pointer_button_down_on() && held && pointer.press_origin.is_some_and(near) {
+            self.origin_drag = Some(index);
+        }
+        if self.origin_drag == Some(index) {
+            if !held {
+                self.origin_drag = None;
+                return true;
+            }
+            if let Some(position) = pointer.position {
+                editor.origin_pick_2d(view.axis, view.to_world(rect, position));
+            }
+            response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            return true;
+        }
+        if self.origin_drag.is_none() && response.hovered() && pointer.position.is_some_and(near) {
+            response.ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        false
+    }
+
     fn use_tool_2d(
         &mut self,
         index: usize,
@@ -2249,6 +2295,9 @@ impl MalletApp {
         editor: &mut Editor,
         pointer: &PointerState,
     ) {
+        if self.drag_origin_mark(index, view, rect, response, editor, pointer) {
+            return;
+        }
         let grid = editor.snap_step();
         if editor.tool == Tool::Camera {
             self.camera_tool_2d(index, view, rect, response, editor, pointer);
