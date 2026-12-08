@@ -621,7 +621,9 @@ shadows into the luxels, which are baked in the background a batch of lights at 
 and kept while the camera moves; after an edit, faces are lit per pixel until the new
 bake is ready, which takes a few seconds on a big map. Projected textures, lights being
 dragged and, while appearances play, flickering lights stay live, and props are always
-lit per pixel. Set Detail to Every pixel to light faces live and sharper instead.
+lit per pixel. Set Detail to Every pixel to light faces live and sharper instead. Turn
+Filter luxels off to see every luxel as a square, as `mat_filterlightmaps 0` shows them
+in the game.
 
 The sun button beside the viewport's label holds the settings used most: detail,
 exposure, tone mapping, fill light, bounced light, fake bounce, fog, glows, light
@@ -1144,7 +1146,7 @@ by action or by key.
   lights, self-illumination, lights that start dark and appearances; sun and light
   shadows with their sizes, softness, how many lights cast them, how many more get small
   shadow maps and their size, and how many directions sky light is traced from; whether
-  faces are lit per luxel or every pixel; exposure, tone mapping, fill light, bounced
+  faces are lit per luxel or every pixel, and whether luxels are filtered; exposure, tone mapping, fill light, bounced
   light, fake bounce,
   fog, glows and light helpers; and how far lights
   reach and how many may light one spot.

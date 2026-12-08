@@ -1402,10 +1402,13 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   draw a chunk, alpha-tested faces with their textures, and props sorted by model so
   neighbours draw instanced. Tool faces, translucent faces and editor models let light
   through. Sky faces stop every light but the sun and sky light, as in VRAD. The sun and
-  sky light come in through the first sky face their rays meet, whatever lies behind it:
-  their maps are drawn in two passes, first the sky faces farthest from the light into a
-  depth texture (`SkyCut`), then every caster but those nearer the light than that sky,
-  such as the nodraw back of a sky brush. Texels without sky keep every caster.
+  sky light come in through the side of a sky face the map sees, whatever lies behind it.
+  Sky faces are wound the way they face, and their maps take three depth passes of sky
+  faces first (`SkyCut`): the nearest sky facing away from the light (where light enters),
+  the first sky facing the light past that (where it would leave), and the farthest
+  entering sky before it. Every caster nearer the light than that last sky, such as the
+  nodraw back of a sky brush, is then left out. Texels without sky keep every caster, and
+  the far side of a sky box cuts nothing.
 - The 3D skybox is the room the first sky_camera stands in: the world brushes touching the
   one under the camera, and those touching them. Its faces and props are kept apart from
   the map's, each sun gets a second shadow map fitted to the skybox, and sky light there
@@ -1451,7 +1454,9 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   free in the atlas, added over the faces they reach. Faces show the bake once it is
   done for what it was baked from; until then they are lit per pixel. Baked lights are
   marked so faces showing luxels skip them, while props and faces without luxels light
-  them as before.
+  them as before. Luxels are filtered between neighbours as the engine filters
+  lightmaps; with Filter luxels off, faces read the nearest luxel, as
+  `mat_filterlightmaps 0` shows them.
 - Bounced light follows VRAD's radiosity (`render3d::bounce`). When the geometry or its
   textures change, a worker thread lays every lightmapped face out again in a patch atlas
   four luxels to a patch (VRAD's default chop, coarser past 65536 patches), cuts
