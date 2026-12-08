@@ -1692,8 +1692,9 @@ impl LitState {
     }
 
     /// Starts making bounced light's patches on a worker thread when the geometry or its
-    /// textures changed; the bounced light shown stays until they are made. Lets it all
-    /// go when bounced light is off.
+    /// textures changed and no worker is busy with an earlier change, so an edit dragged
+    /// over many frames starts one at a time; the bounced light shown stays until they are
+    /// made. Lets it all go when bounced light is off.
     fn update_bounce(&mut self, scene: &Scene, renderer: &Renderer3D, options: &LightingOptions, settled: u64) {
         if !options.bounced_light || scene.bounds.is_empty() {
             if self.bounce.key.is_some() || self.bounce.gpu.is_some() {
@@ -1704,7 +1705,7 @@ impl LitState {
             return;
         }
         let key = signature(|hasher| (scene.geometry_generation, settled).hash(hasher));
-        if settled == 0 || self.bounce.key == Some(key) {
+        if settled == 0 || self.bounce.key == Some(key) || self.bounce.loading.is_some() {
             return;
         }
         let Some((_, zones)) = self.zones else {
@@ -1764,13 +1765,15 @@ impl LitState {
 
     /// Draws the direct light at every patch of bounced light and copies it to be read
     /// back, when the bounced light shown is not from `wanted` lights and nothing is being
-    /// worked out. Waits for `ready`: every light's shadow maps drawn.
+    /// worked out and no new patches are being made. Waits for `ready`: every light's
+    /// shadow maps drawn.
     fn draw_bounce(&mut self, renderer: &Renderer3D, encoder: &mut wgpu::CommandEncoder, wanted: u64, ready: bool) {
         self.bounce.wanted = Some(wanted);
         let (Some(gpu), Some(group)) = (self.bounce.gpu.as_ref(), self.group.as_ref()) else {
             return;
         };
-        if !matches!(self.bounce.stage, BounceStage::Idle) || self.bounce.shown == Some(wanted) || !ready {
+        let busy = !matches!(self.bounce.stage, BounceStage::Idle) || self.bounce.loading.is_some();
+        if busy || self.bounce.shown == Some(wanted) || !ready {
             return;
         }
         if gpu.count == 0 {

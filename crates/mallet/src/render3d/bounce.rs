@@ -450,7 +450,7 @@ fn parallel<T: Send>(count: usize, cancel: &AtomicBool, work: impl Fn(usize) -> 
 /// The patches a set of rays hit, each with the share of the rays that hit it. Rays that
 /// hit the back of a face are left out of the count, so a patch tucked into a corner is
 /// lit by what its open side sees; `None` when every ray did.
-fn shares(hits: &mut Vec<u32>, total: usize, back: usize) -> Option<Vec<(u32, f32)>> {
+fn shares(hits: &mut [u32], total: usize, back: usize) -> Option<Vec<(u32, f32)>> {
     let counted = total.saturating_sub(back);
     if counted == 0 {
         return None;
@@ -812,7 +812,7 @@ fn dilate(values: &mut [Vec3], filled: &[bool], width: usize, height: usize) {
 
 /// A half-precision float's bits, for uploading light to `Rgba16Float` textures.
 pub(super) fn half(value: f32) -> u16 {
-    let bits = value.max(0.0).min(65504.0).to_bits();
+    let bits = value.clamp(0.0, 65504.0).to_bits();
     let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
     let mantissa = bits & 0x7f_ffff;
     if exponent <= 0 {
