@@ -335,7 +335,8 @@ fn editor_definitions() -> Value {
                 "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
                 "mass": { "type": "number" },
                 "smoothing": { "type": "number", "description": "Degrees; 0 keeps brush faces flat." },
-                "origin": { "type": "string", "enum": ["auto", "center", "base", "map"] },
+                "origin": { "type": "string", "enum": ["auto", "center", "base", "map", "point"] },
+                "origin_point": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "A point in the map to put the model's origin at; giving it sets origin to point." },
                 "relocate_materials": { "type": "boolean" },
                 "rename_shaders": { "type": "boolean" },
                 "remove_bump": { "type": "boolean" },
@@ -2432,6 +2433,10 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             }
             if let Some(origin) = optional_string(args, "origin")? {
                 options.origin = PropperOrigin::parse(origin)?;
+            }
+            if let Some(point) = optional_numbers::<3>(args, "origin_point")? {
+                options.origin_point = point;
+                options.origin = PropperOrigin::Picked;
             }
             let build = editor.propper_build(&options)?;
             let models: Vec<Value> = build
