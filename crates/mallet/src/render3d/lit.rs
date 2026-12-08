@@ -2923,7 +2923,8 @@ impl LitState {
             options: [
                 u32::from(options.tonemap == Tonemap::Filmic)
                     | (u32::from(options.self_illum) << 1)
-                    | (u32::from(options.texture_lights) << 2),
+                    | (u32::from(options.texture_lights) << 2)
+                    | (u32::from(!options.filter_luxels) << 3),
                 sky_count,
                 sun_base,
                 sky_base,

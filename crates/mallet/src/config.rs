@@ -125,6 +125,9 @@ pub struct LightingOptions {
     pub tonemap: crate::lighting::Tonemap,
     /// How finely brush faces are lit: per luxel at their lightmap scale, or per pixel.
     pub detail: crate::lighting::LightingDetail,
+    /// Blend luxels into their neighbours as the engine filters lightmaps; off shows each
+    /// luxel as a square, as `mat_filterlightmaps 0` does.
+    pub filter_luxels: bool,
     /// Light every surface gets, from 0 to 1, so unlit corners are not black.
     pub fill: f64,
     /// Light bounces between surfaces as VRAD's radiosity bounces it, each surface
@@ -192,6 +195,7 @@ impl Default for LightingOptions {
             exposure: 0.0,
             tonemap: crate::lighting::Tonemap::Clamp,
             detail: crate::lighting::LightingDetail::Luxels,
+            filter_luxels: true,
             fill: 0.0,
             bounced_light: true,
             bounce: 0.15,

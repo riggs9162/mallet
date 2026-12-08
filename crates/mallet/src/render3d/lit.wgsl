@@ -72,8 +72,8 @@ struct Frame {
     grid_origin: vec4<f32>,
     // xyz: cells along each axis; w: lights at the start of the list that light everywhere.
     grid_size: vec4<u32>,
-    // x: flags (1 filmic, 2 self-illum, 4 texture light glow); y: sky samples; z: first
-    // sun shadow matrix; w: first sky shadow matrix.
+    // x: flags (1 filmic, 2 self-illum, 4 texture light glow, 8 luxels shown unfiltered);
+    // y: sky samples; z: first sun shadow matrix; w: first sky shadow matrix.
     options: vec4<u32>,
     // x: local shadow softness in texels; y: sun softness; z: 1 / local map size; w: 1 /
     // sun map size.
@@ -736,7 +736,10 @@ fn baked(face: u32, world: vec3<f32>) -> vec4<f32> {
     if (entry.normal.w < 0.5) {
         return vec4<f32>(0.0);
     }
-    let texel = vec2<f32>(dot(world, entry.s.xyz) + entry.s.w, dot(world, entry.t.xyz) + entry.t.w);
+    var texel = vec2<f32>(dot(world, entry.s.xyz) + entry.s.w, dot(world, entry.t.xyz) + entry.t.w);
+    if ((frame.options.x & 8u) != 0u) {
+        texel = floor(texel) + 0.5;
+    }
     let uv = texel / vec2<f32>(textureDimensions(luxel_light));
     return vec4<f32>(textureSampleLevel(luxel_light, clamp_sampler, uv, 0.0).rgb, 1.0);
 }

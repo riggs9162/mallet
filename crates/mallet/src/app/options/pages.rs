@@ -799,6 +799,12 @@ fn lighting_look_rows(ui: &mut egui::Ui, form: &mut Form, id: &str, lighting: &m
             changed
         },
     );
+    form.toggle(
+        ui,
+        "Filter luxels",
+        "Blend each luxel into its neighbours, as the game filters lightmaps. Off shows every luxel as a square, as mat_filterlightmaps 0 does.",
+        &mut lighting.filter_luxels,
+    );
     form.row(ui, "Exposure", "Brightness of the picture in stops: +1 doubles it.", |ui| {
         ui.add(
             egui::Slider::new(&mut lighting.exposure, -6.0..=6.0)
