@@ -142,6 +142,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::Properties,
     Action::TieToEntity,
     Action::MoveToWorld,
+    Action::MergeBrushes,
     Action::Carve,
     Action::Propper,
     Action::Group,
@@ -389,6 +390,8 @@ pub struct MalletApp {
     tie_prompt: Option<entity_tools::TiePrompt>,
     /// The Make Hollow dialog and the wall width it remembers.
     hollow: brush_tools::HollowDialog,
+    /// The Merge Brushes question shown when the brushes do not form a convex shape.
+    merge: brush_tools::MergeDialog,
     propper: propper_window::PropperWindow,
     /// The Arch Properties dialog and the settings it remembers.
     arch: brush_tools::ArchDialog,
@@ -492,6 +495,7 @@ impl MalletApp {
             status_bar_top: 0.0,
             tie_prompt: None,
             hollow: brush_tools::HollowDialog::default(),
+            merge: brush_tools::MergeDialog::default(),
             propper: propper_window::PropperWindow::default(),
             arch: brush_tools::ArchDialog::default(),
             map_dialogs: map_dialogs::MapDialogs::default(),
@@ -884,6 +888,7 @@ impl MalletApp {
                     menu_item(ui, &self.keymap, "Group", Action::Group, &mut chosen);
                     menu_item(ui, &self.keymap, "Ungroup", Action::Ungroup, &mut chosen);
                     menu_item(ui, &self.keymap, "Make Hollow...", Action::MakeHollow, &mut chosen);
+                    menu_item(ui, &self.keymap, "Merge Brushes...", Action::MergeBrushes, &mut chosen);
                     menu_item(ui, &self.keymap, "Tie to Entity", Action::TieToEntity, &mut chosen);
                     menu_item(ui, &self.keymap, "Move to World", Action::MoveToWorld, &mut chosen);
                     menu_item(ui, &self.keymap, "Propper...", Action::Propper, &mut chosen);
@@ -2638,6 +2643,7 @@ impl MalletApp {
         self.recovery_window(ctx, editor);
         self.tie_prompt_window(ctx, editor);
         self.hollow_window(ctx, editor);
+        self.merge_window(ctx, editor);
         self.propper_window(ctx, editor);
         self.arch_window(ctx, editor);
         self.map_dialogs(ctx, editor);

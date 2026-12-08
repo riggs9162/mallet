@@ -169,6 +169,7 @@ impl MalletApp {
                 menu_item(ui, keymap, "Move to VisGroup...", Action::MoveToVisGroup, &mut chosen);
                 menu_item(ui, keymap, "Carve", Action::Carve, &mut chosen);
                 menu_item(ui, keymap, "Make Hollow...", Action::MakeHollow, &mut chosen);
+                menu_item(ui, keymap, "Merge Brushes...", Action::MergeBrushes, &mut chosen);
                 menu_item(ui, keymap, "Tie to Entity", Action::TieToEntity, &mut chosen);
                 menu_item(ui, keymap, "Move to World", Action::MoveToWorld, &mut chosen);
                 menu_item(ui, keymap, "Propper...", Action::Propper, &mut chosen);

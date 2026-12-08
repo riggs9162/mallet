@@ -153,6 +153,11 @@ impl MalletApp {
                             "Make Hollow: turn the selected brushes into walls",
                             Action::MakeHollow,
                         ),
+                        (
+                            icon::UNITE,
+                            "Merge Brushes: join the selected brushes into one",
+                            Action::MergeBrushes,
+                        ),
                     ],
                     &[
                         (
@@ -812,6 +817,7 @@ impl MalletApp {
             Action::Compile => self.run_map(editor),
             Action::TieToEntity => self.tie_to_entity(editor),
             Action::MakeHollow => self.open_hollow_dialog(editor),
+            Action::MergeBrushes => self.merge_brushes(editor),
             Action::Propper => self.toggle_propper(),
             Action::GoToBrush => self.open_go_to_brush(),
             Action::SoundBrowser => editor.sound_browser_open = !editor.sound_browser_open,

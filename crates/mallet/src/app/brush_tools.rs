@@ -1,5 +1,5 @@
-//! Dialogs of Hammer's brush commands: Make Hollow's wall width and the Block tool's Arch
-//! Properties.
+//! Dialogs of Hammer's brush commands: Make Hollow's wall width, the Block tool's Arch
+//! Properties and the Merge Brushes question.
 
 use eframe::egui;
 use glam::DVec2;
@@ -7,7 +7,7 @@ use mallet_vmf::geometry::Bounds;
 use mallet_vmf::primitive::{Arch, MAX_SIDES, MIN_SIDES};
 
 use super::MalletApp;
-use crate::editor::{Editor, DEFAULT_HOLLOW_WIDTH};
+use crate::editor::{Editor, MergeFailure, MergeMode, DEFAULT_HOLLOW_WIDTH};
 
 /// The Make Hollow dialog's state: whether it shows, and the wall width, kept between
 /// uses as Hammer keeps it.
@@ -28,7 +28,77 @@ impl Default for HollowDialog {
     }
 }
 
+/// The Merge Brushes question's state: the explanation it shows while open, saying how
+/// much space the convex hull would fill.
+#[derive(Default)]
+pub(super) struct MergeDialog {
+    question: Option<String>,
+    /// Set on the frame the question opens, so the key that opened it does not answer it.
+    opened: bool,
+}
+
 impl MalletApp {
+    /// Merge Brushes: merges the selected brushes into one when they form a convex shape
+    /// together; otherwise asks whether to use their convex hull or merge only what fits.
+    pub(super) fn merge_brushes(&mut self, editor: &mut Editor) {
+        match editor.merge_brushes(MergeMode::Exact) {
+            Ok(_) => {}
+            Err(failure @ MergeFailure::NotConvex { .. }) => {
+                self.merge.question = Some(format!("{failure}."));
+                self.merge.opened = true;
+            }
+            Err(MergeFailure::Other(message)) => editor.message = message,
+        }
+    }
+
+    /// The Merge Brushes question. Convex Hull or Enter wraps the brushes in one convex
+    /// brush; Merge What Fits joins only the groups that form convex shapes; Cancel or
+    /// Escape leaves them alone.
+    pub(super) fn merge_window(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        let Some(question) = self.merge.question.clone() else { return };
+        let mut chosen = None;
+        let mut cancel = false;
+        egui::Window::new("Merge Brushes")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_max_width(380.0);
+                ui.label(question.as_str());
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Convex Hull")
+                        .on_hover_text("One brush wrapped round them all, as a convex collision hull, filling the gaps")
+                        .clicked()
+                    {
+                        chosen = Some(MergeMode::Hull);
+                    }
+                    if ui
+                        .button("Merge What Fits")
+                        .on_hover_text("Join only the brushes that form convex shapes together, leaving the rest")
+                        .clicked()
+                    {
+                        chosen = Some(MergeMode::Parts);
+                    }
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        let opened = std::mem::take(&mut self.merge.opened);
+        let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
+        if enter && !opened && chosen.is_none() {
+            chosen = Some(MergeMode::Hull);
+        }
+        if let Some(mode) = chosen {
+            self.merge.question = None;
+            if let Err(failure) = editor.merge_brushes(mode) {
+                editor.message = failure.to_string();
+            }
+        } else if cancel || (escape && !opened) {
+            self.merge.question = None;
+        }
+    }
+
     /// Hammer's Make Hollow: asks for the wall width, then turns the selected brushes into
     /// walls of that width. Nothing selected tells the user so instead.
     pub(super) fn open_hollow_dialog(&mut self, editor: &mut Editor) {

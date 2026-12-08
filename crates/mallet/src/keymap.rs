@@ -95,6 +95,9 @@ pub enum Action {
     /// Ask for a wall width and turn the selected brushes into walls, as Hammer's Make
     /// Hollow does.
     MakeHollow,
+    /// Merge the selected brushes into one, asking whether to use their convex hull or
+    /// merge only what fits when they do not form a convex shape together.
+    MergeBrushes,
     /// Open the Propper window, which turns the selection into a compiled model, as
     /// Hammer++'s Propper++ does.
     Propper,
@@ -410,6 +413,7 @@ impl KeyMap {
                 (Action::Properties, Chord::alt(Key::Enter)),
                 (Action::TieToEntity, Chord::ctrl(Key::T)),
                 (Action::MoveToWorld, Chord::ctrl_shift(Key::W)),
+                (Action::MergeBrushes, Chord::ctrl_shift(Key::M)),
                 (Action::Carve, Chord::ctrl_shift(Key::C)),
                 (Action::Group, Chord::ctrl(Key::G)),
                 (Action::Ungroup, Chord::ctrl(Key::U)),
