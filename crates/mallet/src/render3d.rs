@@ -43,7 +43,7 @@ use mallet_vmf::displacement::Surface as DisplacementSurface;
 
 use crate::lighting::TextureLights;
 use crate::scene::{
-    box_edges, cordon_color, entity_marker_edges, model_origin_edges, ModelCache, Overlay, Owner, Remap, Scene, SceneFace, WireMesh,
+    box_edges, box_faces, cordon_color, entity_marker_edges, model_origin_edges, ModelCache, Overlay, Owner, Remap, Scene, SceneFace, WireMesh,
     AGENT_CAMERA_COLOR, MODEL_ORIGIN_COLOR, MODEL_ORIGIN_LENGTH,
 };
 use crate::scene::{ModelWires, WireGroups, MODEL_WIRE_COLOR};
@@ -3382,6 +3382,18 @@ impl Renderer3D {
             chunk.min = chunk.min.min(bounds.min.as_vec3());
             chunk.max = chunk.max.max(bounds.max.as_vec3());
             if self.sprite_texture(mesh).is_some() {
+                for face in sprite_marker(mesh) {
+                    let texture = self.texture_for(WHITE_KEY);
+                    let key = WHITE_KEY.to_owned();
+                    triangulate(
+                        &face,
+                        (NO_FACE, texture),
+                        [1.0, 1.0, 1.0],
+                        highlight,
+                        remap,
+                        chunk.by_texture.entry(key).or_default(),
+                    );
+                }
                 continue;
             }
             let tint = if mesh.faces.iter().any(|face| face.material.is_none()) {
@@ -4114,6 +4126,24 @@ fn checkerboard() -> Mips {
             data,
         },
     )
+}
+
+/// Half the size of the cube Hammer draws at the centre of an entity the game shows as
+/// a sprite, such as env_sprite.
+const SPRITE_MARKER_HALF: f64 = 2.0;
+
+/// The plain white 4x4x4 cube Hammer draws at the centre of an entity the game shows as
+/// a sprite, so the sprite can still be found and clicked when its picture is faint or
+/// far away. Editor sprites such as the light bulb get no cube, as in Hammer.
+fn sprite_marker(mesh: &WireMesh) -> Vec<SceneFace> {
+    let game = mesh.sprite.as_ref().is_some_and(|sprite| sprite.game.is_some());
+    let Some(origin) = mesh.origin.filter(|_| game) else {
+        return Vec::new();
+    };
+    box_faces(&mallet_vmf::geometry::Bounds {
+        min: origin - DVec3::splat(SPRITE_MARKER_HALF),
+        max: origin + DVec3::splat(SPRITE_MARKER_HALF),
+    })
 }
 
 /// Fans a convex face into triangles wound counter-clockwise as seen from outside, so
