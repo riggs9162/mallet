@@ -1378,7 +1378,8 @@ impl MalletApp {
         let placing = editor.follow_paste_cursor();
         let picking = editor.active_face_pick().is_some();
         let positioning = editor.active_position_pick().is_some();
-        let busy = picking || positioning || placing;
+        let originating = editor.propper.picking_origin;
+        let busy = picking || positioning || originating || placing;
         let painting = !busy && self.paint_displacements_3d(slot, rect, response, editor, pointer);
         let live = self.live_move_3d(slot, rect, editor, pointer);
         let gizmo_hot = !busy
@@ -1399,7 +1400,7 @@ impl MalletApp {
                 self.select_cursor_3d(slot, rect, response, editor);
             }
         }
-        if (picking || positioning) && response.hovered() && !looking {
+        if (picking || positioning || originating) && response.hovered() && !looking {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
         }
         let clicked = if looking {
@@ -1417,6 +1418,9 @@ impl MalletApp {
         } else if let (true, Some(aim), true) = (clicked, aim, positioning) {
             let (origin, direction) = editor.camera.build_ray(rect, aim);
             editor.position_pick_click(origin, direction);
+        } else if let (true, Some(aim), true) = (clicked, aim, originating) {
+            let (origin, direction) = editor.camera.build_ray(rect, aim);
+            editor.origin_pick_click(origin, direction);
         } else if let (true, Some(aim), false) = (clicked, aim, gizmo_hot) {
             let (origin, direction) = editor.camera.build_ray(rect, aim);
             match editor.tool {
@@ -2268,6 +2272,18 @@ impl MalletApp {
                         .pick_2d(view.axis, view.to_world(rect, position), tolerance, editor.solid_picks());
                     editor.texture_click_2d(hit, pointer.modifiers);
                 }
+            }
+            return;
+        }
+        if editor.propper.picking_origin {
+            let held = response.is_pointer_button_down_on() && response.ctx.input(|input| input.pointer.primary_down());
+            if held || response.clicked_by(PointerButton::Primary) {
+                if let Some(position) = pointer.position {
+                    editor.origin_pick_2d(view.axis, view.to_world(rect, position));
+                }
+            }
+            if response.hovered() {
+                response.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
             return;
         }
@@ -3411,8 +3427,18 @@ fn face_pick_notice(painter: &egui::Painter, rect: Rect, editor: &Editor) {
     );
 }
 
-/// Tells what the next click in the 3D view does while it places a sound position.
+/// Tells what the next click in the 3D view does while it places a sound position or
+/// the origin of Propper's model.
 fn position_pick_notice(painter: &egui::Painter, rect: Rect, editor: &Editor) {
+    if editor.propper.picking_origin {
+        painter.text(
+            rect.center_top() + egui::vec2(0.0, 26.0),
+            egui::Align2::CENTER_TOP,
+            "Picking the model's origin: click a surface to put it there, Escape stops",
+            egui::FontId::proportional(13.0),
+            egui::Color32::from_rgb(255, 210, 60),
+        );
+    }
     let Some(pick) = editor.active_position_pick() else {
         return;
     };
@@ -3670,6 +3696,7 @@ fn run(action: Action, editor: &mut Editor) {
         Action::ClearSelection if editor.cancel_paste() => {}
         Action::ClearSelection if editor.stop_face_pick() => {}
         Action::ClearSelection if editor.stop_position_pick() => {}
+        Action::ClearSelection if editor.stop_origin_pick() => {}
         Action::ClearSelection => {
             let pending = editor.overlay.block.take().is_some()
                 | editor.overlay.entity.take().is_some()

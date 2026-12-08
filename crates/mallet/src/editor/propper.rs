@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use glam::{DMat4, DVec3};
+use glam::{DMat4, DVec2, DVec3};
 use mallet_content::vtf::{self, WriteFormat};
 use mallet_content::{load_collision, Material, MaterialLoader, Model, ModelVariant, Surface, TextureTransform};
 use mallet_kv::{Block, Item};
@@ -35,6 +35,7 @@ use crate::gltf_export::{
     add_face, add_model, decals_on, drawn_geometry, lifted, material_name, textured, Primitive, Space, DECAL_LIFT,
 };
 use crate::scene::{entity_transform, model_key, Owner, SceneFace, WireMesh};
+use crate::view2d::Axis2D;
 
 /// The VisGroup the geometry a model was made from is kept in.
 pub const PROPPER_VISGROUP: &str = "Propper";
@@ -96,10 +97,12 @@ pub enum PropperOrigin {
     Base,
     /// The map's origin.
     Map,
+    /// A point of the user's choosing, picked in a view or typed in.
+    Picked,
 }
 
 impl PropperOrigin {
-    pub const ALL: [Self; 4] = [Self::Auto, Self::Center, Self::Base, Self::Map];
+    pub const ALL: [Self; 5] = [Self::Auto, Self::Center, Self::Base, Self::Map, Self::Picked];
 
     pub fn parse(name: &str) -> Result<Self, String> {
         match name.trim().to_ascii_lowercase().as_str() {
@@ -107,7 +110,8 @@ impl PropperOrigin {
             "center" | "centre" => Ok(Self::Center),
             "base" | "bottom" => Ok(Self::Base),
             "map" => Ok(Self::Map),
-            other => Err(format!("unknown origin \"{other}\"; use auto, center, base or map")),
+            "point" | "picked" => Ok(Self::Picked),
+            other => Err(format!("unknown origin \"{other}\"; use auto, center, base, map or point")),
         }
     }
 
@@ -117,6 +121,7 @@ impl PropperOrigin {
             Self::Center => "Center",
             Self::Base => "Bottom center",
             Self::Map => "Map origin",
+            Self::Picked => "Picked point",
         }
     }
 }
@@ -158,6 +163,8 @@ pub struct PropperOptions {
     pub move_to_visgroup: bool,
     pub cast_texture_shadows: bool,
     pub origin: PropperOrigin,
+    /// The point the origin is at when it is a picked one, in the map.
+    pub origin_point: [f64; 3],
     /// Give displacements collision of their own, in a few convex pieces each.
     pub displacement_collision: bool,
     /// Keep the levels of detail of the props that go into a model.
@@ -283,6 +290,7 @@ impl Default for PropperOptions {
             move_to_visgroup: true,
             cast_texture_shadows: false,
             origin: PropperOrigin::Auto,
+            origin_point: [0.0; 3],
             displacement_collision: false,
             keep_lods: true,
             skins: Vec::new(),
@@ -420,6 +428,8 @@ pub struct PropperState {
     pub log: Vec<String>,
     /// The atlas textures of the build that are baked when the job runs.
     pending: Vec<PendingBake>,
+    /// Whether the next clicks in the views place the picked origin.
+    pub picking_origin: bool,
     /// The atlas last baked for a look at it, without building anything.
     pub preview: Arc<Mutex<Option<AtlasPicture>>>,
 }
@@ -464,6 +474,50 @@ struct Piece {
 }
 
 impl Editor {
+    /// Starts placing Propper's picked origin with clicks in the views: one in the 3D
+    /// view puts it on the surface under the cursor and ends the picking, one in a 2D
+    /// view moves it there along that view's two axes.
+    pub fn start_origin_pick(&mut self) {
+        self.stop_face_pick();
+        self.propper.picking_origin = true;
+        if self.config.propper.origin != PropperOrigin::Picked {
+            self.config.propper.origin = PropperOrigin::Picked;
+            if !self.scene.selection_bounds().is_empty() {
+                self.config.propper.origin_point = self.scene.selection_bounds().center().to_array();
+            }
+        }
+        self.message = "Picking the model's origin: click a surface in the 3D view, or click in the 2D views; Escape stops".to_owned();
+    }
+
+    /// Stops placing the picked origin. Returns whether it was being placed.
+    pub fn stop_origin_pick(&mut self) -> bool {
+        std::mem::take(&mut self.propper.picking_origin)
+    }
+
+    /// A click along a ray in the 3D view while placing the origin: the point of the
+    /// surface it meets, snapped to the grid, becomes the origin and the placing ends.
+    pub fn origin_pick_click(&mut self, origin: DVec3, direction: DVec3) {
+        let Some(point) = self.scene.surface_hit(origin, direction) else {
+            self.message = "Click on a surface to put the model's origin there".to_owned();
+            return;
+        };
+        let step = self.snap_step();
+        let snapped = (point / step).round() * step + DVec3::ZERO;
+        self.config.propper.origin_point = snapped.to_array();
+        self.propper.picking_origin = false;
+        self.message = format!("The model's origin is at {} {} {}", snapped.x, snapped.y, snapped.z);
+    }
+
+    /// A click or drag in a 2D view while placing the origin: it moves there, snapped to
+    /// the grid, along the view's two axes, and keeps where it was along the third.
+    pub fn origin_pick_2d(&mut self, axis: Axis2D, point: DVec2) {
+        let [horizontal, vertical, _] = axis.axes();
+        let step = self.snap_step();
+        let snapped = (point / step).round() * step;
+        self.config.propper.origin_point[horizontal] = snapped.x;
+        self.config.propper.origin_point[vertical] = snapped.y;
+    }
+
     /// What the selection would become, for the Propper window to show before building.
     pub fn propper_preview(&self) -> PropperPreview {
         let units = self.propper_units().unwrap_or_default();
@@ -1154,6 +1208,7 @@ impl Editor {
             PropperOrigin::Center => center,
             PropperOrigin::Base => DVec3::new(center.x, center.y, if bounds.is_empty() { 0.0 } else { bounds.min.z }),
             PropperOrigin::Map => DVec3::ZERO,
+            PropperOrigin::Picked => DVec3::from_array(options.origin_point),
         };
         let brush_entity = match unit.owners.as_slice() {
             [Owner::Entity(id)] => vmf.entity_by_id(*id).filter(|entity| entity.solids().next().is_some()),

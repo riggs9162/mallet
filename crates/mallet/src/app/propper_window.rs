@@ -38,6 +38,7 @@ enum Command {
     Defaults,
     Cancel,
     Preview,
+    PickOrigin,
 }
 
 impl MalletApp {
@@ -59,12 +60,16 @@ impl MalletApp {
         if running {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+        let marked = self.propper.open && (editor.config.propper.origin == PropperOrigin::Picked || editor.propper.picking_origin);
+        editor.overlay.origin_mark = marked.then(|| glam::DVec3::from_array(editor.config.propper.origin_point));
         if !self.propper.open {
+            editor.propper.picking_origin = false;
             return;
         }
         let mut open = true;
         let mut command = None;
         let before = editor.config.propper.clone();
+        let picking_origin = editor.propper.picking_origin;
         let preview = editor.propper_preview();
         let models = preview.models;
         let built = editor.propper.build.is_some();
@@ -105,7 +110,9 @@ impl MalletApp {
                     ui.colored_label(ui.visuals().error_fg_color, ToolKind::Studiomdl.missing());
                 }
                 ui.separator();
-                settings_grid(ui, options);
+                if settings_grid(ui, options, picking_origin) {
+                    command = Some(Command::PickOrigin);
+                }
                 ui.separator();
                 toggles(ui, options);
                 ui.separator();
@@ -238,6 +245,12 @@ fn run(command: Command, editor: &mut Editor) -> Result<String, String> {
             editor.propper_bake()?;
             Ok(status)
         }
+        Command::PickOrigin => {
+            if !editor.stop_origin_pick() {
+                editor.start_origin_pick();
+            }
+            Ok(String::new())
+        }
         Command::Preview => {
             editor.propper_preview_atlas(&options)?;
             Ok("Baking a preview...".to_owned())
@@ -266,7 +279,8 @@ fn run(command: Command, editor: &mut Editor) -> Result<String, String> {
 }
 
 /// The settings with a value: names, folders, numbers and the origin.
-fn settings_grid(ui: &mut egui::Ui, options: &mut PropperOptions) {
+fn settings_grid(ui: &mut egui::Ui, options: &mut PropperOptions, picking: bool) -> bool {
+    let mut pick = false;
     let text = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str| {
         ui.label(label);
         ui.add(egui::TextEdit::singleline(value).desired_width(FIELD_WIDTH))
@@ -355,10 +369,31 @@ fn settings_grid(ui: &mut egui::Ui, options: &mut PropperOptions) {
             .response
             .on_hover_text(
                 "Where the model's origin is. The first choice uses a single entity's own origin and the middle of \
-                 the selection otherwise, as Hammer++ does.",
+                 the selection otherwise, as Hammer++ does. Picked point is one you place yourself.",
             );
         ui.end_row();
+        ui.label("");
+        ui.horizontal(|ui| {
+            let button = ui.selectable_label(picking, "Pick in a view");
+            if button
+                .on_hover_text(
+                    "Place the origin yourself: click a surface in the 3D view to put it there, or click and drag in \
+                     the 2D views to move it along their axes. A yellow cross marks it. Escape stops.",
+                )
+                .clicked()
+            {
+                pick = true;
+            }
+            ui.add_enabled_ui(options.origin == PropperOrigin::Picked, |ui| {
+                for (axis, value) in ["X", "Y", "Z"].into_iter().zip(&mut options.origin_point) {
+                    ui.label(axis);
+                    ui.add(egui::DragValue::new(value).speed(1.0));
+                }
+            });
+        });
+        ui.end_row();
     });
+    pick
 }
 
 /// The settings that are on or off, in two columns.

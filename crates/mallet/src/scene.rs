@@ -317,6 +317,8 @@ pub struct Overlay {
     pub handles: Option<Bounds>,
     /// The entity tool's position for a new entity, waiting for Enter.
     pub entity: Option<DVec3>,
+    /// The origin picked for Propper's model, shown while its window has it in use.
+    pub origin_mark: Option<DVec3>,
     /// Faces selected with the texture tool are drawn without their red tint.
     pub hide_face_mask: bool,
     /// What the selection's handles do in the 2D views.
@@ -366,6 +368,9 @@ impl Overlay {
 const ENTITY_MARKER_HALF_SIZE: f64 = 8.0;
 /// Colour of the marker that shows where an MCP agent's camera is.
 pub const AGENT_CAMERA_COLOR: Color32 = Color32::from_rgb(230, 110, 255);
+
+/// The colour of the marker at the origin picked for Propper's model.
+pub const ORIGIN_MARK_COLOR: Color32 = Color32::from_rgb(255, 210, 60);
 /// Colour of the axis drawn at each selected prop model's origin.
 pub const MODEL_ORIGIN_COLOR: Color32 = Color32::from_rgb(255, 220, 0);
 /// How far a model origin's axis reaches in the 3D view, in world units.

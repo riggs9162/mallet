@@ -7,7 +7,7 @@ use mallet_vmf::geometry::{Bounds, MAP_LIMIT};
 use crate::canvas::Canvas;
 use crate::clipper::{ClipOverlay, CLIP_PLANE_COLOR};
 use crate::scene::{
-    box_edges, cordon_color, entity_marker_edges, model_origin_edges, CameraPreview, Overlay, Remap, Scene, AGENT_CAMERA_COLOR,
+    box_edges, cordon_color, entity_marker_edges, model_origin_edges, CameraPreview, Overlay, Remap, Scene, AGENT_CAMERA_COLOR, ORIGIN_MARK_COLOR,
     HANDLE_GRAB_PIXELS, HANDLE_HALF_SIZE, MODEL_ORIGIN_COLOR,
 };
 use crate::scene::{ModelWires, MODEL_WIRE_COLOR};
@@ -370,6 +370,9 @@ impl View2D {
         }
         if let Some(point) = overlay.entity {
             self.draw_edges(canvas, rect, &entity_marker_edges(point), None, style.tool);
+        }
+        if let Some(point) = overlay.origin_mark {
+            self.draw_edges(canvas, rect, &entity_marker_edges(point), None, ORIGIN_MARK_COLOR);
         }
         self.draw_edges(canvas, rect, &overlay.agent_camera, None, AGENT_CAMERA_COLOR);
         if let Some(clip) = &overlay.clip {

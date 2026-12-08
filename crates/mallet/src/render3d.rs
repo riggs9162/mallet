@@ -44,7 +44,7 @@ use mallet_vmf::displacement::Surface as DisplacementSurface;
 use crate::lighting::TextureLights;
 use crate::scene::{
     box_edges, box_faces, cordon_color, entity_marker_edges, model_origin_edges, ModelCache, Overlay, Owner, Remap, Scene, SceneFace, WireMesh,
-    AGENT_CAMERA_COLOR, MODEL_ORIGIN_COLOR, MODEL_ORIGIN_LENGTH,
+    AGENT_CAMERA_COLOR, MODEL_ORIGIN_COLOR, MODEL_ORIGIN_LENGTH, ORIGIN_MARK_COLOR,
 };
 use crate::scene::{ModelWires, WireGroups, MODEL_WIRE_COLOR};
 use crate::style::{self as view_style, ViewStyle};
@@ -1646,6 +1646,9 @@ impl Renderer3D {
         if let Some(point) = overlay.entity {
             push_edges(&mut outline, &entity_marker_edges(point), None, look.tool);
         }
+        if let Some(point) = overlay.origin_mark {
+            push_edges(&mut outline, &entity_marker_edges(point), None, ORIGIN_MARK_COLOR);
+        }
         push_edges(&mut outline, &overlay.agent_camera, None, AGENT_CAMERA_COLOR);
         let mut border = Vec::new();
         if look.border_3d {
@@ -2605,6 +2608,9 @@ impl Renderer3D {
         }
         if let Some(point) = overlay.entity {
             push_edges(&mut tools, &entity_marker_edges(point), None, look.tool);
+        }
+        if let Some(point) = overlay.origin_mark {
+            push_edges(&mut tools, &entity_marker_edges(point), None, ORIGIN_MARK_COLOR);
         }
         push_edges(&mut tools, &overlay.agent_camera, None, AGENT_CAMERA_COLOR);
         if let Some(clip) = &overlay.clip {
