@@ -61,6 +61,9 @@ with `create_block`, each on the grid, butting rather than overlapping. `make_ho
 mitred overlapping walls and `carve` shreds neighbours into slivers: both are fine for a
 five-minute sketch and wrong for anything that will be kept.
 
+`merge_brushes` with `mode: "exact"` (the default) joins butting brushes into one where they
+form a convex shape. Avoid `mode: "hull"` for walls players see, since it fills the gaps.
+
 **Texture as you build.** Give every structural brush `material: "tools/toolsnodraw"` and
 name only the faces a player can see in `side_materials`:
 
