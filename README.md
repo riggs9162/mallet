@@ -444,7 +444,8 @@ What an instance places is drawn a little cooler and darker in the 3D views, and
 colour leaning towards the instance's in the 2D views. It cannot be edited from the map:
 clicking it selects the `func_instance`, which moves, turns and copies with all of it, and
 saving the map writes only the instance entity. Its lights shine in the lighting preview,
-and its brushes and props cast and catch shadows like the map's own. Moving or turning an
+its soundscapes and ambient sounds play in the sound preview, and its brushes and props
+cast and catch shadows like the map's own. Moving or turning an
 instance rebuilds only what that instance places, so it stays quick on maps built from
 many instances.
 
@@ -583,7 +584,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | `$phong` and `$envmap` materials on models | Highlights from every light and reflections, worked out as the game's shaders do: exponent, boost, tint, Fresnel ranges, rim light, the bump map's normals and the masks in the bump map, the base texture, `$phongexponenttexture` and `$envmapmask`. Materials with `$phong` are also lit with the game's softer half Lambert shading. The editor has no cubemaps, so a reflection shows the light arriving from the way it looks, not a picture of the room |
 | `$envmap` materials on brushes | Reflections as `LightmappedGeneric` draws them: `$envmaptint`, contrast, saturation, `$fresnelreflection`, the bump map's normals and the masks in the bump map's alpha, `$envmapmask` and the base texture's alpha. On faces lit from luxels the reflection takes its light from the luxels |
 | `point_spotlight`, `beam_spotlight`, `env_lightglow`, `env_sun` | Beams, halos and glows, and the sun's glow in the sky |
-| `env_sprite`, `env_sprite_oriented` | Their sprite, drawn as the game draws it in both 3D views: render mode, colour, scale, orientation and animation; Glow sprites keep their size on screen, fade past 1200 units and hide behind walls. The preview also fogs them, scales them by the exposure and `HDRColorScale`, and hides named sprites that start off |
+| `env_sprite`, `env_sprite_oriented` | Their sprite, drawn as the game draws it in both 3D views: render mode, colour, scale, orientation and animation; Glow sprites keep their size on screen, fade past 1200 units and hide behind walls. The preview also fogs them, scales them by the exposure and `HDRColorScale`, and hides named sprites that start off. As in Hammer, a plain white 4x4 cube marks the centre |
 | `func_smokevolume` | Its smoke in both 3D views, as the game's client fills the volume: a grid of particles `ParticleSpacingDistance` apart and `ParticleDrawWidth` wide, coloured between `Color1` and `Color2`, turning at `RotationSpeed` and drifting between places at `MovementSpeed`. Particles inside solid world brushes are left out and those near walls fade, and a change of `Density` ramps at `DensityRampSpeed`, or shows at once when that is 0. The game also tints the smoke with the light around it; the preview shows it fully lit |
 | `move_rope`, `keyframe_rope` | The rope or cable each one hangs to the entity its `NextKey` names, in every 3D view and as a line in the 2D views. It hangs as it does in the game, whose rope simulation is run until the rope is at rest: `Slack`, `Type`, `Subdiv`, `Barbed` and `Dangling` shape it, and `Width`, `RopeMaterial` and `TextureScale` set its look. Wind and collisions are left out |
 | `env_fog_controller`, `env_skypaint` | Fog, and Garry's Mod's painted sky |
@@ -647,6 +648,10 @@ Every `ambient_generic` that is looped and does not start silent plays too, from
 `SourceEntityName` when it has one, at its volume and pitch, with its fade in and spin
 up. A sound file fades with distance by its `radius`; a name from the game's sound scripts
 uses the script's own sound level, as in the game.
+
+Soundscape entities, `trigger_soundscape`s and `ambient_generic`s that instances place
+take part as well, where the instance puts them. The status and the automation tools name
+such a sound by its `func_instance`, since that is what you can select.
 
 Sounds fade with distance on the engine's curve for their sound level, spread between
 the speakers by direction, and lose 2.7 dB for each part of them a world brush hides. A

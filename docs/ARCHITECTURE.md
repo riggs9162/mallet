@@ -1278,6 +1278,8 @@ changes, never for selection changes or camera moves:
   materials read, tint and blend in gamma space by default (`$nosrgb`), so they are drawn
   in their own pass through a view of the image without the sRGB curve, where the
   graphics card has one; other shaders blend in linear light. Lines are drawn after them.
+  As in Hammer, these game sprites also keep a plain white 4x4x4 cube at their origin
+  (`sprite_marker` in `render3d`), drawn with the face chunks; editor icons get none.
 - `func_smokevolume` entities are read into `Scene::smoke` (`mallet_vmf::smoke`), and
   `render3d::smoke` runs their smoke as the Source SDK's `C_FuncSmokeVolume` does: the box
   of the entity's brushes is filled with a grid of particles, those inside solid world
@@ -1477,7 +1479,12 @@ chunk. A file without one never repeats.
 
 `crates/mallet/src/sound.rs` is the preview. Each frame `Editor::update_sound` hands it
 the window's camera, the scene and the options; it runs at most 25 times a second, and
-the window asks for a repaint every 40 ms while it is on. It reads the soundscape scripts
+the window asks for a repaint every 40 ms while it is on. `Scene::sounds` holds the map's
+sound entities followed by those its instances place: `MapSounds::adopt` takes them from
+each placed part with an id from `instanced_id`, a hash of the instance, the part and the
+id inside it at or above `FIRST_INSTANCED_ID`, so sounds of different instances never
+share an id and keep theirs when an instance moves. Each notes its `func_instance` in
+`instance`, which the status and the MCP tools report as its `entity`. It reads the soundscape scripts
 (and, once a map needs them, the game sound scripts) on a thread, per game and map name,
 and sound files on another, one at a time and only the ones a voice asks for. Traces go
 through `Scene::brush_line_blocked`, with tool materials the compilers remove taken from
