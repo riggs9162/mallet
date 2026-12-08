@@ -319,20 +319,8 @@ fn facing(face: &CarverFace, other: &CarverFace) -> f64 {
 }
 
 /// The volume of a brush in cubic units.
-fn volume(solid: &Solid) -> f64 {
-    let faces = solid_faces(solid);
-    let six_times: f64 = faces
-        .iter()
-        .map(|face| {
-            let first = face.vertices[0];
-            face.vertices
-                .windows(2)
-                .skip(1)
-                .map(|pair| first.dot((pair[0] - first).cross(pair[1] - first)))
-                .sum::<f64>()
-        })
-        .sum();
-    six_times.abs() / 6.0
+pub(crate) fn volume(solid: &Solid) -> f64 {
+    crate::geometry::solid_volume(solid)
 }
 
 /// The part of a brush behind the plane through `points`, with any new face using

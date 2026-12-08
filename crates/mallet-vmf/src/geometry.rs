@@ -182,6 +182,23 @@ fn reaches(points: &[DVec3], plane: &Plane) -> bool {
     points.iter().any(|point| plane.distance(*point) > EPSILON)
 }
 
+/// The volume of a brush in cubic units.
+pub fn solid_volume(solid: &Solid) -> f64 {
+    let faces = solid_faces(solid);
+    let six_times: f64 = faces
+        .iter()
+        .map(|face| {
+            let first = face.vertices[0];
+            face.vertices
+                .windows(2)
+                .skip(1)
+                .map(|pair| first.dot((pair[0] - first).cross(pair[1] - first)))
+                .sum::<f64>()
+        })
+        .sum();
+    six_times.abs() / 6.0
+}
+
 /// Returns the bounds of a set of faces.
 pub fn faces_bounds(faces: &[Face]) -> Bounds {
     let mut bounds = Bounds::EMPTY;

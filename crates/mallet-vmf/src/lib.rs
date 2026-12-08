@@ -18,6 +18,7 @@ pub mod instance;
 pub mod io;
 pub mod light;
 pub mod lightmap;
+pub mod merge;
 mod model;
 pub mod overlay;
 pub mod primitive;
