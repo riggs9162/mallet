@@ -690,6 +690,11 @@ trying the grid and then its halves down to whole units. The pieces go through t
 loop as Carve's (`carve_brushes`), which renumbers their sides and points overlays at the
 faces theirs became.
 
+Merge Brushes (`mallet_vmf::merge`, `mallet-vmf/src/merge.rs`) merges brushes into one:
+exactly when they fill a convex shape, else into their convex hull or into the groups
+that do. `editor/merge.rs` holds the command and the window that asks which to use when
+they do not form a convex shape.
+
 `mallet_vmf::lightmap` also holds the displacement lightmap limit. VBSP sizes a
 displacement's lightmap by its edges, not its texture axes (`CalcLuxelCoords` in the SDK's
 `builddisp.cpp`): along each direction, the longer of the two opposite edges divided by the
@@ -1631,6 +1636,7 @@ Tools:
 | `check_for_problems` | Hammer's Check for Problems, and props whose class loses their model, optionally fixing what it can |
 | `make_hollow`, `carve` | Hammer's Make Hollow and Carve: walls of a set width in place of the selected brushes, and their shape cut out of the brushes they overlap |
 | `carve_with_props` | Carve with Props: a hole that fits each selected prop, cut into the brushes it reaches into from the box around its model or from its collision model, carried through thin brushes unless told otherwise |
+| `merge_brushes` | Merge Brushes: with `mode` set to `exact` (the default), one brush when the selected brushes fill a convex shape, else a failure that says how much a hull would add; `hull` wraps them in their convex hull; `parts` merges only the groups that do form convex shapes. Returns the selection and a message |
 | `clip_selection` | Cut the selected brushes along the plane through three points, keeping both halves, the front or the back, like the Clipping tool |
 | `create_entity` | Point entity of any class at a position, with extra keyvalues, like the Entity tool |
 | `create_overlay`, `create_decal` | Place an overlay or decal on a brush face, like the Overlay and Decal tools; overlays get their basis and the faces they reach filled in |
