@@ -108,7 +108,9 @@ undoes at once.
 Selecting is not an edit, so it stays out of `History`: it never dirties the map and never
 moves `History::changes` or the step counts that autosave, tool batches and
 `History::join_latest` rely on. `editor/selection_history.rs` keeps the selections Undo and
-Redo step through beside it, one journal per map tab. The window calls
+Redo step through beside it, one journal per map tab. A selection there is both the
+selected objects and the texture tool's selected faces; faces are only put back while the
+texture tool is active, since leaving it lets go of them. The window calls
 `Editor::observe_selection` once a frame while no mouse button is held; when the selection
 differs from the last one seen and the map has not changed since, the earlier selection
 becomes a step, tagged with how many edits could be undone at that moment. A selection

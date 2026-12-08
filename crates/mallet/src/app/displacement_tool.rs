@@ -164,7 +164,7 @@ pub(super) fn displacement_tab(
     }
     ui.add_space(4.0);
     let summary = match (faces.len(), displaced.len()) {
-        (0, _) => "No faces selected. Click faces in the 3D view; double-click takes a whole brush.".to_owned(),
+        (0, _) => "No faces selected. Click faces in the 3D view; Ctrl+click adds more.".to_owned(),
         (1, 1) => "1 face selected, a displacement.".to_owned(),
         (1, _) => "1 face selected, not a displacement.".to_owned(),
         (count, 0) => format!("{count} faces selected, none of them displacements."),

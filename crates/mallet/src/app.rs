@@ -1438,8 +1438,7 @@ impl MalletApp {
                 },
                 Tool::Texture => {
                     let hit = editor.pick_face_in(slot, origin, direction);
-                    let whole = !looking && response.double_clicked_by(PointerButton::Primary);
-                    editor.texture_click(hit, pointer.modifiers, whole);
+                    editor.texture_click(hit, pointer.modifiers);
                 }
                 Tool::Clip if editor.clipper.three_point && !editor.clipper.placed() => {
                     match editor.scene.surface_hit(origin, direction) {
@@ -2715,6 +2714,10 @@ impl eframe::App for MalletApp {
     /// Draws one frame. An error in it does not just close the window: the editor is
     /// still held here, so [`crate::crash::stop`] can copy the unsaved maps to the
     /// autosave folder and say what happened before Mallet ends.
+    ///
+    /// During mouselook the frame's cursor icon is always none. A tool's hover icon
+    /// changes as the camera moves over the map, and each change makes the window show
+    /// the cursor again.
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.pace_frame();
         let shared = Arc::clone(&self.editor);

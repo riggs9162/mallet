@@ -110,7 +110,7 @@ impl MalletApp {
                             ui,
                             "Right-click a face to apply the texture with the lifted face's values, Alt+right-click \
                              to wrap it on around the edge, Shift+right-click to keep the face's own alignment. \
-                             Ctrl+click adds faces, double-click takes the whole brush, Alt+click lifts.",
+                             Ctrl+click adds faces, clicking a brush in a 2D view takes all its faces, Alt+click lifts.",
                         );
                     }
                     FaceTab::Displacement => {

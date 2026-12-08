@@ -1,4 +1,5 @@
-//! Undo and redo for the selection, kept beside the map's edit history.
+//! Undo and redo for the selection, kept beside the map's edit history. The selection
+//! here is both the selected objects and the faces the texture tool has selected.
 //!
 //! Selecting is not an edit: it never marks the map as changed and never adds to the
 //! edit history. The steps here remember what was selected before each change and how
@@ -13,11 +14,18 @@ use crate::scene::Owner;
 /// The most selection steps kept for one map; the oldest go first.
 const MAX_STEPS: usize = 256;
 
+/// What is selected: objects, and the faces the texture tool has selected.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Picked {
+    objects: BTreeSet<Owner>,
+    faces: BTreeSet<u32>,
+}
+
 /// A selection to go back to.
 struct Step {
     /// How many edits could be undone when the selection changed.
     depth: usize,
-    selection: BTreeSet<Owner>,
+    selection: Picked,
 }
 
 /// The selections one map's Undo and Redo step through.
@@ -26,25 +34,34 @@ pub struct SelectionHistory {
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// The selection when it was last looked at.
-    seen: BTreeSet<Owner>,
+    seen: Picked,
     /// The edit history's change count when the selection was last looked at.
     seen_changes: u64,
 }
 
 impl Editor {
+    /// What is selected now, objects and faces.
+    fn picked(&self) -> Picked {
+        Picked {
+            objects: self.selection.clone(),
+            faces: self.face_selection.clone(),
+        }
+    }
+
     /// Notes a change of the selection since the last call as one step for Undo. The
     /// window calls this once a frame while no mouse button is held, so a whole box
     /// drag is one step. A selection that changed together with the map, as cloning,
     /// pasting and deleting change it, belongs to that edit and adds no step.
     pub fn observe_selection(&mut self) {
         let (changes, depth) = self.history_position();
+        let picked = self.picked();
         let journal = &mut self.selection_history;
         if changes != journal.seen_changes {
             journal.seen_changes = changes;
-            journal.seen.clone_from(&self.selection);
+            journal.seen = picked;
             journal.redo.clear();
-        } else if self.selection != journal.seen {
-            let before = std::mem::replace(&mut journal.seen, self.selection.clone());
+        } else if picked != journal.seen {
+            let before = std::mem::replace(&mut journal.seen, picked);
             journal.undo.push(Step {
                 depth,
                 selection: before,
@@ -83,7 +100,7 @@ impl Editor {
         let result = self.step_history(redo);
         let (changes, _) = self.history_position();
         self.selection_history.seen_changes = changes;
-        self.selection_history.seen.clone_from(&self.selection);
+        self.selection_history.seen = self.picked();
         result
     }
 
@@ -104,24 +121,46 @@ impl Editor {
     /// already, as it is when the objects of the step are no longer in the map.
     fn restore_selection(&mut self, step: Step, redo: bool) -> bool {
         let selectable = self.scene.selectable();
-        let wanted: BTreeSet<Owner> = step
-            .selection
-            .into_iter()
-            .filter(|owner| selectable.contains(owner))
+        let sides: BTreeSet<u32> = self
+            .scene
+            .meshes
+            .iter()
+            .flat_map(|mesh| &mesh.faces)
+            .filter_map(|face| face.side)
             .collect();
-        if wanted == self.selection {
+        let wanted = Picked {
+            objects: step
+                .selection
+                .objects
+                .into_iter()
+                .filter(|owner| selectable.contains(owner))
+                .collect(),
+            // Faces are only selected in the texture tool, which lets go of them on leaving.
+            faces: if self.tool == super::Tool::Texture {
+                step.selection.faces.intersection(&sides).copied().collect()
+            } else {
+                BTreeSet::new()
+            },
+        };
+        let previous = self.picked();
+        if wanted == previous {
             return false;
         }
         let (_, depth) = self.history_position();
-        let previous = std::mem::replace(&mut self.selection, wanted);
+        let objects_changed = wanted.objects != previous.objects;
+        self.selection.clone_from(&wanted.objects);
+        self.face_selection.clone_from(&wanted.faces);
         let journal = &mut self.selection_history;
         let other = if redo { &mut journal.undo } else { &mut journal.redo };
         other.push(Step {
             depth,
             selection: previous,
         });
-        journal.seen.clone_from(&self.selection);
-        self.show_selection(true);
+        journal.seen = wanted;
+        if objects_changed {
+            self.show_selection(true);
+        }
+        self.refresh_face_marks();
         true
     }
 
@@ -204,6 +243,31 @@ mod tests {
         assert!(editor.redo().unwrap());
         assert_eq!(selected(&editor), [second]);
         assert!(!editor.redo().unwrap());
+    }
+
+    #[test]
+    fn undo_and_redo_step_through_face_selections() {
+        let (mut editor, first, _) = editor_with_two_blocks();
+        editor.set_tool(super::super::Tool::Texture);
+        let Owner::Solid(solid) = first else { unreachable!() };
+        let sides: Vec<u32> = editor.brush_faces(&[solid]).iter().map(|face| face.side.id).collect();
+        editor.observe_selection();
+
+        editor.select_faces([sides[0]], SelectMode::Replace);
+        editor.observe_selection();
+        editor.select_faces([sides[1]], SelectMode::Add);
+        editor.observe_selection();
+        let owners = editor.scene.owners().len();
+
+        assert!(editor.undo().unwrap());
+        assert_eq!(editor.face_selection, BTreeSet::from([sides[0]]));
+        assert!(editor.undo().unwrap());
+        assert!(editor.face_selection.is_empty());
+        assert_eq!(editor.scene.owners().len(), owners, "no edit was undone");
+
+        assert!(editor.redo().unwrap());
+        assert!(editor.redo().unwrap());
+        assert_eq!(editor.face_selection, BTreeSet::from([sides[0], sides[1]]));
     }
 
     #[test]

@@ -315,8 +315,8 @@ impl Editor {
 
     /// What a texture tool click on a face does: Alt picks its material up and selects the
     /// face whatever the mode, Ctrl adds or removes, and a plain click selects just that
-    /// face. A double click (`whole`) takes every face of the brush, and with Ctrl adds them.
-    pub fn texture_click(&mut self, hit: Option<FaceHit>, modifiers: egui::Modifiers, whole: bool) {
+    /// face. A double click is two clicks, so it never takes the whole brush.
+    pub fn texture_click(&mut self, hit: Option<FaceHit>, modifiers: egui::Modifiers) {
         let selecting = modifiers.alt || matches!(self.texture_mode, TextureMode::LiftSelect | TextureMode::Select);
         let Some(hit) = hit else {
             if !modifiers.ctrl && selecting {
@@ -337,15 +337,7 @@ impl Editor {
             TextureMode::LiftSelect => self.lift(hit.side),
             TextureMode::Select => {}
         }
-        if whole {
-            let sides: Vec<u32> = self.brush_faces(&[hit.solid]).iter().map(|face| face.side.id).collect();
-            let mode = if modifiers.ctrl {
-                SelectMode::Add
-            } else {
-                SelectMode::Replace
-            };
-            self.select_faces(sides, mode);
-        } else if modifiers.ctrl {
+        if modifiers.ctrl {
             self.select_faces([hit.side], SelectMode::Toggle);
         } else {
             self.select_faces([hit.side], SelectMode::Replace);
