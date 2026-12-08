@@ -690,6 +690,11 @@ impl Editor {
                 };
                 let after: usize = split.values().map(|primitive| primitive.indices.len() / 3).sum();
                 source.primitives = split;
+                for (_, level) in &mut source.lods {
+                    for primitive in level.values_mut() {
+                        *primitive = subdivided(primitive, longest);
+                    }
+                }
                 notes.push(format!(
                     "{name} was subdivided from {before} to {after} triangles, with no edge longer than {longest:.0} units."
                 ));
@@ -791,7 +796,7 @@ impl Editor {
                 model: format!("models/{name}.mdl"),
                 origin: source.origin,
                 angles: source.angles.clone(),
-                owners: unit.owners.iter().chain(&source.decal_owners).copied().collect(),
+                owners: unit.owners.clone(),
                 triangles: source
                     .primitives
                     .values()
@@ -801,6 +806,18 @@ impl Editor {
                 lods: levels.len(),
                 skins: families.len().max(1),
             });
+        }
+        if options.bake_decals {
+            let owners: Vec<Owner> = units.iter().flat_map(|unit| unit.owners.iter().copied()).collect();
+            let targets: Vec<&SceneFace> = self
+                .owned_meshes(&owners)
+                .flat_map(|mesh| &mesh.faces)
+                .filter(|face| textured(face))
+                .collect();
+            let whole = decals_on(&self.scene.meshes, &targets).whole;
+            if let Some(first) = models.first_mut() {
+                first.owners.extend(whole);
+            }
         }
         if models.is_empty() {
             return Err("the selection has nothing a model could draw".to_owned());
@@ -1156,7 +1173,6 @@ impl Editor {
         let mut areas: HashMap<String, f64> = HashMap::new();
         let mut brush_materials = BTreeSet::new();
         let mut decal_materials = BTreeSet::new();
-        let mut decal_owners = Vec::new();
         let mut targets: Vec<&SceneFace> = Vec::new();
         for mesh in self.owned_meshes(&unit.owners) {
             if self.mesh_model(mesh).is_some() {
@@ -1183,7 +1199,6 @@ impl Editor {
                 brush_materials.insert(name.clone());
                 decal_materials.insert(name);
             }
-            decal_owners = found.whole;
         }
         if options.smoothing > 0.0 {
             smooth_normals(&mut primitives, options.smoothing);
@@ -1283,7 +1298,6 @@ impl Editor {
             primitives,
             brush_materials,
             decal_materials,
-            decal_owners,
             pieces,
             origin,
             angles: angles.map_or_else(|| "0 0 0".to_owned(), format_vec3),
@@ -1459,9 +1473,6 @@ struct Source {
     brush_materials: BTreeSet<String>,
     /// Those of them that are overlays' and decals', which are drawn over the faces.
     decal_materials: BTreeSet<String>,
-    /// The overlays and decals that lie on the model's brushes with all they show, and so
-    /// go where the brushes go once the model takes their place.
-    decal_owners: Vec<Owner>,
     pieces: Vec<Piece>,
     /// The model's origin in the map.
     origin: DVec3,

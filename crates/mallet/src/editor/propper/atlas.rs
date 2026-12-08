@@ -345,6 +345,9 @@ struct Paint {
     alpha: AlphaMode,
     /// The full size of the first texture, which texture coordinates are measured in.
     size: DVec2,
+    /// Whether the material multiplies what is under it by twice its colour, as stains,
+    /// cracks and scorch marks do, rather than covering it.
+    modulates: bool,
 }
 
 impl Paint {
@@ -357,7 +360,10 @@ impl Paint {
             .flatten()
             .and_then(|texture| loader.texture_image(texture, MAX_SOURCE_SIDE))
             .map(|image| Mips::new(&image));
-        let shown_instead = key("%tooltexture").is_some();
+        let modulates = block
+            .as_ref()
+            .is_some_and(|block| block.name.eq_ignore_ascii_case("decalmodulate") || block.name.eq_ignore_ascii_case("modulate"));
+        let shown_instead = key("%tooltexture").is_some() || modulates;
         let base = shown_instead
             .then(|| key("$basetexture"))
             .flatten()
@@ -374,6 +380,7 @@ impl Paint {
             second,
             tint: key("$color2").or_else(|| key("$color")).and_then(parse_tint).unwrap_or([1.0; 3]),
             alpha: look.alpha,
+            modulates,
             size: size.map_or(DVec2::splat(128.0), |[width, height]| DVec2::new(f64::from(width.max(1)), f64::from(height.max(1)))),
         }
     }
@@ -944,7 +951,15 @@ impl Canvas {
                 }
                 let weights = edges.map(|edge| edge / area.abs());
                 let uv = uvs[0] * weights[0] + uvs[1] * weights[1] + uvs[2] * weights[2];
-                let picture = paint.color([uv.x.clamp(0.0, 1.0), uv.y.clamp(0.0, 1.0)], 0.0, level, bilinear);
+                let within = [uv.x.clamp(0.0, 1.0), uv.y.clamp(0.0, 1.0)];
+                if let Some(first) = paint.first.as_ref().filter(|_| paint.modulates) {
+                    let picture = first.sample(within, level, bilinear);
+                    for channel in 0..3 {
+                        self.colors[at][channel] = (self.colors[at][channel] * picture[channel] / 127.5).min(255.0);
+                    }
+                    continue;
+                }
+                let picture = paint.color(within, 0.0, level, bilinear);
                 let covers = match paint.alpha {
                     AlphaMode::Test(reference) => f32::from(u8::from(picture[3] / 255.0 >= reference)),
                     _ => (picture[3] / 255.0).clamp(0.0, 1.0),
