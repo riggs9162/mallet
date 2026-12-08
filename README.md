@@ -723,10 +723,10 @@ and selects the face, whatever the mode, and works in mouselook too. Switching t
 selects all of their faces instead. Selecting brushes while the sheet is open, by clicking in
 a 2D view, dragging a box or Select All, selects all of their faces, and Ctrl adds or removes a
 brush's faces. With brushes
-selected in any tool, picking a texture in the texture browser puts it on all their faces. Right-click puts the current texture on a face together with every value of the face you
-lifted: its axes, scale, shift, rotation, luxel scale and smoothing groups. When those axes
-would stretch the texture badly on the new face, as a floor's would on a wall, the face is
-aligned to the world instead. Alt+right-click wraps the texture on from the lifted face, as
+selected in any tool, picking a texture in the texture browser puts it on all their faces. Right-click puts the current texture on a face together with the values of the face you
+lifted: its scale, shift, rotation, luxel scale and smoothing groups. The face keeps its own
+texture axes, so the lifted face's orientation never carries over, and the lifted rotation
+turns those axes. Alt+right-click wraps the texture on from the lifted face, as
 in Hammer: the same values, with the axes turned about the edge where the two faces meet so
 they lie on the clicked face's normal, and the shift moved so the texture runs on around the
 corner without a seam. Shift+right-click puts only the texture on, keeping the face's

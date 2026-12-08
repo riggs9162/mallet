@@ -286,6 +286,21 @@ impl Side {
         }
     }
 
+    /// Takes over the texture values of `from` without its axes: scale, shift, rotation,
+    /// luxel scale and smoothing groups. The face keeps its own axes, turned by the
+    /// difference between its rotation and the rotation of `from`, so a texture applied
+    /// with the face edit sheet's values stays lined up the way this face already was.
+    pub fn copy_values(&mut self, from: &Side) {
+        self.set_rotation(from.rotation.unwrap_or(0.0));
+        self.rotation = from.rotation;
+        self.uaxis.scale = from.uaxis.scale;
+        self.vaxis.scale = from.vaxis.scale;
+        self.uaxis.offset = from.uaxis.offset;
+        self.vaxis.offset = from.vaxis.offset;
+        self.lightmap_scale = from.lightmap_scale;
+        self.smoothing_groups = from.smoothing_groups;
+    }
+
     /// Hammer's wrap: carries the texture of `from` on over the edge where the two faces'
     /// planes meet, as if the texture were folded around that edge. Every value of `from`
     /// is taken over, and its axes are turned about the edge from that face's plane into
@@ -528,6 +543,31 @@ side { "id" "6" "plane" "(128 0 0) (0 0 0) (0 0 32)" "material" "A" "uaxis" "[1 
         assert!(side.uaxis.axis.abs_diff_eq(DVec3::X, 1e-9));
         side.align(false);
         assert!(side.uaxis.axis.abs_diff_eq(DVec3::X, 1e-9));
+    }
+
+    #[test]
+    fn copying_values_keeps_the_faces_own_axes() {
+        let mut from = side_facing(DVec3::Z);
+        from.uaxis.axis = DVec3::new(1.0, 1.0, 0.0).normalize();
+        from.uaxis.scale = 0.5;
+        from.vaxis.scale = 0.125;
+        from.uaxis.offset = 16.0;
+        from.vaxis.offset = -8.0;
+        from.lightmap_scale = Some(32);
+        let mut side = side_facing(DVec3::NEG_X);
+        side.copy_values(&from);
+        assert!(side.uaxis.axis.abs_diff_eq(DVec3::Y, 1e-9), "{:?}", side.uaxis.axis);
+        assert!(side.vaxis.axis.abs_diff_eq(DVec3::NEG_Z, 1e-9), "{:?}", side.vaxis.axis);
+        assert_eq!((side.uaxis.scale, side.vaxis.scale), (0.5, 0.125));
+        assert_eq!((side.uaxis.offset, side.vaxis.offset), (16.0, -8.0));
+        assert_eq!(side.lightmap_scale, Some(32));
+
+        // The lifted rotation turns the face's own axes.
+        from.rotation = Some(90.0);
+        side.copy_values(&from);
+        assert_eq!(side.rotation, Some(90.0));
+        assert!(side.uaxis.axis.dot(DVec3::Y).abs() < 1e-9, "{:?}", side.uaxis.axis);
+        assert!(side.uaxis.axis.dot(DVec3::X).abs() < 1e-9, "stays on the face");
     }
 
     #[test]

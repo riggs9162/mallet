@@ -93,8 +93,8 @@ impl TextureMode {
 pub enum ApplyHow {
     /// Keep the face's own alignment (Shift+right-click).
     Texture,
-    /// Copy every value of the lifted face: axes, scale, shift, rotation, luxel scale and
-    /// smoothing groups (right-click).
+    /// Copy the lifted face's scale, shift, rotation, luxel scale and smoothing groups,
+    /// keeping the face's own texture axes (right-click).
     Values,
     /// Carry the lifted face's values on over the edge onto the face, turned to its normal
     /// so the texture continues around the corner, as Hammer's Alt+right-click does.
@@ -369,7 +369,7 @@ impl Editor {
             }
             (ApplyHow::Values, Some(lifted)) => self.edit_sides(&sides, None, |side, polygon| {
                 side.material.clone_from(&material);
-                side.copy_alignment(&lifted);
+                side.copy_values(&lifted);
                 side.fit_displacement_lightmap(polygon);
             }),
             (ApplyHow::Wrap, Some(lifted)) => self.edit_sides(&sides, None, |side, polygon| {
