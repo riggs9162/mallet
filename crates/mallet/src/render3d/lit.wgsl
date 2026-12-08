@@ -966,24 +966,34 @@ struct PatchOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
+    @location(2) @interpolate(flat) face: u32,
 };
 
 // One patch of bounced light as a point on its own texel of the direct light target,
 // at `place` in clip space.
 @vertex
-fn vs_patch(@location(0) world: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) place: vec2<f32>) -> PatchOut {
+fn vs_patch(
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) place: vec2<f32>,
+    @location(3) face: u32,
+) -> PatchOut {
     var out: PatchOut;
     out.world = world;
     out.normal = normal;
+    out.face = face;
     out.clip = vec4<f32>(place, 0.0, 1.0);
     return out;
 }
 
-// The light arriving straight from the sky and the lights at a patch of bounced light.
+// The light arriving straight from the sky and the lights at a patch of bounced light:
+// its face's baked luxels and the lights not baked into them when the face shows
+// luxels, as the face itself is lit, or else every light.
 @fragment
 fn fs_patch_direct(input: PatchOut) -> @location(0) vec4<f32> {
-    let lit = gather(input.world, normalize(input.normal), false, false, no_gloss());
-    return vec4<f32>(max(lit.diffuse - frame.fill.rgb, vec3<f32>(0.0)), 1.0);
+    let lightmap = baked(input.face, input.world);
+    let lit = gather(input.world, normalize(input.normal), false, lightmap.w > 0.5, no_gloss());
+    return vec4<f32>(max(lit.diffuse - frame.fill.rgb, vec3<f32>(0.0)) + lightmap.rgb, 1.0);
 }
 
 struct ShadowOut {

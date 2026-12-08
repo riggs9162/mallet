@@ -110,6 +110,8 @@ pub(super) struct Patch {
     pub point: Vec3,
     pub normal: Vec3,
     pub reflectivity: Vec3,
+    /// The face's number among the scene's faces.
+    pub face: u32,
 }
 
 /// Where the ambient cubes are: the lowest corner, the cell size and the cells along each
@@ -488,6 +490,7 @@ impl BounceSetup {
                 point,
                 normal,
                 reflectivity,
+                face,
             });
         }
         let mut gathering: HashMap<(u32, [i32; 3]), (Vec3, Vec3, f32)> = HashMap::new();
@@ -515,6 +518,7 @@ impl BounceSetup {
                 point: point / area,
                 normal: normal.normalize_or(Vec3::Z),
                 reflectivity: input.reflectivity.get(&key.0).copied().unwrap_or(Vec3::ZERO),
+                face: key.0,
             });
         }
         if cancel.load(Ordering::Relaxed) {

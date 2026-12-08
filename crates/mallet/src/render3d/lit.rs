@@ -113,10 +113,10 @@ const MAX_BOUNCE_PATCHES: usize = 1 << 16;
 const PATCH_ROW: u32 = 1024;
 /// Format of the target the direct light at each patch is drawn into, read back.
 const PATCH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
-/// Bytes of one patch's vertex: its point, normal and place in clip space.
-const PATCH_VERTEX: u64 = 8 * 4;
-const PATCH_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
+/// Bytes of one patch's vertex: its point, normal, place in clip space and face number.
+const PATCH_VERTEX: u64 = 9 * 4;
+const PATCH_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32];
 
 /// Where the shader reads the farthest sky faces of a sky cut, in its own bind group 2.
 const SKY_CUT_BINDING: u32 = 20;
@@ -1735,8 +1735,14 @@ impl LitState {
     }
 
     /// What the direct light at the patches comes from: the patches, what casts shadows,
-    /// every light, the sky light and the settings that change how they light.
-    fn bounce_key(&self, options: &LightingOptions, ambient: Option<DVec3>, settled: u64) -> u64 {
+    /// every light, the sky light, the luxel bake shown (`baked`) and the settings that
+    /// change how they light.
+    fn bounce_key(
+        &self,
+        options: &LightingOptions,
+        ambient: Option<DVec3>,
+        (settled, baked): (u64, Option<u64>),
+    ) -> u64 {
         signature(|hasher| {
             self.bounce.key.hash(hasher);
             self.casters.as_ref().map(|casters| casters.key).hash(hasher);
@@ -1750,6 +1756,7 @@ impl LitState {
                 light.color.to_array().map(f64::to_bits).hash(hasher);
             }
             ambient.map(|color| color.to_array().map(f64::to_bits)).hash(hasher);
+            baked.hash(hasher);
             (
                 options.sky_light,
                 options.sky_sample_count(),
@@ -1766,7 +1773,9 @@ impl LitState {
     /// Draws the direct light at every patch of bounced light and copies it to be read
     /// back, when the bounced light shown is not from `wanted` lights and nothing is being
     /// worked out and no new patches are being made. Waits for `ready`: every light's
-    /// shadow maps drawn.
+    /// shadow maps drawn and, with luxel detail, the luxel bake shown, which patches on
+    /// faces with luxels take their light from, so the bounce does not depend on which
+    /// lights have shadow maps around the camera.
     fn draw_bounce(&mut self, renderer: &Renderer3D, encoder: &mut wgpu::CommandEncoder, wanted: u64, ready: bool) {
         self.bounce.wanted = Some(wanted);
         let (Some(gpu), Some(group)) = (self.bounce.gpu.as_ref(), self.group.as_ref()) else {
@@ -2523,8 +2532,10 @@ impl LitState {
             self.bake(renderer, encoder, start, &rects, bake_list.len());
         }
         if options.bounced_light {
-            let wanted = self.bounce_key(options, ambient, settled);
-            self.draw_bounce(renderer, encoder, wanted, waiting == 0);
+            let baked = luxels_shown.then_some(bake_key);
+            let luxels_settled = !luxel_mode || luxels_shown || (self.luxels.is_none() && self.luxel_loading.is_none());
+            let wanted = self.bounce_key(options, ambient, (settled, baked));
+            self.draw_bounce(renderer, encoder, wanted, waiting == 0 && luxels_settled);
         }
         self.stats = LightingStats {
             lights: self.prepared.len(),
@@ -3447,7 +3458,7 @@ impl BounceGpu {
         let count = setup.patches.len() as u32;
         let width = PATCH_ROW;
         let height = count.div_ceil(PATCH_ROW).max(1);
-        let vertices: Vec<f32> = setup
+        let vertices: Vec<u32> = setup
             .patches
             .iter()
             .enumerate()
@@ -3457,14 +3468,15 @@ impl BounceGpu {
                 let x = (column as f32 + 0.5) / width as f32 * 2.0 - 1.0;
                 let y = 1.0 - (row as f32 + 0.5) / height as f32 * 2.0;
                 [
-                    patch.point.x,
-                    patch.point.y,
-                    patch.point.z,
-                    patch.normal.x,
-                    patch.normal.y,
-                    patch.normal.z,
-                    x,
-                    y,
+                    patch.point.x.to_bits(),
+                    patch.point.y.to_bits(),
+                    patch.point.z.to_bits(),
+                    patch.normal.x.to_bits(),
+                    patch.normal.y.to_bits(),
+                    patch.normal.z.to_bits(),
+                    x.to_bits(),
+                    y.to_bits(),
+                    patch.face,
                 ]
             })
             .collect();
