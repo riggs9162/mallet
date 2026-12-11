@@ -1417,7 +1417,7 @@ fn flags_tab(ui: &mut egui::Ui, snapshot: &Snapshot, flags: &Property, changes: 
             continue;
         };
         let mut on = bits & bit != 0;
-        let checkbox = egui::Checkbox::new(&mut on, &choice.name).indeterminate(mixed);
+        let checkbox = egui::Checkbox::new(&mut on, format!("[{bit}] {}", choice.name)).indeterminate(mixed);
         if ui.add(checkbox).on_hover_text(format!("Bit {bit}")).changed() {
             changes.push(Change::Flag(bit, on));
         }
