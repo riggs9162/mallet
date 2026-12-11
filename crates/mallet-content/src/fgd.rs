@@ -383,9 +383,32 @@ fn merge_bases(written: &Written, class: &mut EntityClass, visiting: &mut Vec<St
     properties.append(&mut class.properties);
     inputs.append(&mut class.inputs);
     outputs.append(&mut class.outputs);
+    let properties = union_flag_bits(properties);
     class.properties = last_of_each(properties, |property| property.name.to_ascii_lowercase());
     class.inputs = last_of_each(inputs, |port| port.name.to_ascii_lowercase());
     class.outputs = last_of_each(outputs, |port| port.name.to_ascii_lowercase());
+}
+
+/// Gives every `flags` keyvalue the bits of all its definitions, as Hammer does: a class
+/// that adds its own `spawnflags` keeps the bits its base classes define. A later
+/// definition of the same bit wins, and the bits are sorted by value.
+fn union_flag_bits(mut properties: Vec<Property>) -> Vec<Property> {
+    let mut bits: HashMap<String, Vec<Choice>> = HashMap::new();
+    for property in properties.iter().filter(|property| property.kind == "flags") {
+        let merged = bits.entry(property.name.to_ascii_lowercase()).or_default();
+        for choice in &property.choices {
+            match merged.iter_mut().find(|bit| bit.value.trim() == choice.value.trim()) {
+                Some(bit) => *bit = choice.clone(),
+                None => merged.push(choice.clone()),
+            }
+        }
+    }
+    for property in properties.iter_mut().filter(|property| property.kind == "flags") {
+        let mut choices = bits[&property.name.to_ascii_lowercase()].clone();
+        choices.sort_by_key(|choice| choice.value.trim().parse::<u64>().unwrap_or(u64::MAX));
+        property.choices = choices;
+    }
+    properties
 }
 
 /// Keeps one item per key: the last one, at the position of the first.
@@ -809,6 +832,21 @@ mod tests {
 @SolidClass base(Targetname) = func_detail_blocker : "Blocks detail sprites." []
 @AutoVisGroup = "Brushes" [ "Triggers" [ "trigger_once" ] ]
 "#;
+
+    #[test]
+    fn a_class_keeps_the_flag_bits_of_its_bases() {
+        let data = GameData::parse(
+            r#"
+@BaseClass = Trigger [ spawnflags(flags) = [ 1: "Clients" : 1 2: "NPCs" : 0 ] ]
+@SolidClass base(Trigger) = trigger_teleport [ spawnflags(flags) = [ 32: "Preserve angles" : 0 2: "Monsters" : 0 ] ]
+"#,
+        )
+        .unwrap();
+        let flags = &data.class("trigger_teleport").unwrap().property("spawnflags").unwrap().choices;
+        let bits: Vec<(&str, &str)> = flags.iter().map(|bit| (bit.value.as_str(), bit.name.as_str())).collect();
+        assert_eq!(bits, [("1", "Clients"), ("2", "Monsters"), ("32", "Preserve angles")]);
+        assert!(flags[0].default_on);
+    }
 
     #[test]
     fn parses_classes_with_bases_flags_and_choices() {
