@@ -2634,6 +2634,14 @@ fn shadows_off(entity: &Entity) -> bool {
     key_is("disableshadows", "1") || key_is("vrad_brush_cast_shadows", "0")
 }
 
+/// The box an entity without brushes takes up in the world: its loaded model's rotated
+/// bounds, or else its FGD class's box, as the views draw it. `None` for an entity
+/// without an origin.
+pub fn point_entity_bounds(entity: &Entity, game_data: Option<&GameData>, models: &ModelCache) -> Option<Bounds> {
+    let class = game_data.and_then(|data| data.class(entity.classname()));
+    point_mesh(entity, class, models).map(|mesh| mesh.bounds)
+}
+
 /// The mesh of an entity without brushes: its loaded model, outlined by the model's
 /// rotated bounding box, or else the box its FGD class gives, or a small box. `None`
 /// for an entity without an origin.

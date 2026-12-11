@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use glam::{DMat4, DVec2, DVec3};
+use mallet_content::GameData;
 use mallet_vmf::edit::{hidden_ids, Edit};
 use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds};
 use mallet_vmf::kv::{self, Block, Item};
@@ -19,7 +20,7 @@ use mallet_vmf::{format_vec3, parse_vec3, Entity, EntityItem, IdAllocator, Solid
 use super::groups::CopyGroups;
 use super::{find_entity, Editor, SelectMode};
 use crate::document::Document;
-use crate::scene::{Owner, Remap};
+use crate::scene::{point_entity_bounds, ModelCache, Owner, Remap};
 use crate::transform::rotation_xyz;
 use crate::view2d::Axis2D;
 
@@ -64,6 +65,19 @@ impl Clipboard {
                 if let Some(origin) = entity.origin() {
                     bounds.add_point(origin);
                 }
+            }
+        }
+        bounds
+    }
+
+    /// The box everything copied takes up: brush faces, and the box each point entity
+    /// is drawn with, its model's for a prop. A paste on a surface rests this box on it,
+    /// so a prop sits on the floor instead of sinking into it.
+    pub fn seat_bounds(&self, game_data: Option<&GameData>, models: &ModelCache) -> Bounds {
+        let mut bounds = self.bounds();
+        for entity in self.entities.iter().filter(|entity| entity.solids().next().is_none()) {
+            if let Some(entity_bounds) = point_entity_bounds(entity, game_data, models) {
+                bounds.add_bounds(&entity_bounds);
             }
         }
         bounds
@@ -140,6 +154,9 @@ pub struct PastePlacing {
     target: PasteAt,
     /// The clipboard's bounds when it was pasted.
     bounds: Bounds,
+    /// The box that rests on the surface it was pasted onto, from
+    /// [`Clipboard::seat_bounds`] when it was pasted.
+    seat: Bounds,
     /// The pasted objects and the scene they were pasted into. Once either changes,
     /// something else has edited the map and the paste stays where it is.
     selection: BTreeSet<Owner>,
@@ -270,12 +287,14 @@ impl Editor {
     /// back. Over a 2D view, or no view, they are placed at once.
     pub fn paste_at_cursor(&mut self) -> Result<usize, String> {
         let at = self.paste_point();
-        let count = self.paste(at, &PasteOptions::default())?;
+        let seat = self.clipboard.seat_bounds(self.game_data.as_deref(), &self.models);
+        let count = self.paste_seated(at, &PasteOptions::default(), seat)?;
         if matches!(self.paste_cursor, Some(PasteCursor::Ray { .. })) {
             self.paste_placing = Some(PastePlacing {
                 pasted_at: at,
                 target: at,
                 bounds: self.clipboard.bounds(),
+                seat,
                 selection: self.selection.clone(),
                 generation: self.scene.geometry_generation,
             });
@@ -333,7 +352,7 @@ impl Editor {
         }
         let moved = self
             .step_history(false)
-            .and_then(|_| self.paste(placing.target, &PasteOptions::default()));
+            .and_then(|_| self.paste_seated(placing.target, &PasteOptions::default(), placing.seat));
         if let Err(error) = moved {
             self.message = error;
         }
@@ -372,6 +391,12 @@ impl Editor {
     /// with them in the same copy. Faces that were not pasted are taken off their lists,
     /// since the map pasted into may use those ids for unrelated faces.
     pub fn paste(&mut self, at: PasteAt, options: &PasteOptions) -> Result<usize, String> {
+        let seat = self.clipboard.seat_bounds(self.game_data.as_deref(), &self.models);
+        self.paste_seated(at, options, seat)
+    }
+
+    /// [`Editor::paste`], resting the `seat` box on a surface pasted onto.
+    fn paste_seated(&mut self, at: PasteAt, options: &PasteOptions, seat: Bounds) -> Result<usize, String> {
         if self.clipboard.is_empty() {
             return Err("the clipboard is empty; copy something first".to_owned());
         }
@@ -387,7 +412,7 @@ impl Editor {
         } else {
             at
         };
-        let shift = paste_shift(at, &bounds, self.snap_step());
+        let shift = paste_shift(at, &bounds, &seat, self.snap_step());
         let pivot = match clipboard.pivot {
             Some(pivot) if options.around_pivot => pivot,
             _ => bounds.center(),
@@ -611,7 +636,8 @@ fn regroup(editor: &mut Block, renumbered: &HashMap<u32, u32>) {
 impl PastePlacing {
     /// How far the mouse has taken the objects from where they were pasted.
     fn offset(&self, grid: f64) -> DVec3 {
-        paste_shift(self.target, &self.bounds, grid) - paste_shift(self.pasted_at, &self.bounds, grid)
+        paste_shift(self.target, &self.bounds, &self.seat, grid)
+            - paste_shift(self.pasted_at, &self.bounds, &self.seat, grid)
     }
 }
 
@@ -628,8 +654,9 @@ fn objects(count: usize) -> String {
 /// world axis, so objects pasted on it sit exactly on it even when it is off the grid.
 const SQUARE_FACE: f64 = 0.999;
 
-/// How far pasting at `at` moves objects whose bounds are `bounds`.
-fn paste_shift(at: PasteAt, bounds: &Bounds, grid: f64) -> DVec3 {
+/// How far pasting at `at` moves objects whose bounds are `bounds`. Pasted on a surface,
+/// the `seat` box rests on it while `bounds` keeps to the grid along the surface.
+fn paste_shift(at: PasteAt, bounds: &Bounds, seat: &Bounds, grid: f64) -> DVec3 {
     let center = bounds.center();
     match at {
         PasteAt::Original => DVec3::ZERO,
@@ -661,7 +688,7 @@ fn paste_shift(at: PasteAt, bounds: &Bounds, grid: f64) -> DVec3 {
                 } else {
                     (point[out] / grid).floor() * grid
                 };
-                let touching = if upward { bounds.min[out] } else { bounds.max[out] };
+                let touching = if upward { seat.min[out] } else { seat.max[out] };
                 shift[out] = resting - touching;
             }
             shift
@@ -914,7 +941,7 @@ mod tests {
             axis: Axis2D::Top,
             point: DVec2::new(100.0, -100.0),
         };
-        assert_eq!(paste_shift(at, &bounds, 16.0), DVec3::new(64.0, -128.0, 0.0));
+        assert_eq!(paste_shift(at, &bounds, &bounds, 16.0), DVec3::new(64.0, -128.0, 0.0));
     }
 
     #[test]
@@ -927,22 +954,22 @@ mod tests {
             point: DVec3::new(100.0, -100.0, 8.0),
             normal: DVec3::Z,
         };
-        assert_eq!(paste_shift(floor, &bounds, 16.0), DVec3::new(64.0, -128.0, 8.0));
+        assert_eq!(paste_shift(floor, &bounds, &bounds, 16.0), DVec3::new(64.0, -128.0, 8.0));
         let ceiling = PasteAt::Surface {
             point: DVec3::new(100.0, -100.0, 128.0),
             normal: DVec3::NEG_Z,
         };
-        assert_eq!(paste_shift(ceiling, &bounds, 16.0), DVec3::new(64.0, -128.0, 96.0));
+        assert_eq!(paste_shift(ceiling, &bounds, &bounds, 16.0), DVec3::new(64.0, -128.0, 96.0));
         let wall = PasteAt::Surface {
             point: DVec3::new(-256.0, 40.0, 80.0),
             normal: DVec3::NEG_X,
         };
-        assert_eq!(paste_shift(wall, &bounds, 16.0), DVec3::new(-320.0, 16.0, 64.0));
+        assert_eq!(paste_shift(wall, &bounds, &bounds, 16.0), DVec3::new(-320.0, 16.0, 64.0));
         let slope = PasteAt::Surface {
             point: DVec3::new(0.0, 0.0, 20.0),
             normal: DVec3::new(0.6, 0.0, 0.8),
         };
-        assert_eq!(paste_shift(slope, &bounds, 16.0), DVec3::new(-32.0, -32.0, 32.0));
+        assert_eq!(paste_shift(slope, &bounds, &bounds, 16.0), DVec3::new(-32.0, -32.0, 32.0));
     }
 
     #[test]
@@ -1007,6 +1034,37 @@ mod tests {
         assert_eq!(vmf(&editor).world().unwrap().solids().count(), 3);
         editor.step_history(false).unwrap();
         assert_eq!(vmf(&editor).world().unwrap().solids().count(), 2);
+    }
+
+    #[test]
+    fn a_pasted_prop_rests_on_the_floor_by_its_model_with_its_origin_on_the_grid() {
+        let mut editor = editor_with_map();
+        editor.grid = 16.0;
+        editor
+            .create_block(DVec3::new(-256.0, -256.0, -16.0), DVec3::new(256.0, 256.0, 0.0))
+            .unwrap();
+        let model = mallet_content::Model {
+            vertices: Vec::new(),
+            meshes: Vec::new(),
+            lods: Vec::new(),
+            min: [-6.5, -6.5, -3.25],
+            max: [6.5, 6.5, 6.0],
+        };
+        editor
+            .models
+            .insert(crate::scene::model_key("models/mug.mdl"), Some(std::sync::Arc::new(model)));
+        let keys = [("model".to_owned(), "models/mug.mdl".to_owned())];
+        editor.create_entity("prop_static", DVec3::new(512.0, 512.0, 64.0), &keys).unwrap();
+        editor.copy_selection().unwrap();
+        point_down_at(&mut editor, 37.0, -5.0);
+        editor.paste_at_cursor().unwrap();
+        editor.drop_paste();
+        let origins: Vec<DVec3> = vmf(&editor)
+            .entities()
+            .filter(|entity| entity.classname() == "prop_static")
+            .filter_map(Entity::origin)
+            .collect();
+        assert!(origins.contains(&DVec3::new(32.0, 0.0, 3.25)), "{origins:?}");
     }
 
     #[test]
