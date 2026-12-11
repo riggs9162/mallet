@@ -119,6 +119,10 @@ pub enum Action {
     LoadPointfile,
     /// Hide the leak line, as Hammer's Unload Pointfile does.
     UnloadPointfile,
+    /// Outline the portals of a VBSP portal file, as Hammer's Load Portal File does.
+    LoadPortalFile,
+    /// Hide the portals, as Hammer's Unload Portal File does.
+    UnloadPortalFile,
     /// Point the camera at the hole the leak line gets out through.
     GoToLeak,
     /// Move along the leak line one point out towards the void.

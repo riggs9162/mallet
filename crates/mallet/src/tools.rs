@@ -1244,6 +1244,16 @@ fn editor_definitions() -> Value {
         ),
         tool("clear_pointfile", "Hide the leak line.", json!({}), &[]),
         tool(
+            "load_portal_file",
+            "Outline the portals of a VBSP portal file (.prt) in the views, as Map > Load Portal File does. \
+             Defaults to the open map's, which VBSP writes when the map does not leak. Returns how many \
+             portals and visleaves it has and the 512-unit areas with the most portals, where func_detail \
+             most helps vis.",
+            json!({ "path": { "type": "string" } }),
+            &[],
+        ),
+        tool("clear_portal_file", "Hide the portals.", json!({}), &[]),
+        tool(
             "check_for_leaks",
             "Run VBSP alone on a copy of the map as it is now, saved or not, as Map > Check for Leaks does. \
              It takes seconds; read compile_status until it ends. A leak loads its line; load_pointfile then \
@@ -2282,6 +2292,18 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             };
             editor.load_pointfile(&path)?;
             Ok(ToolResult::text(leak_report(editor)))
+        }
+        "load_portal_file" => {
+            let path = match optional_string(args, "path")? {
+                Some(path) => PathBuf::from(path),
+                None => editor.compile_vmf_path()?.with_extension("prt"),
+            };
+            editor.load_portal_file(&path)?;
+            Ok(ToolResult::text(portal_report(editor)))
+        }
+        "clear_portal_file" => {
+            editor.clear_portal_file();
+            Ok(ToolResult::text("The portals are hidden."))
         }
         "check_for_leaks" => {
             editor.start_leak_check()?;
@@ -4407,6 +4429,28 @@ fn string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 
 /// What the leak line shown says: what leaks, the hole and the brushes around it, as
 /// `load_pointfile` reports it.
+/// The portal file shown: its path, counts, whether the map changed since, and the
+/// busiest areas.
+fn portal_report(editor: &Editor) -> String {
+    let Some(portals) = &editor.portal_file else {
+        return "No portal file is loaded.".to_owned();
+    };
+    let areas: Vec<Value> = portals
+        .file
+        .busiest_areas(512.0, 8)
+        .into_iter()
+        .map(|(center, count)| json!({ "center": [center.x, center.y, center.z], "portals": count }))
+        .collect();
+    json!({
+        "path": portals.path.display().to_string(),
+        "portals": portals.file.portals.len(),
+        "visleaves": portals.file.leaves,
+        "map_changed_since": editor.portals_stale(),
+        "busiest_areas": areas,
+    })
+    .to_string()
+}
+
 fn leak_report(editor: &Editor) -> String {
     let Some(leak) = &editor.pointfile else {
         return "No leak line is shown.".to_owned();

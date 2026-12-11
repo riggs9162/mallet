@@ -54,6 +54,7 @@ mod displacements;
 mod groups;
 mod hollow;
 mod leak;
+mod portals;
 mod merge;
 mod primitives;
 mod propper;
@@ -412,6 +413,7 @@ pub struct MapState {
     last_block: Bounds,
     refit_on_layout: bool,
     pointfile: Option<Leak>,
+    portal_file: Option<portals::LoadedPortals>,
     face_selection: BTreeSet<u32>,
     visgroups: VisGroupList,
     selection_history: SelectionHistory,
@@ -580,6 +582,8 @@ pub struct Editor {
     pub active_view: usize,
     /// The leak line VBSP traced, shown in the views, with where it leaks.
     pub pointfile: Option<Leak>,
+    /// The portals VBSP cut the map's open space into, shown in the views.
+    pub portal_file: Option<portals::LoadedPortals>,
     /// Brush faces the texture tool has selected, by side id.
     pub face_selection: BTreeSet<u32>,
     /// The selections Undo and Redo step through, beside the map's edit history.
@@ -742,6 +746,7 @@ impl Default for Editor {
             paste_placing: None,
             active_view: 0,
             pointfile: None,
+            portal_file: None,
             face_selection: BTreeSet::new(),
             selection_history: SelectionHistory::default(),
             face_pick: None,
@@ -969,6 +974,7 @@ impl Editor {
             last_block: std::mem::replace(&mut self.last_block, DEFAULT_BLOCK),
             refit_on_layout: std::mem::take(&mut self.refit_on_layout),
             pointfile: self.pointfile.take(),
+            portal_file: self.portal_file.take(),
             face_selection: std::mem::take(&mut self.face_selection),
             visgroups: std::mem::take(&mut self.visgroups),
             selection_history: std::mem::take(&mut self.selection_history),
@@ -985,6 +991,7 @@ impl Editor {
         self.last_block = map.last_block;
         self.refit_on_layout = map.refit_on_layout;
         self.pointfile = map.pointfile;
+        self.portal_file = map.portal_file;
         self.face_selection = map.face_selection;
         self.visgroups = map.visgroups;
         self.selection_history = map.selection_history;
@@ -1304,6 +1311,7 @@ impl Editor {
             self.scene = self.build_scene(&document);
             self.document = Some(document);
             self.add_pointfile_to_scene();
+            self.add_portals_to_scene();
         } else {
             self.scene = Scene::default();
         }

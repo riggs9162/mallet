@@ -42,6 +42,7 @@ mod look_buttons;
 mod mcp;
 mod model_render;
 mod netgraph;
+mod portals;
 mod position_pick;
 mod presence;
 mod problems;

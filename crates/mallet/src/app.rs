@@ -756,6 +756,11 @@ impl MalletApp {
                         menu_item(ui, keymap, "Next Leak Point", Action::NextLeakPoint, &mut chosen);
                         menu_item(ui, keymap, "Previous Leak Point", Action::PreviousLeakPoint, &mut chosen);
                     });
+                    menu_item(ui, keymap, "Load Portal File...", Action::LoadPortalFile, &mut chosen);
+                    let portals = editor.portal_file.is_some();
+                    ui.add_enabled_ui(portals, |ui| {
+                        menu_item(ui, keymap, "Unload Portal File", Action::UnloadPortalFile, &mut chosen);
+                    });
                     menu_item(ui, keymap, "Show Information...", Action::MapInformation, &mut chosen);
                     menu_item(ui, keymap, "Map Properties...", Action::MapProperties, &mut chosen);
                     ui.separator();
@@ -3575,6 +3580,21 @@ fn run(action: Action, editor: &mut Editor) {
                     editor.message = format!("Could not load the pointfile: {error}");
                 }
             }
+        }
+        Action::LoadPortalFile => {
+            let mut dialog = rfd::FileDialog::new().add_filter("VBSP portal files", &["prt"]);
+            if let Some(folder) = editor.portal_file_path().and_then(|path| path.parent().map(Path::to_owned)) {
+                dialog = dialog.set_directory(folder);
+            }
+            if let Some(path) = dialog.pick_file() {
+                if let Err(error) = editor.load_portal_file(&path) {
+                    editor.message = format!("Could not load the portal file: {error}");
+                }
+            }
+        }
+        Action::UnloadPortalFile => {
+            editor.clear_portal_file();
+            editor.message = "The portals are hidden".to_owned();
         }
         Action::UnloadPointfile => {
             editor.clear_pointfile();
