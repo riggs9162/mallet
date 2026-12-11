@@ -1541,6 +1541,7 @@ fn model_tab(
             .unwrap_or(0.0)
             .clamp(0.0, 1.0);
         let mut cycle = state.cycle.unwrap_or(stored);
+        ui.spacing_mut().slider_width = (state.field_width - 64.0).max(80.0);
         let response = ui
             .add_enabled(
                 animated,
