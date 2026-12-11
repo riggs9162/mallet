@@ -480,9 +480,11 @@ model's `$cdmaterials` folders in order, as the engine does. The parser panics o
 features it lacks, so a panic counts as a failed load; a model whose animations live in an
 `.ani` file is read again with its local animations left out of the header.
 
-A model that is not a static prop is drawn in the first frame of the sequence it starts on
-(`ModelVariant::sequence`, from `DefaultAnim`, else sequence 0). `pose.rs` reads that
-frame straight from the `.mdl` bytes (and the `.ani` block it points at) the way the
+A model that is not a static prop is drawn in a frame of the sequence it starts on
+(`ModelVariant::sequence`, from `DefaultAnim`, else the `sequence` key's number, else
+sequence 0), at the point `ModelVariant::cycle` gives in thousandths, from the `cycle` key.
+`pose.rs` (`sequence_pose`) picks the frame from the animation's frame count, finds its
+section the way `mstudioanimdesc_t::pAnim` does, and reads it straight from the `.mdl` bytes (and the `.ani` block it points at) the way the
 engine's bone setup does: raw 48/64-bit quaternions and half-float positions, compressed
 animation value streams scaled by each bone's `rotscale`/`posscale` and added to its base
 pose, sections, the sequence's bone weights and delta flags. It chains the bones to model
@@ -1034,6 +1036,13 @@ skips the rest. Map > Check for Leaks exports the open map, saved or not, to
 and runs a one-step preset of VBSP alone on it, using the last preset's VBSP step when it
 has one; Compile Again does not remember it. When it ends, the copy's pointfile is moved
 to `<map>.lin` and the copy's VMF, BSP, portal file and log are deleted.
+
+Map > Load Portal File reads VBSP's `<map>.prt` with `portals::PortalFile` (a `PRT1`
+line, the visleaf and portal counts, then one portal a line: its point count, the two
+visleaves it joins and its points) and adds every polygon edge once, as an owner-less
+`WireMesh`, to the scene, the way the leak line is added; `editor::portals` keeps it per
+tab and re-adds it when the scene is rebuilt. `PortalFile::busiest_areas` counts portal
+centres in 512-unit cubes for the status line and the MCP report.
 
 A Pack content step is not one program but `Action::Pack(pack::PackJob)`, which the
 runner hands to `compile::pack::run` with a `pack::Host` that writes to the log and runs
@@ -1695,7 +1704,7 @@ Tools:
 | `list_connections` | Every output in the map, or those of one entity, a filter or with issues only |
 | `describe_entity_class`, `list_entity_classes` | Entity classes from the FGD files |
 | `set_fgds` | Read entity classes from chosen FGD files |
-| `show_properties` | Open or close Object Properties on a tab |
+| `show_properties` | Open or close Object Properties on a tab: keyvalues, outputs, inputs, flags, model or visgroups |
 | `get_settings`, `set_settings` | Read and change Mallet Options, with the programs found for each tool |
 | `list_compile_presets`, `set_compile_preset`, `delete_compile_preset` | Compile presets, with each step's command for the open map |
 | `compile_map` | Save and compile, returning at once or waiting up to `wait_seconds` |
@@ -1703,6 +1712,7 @@ Tools:
 | `show_compile`, `show_options`, `show_about` | Open the compile window or Mallet Options on a tab (Options can also open on a search of every setting), or Help > About |
 | `list_recent_maps` | The maps opened or saved lately, latest first |
 | `load_pointfile`, `clear_pointfile` | Show or hide a leak line; loading reports the entity that leaks, the hole, the brushes around it and what in the hole does not seal |
+| `load_portal_file`, `clear_portal_file` | Show or hide VBSP's portals; loading reports the portal and visleaf counts and the 512-unit areas with the most portals |
 | `check_for_leaks` | Run VBSP alone on a copy of the open map, as Map > Check for Leaks does |
 | `list_materials` | The game's materials, filtered, or the ones the map uses with counts |
 | `get_faces`, `select_faces`, `pick_face` | Brush faces: details, texture tool selection, and the face under a camera pixel, which `pick_face` can also put on an entity's side list |

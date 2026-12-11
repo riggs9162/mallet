@@ -149,7 +149,8 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 
 ### Object Properties
 
-- [ ] Model tab: skin, bodygroups, sequence preview and attachments for prop entities. Hammer
+- [x] Model tab: skin, sequence and frame for prop entities, shown in the 3D view. Hammer
+- [ ] Model tab: body groups and attachments. Hammer
 - [ ] Browse buttons for sprite, material and particle keyvalues; model and sound keyvalues have theirs. Hammer
 - [x] Go to target (Hammer's Mark) and the eyedropper on an output's target.
 - [ ] Mark, Mark + Add and the eyedropper on target name keyvalues. Hammer
@@ -166,7 +167,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Model browser: thumbnails, folder tree, search with wildcards and `!` negation, model preview with skins and bodygroups. Hammer, improved in H++
 - [ ] Model browser: several panels, and attachments in the preview. H++
 - [x] Draw props in the 3D views with their `skin` and `body` keys (or `SetBodyGroup`), showing only the first choice of each body group by default, as the game does.
-- [x] Draw animated props in the pose the game shows: the first frame of the `DefaultAnim` sequence, or of the first sequence, skinned through the model's bones.
+- [x] Draw animated props in the pose the game shows: the `DefaultAnim` sequence, else the one `sequence` numbers, at the frame `cycle` gives, skinned through the model's bones.
 - [x] Soundscape browser: the game's soundscapes by script file, what each plays, a listen button and a way to give one to the selected `env_soundscape`.
 - [ ] Room effects (`dsp`) in the sound preview.
 - [x] Sound browser (Ctrl+Shift+S) with playback of WAV, MP3 and OGG, a volume slider and Reload Sounds, plus the wave with its loop point, game sounds from the sound scripts and from Lua `sound.Add`, stars and recent sounds. Hammer, improved in H++
@@ -231,7 +232,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] Selection glow around selected models. H++
 - [ ] Lightmap grid view with luxels tinted by brightness, including static prop luxels. Hammer, improved in H++
 - [ ] Model hotloading: models and materials reload when they change on disk. H++
-- [ ] Load and show a portal file (`.prt`). Hammer
+- [x] Load and show a portal file (`.prt`). Hammer
 
 ## Milestone 6: files, checks and safety
 
@@ -258,7 +259,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Hammer's normal Run Map dialog (F9), with Expert... for the compile window and remembering which was used. Hammer
 - [x] Leak finding: Load and Unload Pointfile, Go to Leak, a walk along the line, Check for Leaks (VBSP alone), the entity that leaks and the hole it gets out through, with what in the hole does not seal. Hammer, extended
 - [ ] Find every leak at once without compiling, by flood-filling the map from its entities. Mallet
-- [ ] Show VBSP's portal file (`.prt`) to check how VVIS sees the map. Hammer
+- [x] Show VBSP's portal file (`.prt`) to check how VVIS sees the map, with where the most portals crowd. Hammer
 - [x] Bounced light in the lighting preview, worked out as VRAD's radiosity does it, with ambient cubes for props. Mallet
 - [ ] Bake through VRAD and read the lightmaps back into the lighting preview. Builds on the existing preview
 - [ ] Static prop lighting in the preview, per vertex or per texel as VRAD does it. H++
