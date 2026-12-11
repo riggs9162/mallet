@@ -37,6 +37,7 @@ const DEFAULT_VARIANT: ModelVariant = ModelVariant {
     skin: 0,
     body: Some(0),
     sequence: None,
+    cycle: 0,
 };
 /// The classes that take a model the game would remove from the class they stand in for.
 const OVERRIDE_CLASSES: [&str; 2] = ["prop_dynamic_override", "prop_physics_override"];
@@ -329,6 +330,7 @@ pub fn describe(editor: &mut Editor, args: &Value) -> Result<Job, String> {
         sequence: optional_string(args, "sequence")?
             .map(|name| name.trim().to_ascii_lowercase())
             .filter(|name| !name.is_empty()),
+            cycle: 0,
     };
     let orbit = orbit_arg(args)?;
     let entities = editor

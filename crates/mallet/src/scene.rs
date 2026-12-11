@@ -785,21 +785,29 @@ pub fn model_key(path: &str) -> String {
 /// The look of its model an entity shows, as the game shows it: the skin family its
 /// `skin` key picks, the body groups its `body` (or `SetBodyGroup`) key packs, which
 /// is the first choice of every group when it has none, and the pose of the sequence its
-/// `DefaultAnim` key names, which is the first sequence's when it has none.
+/// `DefaultAnim` key names, or else its `sequence` key numbers, which is the first
+/// sequence's when it has neither, at the point of it its `cycle` key gives.
 pub fn entity_variant(entity: &Entity) -> ModelVariant {
     let number = |key: &str| entity.get(key).and_then(|value| value.trim().parse::<u32>().ok());
+    let named = entity
+        .get("DefaultAnim")
+        .map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty() && !name.contains('#'));
+    let cycle = entity
+        .get("cycle")
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|cycle| cycle.is_finite())
+        .map_or(0, |cycle| (cycle.clamp(0.0, 1.0) * 1000.0).round() as u16);
     ModelVariant {
         skin: number("skin").unwrap_or(0) as usize,
         body: Some(number("body").or_else(|| number("SetBodyGroup")).unwrap_or(0)),
-        sequence: entity
-            .get("DefaultAnim")
-            .map(|name| name.trim().to_ascii_lowercase())
-            .filter(|name| !name.is_empty() && !name.contains('#')),
+        sequence: named.or_else(|| number("sequence").filter(|index| *index != 0).map(|index| index.to_string())),
+        cycle,
     }
 }
 
 /// The cache key for a model in one look: the path's [`model_key`], followed by
-/// `#skin=N`, `#body=N` and `#anim=NAME` when they are not the default.
+/// `#skin=N`, `#body=N`, `#anim=NAME` and `#cycle=N` when they are not the default.
 pub fn variant_key(path: &str, variant: &ModelVariant) -> String {
     let mut key = model_key(path);
     if variant.skin != 0 {
@@ -810,6 +818,9 @@ pub fn variant_key(path: &str, variant: &ModelVariant) -> String {
     }
     if let Some(sequence) = &variant.sequence {
         key.push_str(&format!("#anim={sequence}"));
+    }
+    if variant.cycle != 0 {
+        key.push_str(&format!("#cycle={}", variant.cycle));
     }
     key
 }
@@ -822,12 +833,14 @@ pub fn split_variant_key(key: &str) -> (&str, ModelVariant) {
         skin: 0,
         body: Some(0),
         sequence: None,
+        cycle: 0,
     };
     for part in parts {
         match part.split_once('=') {
             Some(("skin", value)) => variant.skin = value.parse().unwrap_or(0),
             Some(("body", value)) => variant.body = Some(value.parse().unwrap_or(0)),
             Some(("anim", value)) => variant.sequence = Some(value.to_owned()),
+            Some(("cycle", value)) => variant.cycle = value.parse().unwrap_or(0),
             _ => {}
         }
     }

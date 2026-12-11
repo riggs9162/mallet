@@ -45,6 +45,7 @@ const THUMBNAIL_VARIANT: ModelVariant = ModelVariant {
     skin: 0,
     body: Some(0),
     sequence: None,
+    cycle: 0,
 };
 
 /// A finished thumbnail: the picture, with what decides which prop classes take its
@@ -271,6 +272,7 @@ impl Preview {
             skin: self.skin,
             body: Some(body),
             sequence: None,
+            cycle: 0,
         }
     }
 

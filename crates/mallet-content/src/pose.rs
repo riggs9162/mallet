@@ -132,8 +132,9 @@ fn read_bones(mdl: Bytes) -> Option<Vec<Bone>> {
 }
 
 /// The sequence the game starts a model on: the one `name` names, by its label or else by
-/// its activity, as the game's `LookupSequence` finds it, or the first when there is no
-/// name or no sequence answers to it. Returns the sequence record's offset.
+/// its activity, as the game's `LookupSequence` finds it, or else by its number, as an
+/// entity's `sequence` key gives it; the first when there is no name or no sequence
+/// answers to it. Returns the sequence record's offset.
 fn find_sequence(mdl: Bytes, name: Option<&str>) -> Option<usize> {
     let count = mdl.i32(LOCAL_SEQUENCE_COUNT)?;
     let start = mdl.i32(LOCAL_SEQUENCE_COUNT + 4)?;
@@ -152,33 +153,47 @@ fn find_sequence(mdl: Bytes, name: Option<&str>) -> Option<usize> {
             .find(|at| named(*at, 4, name))
             .or_else(|| records().find(|at| named(*at, 8, name)))
     });
-    chosen.or_else(|| records().next())
+    let numbered = || {
+        let index = name?.parse::<usize>().ok()?;
+        records().nth(index)
+    };
+    chosen.or_else(numbered).or_else(|| records().next())
 }
 
-/// The data of the first frame of an animation: the offset of its first bone record in
-/// the bytes it returns, which are the model's own or its `.ani` file's.
-fn first_frame<'a>(
+/// The data of one frame of an animation: the offset of its first bone record in the
+/// bytes it returns, which are the model's own or its `.ani` file's, and the frame's
+/// number within that data. A long animation is stored in sections, as the engine's
+/// `mstudioanimdesc_t::pAnim` reads them, with its last frame in a section of its own.
+fn frame_data<'a>(
     mdl: Bytes<'a>,
     description: usize,
+    frame: usize,
     animation_file: &dyn Fn(&str) -> Option<Vec<u8>>,
     storage: &'a mut Option<Vec<u8>>,
-) -> Option<(Bytes<'a>, usize)> {
+) -> Option<(Bytes<'a>, usize, usize)> {
     let section_frames = mdl.i32(description + 84)?;
-    let (block, index) = if section_frames > 0 {
-        let sections = mdl.offset(description, 80)?;
-        (mdl.i32(sections)?, mdl.i32(sections + 4)?)
+    let frames = mdl.i32(description + 16)?.max(1) as usize;
+    let (block, index, frame) = if section_frames > 0 {
+        let section_frames = section_frames as usize;
+        let (section, frame) = if frames > section_frames && frame == frames - 1 {
+            (frames / section_frames + 1, 0)
+        } else {
+            (frame / section_frames, frame % section_frames)
+        };
+        let sections = mdl.offset(description, 80)? + section * 8;
+        (mdl.i32(sections)?, mdl.i32(sections + 4)?, frame)
     } else {
-        (mdl.i32(description + 52)?, mdl.i32(description + 56)?)
+        (mdl.i32(description + 52)?, mdl.i32(description + 56)?, frame)
     };
     match block {
-        0 => Some((mdl, description.checked_add_signed(index as isize)?)),
+        0 => Some((mdl, description.checked_add_signed(index as isize)?, frame)),
         block if block > 0 && block < mdl.i32(ANIMATION_BLOCK_COUNT)? => {
             let name = mdl.text(mdl.i32(ANIMATION_BLOCK_NAME)? as usize)?;
             let record = mdl.i32(ANIMATION_BLOCK_COUNT + 4)? as usize + block as usize * 8;
             let start = mdl.i32(record)?;
             *storage = Some(animation_file(name)?);
             let data = Bytes(storage.as_deref()?);
-            Some((data, (start as usize).checked_add_signed(index as isize)?))
+            Some((data, (start as usize).checked_add_signed(index as isize)?, frame))
         }
         _ => None,
     }
@@ -275,9 +290,9 @@ fn euler_quaternion(angles: [f32; 3]) -> [f32; 4] {
     ]
 }
 
-/// A bone's rotation and position in the first frame of an animation, from its record
-/// at `at`, as the engine's `CalcBoneQuaternion` and `CalcBonePosition` work them out.
-fn animated_bone(data: Bytes, at: usize, bone: &Bone) -> Option<([f32; 4], [f32; 3])> {
+/// A bone's rotation and position in one frame of an animation, from its record at
+/// `at`, as the engine's `CalcBoneQuaternion` and `CalcBonePosition` work them out.
+fn animated_bone(data: Bytes, at: usize, bone: &Bone, frame: usize) -> Option<([f32; 4], [f32; 3])> {
     let flags = data.u8(at + 1)?;
     let delta = flags & BONE_DELTA != 0;
     let values = at + 4;
@@ -286,7 +301,7 @@ fn animated_bone(data: Bytes, at: usize, bone: &Bone) -> Option<([f32; 4], [f32;
     } else if flags & RAW_ROTATION_64 != 0 {
         (quaternion64(data, values)?, 8)
     } else if flags & ANIMATED_ROTATION != 0 {
-        let mut angles = animation_values(data, values, 0, bone.rotation_scale)?;
+        let mut angles = animation_values(data, values, frame, bone.rotation_scale)?;
         if !delta {
             for (angle, base) in angles.iter_mut().zip(bone.euler) {
                 *angle += base;
@@ -302,7 +317,7 @@ fn animated_bone(data: Bytes, at: usize, bone: &Bone) -> Option<([f32; 4], [f32;
     let position = if flags & RAW_POSITION != 0 {
         vector48(data, positions)?
     } else if flags & ANIMATED_POSITION != 0 {
-        let mut position = animation_values(data, positions, 0, bone.position_scale)?;
+        let mut position = animation_values(data, positions, frame, bone.position_scale)?;
         if !delta {
             for (value, base) in position.iter_mut().zip(bone.position) {
                 *value += base;
@@ -369,7 +384,7 @@ pub fn transform_direction(matrix: &Matrix, direction: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|row| (0..3).map(|k| matrix[row][k] * direction[k]).sum::<f32>())
 }
 
-/// The first frame of the sequence a model starts on.
+/// A frame of the sequence a model is posed in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pose {
     /// The sequence's name.
@@ -379,15 +394,19 @@ pub struct Pose {
     pub matrices: Vec<Matrix>,
 }
 
-/// The first frame of the sequence a model starts on, as a [`Pose`]. `sequence` names the sequence the entity starts on, as a
-/// dynamic prop's `DefaultAnim` does; without it the game plays the first.
+/// A frame of a model's sequence, as a [`Pose`]. `sequence` names the sequence by its
+/// label, its activity or its number, as a dynamic prop's `DefaultAnim` or any animated
+/// entity's `sequence` key does; without it the game plays the first. `cycle` is how far
+/// through the sequence the frame is, from 0 at its first frame to 1 at its last, as the
+/// entity's `cycle` key gives it.
 ///
 /// `animation_file` reads a file of the game, for models that keep their animations in an
 /// `.ani` file. `None` when the model has no sequence, its sequence is added on top of
 /// another, or its data cannot be read; the model is then drawn in its reference pose.
-pub fn first_frame_pose(
+pub fn sequence_pose(
     mdl: &[u8],
     sequence: Option<&str>,
+    cycle: f32,
     animation_file: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Option<Pose> {
     let mdl = Bytes(mdl);
@@ -413,11 +432,13 @@ pub fn first_frame_pose(
     let mut pose: Vec<([f32; 4], [f32; 3])> = bones.iter().map(|bone| (bone.rotation, bone.position)).collect();
     if flags & ALL_ZEROS == 0 {
         let mut storage = None;
-        let (data, mut at) = first_frame(mdl, description, animation_file, &mut storage)?;
+        let frames = mdl.i32(description + 16)?.max(1) as usize;
+        let frame = (cycle.clamp(0.0, 1.0) * (frames - 1) as f32).round() as usize;
+        let (data, mut at, frame) = frame_data(mdl, description, frame, animation_file, &mut storage)?;
         for _ in 0..=bones.len() {
             let bone = data.u8(at)? as usize;
             if let Some(info) = bones.get(bone).filter(|_| weight(bone) > 0.0) {
-                pose[bone] = animated_bone(data, at, info)?;
+                pose[bone] = animated_bone(data, at, info, frame)?;
             }
             let next = data.u16(at + 2)?;
             if next == 0 {
@@ -520,7 +541,7 @@ mod tests {
             return;
         };
         let data = std::fs::read(&path).expect("model file");
-        let pose = first_frame_pose(&data, None, &|_| None).expect("pose");
+        let pose = sequence_pose(&data, None, 0.0, &|_| None).expect("pose");
         assert!(!pose.matrices.is_empty());
         println!(
             "{path}: sequence {}, {} bones, reference pose: {}",

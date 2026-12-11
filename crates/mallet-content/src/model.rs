@@ -69,10 +69,14 @@ pub struct ModelVariant {
     /// The body groups to show, as an entity's `body` key packs them. `None` loads the
     /// sub-models of every group at once.
     pub body: Option<u32>,
-    /// The sequence whose first frame poses the model, by its name or activity, as a
-    /// dynamic prop's `DefaultAnim` names it. `None`, or a name the model lacks, poses it
-    /// in its first sequence, as the game does.
+    /// The sequence that poses the model, by its name or activity, as a dynamic prop's
+    /// `DefaultAnim` names it, or by its number, as an entity's `sequence` key gives it.
+    /// `None`, or a sequence the model lacks, poses it in its first sequence, as the game
+    /// does.
     pub sequence: Option<String>,
+    /// How far through the sequence the pose is, in thousandths: 0 for its first frame
+    /// and 1000 for its last, as an entity's `cycle` key gives it times 1000.
+    pub cycle: u16,
 }
 
 /// One body group of a model: a part that can be swapped between sub-models.
@@ -387,7 +391,12 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
 
     let animation_file = |name: &str| filesystem.read(&normalize(name));
     let pose = (!details.static_prop)
-        .then(|| pose::first_frame_pose(&mdl_data, variant.sequence.as_deref(), &animation_file))
+        .then(|| pose::sequence_pose(
+                &mdl_data,
+                variant.sequence.as_deref(),
+                f32::from(variant.cycle) / 1000.0,
+                &animation_file,
+            ))
         .flatten();
     let vertices: Vec<ModelVertex> = match pose {
         Some(pose) => {
