@@ -22,6 +22,7 @@ use mallet_vmf::{format_vec3, Entity, IdAllocator, SavedCamera, Solid, Vmf};
 use std::sync::Arc;
 
 use mallet_content::{default_fgd, fgd_folders, parallel_map, GameData, GameFs, Materials};
+use mallet_content::model::ModelDetails;
 
 use crate::canvas::PixmapCanvas;
 use crate::compile::{CompileJob, Preset};
@@ -535,6 +536,9 @@ pub struct Editor {
     pub properties_tab: Option<String>,
     /// Why each model in [`Self::models`] that is `None` could not be loaded.
     pub model_errors: HashMap<String, String>,
+    /// What each model in [`Self::models`] that loaded has, such as its skins and
+    /// sequences, by the same key, for the Model tab of Object Properties.
+    pub model_details: HashMap<String, Arc<ModelDetails>>,
     /// Settings kept between runs, edited in Mallet Options.
     pub config: Config,
     /// Compile presets, edited in the compile window.
@@ -711,6 +715,7 @@ impl Default for Editor {
             seen_2d_asked: None,
             decal_sizes: DecalSizes::new(),
             model_errors: HashMap::new(),
+            model_details: HashMap::new(),
             game_data: None,
             fgd_error: None,
             tool_roots: Vec::new(),
@@ -2345,6 +2350,7 @@ impl Editor {
         self.models.clear();
         self.decal_sizes.clear();
         self.model_errors.clear();
+        self.model_details.clear();
         self.material_list = None;
         self.model_list = None;
         if let Some(gpu) = &mut self.gpu {
@@ -2443,6 +2449,7 @@ impl Editor {
         let before = self.models.len();
         self.models.retain(|key, _| !changed(key));
         self.model_errors.retain(|key, _| !changed(key));
+        self.model_details.retain(|key, _| !changed(key));
         if let Some(gpu) = &mut self.gpu {
             gpu.forget_models(models);
         }
@@ -2661,11 +2668,12 @@ impl Editor {
         let loader = materials.loader();
         let loaded = parallel_map(&missing, |key| {
             let (path, variant) = split_variant_key(key);
-            loader.model_variant(path, variant).map(|(model, _)| model)
+            loader.model_variant(path, variant)
         });
         for (key, result) in missing.into_iter().zip(loaded) {
             match result {
-                Ok(model) => {
+                Ok((model, details)) => {
+                    self.model_details.insert(key.clone(), Arc::new(details));
                     self.models.insert(key, Some(Arc::new(model)));
                 }
                 Err(error) => {

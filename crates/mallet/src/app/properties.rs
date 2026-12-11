@@ -5,11 +5,13 @@
 //! whatever is still being typed, as Hammer's Apply does.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use eframe::egui::{self, Color32, RichText};
 use egui_phosphor::regular as icon;
+use mallet_content::model::ModelDetails;
 use mallet_content::{ClassKind, EntityClass, Property};
-use mallet_vmf::Connection;
+use mallet_vmf::{Connection, Entity};
 
 mod io;
 pub(super) use io::{delay_text, fires, list_header, list_row, status, target_cell, Cell, INPUT_COLOR, OUTPUT_COLOR};
@@ -17,7 +19,7 @@ pub(super) use io::{delay_text, fires, list_header, list_row, status, target_cel
 use super::completion::{self, Suggestion};
 use super::MalletApp;
 use crate::editor::{Editor, SelectMode, UserGroupRow};
-use crate::scene::Owner;
+use crate::scene::{entity_model_key, model_key, Owner};
 
 const LABEL_WIDTH: f32 = 170.0;
 const MAX_CLASS_ITEMS: usize = 300;
@@ -32,6 +34,7 @@ pub(super) enum Tab {
     Outputs,
     Inputs,
     Flags,
+    Model,
     VisGroups,
 }
 
@@ -48,6 +51,8 @@ pub(super) struct PropertiesState {
     drafts_for: Vec<u32>,
     io: io::IoState,
     new_key: (String, String),
+    /// The Frame slider's place while it is dragged; the `cycle` key is set when it is let go.
+    cycle: Option<f32>,
     /// Width of the value column, from the window's width at the start of the frame.
     /// Fields never ask for the space that is left, which would widen the window a
     /// little every frame.
@@ -83,6 +88,18 @@ struct Snapshot {
     visgroups: Vec<(UserGroupRow, usize)>,
     /// How many objects are selected, which the VisGroups tab changes.
     selected: usize,
+    /// The model the selected entities all show, for the Model tab.
+    model: Option<ModelSnapshot>,
+}
+
+/// The model of the selected entities, when they all have the same one.
+struct ModelSnapshot {
+    path: String,
+    /// What the model has; `None` until it has loaded, or when it cannot be.
+    details: Option<Arc<ModelDetails>>,
+    /// Whether the sequence is named by a `DefaultAnim` key, as dynamic props name it,
+    /// besides being numbered by the `sequence` key every animated entity has.
+    default_anim: bool,
 }
 
 impl Change {
@@ -103,6 +120,8 @@ enum Change {
     SetClass(String),
     RemoveKey(String),
     Flag(u32, bool),
+    /// Set several keys as one undo step.
+    SetKeys(Vec<(String, String)>),
     /// The new outputs of each entity that changes.
     Outputs(Vec<(u32, Vec<Connection>)>),
     /// Select these entities, and show a tab of theirs.
@@ -154,6 +173,7 @@ impl MalletApp {
                 "outputs" => Tab::Outputs,
                 "inputs" => Tab::Inputs,
                 "flags" => Tab::Flags,
+                "model" => Tab::Model,
                 "visgroups" => Tab::VisGroups,
                 _ => Tab::Keyvalues,
             };
@@ -220,6 +240,11 @@ impl MalletApp {
                 Change::SetClass(classname) => editor.set_class_on(ids, &classname),
                 Change::RemoveKey(key) => editor.remove_key_on(ids, &key),
                 Change::Flag(bit, on) => editor.set_flag_on(ids, bit, on),
+                Change::SetKeys(keys) => {
+                    let keys: Vec<(String, Option<String>)> =
+                        keys.into_iter().map(|(key, value)| (key, Some(value))).collect();
+                    editor.set_keys_on(ids, &keys).map(|_| ())
+                }
                 Change::Outputs(outputs) => editor.set_outputs_on(outputs),
                 Change::VisGroup(group, member) => editor.set_selection_in_visgroup(group, member).map(|_| ()),
                 Change::Go(targets, tab) => {
@@ -353,6 +378,7 @@ fn snapshot(editor: &Editor, groups: bool, io_state: &io::IoState) -> Snapshot {
         .map(|data| data.class_names(kind).into_iter().map(str::to_owned).collect())
         .unwrap_or_default();
     let io = io::snapshot(editor, &ids, class.as_ref(), io_state);
+    let model = model_snapshot(editor, &entities, class.as_ref());
     let picking = editor
         .active_face_pick()
         .filter(|pick| pick.ids == ids)
@@ -378,7 +404,32 @@ fn snapshot(editor: &Editor, groups: bool, io_state: &io::IoState) -> Snapshot {
             .map(|row| (row.clone(), group_counts.get(&row.id).copied().unwrap_or(0)))
             .collect(),
         selected,
+        model,
     }
+}
+
+/// The model every one of `entities` has as its own `model` key, with what it has once
+/// it has loaded. `None` when they have none or not all the same one.
+fn model_snapshot(editor: &Editor, entities: &[&Entity], class: Option<&EntityClass>) -> Option<ModelSnapshot> {
+    let own_model = |entity: &Entity| {
+        entity
+            .get("model")
+            .map(model_key)
+            .filter(|path| path.ends_with(".mdl"))
+    };
+    let first = entities.first()?;
+    let path = own_model(first)?;
+    if entities.iter().any(|entity| own_model(entity).as_deref() != Some(path.as_str())) {
+        return None;
+    }
+    let details = entity_model_key(first, class).and_then(|key| editor.model_details.get(&key).cloned());
+    let default_anim = class.is_some_and(|class| class.property("DefaultAnim").is_some())
+        || entities.iter().any(|entity| entity.get("DefaultAnim").is_some());
+    Some(ModelSnapshot {
+        path,
+        details,
+        default_anim,
+    })
 }
 
 fn draw(ui: &mut egui::Ui, state: &mut PropertiesState, snapshot: &Snapshot, changes: &mut Vec<Change>) {
@@ -420,9 +471,12 @@ fn draw(ui: &mut egui::Ui, state: &mut PropertiesState, snapshot: &Snapshot, cha
         if flags.is_some() {
             ui.selectable_value(&mut state.tab, Tab::Flags, format!("{} Flags", icon::FLAG));
         }
+        if snapshot.model.is_some() {
+            ui.selectable_value(&mut state.tab, Tab::Model, format!("{} Model", icon::CUBE));
+        }
         ui.selectable_value(&mut state.tab, Tab::VisGroups, format!("{} VisGroups", icon::EYE));
     });
-    if flags.is_none() && state.tab == Tab::Flags {
+    if flags.is_none() && state.tab == Tab::Flags || snapshot.model.is_none() && state.tab == Tab::Model {
         state.tab = Tab::Keyvalues;
     }
     ui.separator();
@@ -442,6 +496,11 @@ fn draw(ui: &mut egui::Ui, state: &mut PropertiesState, snapshot: &Snapshot, cha
             Tab::Flags => {
                 if let Some(flags) = flags {
                     flags_tab(ui, snapshot, flags, changes);
+                }
+            }
+            Tab::Model => {
+                if let Some(model) = &snapshot.model {
+                    model_tab(ui, state, snapshot, model, changes, &mut help);
                 }
             }
             Tab::VisGroups => visgroups_tab(ui, snapshot, changes),
@@ -1363,4 +1422,140 @@ fn flags_tab(ui: &mut egui::Ui, snapshot: &Snapshot, flags: &Property, changes: 
             changes.push(Change::Flag(bit, on));
         }
     }
+}
+
+/// The value of a key over the selection: its text when every entity has the same one.
+fn same_value<'a>(snapshot: &'a Snapshot, key: &str) -> Option<&'a str> {
+    match snapshot.keys.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)) {
+        Some((_, Value::Same(text))) => Some(text.as_str()),
+        _ => None,
+    }
+}
+
+/// Whether the selected entities differ in a key.
+fn differs(snapshot: &Snapshot, key: &str) -> bool {
+    snapshot
+        .keys
+        .iter()
+        .any(|(name, value)| name.eq_ignore_ascii_case(key) && matches!(value, Value::Different))
+}
+
+/// Picks the model's skin, the sequence it is posed in and how far through that sequence,
+/// as Hammer's Model tab does. The 3D view shows the pose, and the game starts the entity
+/// in it: a ragdoll falls from it, and a dynamic prop plays on from it.
+fn model_tab(
+    ui: &mut egui::Ui,
+    state: &mut PropertiesState,
+    snapshot: &Snapshot,
+    model: &ModelSnapshot,
+    changes: &mut Vec<Change>,
+    help: &mut Option<(String, String)>,
+) {
+    ui.label(RichText::new(&model.path).color(MUTED));
+    ui.add_space(4.0);
+    let Some(details) = &model.details else {
+        ui.label(RichText::new("The model has not loaded, so its skins and sequences are not known yet.").color(MUTED));
+        return;
+    };
+    let mixed = RichText::new("(different)").color(MUTED);
+    egui::Grid::new("model_tab").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+        ui.label("Skin");
+        let skin = same_value(snapshot, "skin").and_then(|text| text.trim().parse::<usize>().ok());
+        let skin_text = match skin {
+            _ if differs(snapshot, "skin") => mixed.clone(),
+            skin => RichText::new(format!("Skin {}", skin.unwrap_or(0))),
+        };
+        let response = egui::ComboBox::from_id_salt("model_skin")
+            .selected_text(skin_text)
+            .width(state.field_width)
+            .show_ui(ui, |ui| {
+                for choice in 0..details.skins {
+                    if ui.selectable_label(skin == Some(choice), format!("Skin {choice}")).clicked() {
+                        changes.push(Change::SetKey("skin".to_owned(), choice.to_string()));
+                    }
+                }
+            });
+        if response.response.hovered() {
+            *help = Some((
+                "Skin".to_owned(),
+                format!("Which of the model's {} skins it is drawn with.", details.skins),
+            ));
+        }
+        ui.end_row();
+
+        let animated = !details.static_prop && !details.sequences.is_empty();
+        ui.label("Sequence");
+        let named = model
+            .default_anim
+            .then(|| same_value(snapshot, "DefaultAnim"))
+            .flatten()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .and_then(|name| details.sequences.iter().position(|label| label.eq_ignore_ascii_case(name)));
+        let numbered = same_value(snapshot, "sequence").and_then(|text| text.trim().parse::<usize>().ok());
+        let sequence = named.or(numbered).unwrap_or(0);
+        let sequence_mixed = differs(snapshot, "sequence") || model.default_anim && differs(snapshot, "DefaultAnim");
+        let sequence_text = match details.sequences.get(sequence) {
+            _ if sequence_mixed => mixed.clone(),
+            Some(label) => RichText::new(format!("{sequence}: {label}")),
+            None => RichText::new(format!("{sequence}")),
+        };
+        let response = ui.add_enabled_ui(animated, |ui| {
+            egui::ComboBox::from_id_salt("model_sequence")
+                .selected_text(sequence_text)
+                .width(state.field_width)
+                .height(360.0)
+                .show_ui(ui, |ui| {
+                    for (index, label) in details.sequences.iter().enumerate() {
+                        if ui.selectable_label(index == sequence, format!("{index}: {label}")).clicked() {
+                            let mut keys = vec![("sequence".to_owned(), index.to_string())];
+                            if model.default_anim {
+                                keys.push(("DefaultAnim".to_owned(), label.clone()));
+                            }
+                            keys.push(("cycle".to_owned(), "0".to_owned()));
+                            changes.push(Change::SetKeys(keys));
+                        }
+                    }
+                })
+        });
+        if response.response.hovered() {
+            *help = Some((
+                "Sequence".to_owned(),
+                if animated {
+                    "The animation the entity is posed in, as its sequence key numbers it. A ragdoll \
+                     falls from this pose, and a dynamic prop starts playing it."
+                        .to_owned()
+                } else if details.static_prop {
+                    "A static prop is drawn as the model is stored, so it has no sequence.".to_owned()
+                } else {
+                    "The model has no sequences.".to_owned()
+                },
+            ));
+        }
+        ui.end_row();
+
+        ui.label("Frame");
+        let stored = same_value(snapshot, "cycle")
+            .and_then(|text| text.trim().parse::<f32>().ok())
+            .filter(|cycle| cycle.is_finite())
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        let mut cycle = state.cycle.unwrap_or(stored);
+        let response = ui
+            .add_enabled(
+                animated,
+                egui::Slider::new(&mut cycle, 0.0..=1.0)
+                    .fixed_decimals(3)
+                    .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+            )
+            .on_hover_text("How far through the sequence the pose is, as the cycle key gives it");
+        if response.dragged() {
+            state.cycle = Some(cycle);
+        } else if response.drag_stopped() || response.changed() {
+            state.cycle = None;
+            let value = format!("{:.3}", cycle).trim_end_matches('0').trim_end_matches('.').to_owned();
+            changes.push(Change::SetKey("cycle".to_owned(), if value.is_empty() { "0".to_owned() } else { value }));
+        }
+        ui.end_row();
+    });
 }

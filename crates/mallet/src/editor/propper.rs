@@ -1107,6 +1107,7 @@ impl Editor {
         for model in &build.models {
             self.models.remove(&model_key(&model.model));
             self.model_errors.remove(&model_key(&model.model));
+            self.model_details.remove(&model_key(&model.model));
             self.select(model.owners.iter().copied(), SelectMode::Replace);
             if self.selection.is_empty() {
                 continue;

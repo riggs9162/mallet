@@ -1256,7 +1256,7 @@ fn editor_definitions() -> Value {
             "Open or close the Object Properties window for the current selection, as Alt+Enter does.",
             json!({
                 "open": { "type": "boolean", "description": "Default true." },
-                "tab": { "type": "string", "enum": ["keyvalues", "outputs", "inputs", "flags"] }
+                "tab": { "type": "string", "enum": ["keyvalues", "outputs", "inputs", "flags", "model", "visgroups"] }
             }),
             &[],
         ),
