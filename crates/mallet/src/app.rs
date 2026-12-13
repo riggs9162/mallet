@@ -1260,6 +1260,7 @@ impl MalletApp {
             primary_down: input.pointer.primary_down(),
         });
         let space_held = ui.input(|input| input.key_down(egui::Key::Space));
+        self.end_look_on_focus_loss(ui.ctx(), editor);
         self.look_clicks = if editor.camera.mouse_look() {
             let (pressed, down, focus) = ui.input(|input| {
                 let pointer = &input.pointer;
@@ -1665,6 +1666,20 @@ impl MalletApp {
             crate::cursor_clip::clip(ctx, Some(rect));
         }
         false
+    }
+
+    /// Ends mouselook when another window takes the focus, such as after Alt+Tab, so the
+    /// cursor is shown and free there. The cursor stays where it is instead of jumping
+    /// back to where mouselook began, since it now belongs to the other window.
+    fn end_look_on_focus_loss(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        let focused = ctx.input(|input| input.focused);
+        if focused || !editor.camera.mouse_look() {
+            return;
+        }
+        editor.camera.set_mouse_look(ctx, false, false);
+        crate::cursor_clip::clip(ctx, None);
+        self.look_return = None;
+        self.look_press = None;
     }
 
     /// Gives the cursor back after mouselook: unclipped, where it was when mouselook began.
