@@ -1196,6 +1196,13 @@ on Windows or `~/.config/Mallet/crash.log` on Linux. Attach that file when you r
 problem. Your unsaved maps are copied to the autosave folder first; see
 [Autosave and crash recovery](#autosave-and-crash-recovery).
 
+On Windows this also covers faults outside Mallet's own error handling, such as an access
+violation in a graphics driver or a stack overflow, which would otherwise close Mallet
+without a word. `crash.log` then names the fault and the module it happened in, and a
+dump of the process goes to the `crashes` folder beside it (the newest five are kept).
+Attach both when you report the problem. The maps cannot be copied after such a fault,
+but Mallet offers its latest autosave copies when it starts again.
+
 Where you leave the main window and every panel (Face Edit, the texture browser, Compile,
 Options and the rest), and their sizes, are remembered between runs in
 `%APPDATA%\Mallet\data` on Windows or `~/.local/share/mallet` on Linux. Set

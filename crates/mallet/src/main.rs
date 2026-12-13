@@ -41,6 +41,8 @@ mod logic;
 mod look_buttons;
 mod mcp;
 mod model_render;
+#[cfg(windows)]
+mod native_crash;
 mod netgraph;
 mod portals;
 mod position_pick;
@@ -73,6 +75,12 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     crash::install_hook();
+    #[cfg(windows)]
+    {
+        native_crash::note_main_thread();
+        native_crash::install();
+        native_crash::fault_if_asked();
+    }
     let path = std::env::args_os().nth(1).map(PathBuf::from);
     let settings = config::Config::load();
     let restarted = update::wait_for_previous();

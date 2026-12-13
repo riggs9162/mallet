@@ -358,6 +358,17 @@ errors from outside the frame the same way once they have unwound out of
 `eframe::run_native`. The hook itself never ends Mallet: code that recovers from its own
 panics, as the model parser does, would set it off.
 
+`native_crash.rs` (Windows only) covers what the panic hook cannot: faults in native code,
+such as access violations in a driver and stack overflows. `main` starts a watcher thread
+and installs an unhandled-exception filter. The faulting thread may have no stack left,
+so the filter only stores the exception pointers, wakes the watcher and waits. The
+watcher writes `crash.log` with the fault code and the faulting module and offset, writes
+a minidump to `crashes/` (keeping the newest five) and shows a plain `MessageBoxW`. The
+filter then returns `EXCEPTION_CONTINUE_SEARCH`, so Windows Error Reporting still runs
+when it is on. The editor is not touched after such a fault, so no maps are rescued; the
+session marker makes the next start offer the autosave copies. Setting
+`MALLET_TEST_NATIVE_CRASH` makes Mallet read a null pointer at startup to test this.
+
 ## Window layout
 
 The chrome around the viewports lives in `app/chrome.rs`, laid out like Hammer++: an icon
