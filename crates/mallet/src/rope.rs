@@ -11,8 +11,15 @@
 //! when its slack says it is shorter than the gap it spans; the same loose solve is run
 //! here until the rope has come to rest, which is the shape the game settles into.
 //!
+//! The keys reach the client as the game sends them: whole numbers where the game keeps
+//! them whole, `Slack` in 12 bits and the length in 15, `Subdiv` in 4 and `TextureScale`
+//! held between 0.1 and 10, and the springs' length divided out in whole units. A rope
+//! with `Collide` set falls against the world's brushes as `CPhysicsDelegate` makes it:
+//! each node is swept as a box 4 units across from where it was to where it is, and one
+//! that hits a brush is slowed and pushed out of it.
+//!
 //! What is left out: wind, the shaking of ropes that are shot or hit, collisions with
-//! the world (`Collide`), and breaking (`Breakable`). The game draws a rope as a flat
+//! displacements, and breaking (`Breakable`). The game draws a rope as a flat
 //! strip that always faces the camera and shades it round with a bump map; here it is a
 //! six-sided tube, so it holds still as the camera moves and takes light like any other
 //! surface, or two crossed strips for a chain, whose links are cut out of the texture.
@@ -23,8 +30,8 @@ use std::collections::HashMap;
 
 use eframe::egui::Color32;
 use glam::DVec3;
-use mallet_vmf::geometry::Bounds;
-use mallet_vmf::{Entity, TexAxis, Vmf};
+use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Plane};
+use mallet_vmf::{Entity, Solid, TexAxis, Vmf};
 
 use crate::scene::{decal_key, DecalSizes, Owner, SceneFace, WireMesh};
 
@@ -79,6 +86,53 @@ const TUBE_SIDES: usize = 6;
 /// The height in texels assumed for a rope texture that cannot be found.
 const UNKNOWN_HEIGHT: f64 = 64.0;
 
+/// The bits the game sends `Slack` in, as a signed number.
+const SLACK_BITS: u32 = 12;
+
+/// The bits the game sends a rope's length in, as a signed number.
+const LENGTH_BITS: u32 = 15;
+
+/// The bits the game sends `Subdiv` in, as a number without a sign.
+const SUBDIV_BITS: u32 = 4;
+
+/// The range the game sends `TextureScale` in.
+const TEXTURE_SCALES: (f64, f64) = (0.1, 10.0);
+
+/// Half the size of the box each node of a colliding rope is swept as.
+const NODE_HALF_SIZE: f64 = 2.0;
+
+/// How far out of a brush a colliding node is put, past the plane it hit.
+const PUSH_OUT: f64 = 2.2;
+
+/// How much of its last move a colliding node loses when it hits a brush.
+const FRICTION: f64 = 0.3;
+
+/// How often a colliding node is swept again after it is pushed out of a brush.
+const SWEEPS: usize = 10;
+
+/// How far a sweep stops short of the brush it hits, as the engine's `DIST_EPSILON`.
+const SWEEP_EPSILON: f64 = 0.03125;
+
+/// Tool materials that the game's ropes pass through: those of brushes that are not
+/// solid, and clips, which stop only players and NPCs.
+const PASSABLE_TOOLS: [&str; 15] = [
+    "toolstrigger",
+    "toolsplayerclip",
+    "toolsnpcclip",
+    "toolsclip",
+    "toolshint",
+    "toolsskip",
+    "toolsareaportal",
+    "toolsoccluder",
+    "toolsorigin",
+    "toolsfog",
+    "toolsblock_los",
+    "toolsblocklight",
+    "toolsskyfog",
+    "toolsinvisibleladder",
+    "toolsdotted",
+];
+
 /// Whether an entity is of a class that hangs a rope.
 pub fn is_rope(entity: &Entity) -> bool {
     CLASSES
@@ -114,29 +168,265 @@ pub fn size_key(material: &str) -> String {
     format!("{SIZE_PREFIX}{}", decal_key(material))
 }
 
-/// Where every named entity of a map is, by its name in lower case. The game ends a rope
-/// at the first entity that has the name, whatever its class.
-pub struct Ends(HashMap<String, DVec3>);
+/// What a map's ropes hang between and fall against: where every named entity is, and
+/// the world's brushes near the ropes that collide.
+pub struct Ends {
+    /// Every named entity's origin, by its name in lower case, in the map's order.
+    named: Vec<(String, DVec3)>,
+    /// The first of [`Ends::named`] with each name.
+    first: HashMap<String, DVec3>,
+    /// The solid world brushes a colliding rope of the map could reach.
+    walls: Vec<Wall>,
+}
 
 impl Ends {
-    /// Reads the named entities of `vmf` that have an origin.
+    /// Reads the named entities of `vmf`, and its world brushes when one of its ropes
+    /// collides. An entity without an origin is where the game puts it, at the map's
+    /// origin.
     pub fn of(vmf: &Vmf) -> Self {
-        let mut ends = HashMap::new();
+        let mut named = Vec::new();
+        let mut first = HashMap::new();
         for entity in vmf.entities() {
             let name = entity.get("targetname").map(str::trim).unwrap_or_default();
             if name.is_empty() {
                 continue;
             }
-            if let Some(origin) = entity.origin() {
-                ends.entry(name.to_ascii_lowercase()).or_insert(origin);
-            }
+            let origin = entity.origin().unwrap_or(DVec3::ZERO);
+            let name = name.to_ascii_lowercase();
+            first.entry(name.clone()).or_insert(origin);
+            named.push((name, origin));
         }
-        Self(ends)
+        let mut ends = Self {
+            named,
+            first,
+            walls: Vec::new(),
+        };
+        let reaches: Vec<Bounds> = vmf
+            .entities()
+            .filter_map(|entity| Rope::read_keys(entity, &ends).filter(|rope| rope.collides))
+            .map(|rope| rope.reach())
+            .collect();
+        if !reaches.is_empty() {
+            ends.walls = walls(vmf, &reaches);
+        }
+        ends
     }
 
+    /// The entity the game finds by `name`, as `FindEntityByName` does: the first with
+    /// the name, or with one that starts with what comes before a closing `*`.
     fn named(&self, name: &str) -> Option<DVec3> {
-        self.0.get(&name.trim().to_ascii_lowercase()).copied()
+        let name = name.trim().to_ascii_lowercase();
+        match name.strip_suffix('*') {
+            Some(start) => self
+                .named
+                .iter()
+                .find(|(named, _)| named.starts_with(start))
+                .map(|(_, origin)| *origin),
+            None => self.first.get(&name).copied(),
+        }
     }
+}
+
+/// Whether a map holds a rope that collides with the world, whose shape then depends on
+/// its brushes.
+pub fn any_collide(vmf: &Vmf) -> bool {
+    vmf.entities().any(collides)
+}
+
+/// Whether an entity is a rope with `Collide` set.
+pub fn collides(entity: &Entity) -> bool {
+    is_rope(entity) && entity.get("Collide").is_some_and(|value| atoi(value) == 1)
+}
+
+/// A world brush a colliding rope falls against, as the planes a node's box is stopped
+/// by: the brush's own planes moved out by the box's reach along each, and the six
+/// planes of its bounds moved out by the box's half size, which VBSP adds as bevels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wall {
+    /// The brush's own planes, which a node is pushed out of.
+    planes: Vec<Plane>,
+    /// How far each plane of `planes` is moved out for a node's box.
+    reaches: Vec<f64>,
+    /// The brush's bounds.
+    bounds: Bounds,
+}
+
+impl Wall {
+    /// Every plane the box's centre is stopped by, with the plane of the brush it is.
+    fn grown(&self) -> impl Iterator<Item = (Plane, Plane)> + '_ {
+        let own = self.planes.iter().zip(&self.reaches).map(|(plane, reach)| {
+            let grown = Plane {
+                normal: plane.normal,
+                dist: plane.dist + reach,
+            };
+            (grown, *plane)
+        });
+        let bevels = (0..3).flat_map(move |axis| {
+            [1.0, -1.0].map(|sign| {
+                let normal = DVec3::AXES[axis] * sign;
+                let edge = if sign > 0.0 { self.bounds.max[axis] } else { -self.bounds.min[axis] };
+                let plane = Plane { normal, dist: edge };
+                let grown = Plane {
+                    normal,
+                    dist: edge + NODE_HALF_SIZE,
+                };
+                (grown, plane)
+            })
+        });
+        own.chain(bevels)
+    }
+}
+
+/// Where a node's box is stopped on its way from one point to another.
+enum Sweep {
+    /// It goes the whole way.
+    Clear,
+    /// It starts inside a brush, or is stopped where it starts.
+    Stuck,
+    /// It is stopped part of the way by a brush's plane.
+    Hit(Plane),
+}
+
+/// Sweeps a node's box from `from` to `to` against `walls`, as the engine traces a box
+/// against brushes: each brush is a convex hull grown by the box, which the centre
+/// enters through the plane it crosses last on the way in.
+fn sweep(from: DVec3, to: DVec3, walls: &[Wall]) -> Sweep {
+    let mut nearest: Option<(f64, Plane)> = None;
+    for wall in walls {
+        let mut enter = -1.0f64;
+        let mut exit = 1.0f64;
+        let mut entered = None;
+        let mut starts_inside = true;
+        let mut missed = false;
+        for (grown, plane) in wall.grown() {
+            let start = grown.distance(from);
+            let end = grown.distance(to);
+            if start > 0.0 {
+                starts_inside = false;
+            }
+            if start > 0.0 && (end >= SWEEP_EPSILON || end >= start) {
+                missed = true;
+                break;
+            }
+            if start <= 0.0 && end <= 0.0 {
+                continue;
+            }
+            if start > end {
+                let fraction = ((start - SWEEP_EPSILON) / (start - end)).max(0.0);
+                if fraction > enter {
+                    enter = fraction;
+                    entered = Some(plane);
+                }
+            } else {
+                exit = exit.min((start + SWEEP_EPSILON) / (start - end));
+            }
+        }
+        if missed {
+            continue;
+        }
+        if starts_inside {
+            return Sweep::Stuck;
+        }
+        if let Some(plane) = entered.filter(|_| enter < exit) {
+            if nearest.as_ref().map_or(true, |(fraction, _)| enter < *fraction) {
+                nearest = Some((enter, plane));
+            }
+        }
+    }
+    match nearest {
+        None => Sweep::Clear,
+        Some((fraction, _)) if fraction <= 0.0 => Sweep::Stuck,
+        Some((_, plane)) => Sweep::Hit(plane),
+    }
+}
+
+/// The world's brushes the game's ropes collide with that lie within any of `reaches`:
+/// those of the world and of `func_detail`, which VBSP makes part of it, that are not
+/// displacements, not made only of tool materials ropes pass through, and not water.
+fn walls(vmf: &Vmf, reaches: &[Bounds]) -> Vec<Wall> {
+    let detail = vmf
+        .entities()
+        .filter(|entity| entity.classname().eq_ignore_ascii_case("func_detail"));
+    let world = vmf.world().into_iter().chain(detail);
+    world
+        .flat_map(Entity::solids)
+        .filter(|solid| blocks_ropes(solid))
+        .filter_map(|solid| {
+            let bounds = faces_bounds(&solid_faces(solid));
+            let near = reaches.iter().any(|reach| overlaps(reach, &bounds));
+            if bounds.is_empty() || !near {
+                return None;
+            }
+            let planes: Vec<Plane> = solid.sides().filter_map(|side| Plane::from_points(side.plane)).collect();
+            let reaches = planes
+                .iter()
+                .map(|plane| plane.normal.abs().element_sum() * NODE_HALF_SIZE)
+                .collect();
+            (planes.len() >= 4).then_some(Wall {
+                planes,
+                reaches,
+                bounds,
+            })
+        })
+        .collect()
+}
+
+/// Whether a brush stops a rope: one that is no displacement and has a face of a
+/// material that is neither water nor a tool material ropes pass through.
+fn blocks_ropes(solid: &Solid) -> bool {
+    let mut sides = solid.sides().peekable();
+    if sides.peek().is_none() || solid.sides().any(|side| side.dispinfo().is_some()) {
+        return false;
+    }
+    let liquid = solid
+        .sides()
+        .any(|side| side.material.to_ascii_lowercase().contains("water"));
+    let solid_face = solid.sides().any(|side| {
+        let name = side.material.replace('\\', "/").to_ascii_lowercase();
+        let file = name.rsplit('/').next().unwrap_or_default();
+        !PASSABLE_TOOLS.contains(&file)
+    });
+    solid_face && !liquid
+}
+
+/// Whether two boxes share any point.
+fn overlaps(a: &Bounds, b: &Bounds) -> bool {
+    (0..3).all(|axis| a.min[axis] <= b.max[axis] && b.min[axis] <= a.max[axis])
+}
+
+/// A whole number read from the start of a key's value, as C's `atoi` reads it: zero
+/// for a value that does not start with one, and wrapped as the game's 32-bit `int`.
+fn atoi(text: &str) -> i64 {
+    let text = text.trim_start();
+    let (sign, digits) = match text.as_bytes().first() {
+        Some(b'-') => (-1, &text[1..]),
+        Some(b'+') => (1, &text[1..]),
+        _ => (1, text),
+    };
+    let value = digits
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0i64, |value, digit| value.saturating_mul(10).saturating_add(i64::from(digit - b'0')));
+    i64::from((sign * value) as i32)
+}
+
+/// A number read from a key's value, as C's `atof` reads it: zero for one that is no
+/// number.
+fn atof(text: &str) -> f64 {
+    let text = text.trim();
+    (1..=text.len())
+        .rev()
+        .filter(|end| text.is_char_boundary(*end))
+        .find_map(|end| text[..end].parse::<f64>().ok().filter(|value| value.is_finite()))
+        .unwrap_or(0.0)
+}
+
+/// A whole number as the game sends it in `bits` bits with a sign: only its lowest bits
+/// arrive, so a larger number comes round to a negative one.
+fn wrap_signed(value: i64, bits: u32) -> i64 {
+    let span = 1i64 << bits;
+    let half = span / 2;
+    (value + half).rem_euclid(span) - half
 }
 
 /// One rope as the game sets it up from its entity's keys.
@@ -161,8 +451,12 @@ pub struct Rope {
     pub nodes: usize,
     /// `Barbed`: drawn zigzag, like barbed wire.
     pub barbed: bool,
+    /// `Collide`: falls against the world's brushes.
+    pub collides: bool,
     /// The rope's material.
     pub material: String,
+    /// The world's brushes the rope can reach, when it collides.
+    pub walls: Vec<Wall>,
 }
 
 impl Rope {
@@ -170,54 +464,134 @@ impl Rope {
     /// `None` for an entity that is no rope or hangs none: as in the game, a rope
     /// without a far end is only there when it is `Dangling`.
     pub fn read(entity: &Entity, ends: &Ends) -> Option<Self> {
+        let mut rope = Self::read_keys(entity, ends)?;
+        if rope.collides {
+            let reach = rope.reach();
+            rope.walls = ends
+                .walls
+                .iter()
+                .filter(|wall| overlaps(&reach, &wall.bounds))
+                .cloned()
+                .collect();
+        }
+        Some(rope)
+    }
+
+    /// The rope as [`Rope::read`] reads it, without the brushes it falls against.
+    fn read_keys(entity: &Entity, ends: &Ends) -> Option<Self> {
         if !is_rope(entity) {
             return None;
         }
         let start = entity.origin()?;
-        let number = |key: &str| entity.get(key).and_then(|value| value.trim().parse::<f64>().ok());
-        let flag = |key: &str| number(key).is_some_and(|value| value.trunc() == 1.0);
+        let whole = |key: &str| entity.get(key).map(atoi);
+        let number = |key: &str| entity.get(key).map(atof);
+        let flag = |key: &str| whole(key) == Some(1);
         let end = entity.get("NextKey").and_then(|name| ends.named(name));
         let dangling = flag("Dangling");
         if end.is_none() && !dangling {
             return None;
         }
-        let nodes = match number("Type").map(f64::trunc) {
+        let nodes = match whole("Type") {
             None => 5,
-            Some(kind) if kind == 0.0 => 10,
-            Some(kind) if kind == 1.0 => 4,
+            Some(0) => 10,
+            Some(1) => 4,
             Some(_) => 2,
         };
-        let subdivisions = number("Subdiv").map_or(2.0, f64::trunc).clamp(0.0, MOST_SUBDIVISIONS as f64);
+        let sent = whole("Subdiv").unwrap_or(2) & ((1 << SUBDIV_BITS) - 1);
+        let (lowest, highest) = TEXTURE_SCALES;
         Some(Self {
             start,
             end,
             dangling,
-            slack: number("Slack").map_or(0.0, f64::trunc),
+            slack: wrap_signed(whole("Slack").unwrap_or(0), SLACK_BITS) as f64,
             width: number("Width").unwrap_or(2.0).max(0.0),
-            texture_scale: number("TextureScale").unwrap_or(4.0),
-            subdivisions: subdivisions as usize,
+            texture_scale: number("TextureScale").unwrap_or(4.0).clamp(lowest, highest),
+            subdivisions: (sent as usize).min(MOST_SUBDIVISIONS),
             nodes,
             barbed: flag("Barbed"),
+            collides: flag("Collide"),
             material: material(entity),
+            walls: Vec::new(),
         })
     }
 
     /// The length the game works with: the gap between the ends, cut to a whole number
-    /// as it is sent to the client, with the slack and the game's fudge added.
+    /// and sent to the client in [`LENGTH_BITS`], with the slack and the game's fudge
+    /// added.
     fn length(&self) -> f64 {
         let gap = self.end.map_or(0.0, |end| self.start.distance(end)).trunc();
-        gap + self.slack + SLACK_FUDGE
+        wrap_signed(gap as i64, LENGTH_BITS) as f64 + self.slack + SLACK_FUDGE
+    }
+
+    /// The length of each spring between two nodes, as `RecomputeSprings` works it
+    /// out: the length shared out over the springs in whole units, and never below
+    /// nothing.
+    fn spring(&self) -> f64 {
+        let springs = (self.nodes.max(2) - 1) as i64;
+        ((self.length() as i64 / springs) as f64).max(0.0)
+    }
+
+    /// The box the rope cannot leave: no node gets further from either end than the
+    /// whole rope is long.
+    fn reach(&self) -> Bounds {
+        let end = self.end.unwrap_or(self.start);
+        let long = (self.spring() * (self.nodes.max(2) - 1) as f64).max(self.start.distance(end));
+        let margin = DVec3::splat(long + NODE_HALF_SIZE + PUSH_OUT);
+        let mut reach = Bounds::EMPTY;
+        reach.add_point(self.start - margin);
+        reach.add_point(self.start + margin);
+        let mut around_end = Bounds::EMPTY;
+        around_end.add_point(end - margin);
+        around_end.add_point(end + margin);
+        if self.dangling {
+            return reach;
+        }
+        for axis in 0..3 {
+            reach.min[axis] = reach.min[axis].max(around_end.min[axis]);
+            reach.max[axis] = reach.max[axis].min(around_end.max[axis]);
+        }
+        reach
+    }
+
+    /// Moves each node that a step has swept into a brush back out, as the game's
+    /// `CPhysicsDelegate::ApplyConstraints` does before it holds the ends: a node that
+    /// starts inside a brush, or is stopped where it starts, goes back to where it was;
+    /// one stopped part of the way loses some of its move and is put just outside the
+    /// plane it hit; and one that is still being stopped after ten sweeps goes back.
+    fn collide(&self, nodes: &mut [DVec3], before: &[DVec3]) {
+        for (node, before) in nodes.iter_mut().zip(before) {
+            let mut sweeps = 0;
+            while sweeps < SWEEPS {
+                match sweep(*before, *node, &self.walls) {
+                    Sweep::Clear => break,
+                    Sweep::Stuck => {
+                        *node = *before;
+                        break;
+                    }
+                    Sweep::Hit(plane) => {
+                        *node -= (*node - *before) * FRICTION;
+                        let behind = plane.distance(*node);
+                        *node += plane.normal * (-behind + PUSH_OUT);
+                    }
+                }
+                sweeps += 1;
+            }
+            if sweeps == SWEEPS {
+                *node = *before;
+            }
+        }
     }
 
     /// The rope's nodes at rest, simulated as the game simulates them: each step moves
     /// every node on by its damped speed and by gravity, then three times over pulls
-    /// together every pair of neighbours that is further apart than a spring's length
-    /// and puts the ends back where they are held. The game shows a rope after 250
-    /// steps and keeps simulating; here it is simulated until it stops moving.
+    /// together every pair of neighbours that is further apart than a spring's length,
+    /// moves a colliding rope's nodes out of the brushes they were swept into, and puts
+    /// the ends back where they are held. The game shows a rope after 250 steps and
+    /// keeps simulating; here it is simulated until it stops moving.
     pub fn nodes(&self) -> Vec<DVec3> {
         let count = self.nodes.max(2);
         let end = self.end.unwrap_or(self.start);
-        let spring = (self.length() / (count - 1) as f64).max(0.0);
+        let spring = self.spring();
         let mut nodes: Vec<DVec3> = (0..count)
             .map(|index| self.start.lerp(end, index as f64 / (count - 1) as f64))
             .collect();
@@ -239,6 +613,9 @@ impl Rope {
                         nodes[index] -= pull;
                         nodes[index + 1] += pull;
                     }
+                }
+                if !self.walls.is_empty() {
+                    self.collide(&mut nodes, &before);
                 }
                 nodes[0] = self.start;
                 if !self.dangling {
@@ -298,8 +675,7 @@ impl Rope {
     fn texture_step(&self, height: f64) -> f64 {
         let subdivisions = if self.barbed { BARBS.len() } else { self.subdivisions };
         let counted = ((self.nodes.max(2) - 1) * subdivisions + 1) as f64;
-        let scale = if self.texture_scale == 0.0 { 1.0 } else { self.texture_scale };
-        4.0 / scale * self.length() / counted / height
+        4.0 / self.texture_scale * self.length() / counted / height
     }
 
     /// Whether the rope is drawn as two crossed strips that each show the whole width

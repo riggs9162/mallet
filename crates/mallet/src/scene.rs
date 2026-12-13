@@ -1467,11 +1467,12 @@ impl Scene {
                 stale.push((None, Some(entity)));
             }
         }
-        let (ends, read) = std::thread::scope(|scope| {
+        let (ends, read, walls_moved) = std::thread::scope(|scope| {
             let lighting = reread.then(|| scope.spawn(|| MapLighting::read(vmf)));
             let sounds = reread.then(|| scope.spawn(|| MapSounds::read(vmf)));
             let rest = reread.then(|| scope.spawn(|| (SmokeVolume::read_all(vmf), read_entities(vmf))));
-            let ends = (renamed && vmf.entities().any(rope::is_rope)).then(|| rope::Ends::of(vmf));
+            let walls_moved = !touched.solids.is_empty() && rope::any_collide(vmf);
+            let ends = ((renamed && vmf.entities().any(rope::is_rope)) || walls_moved).then(|| rope::Ends::of(vmf));
             let read = lighting.zip(sounds).zip(rest).map(|((lighting, sounds), rest)| {
                 (
                     lighting.join().expect("reading the map's lights panicked"),
@@ -1479,7 +1480,7 @@ impl Scene {
                     rest.join().expect("reading the map's smoke panicked"),
                 )
             });
-            (ends, read)
+            (ends, read, walls_moved)
         });
         if let Some(ends) = &ends {
             let unsettled = vmf.entities().filter(|entity| rope::is_rope(entity)).filter_map(|entity| {
@@ -1487,6 +1488,7 @@ impl Scene {
                 let at = pictures.get(&id).copied();
                 let hung = Rope::read(entity, ends).filter(|_| self.shows_entity(entity));
                 let settled = match (&hung, at) {
+                    (Some(rope), _) if rope.collides && walls_moved => false,
                     (Some(rope), Some(at)) => rope.spans(&self.meshes[at]),
                     (None, None) => true,
                     _ => false,
