@@ -112,6 +112,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Paint Alpha for blended materials, with Invert Alpha. Hammer
 - [x] Sculpt mode (push and pull, carve, blend). Hammer
 - [x] Sew, Subdivide and Noise. Hammer
+- [x] Select Adjacent: add the displacements that meet the selection on any of their four sides. Hammer
 - [x] Displacement Edge Collapse. Hammer
 - [x] Elevation and Scale attributes. Hammer
 - [x] Clip displacement brushes, fitting each cut displacement to its half. H++

@@ -803,6 +803,10 @@ Displacement tab. Across the top, Select, Paint geometry, Paint alpha and Sculpt
 clicks in the 3D view do. In Select, the tools sit in four cards: Create, Attributes, Shape
 (Subdivide, Sew, Reset shape, Noise and Smooth) and Blend (Invert alpha, Reset alpha and
 Blend by rule); the paint and sculpt tools show their settings in a card of their own.
+Under the cards, **Select adjacent** adds every displacement that meets a selected one,
+along any of its four edges or at a corner, neighbours of other sizes included. Each click
+grows the selection by one more ring, so a few clicks pick up a whole stretch of terrain.
+Hidden displacements are left out.
 
 - **Create** makes each selected four-sided face a flat displacement of the chosen power: 2,
   3 or 4, for 5, 9 or 17 vertices a side. **Destroy** turns displacements back into plain

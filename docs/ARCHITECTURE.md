@@ -851,6 +851,9 @@ positions along the face normal or an axis, or on alpha. A vertex moves by turni
 it needs into a direction and a distance that is never negative, as Hammer stores them. `sew`
 finds the corners and edges patches share by welding corner positions, moves their vertices
 to the average, and lays the in-between vertices of a finer edge on the coarser one.
+`touches` says whether two patches' faces meet: a corner of either lies, within the weld
+distance, on an edge of the other, which catches shared edges, neighbours of other sizes
+and corner contacts. Select Adjacent adds the shown patches that touch a selected one.
 `subdivide` takes the patches' faces as one mesh of quads joined at their corners and runs
 Catmull-Clark subdivision once per power, with boundary edges as creases and lone corners
 fixed, so each face becomes its displacement's vertex grid; the result goes into the offsets
@@ -1704,7 +1707,7 @@ Tools:
 | `create_displacement`, `destroy_displacement`, `get_displacement` | Hammer's Create and Destroy on brush faces, and a displacement's power, corners, bounds, collapsed vertices and, on request, every vertex's position, alpha and blend weights |
 | `paint_displacement` | Paint Geometry and Paint Alpha: a stroke of brush dabs at world points, one undo step |
 | `sculpt_displacement` | Hammer's Sculpt tool: Push, Carve, Smooth or Blend along points of the camera viewport, one undo step |
-| `edit_displacements` | Sew, Subdivide, Noise, Invert Alpha, the elevation, scale and power attributes, collision flags, Reset Shape, Reset Alpha, Smooth and Blend by slope or height |
+| `edit_displacements` | Sew, Select Adjacent, Subdivide, Noise, Invert Alpha, the elevation, scale and power attributes, collision flags, Reset Shape, Reset Alpha, Smooth and Blend by slope or height |
 | `undo`, `redo` | Step the shared history |
 | `set_grid`, `center_views` | Grid size, Snap to Grid and Show Grid, and framing |
 | `set_cordon` | Add, change or remove one of the map's cordons (its name, box and switch), or switch all of them on or off; `get_status` reports the list |
