@@ -48,6 +48,9 @@ Never build blind. After every meaningful batch:
   a hit before B means the line is blocked. Up to 256 rays a call.
 - `list_solids` and `list_entities` filter by `box`, `material`, `classname`, `where`.
 - `select` combines class, material and box; follow with `get_selection`.
+- `get_user_view` shows the user's selection, camera and tab in the window; `select` with
+  `user_selection: true` takes that selection over (switch to the window's tab with
+  `switch_tab` first), and `screenshot` with `view: "user"` shows what they see.
 - `pick_face` and `get_faces` give side ids for `set_faces`, `create_overlay` and
   `create_displacement`.
 

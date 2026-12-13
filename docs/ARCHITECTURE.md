@@ -1620,6 +1620,14 @@ agent's `tab` and the window's `window_tab`; `list_tabs` reports `active` (the w
 and `agent`. A map handed over by a second copy of Mallet (`open_map` with `focus`) always
 opens in the window.
 
+The agent can read the user's side without driving the window. `get_user_view`
+(`tools/user_view.rs`) is answered before the swap, so it reports the window's tab and map,
+the user's selection and face selection, tool, grid, camera and 2D views, and `same_tab`.
+`select` with `user_selection` has its arguments rewritten before the swap to add the
+user's selected ids, and is refused unless the agent's tab is the window's, since ids belong
+to one map. `screenshot` with `view: "user"` also runs outside the swap and so renders the
+user's view.
+
 How a call runs: `tools::call` takes the editor for the length of most calls. The content
 tools (`preview_materials`, `describe_material`, `preview_models`, `describe_model`,
 `list_soundscapes` and `describe_soundscape`) only gather what they need while they hold
@@ -1665,12 +1673,13 @@ Tools:
 | `export_map` | Write a copy of the map in either format without switching to it |
 | `reload_map` | Read the open map's file again in place, after another program wrote it; unsaved changes need `discard` |
 | `insert_map` | Paste every brush and entity of another map file into the open map as one undo step, with its VisGroups matched by name |
+| `get_user_view` | What the user has in the window while the agent works in its own view: the tab and map, selected objects and faces, tool, grid, camera and 2D views |
 | `list_tabs`, `switch_tab`, `close_tab` | Work with the open map tabs; closing unsaved work needs `discard`, and `list_tabs` names the autosaved copy of a tab with unsaved changes |
 | `list_entities`, `get_entity` | Browse entities, filtered by classname, targetname, key values (`*` stands for any text), a box and the selection, with extra keys on request, or counted by class |
 | `list_solids` | Brushes with the box around each, their entity and their materials, filtered by entity, material, box and selection |
 | `set_entity_key`, `remove_entity_key` | Undoable key edits |
 | `set_entity_keys` | Set or remove several keys on several entities as one undo step |
-| `get_selection`, `select`, `clear_selection` | Read or change the selection: by ids, by class, material and box, or everything at once; a large selection comes back as ranges of ids |
+| `get_selection`, `select`, `clear_selection` | Read or change the selection: by ids, by class, material and box, the user's selection in the window (`user_selection`), or everything at once; a large selection comes back as ranges of ids |
 | `trace_line` | The first brush face each of some lines meets, passing through tool brushes: for finding floors and walls and checking lines of sight |
 | `move_selection`, `clone_selection`, `delete_selection` | Undoable selection edits; moves keep textures locked |
 | `propper` | Turn the selection into compiled models as Hammer++'s Propper++ does: one per group or brush entity, with a QC, reference and collision SMDs and model versions of brush materials, compiled by StudioMDL and put in the map in place of the geometry, which goes to the hidden Propper VisGroup; `compile` false only writes the files, `skins` adds skins, `keep_lods` keeps the props' levels of detail `atlas` bakes the materials into one texture with its own texture coordinates `ao` bakes ambient occlusion onto it, `bake_decals` takes along the overlays and decals on the brushes `subdivide` splits edges longer than `subdivide_size` and `origin_point` puts the model's origin at a point of the map |
@@ -1709,7 +1718,7 @@ Tools:
 | `list_soundscapes`, `describe_soundscape` | The game's soundscapes, read straight from its scripts on every call, and what one plays line by line, with the sound files the game lacks and the positions the map's entities are missing |
 | `soundscape_at` | Which soundscape a player hears at points of the map, with the nearest soundscape entities and whether each is in range and in sight |
 | `set_camera`, `set_view_2d` | Aim the 3D camera, pan and zoom the 2D views |
-| `screenshot` | PNG of one or all viewports, rendered offscreen at full size or scaled down, or of the whole window (`window`) |
+| `screenshot` | PNG of one or all viewports, rendered offscreen at full size or scaled down, from the agent's view or the user's (`view: "user"`), or of the whole window (`window`) |
 | `set_entity_outputs` | Replace an entity's outputs |
 | `add_entity_outputs` | Add outputs to an entity and report what each reaches and anything wrong with it |
 | `list_connections` | Every output in the map, or those of one entity, a filter or with issues only |

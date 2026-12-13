@@ -1224,5 +1224,10 @@ while your camera, selection and tab stay where you left them. Turn off "Connect
 work in their own view" in the same panel to let it drive the window itself, for example to test
 tools with `send_input`.
 
+A program in its own view can still see your side: what you have selected and where your
+camera and 2D views look (`get_user_view`), take your selection over to work on it (`select`
+with `user_selection`), and take a picture of your view (`screenshot` with `view: "user"`),
+so you can select something and ask it to change "this".
+
 [skills/mallet-mapping](skills/mallet-mapping/SKILL.md) holds staged mapping guidelines for
 clients that read skill files.
