@@ -138,7 +138,8 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Hide the objects outside an active cordon in the views. Hammer
 - [x] Several named cordons at once that stock VBSP can compile, each with its own switch, in a Cordons window. H++
 - [ ] Draw `func_instance` contents in place, tinted or normal, and hide all instances. Hammer
-- [ ] Collapse an instance into the map, and Edit Instance (open its VMF in a tab). Hammer
+- [ ] Collapse an instance into the map. Hammer
+- [x] Edit Instance: open the map an instance places in a tab, from the Open button in its Object Properties. Hammer
 - [x] Instance browser: every map an instance can place, with a turnable textured, lit or wireframe 3D preview with real models, its contents and `$parameters`, set on the selected instances or given to the entity tool. Mallet
 - [ ] Create New Instance from Selection, placed in the right spot. Hammer, improved in H++
 - [ ] Edit Instance with Preview: the parent map shown around the instance, also by middle-clicking it in 3D. H++
