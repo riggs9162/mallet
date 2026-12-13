@@ -320,6 +320,14 @@ impl MalletApp {
     }
 }
 
+/// Opens the map that the instance name `file` places in a tab of its own, looked for
+/// the way the compilers look for it from the open map's folder.
+pub(super) fn open_instance_in_tab(editor: &mut Editor, file: &str) -> Result<(), String> {
+    let folder = map_folder(editor).ok_or_else(|| "Save the map first, so its instances can be found".to_owned())?;
+    let path = resolve(file, &folder).ok_or_else(|| format!("Can't find the instance map {file}"))?;
+    editor.open_in_tab(&path)
+}
+
 /// The folder of the open map, which instance names are read from; `None` until the
 /// map has been saved.
 fn map_folder(editor: &Editor) -> Option<PathBuf> {

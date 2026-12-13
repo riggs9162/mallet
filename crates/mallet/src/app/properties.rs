@@ -135,6 +135,8 @@ enum Change {
     /// Open the sky browser to pick the map's sky.
     BrowseSky,
     BrowseInstance(String),
+    /// Open the map an instance places, as its `file` key names it, in a tab of its own.
+    OpenInstance(String),
     /// Start picking faces for this side list key in the 3D view, or stop when it is
     /// being picked already.
     PickFaces(String),
@@ -195,6 +197,7 @@ impl MalletApp {
         let mut browse_sound = None;
         let mut browse_sky = false;
         let mut browse_instance = None;
+        let mut open_instance = None;
         egui::Window::new(title)
             .id(egui::Id::new("object_properties"))
             .open(&mut open)
@@ -274,6 +277,10 @@ impl MalletApp {
                     browse_instance = Some(key);
                     Ok(())
                 }
+                Change::OpenInstance(file) => {
+                    open_instance = Some(file);
+                    Ok(())
+                }
                 Change::PickFaces(key) => {
                     if snapshot.picking.as_ref() == Some(&key) {
                         editor.stop_face_pick();
@@ -325,6 +332,11 @@ impl MalletApp {
                 key,
             };
             self.open_instance_browser(editor, pick);
+        }
+        if let Some(file) = open_instance {
+            if let Err(error) = super::instance_browser::open_instance_in_tab(editor, &file) {
+                editor.message = error;
+            }
         }
     }
 }
@@ -878,7 +890,7 @@ fn property_editor(
         }
         _ if names_instance => {
             ui.horizontal(|ui| {
-                let width = (width - 92.0).max(80.0);
+                let width = (width - 170.0).max(80.0);
                 let (response, committed) =
                     text_field_response(ui, &mut state.drafts, draft_key.clone(), &current, &hint, width);
                 if let Some(text) = committed {
@@ -891,6 +903,15 @@ fn property_editor(
                 {
                     state.drafts.remove(&draft_key);
                     changes.push(Change::BrowseInstance(property.name.clone()));
+                }
+                let file = current.trim();
+                if ui
+                    .add_enabled(!file.is_empty(), egui::Button::new(format!("{} Open", icon::ARROW_SQUARE_OUT)))
+                    .on_hover_text("Edit the instance map in a tab of its own")
+                    .on_disabled_hover_text("Name the instance's map first")
+                    .clicked()
+                {
+                    changes.push(Change::OpenInstance(file.to_owned()));
                 }
                 response
             })
