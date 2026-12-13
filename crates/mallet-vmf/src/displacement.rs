@@ -987,6 +987,28 @@ fn weld_key(point: DVec3) -> [i64; 3] {
     (point / WELD).round().as_i64vec3().to_array()
 }
 
+/// Whether two displacements' faces meet: a corner of either lies on an edge of the
+/// other, within the weld distance. Neighbours along any of the four edges count, those
+/// of other sizes that meet an edge part of the way too, as do those that touch only at
+/// a corner.
+pub fn touches(first: &Surface, second: &Surface) -> bool {
+    let on_edge = |point: DVec3, surface: &Surface| {
+        (0..4).any(|edge| {
+            let (from, to) = (surface.corners[edge], surface.corners[(edge + 1) % 4]);
+            let along = to - from;
+            let length = along.length_squared();
+            let blend = if length > 0.0 {
+                ((point - from).dot(along) / length).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            point.distance(from + along * blend) <= WELD
+        })
+    };
+    first.corners.iter().any(|&corner| on_edge(corner, second))
+        || second.corners.iter().any(|&corner| on_edge(corner, first))
+}
+
 /// Hammer's Sew: the vertices on the corners and edges that patches share move to where
 /// the patches meet, the average of their positions, so no gap opens between them. An
 /// edge shared with a patch of a lower power follows that patch's vertices, the

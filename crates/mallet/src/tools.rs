@@ -1130,7 +1130,9 @@ fn editor_definitions() -> Value {
             "edit_displacements",
             "Hammer's other displacement tools, on the displacements among the given sides, the selected faces, \
              or every face of the selected brushes, as one undo step. sew joins the edges and corners they \
-             share so no gaps open; subdivide rounds them off as one smooth surface (all must have one power); \
+             share so no gaps open; select_adjacent adds every shown displacement that meets one of them, along \
+             any of its four edges or at a corner, to the face selection (each call grows it by one ring); \
+             subdivide rounds them off as one smooth surface (all must have one power); \
              noise raises every vertex by a smooth random amount from min (default 0) to max (default 16), \
              rougher as rockiness goes from 0 to 1 (default 0.5); invert_alpha swaps the two textures of a \
              blended material; elevation lifts them that far off their faces; scale multiplies how far every \
@@ -1148,8 +1150,8 @@ fn editor_definitions() -> Value {
                 "action": {
                     "type": "string",
                     "enum": [
-                        "sew", "subdivide", "noise", "invert_alpha", "elevation", "scale", "power", "flags",
-                        "reset_shape", "reset_alpha", "smooth", "blend"
+                        "sew", "select_adjacent", "subdivide", "noise", "invert_alpha", "elevation", "scale", "power",
+                        "flags", "reset_shape", "reset_alpha", "smooth", "blend"
                     ]
                 },
                 "sides": { "type": "array", "items": { "type": "integer" } },
@@ -4206,6 +4208,18 @@ fn displacement_tool(editor: &mut Editor, name: &str, args: &Value) -> Result<To
             Ok(report(editor, false))
         }
         "edit_displacements" => {
+            if string_arg(args, "action")? == "select_adjacent" {
+                let added = editor.select_adjacent_displacements(&sides)?;
+                let mut result = report(editor, false);
+                result.content.insert(
+                    0,
+                    crate::mcp::Content::Text(format!(
+                        "Added {} to the face selection.",
+                        crate::editor::displacement_count(added)
+                    )),
+                );
+                return Ok(result);
+            }
             let count = match string_arg(args, "action")? {
                 "sew" => editor.sew_displacements(&sides)?,
                 "subdivide" => editor.subdivide_displacements(&sides)?,

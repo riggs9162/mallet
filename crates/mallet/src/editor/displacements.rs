@@ -224,6 +224,34 @@ impl Editor {
         patches
     }
 
+    /// Hammer's Select Adjacent: selects `sides` with every shown displacement that meets
+    /// one of the displacements among them, along any of its four edges or at a corner.
+    /// Each use grows the selection by one ring of neighbours. Returns how many faces
+    /// were added.
+    pub fn select_adjacent_displacements(&mut self, sides: &BTreeSet<u32>) -> Result<usize, String> {
+        let shown: BTreeSet<u32> = self
+            .scene
+            .meshes
+            .iter()
+            .flat_map(|mesh| &mesh.faces)
+            .filter_map(|face| face.side)
+            .collect();
+        let patches = self.displacement_patches(&shown);
+        let (chosen, others): (Vec<&Patch>, Vec<&Patch>) =
+            patches.iter().map(|(_, patch)| patch).partition(|patch| sides.contains(&patch.side));
+        if chosen.is_empty() {
+            return Err("Select some displacements first".to_owned());
+        }
+        let adjacent: Vec<u32> = others
+            .into_iter()
+            .filter(|other| chosen.iter().any(|patch| displacement::touches(&patch.surface, &other.surface)))
+            .map(|other| other.side)
+            .collect();
+        let added = adjacent.len();
+        self.select_faces(sides.iter().copied().chain(adjacent), crate::editor::SelectMode::Replace);
+        Ok(added)
+    }
+
     /// Hammer's Create: makes every four-sided face among `sides` a flat displacement of
     /// `power`, from 2 to 4. A face that already is one starts over. Returns how many
     /// were made.
@@ -614,6 +642,38 @@ mod tests {
         editor.create_displacements(&sides, 2).unwrap();
         editor.set_displacement_elevation(&sides, 48.0).unwrap();
         (editor, solid)
+    }
+
+    /// The top face of a new block from `min` to `max`, made a displacement.
+    fn displaced_top(editor: &mut Editor, min: DVec3, max: DVec3) -> u32 {
+        let solid = editor.create_block(min, max).unwrap();
+        let top = editor
+            .scene
+            .meshes
+            .iter()
+            .flat_map(|mesh| &mesh.faces)
+            .find(|face| face.solid == Some(solid) && face.normal.z > 0.5)
+            .and_then(|face| face.side)
+            .unwrap();
+        editor.create_displacements(&BTreeSet::from([top]), 2).unwrap();
+        top
+    }
+
+    #[test]
+    fn select_adjacent_adds_the_displacements_that_meet_the_selection() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let middle = displaced_top(&mut editor, DVec3::ZERO, DVec3::new(128.0, 128.0, 64.0));
+        let beside = displaced_top(&mut editor, DVec3::new(128.0, 0.0, 0.0), DVec3::new(192.0, 64.0, 64.0));
+        let behind = displaced_top(&mut editor, DVec3::new(0.0, -128.0, 0.0), DVec3::new(128.0, 0.0, 64.0));
+        let corner = displaced_top(&mut editor, DVec3::new(-64.0, 128.0, 0.0), DVec3::new(0.0, 192.0, 64.0));
+        let far = displaced_top(&mut editor, DVec3::new(512.0, 0.0, 0.0), DVec3::new(640.0, 128.0, 64.0));
+        editor.select_faces([middle], SelectMode::Replace);
+
+        let added = editor.select_adjacent_displacements(&BTreeSet::from([middle])).unwrap();
+        assert_eq!(added, 3);
+        assert_eq!(editor.face_selection, BTreeSet::from([middle, beside, behind, corner]));
+        assert!(!editor.face_selection.contains(&far));
     }
 
     #[test]

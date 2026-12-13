@@ -171,6 +171,19 @@ pub(super) fn displacement_tab(
         (count, shown) => format!("{count} faces selected, {shown} of them displacements."),
     };
     hint(ui, &summary);
+    let mut result = None;
+    ui.add_enabled_ui(any_displacement, |ui| {
+        if icon_button(
+            ui,
+            icon::SELECTION_PLUS,
+            "Select adjacent",
+            "Add every displacement that meets a selected one, along any of its four edges or at a corner; \
+             click again to grow the selection further",
+        ) {
+            result = Some(editor.select_adjacent_displacements(&sides));
+        }
+    });
+    report(editor, result);
 }
 
 /// Shows an error a tool returned in the status bar.
