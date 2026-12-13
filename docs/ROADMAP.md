@@ -230,7 +230,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] Render effects: `rendercolor`, `renderamt`, render modes and bodygroups. H++
 - [ ] Particle systems drawn for `info_particle_system`, all or only selected ones. H++
 - [x] Smoke drawn for `func_smokevolume`, moving and fading near walls as in the game.
-- [ ] Rope preview with simulated sag for `move_rope` and `keyframe_rope`. H++
+- [x] Rope preview with simulated sag for `move_rope` and `keyframe_rope`, draped over the brushes a `Collide` rope falls against. H++
 - [ ] Selection glow around selected models. H++
 - [ ] Lightmap grid view with luxels tinted by brightness, including static prop luxels. Hammer, improved in H++
 - [ ] Model hotloading: models and materials reload when they change on disk. H++

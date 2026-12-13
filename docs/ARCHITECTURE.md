@@ -1339,7 +1339,18 @@ changes, never for selection changes or camera moves:
   texture's height comes with the decal sizes the editor looks up. The faces are marked
   as decal faces, so they are lit where they are, cast no shadows and take no luxels.
   `Scene::patch` hangs a rope again when its entity changes and when the entity at its
-  far end moves, appears or goes. Wind, collisions and breaking are not simulated.
+  far end moves, appears or goes, and hangs every rope with `Collide` again when a brush
+  changes. Keys are read as the game reads and sends them: `atoi` and `atof`, `Slack`
+  in 12 signed bits, the length in 15, `Subdiv` in 4 unsigned bits, `TextureScale`
+  held between 0.1 and 10, and the spring length divided in whole units as
+  `RecomputeSprings` divides it. `NextKey` is found as `FindEntityByName` finds it,
+  with a closing `*` matching the start of a name. A colliding rope gathers the world
+  and `func_detail` brushes within its reach, leaving out displacements, water and
+  tool brushes ropes pass through, and each spring pass sweeps every node as a 4-unit
+  box from where it was against those brushes grown by the box and by VBSP's axial
+  bevels, then slows a node that hits by 0.3 and puts it 2.2 units outside the plane
+  it hit, as `CPhysicsDelegate::ApplyConstraints` does. Wind, displacement collisions
+  and breaking are not simulated.
 - An `editor_text`, or an entity whose class has `worldtext()` such as point_worldtext,
   shows its `message` standing in the map (`world_text.rs`). The text is laid out as
   the game's `C_PointWorldText` lays it out: the first line's baseline starts at the
