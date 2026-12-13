@@ -313,6 +313,30 @@ impl GameFs {
             .collect()
     }
 
+    /// The root of every loose folder among the game's own search paths, in priority order:
+    /// the folders the map compilers search, without the games and add-ons only the game
+    /// itself mounts.
+    pub fn game_loose_roots(&self) -> Vec<PathBuf> {
+        self.mounts
+            .iter()
+            .filter(|mount| self.sources.get(mount.source).is_some_and(|source| source.kind == SourceKind::Game))
+            .filter_map(|mount| match &mount.place {
+                Place::Folder(folder) => Some(folder.root.clone()),
+                Place::Vpk(_) => None,
+            })
+            .collect()
+    }
+
+    /// The folders VBSP looks in for an instance's map by the game's `InstancePath`: that
+    /// path below each of [`GameFs::game_loose_roots`], empty when `gameinfo.txt` names none.
+    pub fn instance_folders(&self) -> Vec<PathBuf> {
+        let Some(path) = crate::steam::instance_path(&self.game_dir) else {
+            return Vec::new();
+        };
+        let relative: PathBuf = path.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
+        self.game_loose_roots().into_iter().map(|root| root.join(&relative)).collect()
+    }
+
     /// Forgets which directories were found missing in the loose folders, so a directory
     /// made since is found at once instead of after [`MISSING_FOR`].
     pub fn forget_missing_directories(&self) {
@@ -769,6 +793,35 @@ fn search_paths(items: &[Item]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_instance_folder_gameinfo_names() {
+        let root = std::env::temp_dir().join(format!("mallet-instance-path-{}", std::process::id()));
+        let game = root.join("mygame");
+        std::fs::create_dir_all(game.join("maps/instances")).unwrap();
+        std::fs::write(
+            game.join("gameinfo.txt"),
+            r#""GameInfo"
+{
+    "game" "Test"
+    "InstancePath" "maps/instances/"
+    "FileSystem"
+    {
+        "SearchPaths"
+        {
+            "game+mod" "|gameinfo_path|."
+        }
+    }
+}
+"#,
+        )
+        .unwrap();
+        let filesystem = GameFs::with_mounts(&game, &|_| false).unwrap();
+        let folders = filesystem.instance_folders();
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(folders.len(), 1);
+        assert!(folders[0].ends_with("maps/instances"));
+    }
 
     #[test]
     fn mounts_the_games_in_mount_cfg() {

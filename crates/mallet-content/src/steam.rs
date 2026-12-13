@@ -50,6 +50,20 @@ pub fn base_app(game_dir: &Path) -> Option<String> {
     app_id(&gameinfo(game_dir)?, "SteamAppId")
 }
 
+/// The folder the `gameinfo.txt` in `game_dir` names with `InstancePath`, as written there
+/// (such as `maps/instances/`), relative to each of the game's search folders. VBSP looks
+/// there for an instance's map it finds neither beside the map nor below its `maps` folder.
+pub fn instance_path(game_dir: &Path) -> Option<String> {
+    let gameinfo = gameinfo(game_dir)?;
+    let value = gameinfo
+        .pairs()
+        .find(|pair| pair.key.eq_ignore_ascii_case("InstancePath"))?
+        .value
+        .trim()
+        .replace('\\', "/");
+    (!value.is_empty()).then_some(value)
+}
+
 /// The `GameInfo` block of the `gameinfo.txt` in `game_dir`.
 fn gameinfo(game_dir: &Path) -> Option<Block> {
     let text = fs::read(game_dir.join("gameinfo.txt")).ok()?;
