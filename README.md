@@ -328,7 +328,7 @@ These follow Hammer++'s default keybindings.
 | Middle-drag or Space+drag | Pan a 2D view |
 | Hold the right button in the 3D view | Mouselook while held: once the mouse moves, the cursor hides and stays in the view, a crosshair shows in the middle, and letting go puts the cursor back. A right-click that does not move still opens the menu or applies a texture |
 | Space + right drag in the 3D view | Slide the camera across its view, with the drag |
-| Z | Toggle mouselook in the 3D view (Escape leaves it); the cursor stays in the view and returns afterwards. Clicks and right-clicks act on what the crosshair points at, so you can select objects and faces and apply textures while flying |
+| Z | Toggle mouselook in the 3D view (Escape leaves it); the cursor stays in the view and returns afterwards. Switching to another window, such as with Alt+Tab, ends mouselook and frees the cursor there. Clicks and right-clicks act on what the crosshair points at, so you can select objects and faces and apply textures while flying |
 | Click a viewport's label | Switch that viewport between 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and the 2D Top, Front and Side views |
 | W A S D, R / F | Fly the 3D camera forward, back and sideways along its view, and R / F straight up and down. It speeds up to the camera speed and stops the moment the keys are let go. A key pressed with Ctrl or Alt, such as the S of Ctrl+S, does not move it until released |
 | Arrow keys over the 3D view | Turn the camera left and right and look up and down |
