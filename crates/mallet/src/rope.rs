@@ -180,9 +180,9 @@ pub struct Ends {
 }
 
 impl Ends {
-    /// Reads the named entities of `vmf`, and its world brushes when one of its ropes
-    /// collides. An entity without an origin is where the game puts it, at the map's
-    /// origin.
+    /// Reads the named entities of `vmf`, but none of its brushes until
+    /// [`Ends::gather_walls`] is called. An entity without an origin is where the game
+    /// puts it, at the map's origin.
     pub fn of(vmf: &Vmf) -> Self {
         let mut named = Vec::new();
         let mut first = HashMap::new();
@@ -196,20 +196,22 @@ impl Ends {
             first.entry(name.clone()).or_insert(origin);
             named.push((name, origin));
         }
-        let mut ends = Self {
+        Self {
             named,
             first,
             walls: Vec::new(),
-        };
+        }
+    }
+
+    /// Reads the world brushes of `vmf` that its colliding ropes can reach, which those
+    /// ropes fall against once [`Rope::read`] reads them again.
+    pub fn gather_walls(&mut self, vmf: &Vmf) {
         let reaches: Vec<Bounds> = vmf
             .entities()
-            .filter_map(|entity| Rope::read_keys(entity, &ends).filter(|rope| rope.collides))
+            .filter_map(|entity| Rope::read_keys(entity, self).filter(|rope| rope.collides))
             .map(|rope| rope.reach())
             .collect();
-        if !reaches.is_empty() {
-            ends.walls = walls(vmf, &reaches);
-        }
-        ends
+        self.walls = if reaches.is_empty() { Vec::new() } else { walls(vmf, &reaches) };
     }
 
     /// The entity the game finds by `name`, as `FindEntityByName` does: the first with
@@ -225,12 +227,6 @@ impl Ends {
             None => self.first.get(&name).copied(),
         }
     }
-}
-
-/// Whether a map holds a rope that collides with the world, whose shape then depends on
-/// its brushes.
-pub fn any_collide(vmf: &Vmf) -> bool {
-    vmf.entities().any(collides)
 }
 
 /// Whether an entity is a rope with `Collide` set.
@@ -529,6 +525,12 @@ impl Rope {
     fn spring(&self) -> f64 {
         let springs = (self.nodes.max(2) - 1) as i64;
         ((self.length() as i64 / springs) as f64).max(0.0)
+    }
+
+    /// Whether the rope could touch anything in `bounds`: it collides, and `bounds`
+    /// overlaps the box it cannot leave.
+    pub fn may_touch(&self, bounds: &Bounds) -> bool {
+        self.collides && overlaps(&self.reach(), bounds)
     }
 
     /// The box the rope cannot leave: no node gets further from either end than the

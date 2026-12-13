@@ -1144,7 +1144,10 @@ impl Scene {
         if entities.is_empty() {
             return;
         }
-        let ends = rope::Ends::of(vmf);
+        let mut ends = rope::Ends::of(vmf);
+        if entities.iter().any(|entity| rope::collides(entity)) {
+            ends.gather_walls(vmf);
+        }
         let added = map_many(&entities, |entity| rope_mesh(entity, &ends, game_data, sizes));
         self.meshes.extend(added.into_iter().flatten());
     }
@@ -1467,12 +1470,12 @@ impl Scene {
                 stale.push((None, Some(entity)));
             }
         }
-        let (ends, read, walls_moved) = std::thread::scope(|scope| {
+        let (mut ends, read) = std::thread::scope(|scope| {
             let lighting = reread.then(|| scope.spawn(|| MapLighting::read(vmf)));
             let sounds = reread.then(|| scope.spawn(|| MapSounds::read(vmf)));
             let rest = reread.then(|| scope.spawn(|| (SmokeVolume::read_all(vmf), read_entities(vmf))));
-            let walls_moved = !touched.solids.is_empty() && rope::any_collide(vmf);
-            let ends = ((renamed && vmf.entities().any(rope::is_rope)) || walls_moved).then(|| rope::Ends::of(vmf));
+            let draped = !step.moved.is_empty() && vmf.entities().any(rope::collides);
+            let ends = ((renamed && vmf.entities().any(rope::is_rope)) || draped).then(|| rope::Ends::of(vmf));
             let read = lighting.zip(sounds).zip(rest).map(|((lighting, sounds), rest)| {
                 (
                     lighting.join().expect("reading the map's lights panicked"),
@@ -1480,22 +1483,26 @@ impl Scene {
                     rest.join().expect("reading the map's smoke panicked"),
                 )
             });
-            (ends, read, walls_moved)
+            (ends, read)
         });
-        if let Some(ends) = &ends {
-            let unsettled = vmf.entities().filter(|entity| rope::is_rope(entity)).filter_map(|entity| {
+        if let Some(ends) = &mut ends {
+            let unsettled: Vec<_> = vmf.entities().filter(|entity| rope::is_rope(entity)).filter_map(|entity| {
                 let id = entity.id().filter(|id| !touched.entities.contains(id))?;
                 let at = pictures.get(&id).copied();
                 let hung = Rope::read(entity, ends).filter(|_| self.shows_entity(entity));
                 let settled = match (&hung, at) {
-                    (Some(rope), _) if rope.collides && walls_moved => false,
+                    (Some(rope), _) if step.moved.iter().any(|bounds| rope.may_touch(bounds)) => false,
                     (Some(rope), Some(at)) => rope.spans(&self.meshes[at]),
                     (None, None) => true,
                     _ => false,
                 };
                 (!settled).then_some((at, Some(entity)))
-            });
+            })
+            .collect();
             stale.extend(unsettled);
+            if stale.iter().any(|(_, entity)| entity.is_some_and(rope::collides)) {
+                ends.gather_walls(vmf);
+            }
         }
         let cordon = self.cordon.clone();
         let pictured = |entity: &&Entity| {
