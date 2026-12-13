@@ -12,7 +12,7 @@ use eframe::egui_wgpu::RenderState;
 use egui_phosphor::regular as icon;
 use glam::{DMat4, Vec2, Vec3};
 use mallet_vmf::geometry::{solid_faces, Bounds};
-use mallet_vmf::instance::{self, candidate_paths, FixupStyle, Placement, INSTANCE_CLASS};
+use mallet_vmf::instance::{self, candidate_paths, maps_folder, FixupStyle, Placement, INSTANCE_CLASS};
 use mallet_vmf::Vmf;
 
 use super::asset_browser::{accent, muted, thousands, warning, Search, SearchBox};
@@ -39,6 +39,8 @@ const SPIN_SPEED: f32 = 12.0;
 /// The 3D preview's horizontal field of view, in degrees: narrow enough that a map seen
 /// whole is not stretched at its edges.
 const PREVIEW_FOV: f64 = 50.0;
+/// How many folders up out of the map's own an instance name may climb with `../`.
+const CLIMB_LIMIT: usize = 4;
 /// Folders never searched for instance maps.
 const SKIPPED_FOLDERS: [&str; 5] = [".git", ".svn", "target", "node_modules", "autosave"];
 
@@ -56,6 +58,8 @@ struct Entry {
 struct Listing {
     /// The map the list was made for.
     map: PathBuf,
+    /// The game's instance folders when the list was made.
+    instance_folders: Vec<PathBuf>,
     entries: Vec<Entry>,
     /// The folders searched, for the empty list's message.
     searched: Vec<PathBuf>,
@@ -189,10 +193,10 @@ impl MalletApp {
         state.was_open = true;
         state.focus_search = true;
         state.pick = pick;
-        let folder = map_folder(editor);
+        let lookup = Lookup::of(editor);
         let current = current_file(editor, &state.pick);
-        if let (Some(folder), Some(current)) = (folder, current) {
-            if let Some(path) = resolve(&current, &folder) {
+        if let (Some(lookup), Some(current)) = (lookup, current) {
+            if let Some(path) = lookup.resolve(&current) {
                 state.selected = Some(path);
                 state.reveal = true;
             }
@@ -225,15 +229,15 @@ impl MalletApp {
             };
             self.open_instance_browser(editor, pick);
         }
-        let folder = map_folder(editor);
+        let lookup = Lookup::of(editor);
         let state = &mut self.instance_browser;
         if let Some(map) = editor.document.as_ref().and_then(|document| document.path.as_deref()) {
-            state.list(map);
+            state.list(map, editor.instances.instance_folders());
         }
         state.load_selected();
         let current = current_file(editor, &state.pick)
-            .zip(folder.as_deref())
-            .and_then(|(file, folder)| resolve(&file, folder));
+            .zip(lookup.as_ref())
+            .and_then(|(file, lookup)| lookup.resolve(&file));
         let over_window = ctx
             .pointer_hover_pos()
             .zip(state.window)
@@ -266,7 +270,7 @@ impl MalletApp {
             .resizable(true)
             .collapsible(false)
             .show(ctx, |ui| {
-                let Some(folder) = folder.as_deref() else {
+                let Some(folder) = lookup.as_ref().map(|lookup| lookup.folder.as_path()) else {
                     unsaved_state(ui, &mut commands);
                     return;
                 };
@@ -297,13 +301,15 @@ impl MalletApp {
                     editor.system_clipboard = Some(name);
                 }
                 Command::Reveal(path) => reveal(&path),
-                Command::BrowseFile => {
-                    if let Some(name) = browse_file(folder.as_deref()) {
+                Command::BrowseFile => match browse_file(lookup.as_ref()) {
+                    Some(Ok(name)) => {
                         if let Err(error) = use_instance(editor, &self.instance_browser.pick, &name) {
                             editor.message = error;
                         }
                     }
-                }
+                    Some(Err(error)) => editor.message = error,
+                    None => {}
+                },
                 Command::Rescan => {
                     let state = &mut self.instance_browser;
                     state.listing = None;
@@ -323,20 +329,90 @@ impl MalletApp {
 /// Opens the map that the instance name `file` places in a tab of its own, looked for
 /// the way the compilers look for it from the open map's folder.
 pub(super) fn open_instance_in_tab(editor: &mut Editor, file: &str) -> Result<(), String> {
-    let folder = map_folder(editor).ok_or_else(|| "Save the map first, so its instances can be found".to_owned())?;
-    let path = resolve(file, &folder).ok_or_else(|| format!("Can't find the instance map {file}"))?;
+    let lookup = Lookup::of(editor).ok_or_else(|| "Save the map first, so its instances can be found".to_owned())?;
+    let path = lookup
+        .resolve(file)
+        .ok_or_else(|| format!("Can't find the instance map {file} where the compiler looks for it"))?;
     editor.open_in_tab(&path)
 }
 
-/// The folder of the open map, which instance names are read from; `None` until the
-/// map has been saved.
-fn map_folder(editor: &Editor) -> Option<PathBuf> {
-    editor
-        .document
-        .as_ref()
-        .and_then(|document| document.path.as_deref())
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
+/// Where instance maps are found from the open map, as VBSP finds them: beside the map,
+/// below the first `maps` folder in its path, and in the game's instance folders (its
+/// `InstancePath` in each of its search folders).
+#[derive(Clone, Debug, PartialEq)]
+struct Lookup {
+    /// The folder of the open map, which instance names are read from.
+    folder: PathBuf,
+    instance_folders: Vec<PathBuf>,
+}
+
+impl Lookup {
+    /// The lookup for the open map; `None` until the map has been saved.
+    fn of(editor: &Editor) -> Option<Self> {
+        let folder = editor
+            .document
+            .as_ref()
+            .and_then(|document| document.path.as_deref())
+            .and_then(Path::parent)?;
+        Some(Self {
+            folder: folder.to_path_buf(),
+            instance_folders: editor.instances.instance_folders().to_vec(),
+        })
+    }
+
+    /// The file VBSP places for the instance name `file`.
+    fn resolve(&self, file: &str) -> Option<PathBuf> {
+        candidate_paths(file, Some(&self.folder), &self.instance_folders)
+            .into_iter()
+            .find(|path| path.is_file())
+            .map(|path| canonical(&path))
+    }
+
+    /// Every folder the maps an instance can place are found below: the map's own, its
+    /// `maps` folder when that is not inside it, and each game instance folder there is.
+    fn search_roots(&self) -> Vec<PathBuf> {
+        let mut roots = vec![self.folder.clone()];
+        let more = maps_folder(&self.folder).into_iter().chain(self.instance_folders.iter().cloned());
+        for root in more {
+            if root.is_dir() && !roots.iter().any(|known| root.starts_with(known)) {
+                roots.push(root);
+            }
+        }
+        roots
+    }
+
+    /// The shortest name an instance places `path` by that VBSP finds the same file by, or
+    /// `None` when VBSP cannot reach it from this map at all.
+    fn key_for(&self, path: &Path) -> Option<String> {
+        let target = canonical(path);
+        let below = |root: &Path| {
+            target
+                .strip_prefix(canonical(root))
+                .ok()
+                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        };
+        let mut names: Vec<String> = relative_name(&target, &canonical(&self.folder)).into_iter().collect();
+        names.extend(maps_folder(&self.folder).and_then(|maps| below(&maps)));
+        names.extend(self.instance_folders.iter().filter_map(|root| below(root)));
+        names.sort_by_key(|name| (name.matches('/').count(), name.len()));
+        names.dedup();
+        names
+            .into_iter()
+            .find(|name| self.resolve(name).as_deref() == Some(target.as_path()))
+    }
+}
+
+/// `target` named from `folder`: down from it, or up out of it with `../` first, at most
+/// [`CLIMB_LIMIT`] folders up.
+fn relative_name(target: &Path, folder: &Path) -> Option<String> {
+    let mut base = folder;
+    for ups in 0..=CLIMB_LIMIT {
+        if let Ok(rest) = target.strip_prefix(base) {
+            return Some(format!("{}{}", "../".repeat(ups), rest.to_string_lossy().replace('\\', "/")));
+        }
+        base = base.parent()?;
+    }
+    None
 }
 
 /// The map `pick` names now: the first of its instances' `file` keys, or the entity tool's.
@@ -349,14 +425,6 @@ fn current_file(editor: &Editor, pick: &Pick) -> Option<String> {
             .find_map(|entity| entity.get(key).map(|file| file.trim().to_owned())),
     }
     .filter(|file| !file.is_empty())
-}
-
-/// The file VBSP places for the instance name `file` in a map saved in `folder`.
-fn resolve(file: &str, folder: &Path) -> Option<PathBuf> {
-    candidate_paths(file, &[folder])
-        .into_iter()
-        .find(|path| path.is_file())
-        .map(|path| canonical(&path))
 }
 
 /// `path` with its links and `..` worked out, so one file always has one path, written
@@ -393,58 +461,36 @@ fn use_instance(editor: &mut Editor, pick: &Pick, name: &str) -> Result<(), Stri
     Ok(())
 }
 
-/// Asks for a map anywhere on disk, and gives the name an instance in a map saved in
-/// `folder` would place it by.
-fn browse_file(folder: Option<&Path>) -> Option<String> {
+/// Asks for a map anywhere on disk, and gives the name an instance in the open map would
+/// place it by: `None` when no map was picked, and an error when VBSP could not find the
+/// picked map from this one, which no name in `file` would change.
+fn browse_file(lookup: Option<&Lookup>) -> Option<Result<String, String>> {
     let mut dialog = rfd::FileDialog::new().add_filter("Valve Map File", &["vmf"]);
-    if let Some(folder) = folder {
-        dialog = dialog.set_directory(folder);
+    if let Some(lookup) = lookup {
+        dialog = dialog.set_directory(&lookup.folder);
     }
-    let path = dialog.pick_file()?;
-    let path = canonical(&path);
-    Some(
-        folder
-            .and_then(|folder| key_for(&path, folder))
-            .unwrap_or_else(|| path.to_string_lossy().replace('\\', "/")),
-    )
-}
-
-/// Every folder a map saved in `folder` looks in for instances, as VBSP does: its own,
-/// and the `instances` folder beside it and beside each folder above it.
-fn search_roots(folder: &Path) -> Vec<PathBuf> {
-    let mut roots = vec![folder.to_path_buf()];
-    for above in folder.ancestors() {
-        let instances = above.join("instances");
-        if instances.is_dir() && !roots.iter().any(|root| instances.starts_with(root)) {
-            roots.push(instances);
-        }
-    }
-    roots
-}
-
-/// The shortest name an instance in a map saved in `folder` places `path` by, or `None`
-/// when no name relative to the folders VBSP searches finds it.
-fn key_for(path: &Path, folder: &Path) -> Option<String> {
-    let target = canonical(path);
-    let mut names: Vec<String> = folder
-        .ancestors()
-        .flat_map(|above| [above.to_path_buf(), above.join("instances")])
-        .filter_map(|root| target.strip_prefix(canonical(&root)).ok().map(Path::to_path_buf))
-        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-        .collect();
-    names.sort_by_key(|name| (name.matches('/').count(), name.len()));
-    names.dedup();
-    names
-        .into_iter()
-        .find(|name| resolve(name, folder).as_deref() == Some(target.as_path()))
+    let path = canonical(&dialog.pick_file()?);
+    let Some(lookup) = lookup else {
+        return Some(Err("Save the map first, so the instance can name its map from the map's folder".to_owned()));
+    };
+    Some(lookup.key_for(&path).ok_or_else(|| {
+        format!(
+            "The compiler would not find {} from this map: keep instance maps below the map's folder \
+             or in the game's instance folder",
+            path.display()
+        )
+    }))
 }
 
 /// Looks for instance maps for the map saved at `map` below each folder VBSP searches,
 /// at most `SCAN_DEPTH` folders deep, leaving out the map itself.
-fn scan(map: &Path) -> Listing {
+fn scan(map: &Path, instance_folders: Vec<PathBuf>) -> Listing {
     let folder = map.parent().unwrap_or(map);
-    let roots = search_roots(folder);
-    let open_map_folder = canonical(folder);
+    let lookup = Lookup {
+        folder: canonical(folder),
+        instance_folders: instance_folders.clone(),
+    };
+    let roots = lookup.search_roots();
     let mut seen = HashSet::from([canonical(map)]);
     let mut entries = Vec::new();
     let mut truncated = false;
@@ -479,7 +525,7 @@ fn scan(map: &Path) -> Listing {
                 truncated = true;
                 break;
             }
-            let Some(key) = key_for(&path, &open_map_folder) else {
+            let Some(key) = lookup.key_for(&path) else {
                 continue;
             };
             let folder = key
@@ -497,6 +543,7 @@ fn scan(map: &Path) -> Listing {
     });
     Listing {
         map: map.to_path_buf(),
+        instance_folders,
         entries,
         searched: roots,
         truncated,
@@ -634,7 +681,7 @@ fn unsaved_state(ui: &mut egui::Ui, commands: &mut Vec<Command>) {
 impl InstanceBrowserState {
     /// Looks for instance maps on another thread when another map is open, and takes the
     /// list in once it is ready.
-    fn list(&mut self, map: &Path) {
+    fn list(&mut self, map: &Path, instance_folders: &[PathBuf]) {
         if let Some(receiver) = &self.listing_load {
             match receiver.try_recv() {
                 Ok(listing) => {
@@ -647,15 +694,20 @@ impl InstanceBrowserState {
             }
             return;
         }
-        if self.listing.as_ref().is_some_and(|listing| listing.map == map) {
+        if self
+            .listing
+            .as_ref()
+            .is_some_and(|listing| listing.map == map && listing.instance_folders == instance_folders)
+        {
             return;
         }
         let (sender, receiver) = mpsc::channel();
         let map = map.to_path_buf();
+        let instance_folders = instance_folders.to_vec();
         let spawned = std::thread::Builder::new()
             .name("mallet instance list".to_owned())
             .spawn(move || {
-                let _ = sender.send(scan(&map));
+                let _ = sender.send(scan(&map, instance_folders));
             });
         if spawned.is_ok() {
             self.listing_load = Some(receiver);
@@ -738,8 +790,11 @@ impl InstanceBrowserState {
             }
             ui.add_space(6.0);
             ui.label(
-                RichText::new("Put instance maps beside this map or in an instances folder beside it or above it.")
-                    .color(muted(ui)),
+                RichText::new(
+                    "Put instance maps in this map's folder or a folder below it, or in the game's instance folder \
+                     (InstancePath in gameinfo.txt), where the compiler looks for them.",
+                )
+                .color(muted(ui)),
             );
             return;
         }
@@ -1407,4 +1462,42 @@ fn draw_preview(ui: &mut egui::Ui, preview: &Preview, orbit: &mut Orbit, spin: b
         egui::FontId::proportional(11.0),
         muted(ui),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("mallet-instance-names-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("mapsrc/instances/kit")).unwrap();
+        std::fs::create_dir_all(root.join("game/maps/instances/shared")).unwrap();
+        canonical(&root)
+    }
+
+    #[test]
+    fn names_maps_the_way_the_compiler_finds_them() {
+        let root = folder("names");
+        let tile = root.join("mapsrc/instances/kit/tile.vmf");
+        let shared = root.join("game/maps/instances/shared/door.vmf");
+        let outside = root.join("elsewhere.vmf");
+        for path in [&tile, &shared, &outside] {
+            std::fs::write(path, "world\n{\n}\n").unwrap();
+        }
+        let lookup = Lookup {
+            folder: root.join("mapsrc"),
+            instance_folders: vec![root.join("game/maps/instances")],
+        };
+        assert_eq!(lookup.key_for(&tile).as_deref(), Some("instances/kit/tile.vmf"));
+        assert_eq!(lookup.key_for(&shared).as_deref(), Some("shared/door.vmf"));
+        assert_eq!(lookup.key_for(&outside).as_deref(), Some("../elsewhere.vmf"));
+        assert!(lookup.resolve("kit/tile.vmf").is_none(), "no instances folder of its own is searched");
+        let without = Lookup {
+            instance_folders: Vec::new(),
+            ..lookup
+        };
+        assert!(without.key_for(&shared).as_deref() != Some("shared/door.vmf"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

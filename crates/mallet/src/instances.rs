@@ -35,6 +35,9 @@ pub struct InstanceLibrary {
     /// Goes up whenever a map read before is forgotten, so scenes built before know to
     /// place their instances again.
     generation: u64,
+    /// The game's instance folders (its `InstancePath` in each of its search folders), where
+    /// VBSP looks for a map it finds neither beside the map nor below its `maps` folder.
+    folders: Vec<PathBuf>,
 }
 
 /// One `func_instance` of the map with the contents it places.
@@ -99,10 +102,23 @@ impl InstanceLibrary {
         self.place_where(vmf, map, |id| ids.contains(&id))
     }
 
+    /// Uses `folders` as the game's instance folders from now on, reading every map again
+    /// when they change.
+    pub fn set_instance_folders(&mut self, folders: Vec<PathBuf>) {
+        if folders != self.folders {
+            self.folders = folders;
+            self.forget();
+        }
+    }
+
+    /// The game's instance folders, as [`InstanceLibrary::set_instance_folders`] set them.
+    pub fn instance_folders(&self) -> &[PathBuf] {
+        &self.folders
+    }
+
     /// Places the instances of `vmf` whose entity ids `wanted` accepts.
     fn place_where(&mut self, vmf: &Vmf, map: Option<&Path>, wanted: impl Fn(u32) -> bool) -> Placed {
         let top = map.and_then(Path::parent).map(Path::to_path_buf);
-        let folders: Vec<PathBuf> = top.iter().cloned().collect();
         let entities: Vec<(u32, &Entity)> = vmf
             .entities()
             .filter(|entity| instance::is_instance(entity))
@@ -116,7 +132,7 @@ impl InstanceLibrary {
                 files: Vec::new(),
                 problems: Vec::new(),
             };
-            Self::place_one(&library, entity, &folders, top.as_deref(), &mut Vec::new(), &mut gathered);
+            Self::place_one(&library, entity, top.as_deref(), &mut Vec::new(), &mut gathered);
             gathered
         });
         *self = library.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -140,14 +156,14 @@ impl InstanceLibrary {
     }
 
     /// Places one instance, already in the open map's space, and the instances inside
-    /// it, with `library` locked only while its file is found and read. `folders` are
-    /// where its `file` is looked for first; `chain` holds the files of the instances it
-    /// sits in, so one that places itself is caught.
+    /// it, with `library` locked only while its file is found and read. `holder` is the
+    /// folder of the file the instance sits in, where VBSP looks for its `file` first;
+    /// `chain` holds the files of the instances it sits in, so one that places itself is
+    /// caught.
     fn place_one(
         library: &Mutex<Self>,
         entity: &Entity,
-        folders: &[PathBuf],
-        top: Option<&Path>,
+        holder: Option<&Path>,
         chain: &mut Vec<PathBuf>,
         gathered: &mut Gathered,
     ) {
@@ -164,12 +180,12 @@ impl InstanceLibrary {
             return;
         }
         let lock = || library.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(path) = lock().find(file, folders, top) else {
-            let place = match top {
-                Some(folder) => format!("beside {}", folder.display()),
-                None => "because the map has not been saved".to_owned(),
+        let Some(path) = lock().find(file, holder) else {
+            let place = match holder {
+                Some(folder) => format!("beside {} or in the game's instance folder", folder.display()),
+                None => "in the game's instance folder, and the map has not been saved".to_owned(),
             };
-            gathered.problems.push(format!("could not find {file} {place}"));
+            gathered.problems.push(format!("could not find {file} {place}, where the compiler looks"));
             return;
         };
         if chain.contains(&path) {
@@ -202,23 +218,18 @@ impl InstanceLibrary {
         if nested.is_empty() {
             return;
         }
-        let mut inner_folders: Vec<PathBuf> = path.parent().map(Path::to_path_buf).into_iter().collect();
-        inner_folders.extend(top.map(Path::to_path_buf));
+        let inner = path.parent().map(Path::to_path_buf);
         chain.push(path);
         for entity in &nested {
-            Self::place_one(library, entity, &inner_folders, top, chain, gathered);
+            Self::place_one(library, entity, inner.as_deref(), chain, gathered);
         }
         chain.pop();
     }
 
-    /// The first place `file` is found, looking in `folders` and then around the map's
-    /// own folder. Places looked in are remembered, so the file shows once it is saved.
-    fn find(&mut self, file: &str, folders: &[PathBuf], top: Option<&Path>) -> Option<PathBuf> {
-        let mut roots: Vec<&Path> = folders.iter().map(PathBuf::as_path).collect();
-        if let Some(top) = top.filter(|top| !roots.contains(top)) {
-            roots.push(top);
-        }
-        let candidates = instance::candidate_paths(file, &roots);
+    /// The first place `file` is found where VBSP looks for it from a file in `holder`.
+    /// Places looked in are remembered, so the file shows once it is saved.
+    fn find(&mut self, file: &str, holder: Option<&Path>) -> Option<PathBuf> {
+        let candidates = instance::candidate_paths(file, holder, &self.folders);
         if let Some(found) = candidates
             .iter()
             .find(|path| self.files.contains_key(*path) || path.is_file())
@@ -442,6 +453,21 @@ entity
         assert!(problems
             .iter()
             .any(|problem| problem.kind == ProblemKind::MissingInstance && problem.object == Some(Owner::Entity(id))));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finds_maps_only_where_the_compiler_looks() {
+        let root = folder("where");
+        std::fs::write(root.join("instances/kit/tile.vmf"), INNER).unwrap();
+        let mut library = InstanceLibrary::default();
+        let short = Vmf::parse(&outer("kit/tile.vmf")).unwrap();
+        let placed = library.place_all(&short, Some(&root.join("map.vmf")));
+        assert!(placed.instances.is_empty(), "no instances folder is searched beside the map");
+        assert!(placed.problems[0].detail.contains("could not find kit/tile.vmf"));
+        library.set_instance_folders(vec![root.join("instances")]);
+        let placed = library.place_all(&short, Some(&root.join("map.vmf")));
+        assert_eq!(placed.instances.len(), 1, "the game's instance folder is: {:?}", placed.problems);
         let _ = std::fs::remove_dir_all(&root);
     }
 

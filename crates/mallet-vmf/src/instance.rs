@@ -22,9 +22,6 @@ pub const INSTANCE_CLASS: &str = "func_instance";
 /// stops an instance that places itself.
 pub const MAX_DEPTH: usize = 8;
 
-/// How many folders above a map's own the search for an instance's file climbs.
-const SEARCH_LEVELS: usize = 4;
-
 /// Entities that only steer how an instance is placed, which VBSP leaves out of the map.
 const PLACEMENT_CLASSES: [&str; 3] = ["func_instance_parms", "func_instance_origin", "func_instance_io_proxy"];
 
@@ -51,48 +48,55 @@ pub fn instance_file(entity: &Entity) -> Option<&str> {
     entity.get("file").map(str::trim).filter(|file| !file.is_empty())
 }
 
-/// Where an instance's `file` may be, in the order to try: in each of `folders`, the
-/// folder of the map that holds the instance first, then in the folders above them and
-/// in an `instances` folder beside each, as the compilers search. A file without an
-/// extension is also looked for as a `.vmf`.
-pub fn candidate_paths(file: &str, folders: &[&Path]) -> Vec<PathBuf> {
+/// Where VBSP looks for the map an instance's `file` names, in the order it tries them,
+/// as `CMapFile::DeterminePath` does:
+///
+/// 1. beside the file that holds the instance, in `holder` (for an instance inside another
+///    instance that is the folder of the inner instance's own file), with the name's
+///    extension set to `.vmf`;
+/// 2. below the first folder named `maps` in that folder's path, the same way;
+/// 3. below each of `instance_roots`, the game's `InstancePath` in each of its search
+///    folders (see `mallet_content`), with the name exactly as written.
+///
+/// Nothing else is searched: VBSP looks in no `instances` folder of its own and takes no
+/// full path, so a name only found some other way would not compile.
+pub fn candidate_paths(file: &str, holder: Option<&Path>, instance_roots: &[PathBuf]) -> Vec<PathBuf> {
     let file = file.trim().replace('\\', "/");
     let file = file.trim_start_matches("./");
-    let names: Vec<String> = if Path::new(file).extension().is_some() {
-        vec![file.to_owned()]
-    } else {
-        vec![file.to_owned(), format!("{file}.vmf")]
-    };
+    if file.is_empty() || Path::new(file).is_absolute() || file.starts_with('/') {
+        return Vec::new();
+    }
+    let written: PathBuf = file.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
+    let as_vmf = written.with_extension("vmf");
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut push = |path: PathBuf| {
         if !paths.contains(&path) {
             paths.push(path);
         }
     };
-    for name in &names {
-        if Path::new(name).is_absolute() {
-            push(PathBuf::from(name));
+    if let Some(holder) = holder {
+        push(holder.join(&as_vmf));
+        if let Some(maps) = maps_folder(holder) {
+            push(maps.join(&as_vmf));
         }
     }
-    let relative: Vec<PathBuf> = names
-        .iter()
-        .filter(|name| !Path::new(name.as_str()).is_absolute())
-        .map(|name| name.split('/').filter(|part| !part.is_empty() && *part != ".").collect())
-        .collect();
-    for folder in folders {
-        for name in &relative {
-            push(folder.join(name));
-        }
-    }
-    for folder in folders {
-        for above in folder.ancestors().take(SEARCH_LEVELS + 1) {
-            for name in &relative {
-                push(above.join(name));
-                push(above.join("instances").join(name));
-            }
-        }
+    for root in instance_roots {
+        push(root.join(&written));
     }
     paths
+}
+
+/// The first folder named `maps` (in any case) in `folder`'s path, counting from the root,
+/// which VBSP's second look for an instance starts from.
+pub fn maps_folder(folder: &Path) -> Option<PathBuf> {
+    let mut path = PathBuf::new();
+    for component in folder.components() {
+        path.push(component);
+        if component.as_os_str().to_string_lossy().eq_ignore_ascii_case("maps") {
+            return Some(path);
+        }
+    }
+    None
 }
 
 /// How an instance's names change, from its `fixup_style`.
@@ -387,31 +391,53 @@ entity
 "#;
 
     #[test]
-    fn looks_beside_the_map_then_above_it() {
-        let folder = Path::new("C:/maps/mapsrc");
-        let paths = candidate_paths("instances\\road_kit\\corner.vmf", &[folder]);
-        assert_eq!(paths[0], folder.join("instances/road_kit/corner.vmf"));
-        assert!(paths.contains(&folder.join("instances").join("instances/road_kit/corner.vmf")));
-        let nested = Path::new("C:/maps/mapsrc/instances/road_kit");
-        let paths = candidate_paths("instances/road_kit/tee.vmf", &[nested, folder]);
-        assert_eq!(paths[0], nested.join("instances/road_kit/tee.vmf"));
-        assert_eq!(paths[1], folder.join("instances/road_kit/tee.vmf"));
-        assert!(paths.contains(&Path::new("C:/maps/mapsrc").join("instances/road_kit/tee.vmf")));
+    fn looks_beside_the_holder_then_in_maps_then_in_the_instance_folders() {
+        let holder = Path::new("C:/game/mapsrc");
+        let roots = [PathBuf::from("C:/game/garrysmod/maps/instances")];
+        let paths = candidate_paths("instances\\road_kit\\corner.vmf", Some(holder), &roots);
+        assert_eq!(
+            paths,
+            vec![
+                holder.join("instances/road_kit/corner.vmf"),
+                roots[0].join("instances/road_kit/corner.vmf"),
+            ]
+        );
+        let inside_maps = Path::new("C:/game/garrysmod/maps/src/city");
+        let paths = candidate_paths("parts/door.vmf", Some(inside_maps), &[]);
+        assert_eq!(paths[1], Path::new("C:/game/garrysmod/maps").join("parts/door.vmf"));
     }
 
     #[test]
-    fn adds_the_extension_when_missing() {
-        let folder = Path::new("maps");
-        let paths = candidate_paths("parts/door", &[folder]);
-        assert_eq!(paths[0], folder.join("parts/door"));
-        assert_eq!(paths[1], folder.join("parts/door.vmf"));
+    fn never_looks_in_an_instances_folder_of_its_own() {
+        let holder = Path::new("C:/game/mapsrc");
+        let paths = candidate_paths("road_kit/corner.vmf", Some(holder), &[]);
+        assert_eq!(paths, vec![holder.join("road_kit/corner.vmf")]);
     }
 
     #[test]
-    fn keeps_absolute_paths_first() {
+    fn sets_the_extension_beside_the_map_but_not_in_the_instance_folders() {
+        let holder = Path::new("maps");
+        let roots = [PathBuf::from("game/maps/instances")];
+        let paths = candidate_paths("parts/door", Some(holder), &roots);
+        assert_eq!(paths[0], holder.join("parts/door.vmf"));
+        assert_eq!(paths[1], roots[0].join("parts/door"));
+        let paths = candidate_paths("parts/door.vmx", Some(Path::new("src")), &[]);
+        assert_eq!(paths, vec![Path::new("src").join("parts/door.vmf")]);
+    }
+
+    #[test]
+    fn takes_no_full_paths() {
         let absolute = if cfg!(windows) { "C:/kit/a.vmf" } else { "/kit/a.vmf" };
-        let paths = candidate_paths(absolute, &[Path::new("maps")]);
-        assert_eq!(paths, vec![PathBuf::from(absolute)]);
+        assert!(candidate_paths(absolute, Some(Path::new("maps")), &[]).is_empty());
+    }
+
+    #[test]
+    fn finds_the_first_maps_folder() {
+        assert_eq!(
+            maps_folder(Path::new("C:/Maps/src/maps/city")),
+            Some(PathBuf::from("C:/Maps"))
+        );
+        assert_eq!(maps_folder(Path::new("C:/game/mapsrc")), None);
     }
 
     #[test]

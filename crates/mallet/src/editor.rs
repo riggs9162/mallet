@@ -2350,6 +2350,7 @@ impl Editor {
         })
         .map_err(|error| error.to_string())?;
         let mounts = filesystem.mounts().len();
+        self.instances.set_instance_folders(filesystem.instance_folders());
         self.tool_roots = mallet_content::steam::tool_roots(game_dir, &self.config.steam_dirs());
         self.game_fgd = default_fgd(game_dir, &fgd_folders(game_dir, &self.tool_roots));
         let materials = Materials::new(filesystem);
