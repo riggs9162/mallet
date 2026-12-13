@@ -37,6 +37,7 @@ mod models;
 mod objects;
 mod sounds;
 mod soundscapes;
+mod user_view;
 
 /// How many entities `list_entities` returns when no limit is given.
 const DEFAULT_LIST_LIMIT: u64 = 200;
@@ -78,6 +79,7 @@ pub fn definitions() -> Value {
         list.extend(objects::definitions());
         list.extend(soundscapes::definitions());
         list.extend(sounds::definitions());
+        list.extend(user_view::definitions());
     }
     tools
 }
@@ -274,6 +276,10 @@ fn editor_definitions() -> Value {
                     "description": "Objects inside this box, or with touching, objects that reach into it."
                 },
                 "touching": { "type": "boolean" },
+                "user_selection": {
+                    "type": "boolean",
+                    "description": "Also what the user has selected in the window, as get_user_view lists it. Needs your tab to be the one the window shows."
+                },
                 "mode": {
                     "type": "string",
                     "enum": ["replace", "add", "remove", "toggle"],
@@ -1442,6 +1448,11 @@ fn editor_definitions() -> Value {
                     "minimum": 0.1,
                     "maximum": 1,
                     "description": "The picture's size as a share of the viewports' own; default 1. A smaller picture is quicker to take in when detail does not matter. The pixel positions other tools take stay those of the full size, and a window capture is never scaled."
+                },
+                "view": {
+                    "type": "string",
+                    "enum": ["own", "user"],
+                    "description": "Whose view to render: \"own\" (default) is yours, \"user\" the user's tab, camera, 2D views and selection as the window shows them. Works while the window is covered or minimized."
                 }
             }),
             &[],
@@ -1539,6 +1550,15 @@ fn keep(editor: &mut Editor, learned: Learned) {
 /// the window. A map handed over by a second copy of Mallet (`open_map` with `focus`)
 /// is the user's own and always opens in the window.
 pub fn run(editor: &mut Editor, name: &str, args: &Value) -> ToolResult {
+    let user_args = match name {
+        "select" => user_view::select_args(editor, args),
+        _ => Ok(None),
+    };
+    let args = match &user_args {
+        Ok(Some(resolved)) => resolved,
+        Ok(None) => args,
+        Err(message) => return ToolResult::error(message.clone()),
+    };
     let handed_over = name == "open_map" && args.get("focus").and_then(Value::as_bool) == Some(true);
     let result = if editor.config.agents.own_view && !handed_over {
         run_in_own_view(editor, name, args)
@@ -1581,6 +1601,8 @@ fn run_in_own_view(editor: &mut Editor, name: &str, args: &Value) -> Result<Tool
             Ok(ToolResult::json(&editor.with_agent_view(|editor| status_json(editor))))
         }
         "list_tabs" => Ok(ToolResult::json(&tabs_json(editor))),
+        "get_user_view" => Ok(ToolResult::json(&user_view::get(editor))),
+        "screenshot" if user_view::of_user(args)? => run_checked(editor, name, args),
         "switch_tab" => {
             let index = args
                 .get("index")
@@ -1692,6 +1714,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             Ok(ToolResult::json(&status_json(editor)))
         }
         "list_tabs" => Ok(ToolResult::json(&tabs_json(editor))),
+        "get_user_view" => Ok(ToolResult::json(&user_view::get(editor))),
         "switch_tab" => {
             let index = args
                 .get("index")
@@ -3012,6 +3035,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             Ok(result)
         }
         "screenshot" => {
+            user_view::of_user(args)?;
             let target = match optional_string(args, "viewport")?.unwrap_or("all") {
                 "all" => ShotTarget::All,
                 "camera" => ShotTarget::Camera,
@@ -3035,9 +3059,9 @@ fn edited(result: Result<(), String>) -> Result<ToolResult, String> {
     result.map(|()| ToolResult::text("Done. Undo with the undo tool or Ctrl+Z."))
 }
 
-fn status_json(editor: &Editor) -> Value {
-    let bounds = &editor.scene.bounds;
-    let views: Vec<Value> = editor
+/// Where each 2D view looks and how far it is zoomed.
+fn views_2d_json(editor: &Editor) -> Vec<Value> {
+    editor
         .views
         .iter()
         .map(|view| {
@@ -3047,7 +3071,40 @@ fn status_json(editor: &Editor) -> Value {
                 "pixels_per_unit": view.scale,
             })
         })
-        .collect();
+        .collect()
+}
+
+/// Where the 3D camera is and which way it looks.
+fn camera_json(editor: &Editor) -> Value {
+    json!({
+        "position": editor.camera.position.to_array(),
+        "yaw": editor.camera.yaw,
+        "pitch": editor.camera.pitch,
+        "fov": editor.camera.fov,
+        "draw_distance": editor.camera.far,
+    })
+}
+
+/// The name tools give the editing tool in use.
+fn tool_label(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Select => "selection",
+        Tool::Camera => "camera",
+        Tool::Magnify => "magnify",
+        Tool::Block => "block",
+        Tool::Entity => "entity",
+        Tool::Texture => "texture",
+        Tool::Clip => "clip",
+        Tool::Vertex => "vertex",
+        Tool::Overlay => "overlay",
+        Tool::Decal => "decal",
+        Tool::Cordon => "cordon",
+    }
+}
+
+fn status_json(editor: &Editor) -> Value {
+    let bounds = &editor.scene.bounds;
+    let views = views_2d_json(editor);
     let history = editor.document.as_ref().map(|document| &document.history);
     json!({
         "map": editor.document.as_ref().map(|document| document.display_path()),
@@ -3097,19 +3154,7 @@ fn status_json(editor: &Editor) -> Value {
             "failed": editor.model_errors.len(),
             "failures": model_failures(editor),
         },
-        "tool": match editor.tool {
-            Tool::Select => "selection",
-            Tool::Camera => "camera",
-            Tool::Magnify => "magnify",
-            Tool::Block => "block",
-            Tool::Entity => "entity",
-            Tool::Texture => "texture",
-            Tool::Clip => "clip",
-            Tool::Vertex => "vertex",
-            Tool::Overlay => "overlay",
-            Tool::Decal => "decal",
-            Tool::Cordon => "cordon",
-        },
+        "tool": tool_label(editor.tool),
         "cordons": cordons_status(editor),
         "clip": {
             "points": editor.clipper.points.iter().map(|point| point.to_array()).collect::<Vec<_>>(),
@@ -3130,13 +3175,7 @@ fn status_json(editor: &Editor) -> Value {
         "entity_marker": editor.overlay.entity.map(|point| [point.x, point.y, point.z]),
         "selected": editor.selection.len(),
         "material": editor.material,
-        "camera": {
-            "position": editor.camera.position.to_array(),
-            "yaw": editor.camera.yaw,
-            "pitch": editor.camera.pitch,
-            "fov": editor.camera.fov,
-            "draw_distance": editor.camera.far,
-        },
+        "camera": camera_json(editor),
         "views_2d": views,
         "can_undo": history.is_some_and(|history| history.can_undo()),
         "can_redo": history.is_some_and(|history| history.can_redo()),

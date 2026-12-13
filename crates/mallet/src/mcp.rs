@@ -32,6 +32,8 @@ in the editor. Use screenshot to see the camera, top, front and side viewports. 
 Unless the user turns it off in Mallet Options > Automation, you work in your own view: \
 your tab, camera, 2D views, grid, selection and tools are yours, the map is shared, and \
 tools that would drive the window (send_input and the show_ tools) are refused. \
+get_user_view shows what the user has selected and where they look in the window; select \
+with user_selection takes their selection over, and screenshot with view user shows their view. \
 To work quickly: batch runs several calls in one request and makes their edits one undo \
 step; preview_materials and preview_models show what textures and props look like before \
 you use them, and describe_model says which prop classes a model works as; select, \
