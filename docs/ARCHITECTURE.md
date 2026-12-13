@@ -201,11 +201,25 @@ map's outputs out again when `Touched::wiring` says the edit could change them: 
 Connections on and an entity selected, every step of a drag used to read the outputs of
 every entity in the map.
 
+`instance::candidate_paths` is the one place an instance's `file` is resolved, and it
+follows VBSP's `CMapFile::DeterminePath` step for step: beside the file that holds the
+instance with the extension set to `.vmf`, then below the first `maps` folder in that
+file's path, then the name as written below each game instance folder. Those folders come
+from `GameFs::instance_folders`: the `InstancePath` of `gameinfo.txt`
+(`steam::instance_path`) below each loose folder of the game's own search paths
+(`GameFs::game_loose_roots`, leaving out mounted games and add-ons the compilers do not
+see). `InstanceLibrary` keeps them, set when the game is mounted, and an instance inside
+another looks beside its own file only, as VBSP does. Nothing else is searched, so an
+instance Mallet shows is one VBSP compiles, and one it cannot find is a Check for Problems
+entry instead of a failed compile.
+
 `app/instance_browser.rs` lists the maps an instance can place. On another thread it walks
-the open map's folder and every `instances` folder beside it or above it, a few levels
-deep, and names each map it finds by the shortest path that `instance::candidate_paths`
-leads back to that same file, so the name it writes into `file` is one VBSP resolves the
-same way. A picked map is read on another thread, with the `parmNN` keys of its
+the open map's folder, its `maps` folder when that is not inside it and each game instance
+folder, a few levels deep, and names each map it finds by the shortest name (down from the
+map's folder, up out of it with `../`, below the `maps` folder or below an instance folder)
+that `candidate_paths` leads back to that same file, so the name it writes into `file` is
+one VBSP resolves the same way. A map VBSP cannot reach from the open map gets no name, and
+Other map... says so rather than writing a full path, which VBSP does not take. A picked map is read on another thread, with the `parmNN` keys of its
 `func_instance_parms`, then placed at the origin by `instance::place` with those defaults,
 or the picked instance's own `replaceNN` values, filled in. `Editor::preview_scene` builds
 a `Scene` of it with its models, decals and nested instances, and a second `Renderer3D`,

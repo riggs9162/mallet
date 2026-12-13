@@ -437,11 +437,13 @@ default and draws nothing while no entity with logic is selected.
 
 A `func_instance` shows the map its `file` key names where the compiler will put it: its
 brushes and displacements, overlays, props and point entities, moved to the instance's
-`origin` and turned by its `angles`, in the 2D views and both 3D views. Like VBSP, Mallet
-looks for the file beside the map that holds the instance first, then in the folders above
-and in an `instances` folder beside them; instances inside instances look beside their own
-file first, down to eight deep. `replaceNN` variables and the instance's name fix-up are
-applied as VBSP applies them.
+`origin` and turned by its `angles`, in the 2D views and both 3D views. Mallet looks for the
+file exactly where VBSP does, and nowhere else, so an instance that shows in Mallet also
+compiles: beside the map that holds the instance, then below the first `maps` folder in
+that map's path, then in the game's instance folder, the `InstancePath` its `gameinfo.txt`
+names (`maps/instances/` for Garry's Mod) in each of its search folders. An instance inside
+another instance looks beside its own file instead of the map's, down to eight deep.
+`replaceNN` variables and the instance's name fix-up are applied as VBSP applies them.
 
 What an instance places is drawn a little cooler and darker in the 3D views, and in a
 colour leaning towards the instance's in the 2D views. It cannot be edited from the map:
@@ -452,9 +454,10 @@ cast and catch shadows like the map's own. Moving or turning an
 instance rebuilds only what that instance places, so it stays quick on maps built from
 many instances.
 
-Tools > Instance Browser lists every map an instance in this map can place: the maps beside
-it and in each `instances` folder beside it or above it, grouped by folder and named the way
-the `file` key needs them. Picking one shows it in 3D the way the camera view draws a map,
+Tools > Instance Browser lists every map an instance in this map can place: the maps in its
+folder and the folders below it, and those in the game's instance folder, grouped by folder
+and named the way VBSP finds them, so a map in `mapsrc/instances/kit` is placed as
+`instances/kit/tile.vmf` from a map in `mapsrc`. Picking one shows it in 3D the way the camera view draws a map,
 with its textures, its props' real models and the instances inside it, to turn and zoom:
 Textured, Lit (lit by its own lights, with shadows, as the lighting preview lights it) or
 Wireframe, with the 3D, Top, Front and Side buttons to look at it squarely and axes where
@@ -465,7 +468,8 @@ and the `$variables` its `func_instance_parms` declares with their types and def
 Use (or a double-click) sets it as the `file` of the selected instances, or, with none
 selected, gives it to the entity tool, which then places `func_instance`s of it. Open in a
 tab edits the instance map itself, Show in folder finds it on disk, and Other map... takes a
-map from anywhere. The VMF Filename row of an instance's Object Properties, and the entity
+map from anywhere VBSP can reach from this map, naming it with `../` when it sits beside the
+map's folder, and says so when the compiler could not find it at all. The VMF Filename row of an instance's Object Properties, and the entity
 tool when it places `func_instance`, have a button that opens the browser. The VMF Filename
 row also has an Open button, which edits the map the instance places in a tab of its own, or
 brings that tab to the front when the map is open already. The map has to be saved first,
@@ -473,7 +477,8 @@ since instance names are relative to its folder.
 
 Mallet notices a saved instance map within about a second and shows it anew; Map > Reload
 Instances reads them all again at once. An instance whose map is missing or cannot be read
-shows only its marker, and Check for Problems says why.
+shows only its marker, and Check for Problems says why: a map VBSP would not find is reported
+before you compile, rather than failing the compile with "Could not open instance file".
 
 ## Overlays and decals
 
