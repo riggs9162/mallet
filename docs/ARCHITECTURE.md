@@ -27,7 +27,8 @@ verbatim, as is a face's `dispinfo` until a displacement tool changes it (see
 [Displacements](#displacements)). Saving writes the same structure back, so
 opening and saving a map changes nothing except number formatting that parses back to the
 same values. Files that are not valid UTF-8 are read byte-for-byte and written back the same
-way.
+way. A face's `smoothing_groups` bitmask is written as a signed integer, as Hammer writes it,
+so a face in group 32 has a negative value; reading accepts that and unsigned values alike.
 
 The one thing saving adds is where the map was viewed from, as Hammer does: the 3D camera
 goes into the active entry of the `cameras` block (other cameras are kept) and the grid
