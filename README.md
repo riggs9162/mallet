@@ -360,7 +360,11 @@ selection always stays shown. The views follow the camera as it moves. What coun
 is worked out in blocks 256 units across, so a few things just behind a wall can show too.
 With occlusion culling off, or a wireframe 3D view, everything in the camera's view shows,
 hidden or not. Screenshots taken by connected programs follow the setting too. View > 3D draw distance
-sets how far the 3D view draws, like Hammer's back clipping plane. For the best
+sets how far the 3D view draws, like Hammer's back clipping plane. Terrain can bury
+the brushwork in the 2D views too: Map > Displacements in 2D, or the waves button on the
+toolbar, hides every brush with displacements there, so they are neither drawn nor
+clicked or box-selected in 2D. Selected displacements still show, and the 3D views are
+unchanged. For the best
 speed on large maps, run the release build (`cargo build --release -p mallet`).
 
 Moving, rotating or changing a prop, brush or entity only redoes what the edit touched,

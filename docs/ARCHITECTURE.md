@@ -1315,6 +1315,11 @@ changes, never for selection changes or camera moves:
   the camera, so flying only redraws the 2D views when what is seen changes. Because the
   2D views can be drawn before the 3D view in a frame, `Editor::seen_2d_outdated`
   compares the record's stamp from before and after and asks for one more frame.
+- Displacements can be hidden in the 2D views (`ViewOptions::displacements_2d`).
+  `Editor::refresh_seen_2d` copies the setting to `Scene::hide_displacements_2d`, and
+  `Scene::meshes_2d` then leaves out unselected meshes that `WireMesh::is_displaced`.
+  `Scene::key_2d` is `Some` while either filter is on, so the 2D views take the filtered
+  edge buffer and their reuse signature changes with the setting.
 - Point entities whose class has `iconsprite()` show that icon facing the camera in
   place of their box. Classes with `sprite()`, such as env_sprite, show their own sprite
   as the game draws it, rebuilt every frame in `render3d::sprites`, which follows the
