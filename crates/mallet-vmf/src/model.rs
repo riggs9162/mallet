@@ -822,7 +822,7 @@ impl Side {
                 "rotation" if rotation.is_none() => rotation = Some(parse_value(&context, &pair)?),
                 "lightmapscale" if lightmap_scale.is_none() => lightmap_scale = Some(parse_value(&context, &pair)?),
                 "smoothing_groups" if smoothing_groups.is_none() => {
-                    smoothing_groups = Some(parse_value(&context, &pair)?)
+                    smoothing_groups = Some(parse_smoothing_groups(&context, &pair)?)
                 }
                 _ => {
                     typed -= 1;
@@ -860,7 +860,7 @@ impl Side {
             self.lightmap_scale
                 .map(|scale| Pair::new("lightmapscale", scale.to_string())),
             self.smoothing_groups
-                .map(|groups| Pair::new("smoothing_groups", groups.to_string())),
+                .map(|groups| Pair::new("smoothing_groups", (groups as i32).to_string())),
         ]
         .into_iter()
         .flatten()
@@ -937,6 +937,17 @@ pub fn format_vec3(point: DVec3) -> String {
 
 fn bad_value(context: &str, pair: &Pair) -> VmfError {
     invalid(context, format!("bad \"{}\" value \"{}\"", pair.key, pair.value))
+}
+
+/// Reads a smoothing group bitmask. Hammer stores it as a signed integer, so a face in
+/// group 32 has a negative value; unsigned values are accepted too.
+fn parse_smoothing_groups(context: &str, pair: &Pair) -> Result<u32, VmfError> {
+    let value: i64 = parse_value(context, pair)?;
+    if (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&value) {
+        Ok(value as u32)
+    } else {
+        Err(bad_value(context, pair))
+    }
 }
 
 fn parse_value<T: std::str::FromStr>(context: &str, pair: &Pair) -> Result<T, VmfError> {
