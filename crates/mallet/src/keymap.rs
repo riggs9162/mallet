@@ -45,6 +45,8 @@ pub enum Action {
     ToggleModelWireframes,
     /// Show everything in the 2D views, or only what the 3D camera sees.
     ToggleSeenOnly2D,
+    /// Show or hide brushes with displacements in the 2D views.
+    ToggleDisplacements2D,
     /// Show or hide tool textures (clip, trigger, hint and the like) in the 3D views.
     ToggleToolTextures,
     /// Show or hide editor-only helpers (entity boxes, editor sprites and editor models)

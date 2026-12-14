@@ -1175,6 +1175,9 @@ pub struct ViewOptions {
     pub model_wireframes: bool,
     /// Show and let be clicked in the 2D views only what the 3D camera sees.
     pub only_seen_2d: bool,
+    /// Draw brushes with displacements in the 2D views. Hidden, terrain neither clutters
+    /// the 2D views nor is picked there, which helps on large outdoor maps.
+    pub displacements_2d: bool,
     /// Draw tool faces the compilers remove in the 3D views: clip, trigger, hint, skip,
     /// origin, areaportal and the like.
     pub tool_textures: bool,
@@ -1259,6 +1262,7 @@ impl Default for ViewOptions {
             connections: true,
             model_wireframes: false,
             only_seen_2d: false,
+            displacements_2d: true,
             tool_textures: true,
             helpers: true,
             nodraw: true,

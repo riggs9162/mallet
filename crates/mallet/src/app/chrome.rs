@@ -264,6 +264,12 @@ impl MalletApp {
                         Action::ToggleSeenOnly2D,
                         editor.config.view.only_seen_2d,
                     ),
+                    (
+                        icon::WAVES,
+                        "Displacements: show displacements in the 2D views; hide them to see the brushwork of large terrain maps",
+                        Action::ToggleDisplacements2D,
+                        editor.config.view.displacements_2d,
+                    ),
                 ];
                 let cordon_toggles = [
                     (

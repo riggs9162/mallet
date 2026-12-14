@@ -642,6 +642,11 @@ impl ModelWires {
 }
 
 impl WireMesh {
+    /// Whether this is a brush with displacements, which then draws only them.
+    pub fn is_displaced(&self) -> bool {
+        self.faces.iter().any(|face| face.displacement.is_some())
+    }
+
     /// Where this mesh's prop model sits after the current overlay moves it: the model's
     /// transform, or `None` when the mesh shows no model or `helpers` is off and the
     /// model is an editor helper.
@@ -972,6 +977,9 @@ pub struct Scene {
     /// Which meshes the 2D views show and let be clicked, while they show only what the
     /// 3D camera sees; `None` shows everything.
     pub only_2d: Option<Seen2D>,
+    /// Leaves brushes with displacements out of the 2D views and their picking, unless
+    /// they are selected.
+    pub hide_displacements_2d: bool,
 }
 
 /// The meshes of a scene the 2D views show while they show only what the 3D camera sees.
@@ -1740,15 +1748,25 @@ impl Scene {
 
     /// Changes with which meshes the 2D views show; `None` while they show everything.
     pub fn key_2d(&self) -> Option<u64> {
-        self.seen_2d().map(|seen| seen.key)
+        let seen = self.seen_2d().map(|seen| seen.key);
+        if !self.hide_displacements_2d {
+            return seen;
+        }
+        let mut hasher = DefaultHasher::new();
+        (seen, "without displacements").hash(&mut hasher);
+        Some(hasher.finish())
     }
 
     /// The meshes the 2D views show and let be clicked: all of them, or only what the 3D
-    /// camera sees. Selected meshes always show.
+    /// camera sees, without displacements while those are hidden. Selected meshes always
+    /// show.
     pub fn meshes_2d(&self) -> impl Iterator<Item = &WireMesh> {
         let seen = self.seen_2d();
+        let hide_displacements = self.hide_displacements_2d;
         self.meshes.iter().enumerate().filter_map(move |(index, mesh)| {
-            let shown = mesh.selected || seen.is_none_or(|seen| seen.shown.get(index).copied().unwrap_or(true));
+            let shown = mesh.selected
+                || (seen.is_none_or(|seen| seen.shown.get(index).copied().unwrap_or(true))
+                    && !(hide_displacements && mesh.is_displaced()));
             shown.then_some(mesh)
         })
     }

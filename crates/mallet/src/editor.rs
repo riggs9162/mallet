@@ -2243,6 +2243,7 @@ impl Editor {
     /// the renderer, they show everything.
     pub fn refresh_seen_2d(&mut self) {
         self.seen_2d_asked = None;
+        self.scene.hide_displacements_2d = !self.config.view.displacements_2d;
         let slot = self
             .layout
             .iter()

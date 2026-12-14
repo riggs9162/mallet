@@ -120,6 +120,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::ToggleShowGrid,
     Action::ToggleModelWireframes,
     Action::ToggleSeenOnly2D,
+    Action::ToggleDisplacements2D,
     Action::ToggleToolTextures,
     Action::ToggleHelpers,
     Action::ToggleNodraw,
@@ -738,6 +739,8 @@ impl MalletApp {
                     menu_toggle(ui, keymap, "Model Wireframes in 2D", wires, Action::ToggleModelWireframes, &mut chosen);
                     let seen_only = editor.config.view.only_seen_2d;
                     menu_toggle(ui, keymap, "Only What the Camera Sees in 2D", seen_only, Action::ToggleSeenOnly2D, &mut chosen);
+                    let displacements = editor.config.view.displacements_2d;
+                    menu_toggle(ui, keymap, "Displacements in 2D", displacements, Action::ToggleDisplacements2D, &mut chosen);
                     ui.menu_button("Grid Settings", |ui| {
                         menu_item(ui, keymap, "Smaller Grid", Action::GridSmaller, &mut chosen);
                         menu_item(ui, keymap, "Larger Grid", Action::GridLarger, &mut chosen);
@@ -3660,6 +3663,12 @@ fn run(action: Action, editor: &mut Editor) {
             } else {
                 "The 2D views show the whole map".to_owned()
             };
+        }
+        Action::ToggleDisplacements2D => {
+            let shown = !editor.config.view.displacements_2d;
+            editor.config.view.displacements_2d = shown;
+            editor.save_config();
+            editor.message = format!("Displacements in the 2D views {}", if shown { "shown" } else { "hidden" });
         }
         Action::ToggleToolTextures => {
             let shown = !editor.config.view.tool_textures;
