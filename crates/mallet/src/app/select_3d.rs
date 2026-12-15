@@ -23,7 +23,7 @@ use eframe::egui::{self, Modifiers, Pos2, Rect, Response};
 use glam::DVec3;
 
 use super::{MalletApp, PointerState, DRAG_THRESHOLD_PIXELS};
-use crate::editor::{Editor, SelectMode};
+use crate::editor::{Editor, SelectMode, SelectionClick};
 use crate::gizmo::Part as GizmoPart;
 use crate::scene::Owner;
 use crate::translation_plane::{Constraint, TranslationPlane};
@@ -350,6 +350,7 @@ impl MalletApp {
         let origin = press_origin(pointer, rect);
         let (start, direction) = editor.camera.build_ray(rect, origin);
         let hits = editor.pick_ray_all_in(slot, start, direction);
+        editor.remember_click(SelectionClick::Ray(slot, start, direction), hits.first().map(|hit| hit.0));
         let modifiers = pointer.modifiers;
         let Some(&(owner, _)) = hits.first() else {
             self.press_3d = Some(Press3D::Empty { slot, origin, modifiers });

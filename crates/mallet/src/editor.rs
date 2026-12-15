@@ -210,6 +210,14 @@ pub const ENTITY_CLASSES: &[&str] = &[
     "npc_metropolice",
 ];
 
+/// A selection press in world space. Moving the pointer or navigating a view after
+/// clicking must not redirect Page Up and Page Down.
+#[derive(Clone, Copy)]
+pub enum SelectionClick {
+    View(Axis2D, DVec2, f64),
+    Ray(usize, DVec3, DVec3),
+}
+
 /// How a selection change combines with what is already selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectMode {
@@ -480,6 +488,8 @@ pub struct Editor {
     pub visgroups: VisGroupList,
     /// What a click picks: whole groups, single objects or single solids.
     pub pick_mode: PickMode,
+    /// The geometry generation prevents reusing a click after an edit or in another map.
+    selection_click: Option<(u64, SelectionClick)>,
     /// Tool previews drawn over the map.
     pub overlay: Overlay,
     /// The box a Cordon tool drag is making, until the drag ends and it becomes the box
@@ -704,6 +714,7 @@ impl Default for Editor {
             selection: BTreeSet::new(),
             visgroups: VisGroupList::default(),
             pick_mode: PickMode::default(),
+            selection_click: None,
             overlay: Overlay::default(),
             material: DEFAULT_MATERIAL.to_owned(),
             prop_carve: crate::prop_brushes::PropCarveOptions::default(),
@@ -1640,10 +1651,7 @@ impl Editor {
         let vmf = &document.vmf;
         let groups: HashSet<&str> = owners
             .iter()
-            .filter_map(|owner| match *owner {
-                Owner::Entity(id) => vmf.entity_by_id(id)?.editor()?.get("groupid"),
-                Owner::Solid(id) => vmf.solid_by_id(id)?.editor()?.get("groupid"),
-            })
+            .filter_map(|owner| self.pick_group(*owner))
             .collect();
         if groups.is_empty() {
             return owners;
@@ -1691,26 +1699,49 @@ impl Editor {
         self.select([], SelectMode::Replace);
     }
 
-    /// Page Down and Page Up: selects the next or previous object of the map after the
-    /// first selected one, in the map's order, going round at the ends. With nothing
-    /// selected it starts at the first or last object.
+    fn pick_group(&self, owner: Owner) -> Option<&str> {
+        let vmf = &self.document.as_ref()?.vmf;
+        match owner {
+            Owner::Entity(id) => vmf.entity_by_id(id)?.editor()?.get("groupid"),
+            Owner::Solid(id) => vmf.solid_by_id(id)?.editor()?.get("groupid"),
+        }
+    }
+
+    /// Only successful clicks start a cycle. A miss also ends one when Ctrl or Shift
+    /// leaves the selection intact.
+    pub fn remember_click(&mut self, click: SelectionClick, hit: Option<Owner>) {
+        self.selection_click = hit.map(|_| (self.scene.geometry_generation, click));
+    }
+
+    /// Page Down and Page Up repeat the original pick with the current visibility
+    /// filters. Follow the selection so a held 3D press and undo also move the cursor.
     pub fn cycle_selection(&mut self, forward: bool) {
-        let owners: Vec<Owner> = self.scene.owners().into_iter().collect();
-        if owners.is_empty() {
+        let Some((generation, click)) = self.selection_click else { return };
+        if generation != self.scene.geometry_generation || self.selection.is_empty() {
             return;
         }
-        let current = self
-            .selection
-            .iter()
-            .next()
-            .and_then(|selected| owners.iter().position(|owner| owner == selected));
-        let next = match (current, forward) {
-            (Some(index), true) => (index + 1) % owners.len(),
-            (Some(index), false) => (index + owners.len() - 1) % owners.len(),
-            (None, true) => 0,
-            (None, false) => owners.len() - 1,
+        let mut owners = match click {
+            SelectionClick::View(axis, point, tolerance) => {
+                self.scene.pick_2d_all(axis, point, tolerance, self.solid_picks())
+            }
+            SelectionClick::Ray(slot, origin, direction) => self
+                .pick_ray_all_in(slot, origin, direction)
+                .into_iter()
+                .map(|(owner, _)| owner)
+                .collect(),
         };
-        self.select([owners[next]], SelectMode::Replace);
+        if self.pick_mode == PickMode::Groups {
+            let mut groups = HashSet::new();
+            owners.retain(|owner| self.pick_group(*owner).is_none_or(|group| groups.insert(group)));
+        }
+        let Some(current) = owners.iter().position(|owner| self.selection.contains(owner)) else {
+            return;
+        };
+        if owners.len() < 2 {
+            return;
+        }
+        let next = if forward { (current + 1) % owners.len() } else { (current + owners.len() - 1) % owners.len() };
+        self.select_picked([owners[next]], SelectMode::Replace);
         self.message = match owners[next] {
             Owner::Solid(id) => format!("Selected brush {id}"),
             Owner::Entity(id) => format!("Selected entity {id}"),
@@ -3099,6 +3130,38 @@ mod pick_mode_tests {
         let pasted: Vec<Owner> = editor.selection.iter().copied().collect();
         assert_eq!(pasted.len(), 2);
         (editor, pasted)
+    }
+
+    #[test]
+    fn page_keys_step_once_per_group_and_respect_solid_picking() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let mut block = |size: f64| Owner::Solid(editor.create_block(DVec3::splat(-size), DVec3::splat(size)).unwrap());
+        let large = block(64.0);
+        let medium = block(32.0);
+        let small = block(16.0);
+        let click = SelectionClick::View(Axis2D::Top, DVec2::ZERO, 1.0);
+        editor.select([small, medium], SelectMode::Replace);
+        editor.group_selection().unwrap();
+        editor.remember_click(click, Some(small));
+        editor.cycle_selection(true);
+        assert_eq!(editor.selection, [large].into());
+        editor.cycle_selection(false);
+        assert_eq!(editor.selection, [small, medium].into());
+
+        editor.ungroup_selection().unwrap();
+        let entity = Owner::Entity(editor.tie_to_new_entity("func_detail").unwrap());
+        editor.cycle_selection(true);
+        assert_eq!(editor.selection, [entity].into(), "an edit invalidates the old click");
+        editor.set_pick_mode(PickMode::Objects);
+        editor.remember_click(click, Some(entity));
+        editor.cycle_selection(true);
+        assert_eq!(editor.selection, [large].into());
+        editor.set_pick_mode(PickMode::Solids);
+        editor.cycle_selection(true);
+        assert_eq!(editor.selection, [small].into());
+        editor.cycle_selection(true);
+        assert_eq!(editor.selection, [medium].into());
     }
 
     #[test]

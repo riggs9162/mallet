@@ -282,7 +282,7 @@ These follow Hammer++'s default keybindings.
 | Rotate handles | Drag a corner to turn the selection around the yellow pivot, which you can drag elsewhere; hold Shift to snap to 15°. The pivot starts at the centre of the selection, or at the origin of an entity selected on its own |
 | Skew handles | Drag an edge along itself to shear the selection; the opposite edge stays put |
 | Arrow keys over a 2D view | Nudge the selection one grid step along the view's axes (Ctrl, or with Snap to Grid off: one unit). Shift nudges a copy and leaves the original. A selection that was wholly in view stays in view |
-| Page Down / Page Up | With the Selection tool, select the next / previous object of the map |
+| Page Down / Page Up | With the Selection tool, step forward / back through the objects under the last click, wrapping at either end. In 2D, centre crosses come before outlines, smallest first within each. In 3D, the nearest hit comes first |
 | Ctrl+M | Transform dialog: rotate, scale or move by typed amounts around the selection's centre, the pivot or the world origin |
 | Ctrl+B / Ctrl+Shift+B | Snap the selection to the grid / snap each selected object on its own |
 | Ctrl+L / Ctrl+I | Flip the selection horizontally / vertically in the 2D view used last |

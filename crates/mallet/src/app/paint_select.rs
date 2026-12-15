@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use eframe::egui::{Pos2, Rect, Response};
 
 use super::{pick_tolerance, Drag, MalletApp, PointerState};
-use crate::editor::{Editor, SelectMode, Tool};
+use crate::editor::{Editor, SelectMode, SelectionClick, Tool};
 use crate::scene::Owner;
 use crate::view2d::View2D;
 
@@ -50,7 +50,7 @@ struct StrokeFrame {
     /// Whether Ctrl is held.
     ctrl: bool,
     /// Where a new stroke would start, when one may start in the viewport now.
-    start: Option<Pos2>,
+    start: Option<(Pos2, SelectionClick)>,
     /// Where the cursor picks.
     cursor: Option<Pos2>,
     /// How densely the viewport picks along the cursor's path.
@@ -100,7 +100,7 @@ impl MalletApp {
         let frame = StrokeFrame {
             held,
             ctrl: pointer.modifiers.ctrl,
-            start,
+            start: start.map(|point| (point, SelectionClick::View(view.axis, view.to_world(rect, point), tolerance))),
             cursor: pointer.position,
             sampling: SAMPLING_2D,
         };
@@ -143,6 +143,9 @@ impl MalletApp {
                     editor.pick_ray_in(slot, origin, direction)
                         .is_some()
                 })
+            }).map(|point| {
+                let (origin, direction) = editor.camera.build_ray(rect, point);
+                (point, SelectionClick::Ray(slot, origin, direction))
             }),
             cursor,
             sampling: SAMPLING_3D,
@@ -163,6 +166,7 @@ impl MalletApp {
         frame: StrokeFrame,
         pick: impl Fn(&Editor, Pos2) -> Option<Owner>,
     ) -> bool {
+        let mut click = None;
         let points: Vec<Pos2> = match self.paint_select.as_mut() {
             Some(stroke) if stroke.slot != slot => return false,
             Some(_) if !frame.held => {
@@ -181,9 +185,10 @@ impl MalletApp {
                 None => Vec::new(),
             },
             None => {
-                let Some(start) = frame.start.filter(|_| frame.held && frame.ctrl) else {
+                let Some((start, at)) = frame.start.filter(|_| frame.held && frame.ctrl) else {
                     return false;
                 };
+                click = Some(at);
                 let cursor = frame.cursor.unwrap_or(start);
                 self.paint_select = Some(PaintSelect {
                     slot,
@@ -204,6 +209,9 @@ impl MalletApp {
             .filter_map(|point| pick(editor, point))
             .filter(|owner| stroke.added.insert(*owner))
             .collect();
+        if let Some(click) = click {
+            editor.remember_click(click, picked.first().copied());
+        }
         let Some(first) = picked.first() else {
             return true;
         };

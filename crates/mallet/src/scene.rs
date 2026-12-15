@@ -1777,25 +1777,50 @@ impl Scene {
     /// `tolerance` is how close, in world units, the point must be.
     /// With `solids`, a brush of an entity picks its own solid rather than the entity.
     pub fn pick_2d(&self, axis: Axis2D, point: DVec2, tolerance: f64, solids: bool) -> Option<Owner> {
-        let smallest = |hits: &mut dyn Iterator<Item = &WireMesh>| {
-            hits.filter_map(|mesh| Some((picked(mesh, solids)?, projected_area(axis, &mesh.geometry_bounds))))
+        [true, false].into_iter().find_map(|centres| {
+            self.hits_2d(axis, point, tolerance, solids, centres)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(owner, _)| owner)
-        };
-        let on_centre =
-            |mesh: &&WireMesh| (axis.project(mesh.geometry_bounds.center()) - point).abs().max_element() <= tolerance;
-        let on_outline = |mesh: &&WireMesh| {
-            let min = axis.project(mesh.bounds.min) - DVec2::splat(tolerance);
-            let max = axis.project(mesh.bounds.max) + DVec2::splat(tolerance);
-            point.cmpge(min).all()
-                && point.cmple(max).all()
-                && mesh
-                    .edges
-                    .iter()
-                    .any(|[a, b]| segment_distance(point, axis.project(*a), axis.project(*b)) <= tolerance)
-        };
-        let pickable = || self.meshes_2d().filter(|mesh| !mesh.decal);
-        smallest(&mut pickable().filter(on_centre)).or_else(|| smallest(&mut pickable().filter(on_outline)))
+        })
+    }
+
+    /// The full click order, keeping scene order for equal areas. A brush may hit both
+    /// passes and several brushes can belong to the same entity.
+    pub fn pick_2d_all(&self, axis: Axis2D, point: DVec2, tolerance: f64, solids: bool) -> Vec<Owner> {
+        let mut seen = HashSet::new();
+        let mut owners = Vec::new();
+        for centres in [true, false] {
+            let mut hits: Vec<_> = self.hits_2d(axis, point, tolerance, solids, centres).collect();
+            hits.sort_by(|a, b| a.1.total_cmp(&b.1));
+            owners.extend(hits.into_iter().map(|(owner, _)| owner).filter(|owner| seen.insert(*owner)));
+        }
+        owners
+    }
+
+    fn hits_2d(
+        &self,
+        axis: Axis2D,
+        point: DVec2,
+        tolerance: f64,
+        solids: bool,
+        centres: bool,
+    ) -> impl Iterator<Item = (Owner, f64)> + '_ {
+        self.meshes_2d().filter(|mesh| !mesh.decal).filter_map(move |mesh| {
+            let hit = if centres {
+                (axis.project(mesh.geometry_bounds.center()) - point).abs().max_element() <= tolerance
+            } else {
+                let min = axis.project(mesh.bounds.min) - DVec2::splat(tolerance);
+                let max = axis.project(mesh.bounds.max) + DVec2::splat(tolerance);
+                point.cmpge(min).all()
+                    && point.cmple(max).all()
+                    && mesh
+                        .edges
+                        .iter()
+                        .any(|[a, b]| segment_distance(point, axis.project(*a), axis.project(*b)) <= tolerance)
+            };
+            hit.then_some(())?;
+            Some((picked(mesh, solids)?, projected_area(axis, &mesh.geometry_bounds)))
+        })
     }
 
     /// Picks the nearest mesh hit by a ray, the way Hammer does: a prop counts where the
@@ -3380,6 +3405,23 @@ mod tests {
             decal: false,
             instanced: false,
         }
+    }
+
+    #[test]
+    fn picks_in_2d_order_centres_before_edges_and_skip_filtered_meshes() {
+        let centred = |id, size: f64| box_mesh(Owner::Solid(id), DVec3::splat(-size), DVec3::splat(size));
+        let edge = box_mesh(Owner::Solid(1), DVec3::ZERO, DVec3::splat(4.0));
+        let mut decal = centred(2, 3.0);
+        decal.decal = true;
+        let mut scene = Scene {
+            meshes: vec![edge, centred(3, 64.0), centred(5, 16.0), centred(4, 16.0), decal, centred(6, 8.0)],
+            ..Scene::default()
+        };
+        scene.only_2d = Some(Seen2D::new(0, scene.geometry_generation, vec![true, true, true, true, true, false]));
+        let hits = scene.pick_2d_all(Axis2D::Top, DVec2::ZERO, 1.0, false);
+        assert_eq!(hits, [5, 4, 3, 1].map(Owner::Solid));
+        assert_eq!(scene.pick_2d(Axis2D::Top, DVec2::ZERO, 1.0, false), hits.first().copied());
+        assert!(scene.pick_2d_all(Axis2D::Top, DVec2::splat(32.0), 1.0, false).is_empty());
     }
 
     /// A prop whose model is one upright triangle in the plane x = 0, filling only the

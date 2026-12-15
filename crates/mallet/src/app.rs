@@ -1443,6 +1443,7 @@ impl MalletApp {
                 Tool::Select if selecting || !looking => {}
                 Tool::Select => {
                     let hit = editor.pick_ray_in(slot, origin, direction);
+                    editor.remember_click(editor::SelectionClick::Ray(slot, origin, direction), hit);
                     pick(editor, hit, pointer.modifiers);
                 }
                 Tool::Entity => match editor.scene.surface_hit(origin, direction) {
@@ -2410,6 +2411,7 @@ impl MalletApp {
                     let tolerance = pick_tolerance(editor) / view.scale;
                     let world = view.to_world(rect, position);
                     let hit = editor.scene.pick_2d(view.axis, world, tolerance, editor.solid_picks());
+                    editor.remember_click(editor::SelectionClick::View(view.axis, world, tolerance), hit);
                     let plain = !pointer.modifiers.ctrl && !pointer.modifiers.shift;
                     match hit {
                         _ if plain && on_selection(editor, view.axis, world, hit) => {
@@ -4234,5 +4236,47 @@ mod tests {
         // A single folder longer than the limit is still shown whole.
         let long = format!(r"C:\{}", "x".repeat(60));
         assert_eq!(short_folder(Path::new(&long)), format!(r"C:\…\{}", "x".repeat(60)));
+    }
+
+    #[test]
+    fn page_keys_follow_the_last_ray_and_still_switch_cameras() {
+        use crate::scene::Owner;
+        let mut editor = Editor::default();
+        editor.new_map();
+        let mut block = |x: f64, y: f64| {
+            let centre = DVec3::new(x, y, 0.0);
+            Owner::Solid(editor.create_block(centre - DVec3::splat(8.0), centre + DVec3::splat(8.0)).unwrap())
+        };
+        let far = block(96.0, 0.0);
+        let near = block(32.0, 0.0);
+        let _off_ray = block(32.0, 64.0);
+        let middle = block(64.0, 0.0);
+        editor.select([near], SelectMode::Replace);
+        run(Action::NextCamera, &mut editor);
+        assert_eq!(editor.selection, [near].into());
+
+        let ray = editor::SelectionClick::Ray(0, DVec3::ZERO, DVec3::X);
+        editor.remember_click(ray, Some(near));
+        for (action, expected) in [
+            (Action::PreviousCamera, far),
+            (Action::NextCamera, near),
+            (Action::NextCamera, middle),
+            (Action::NextCamera, far),
+        ] {
+            run(action, &mut editor);
+            assert_eq!(editor.selection, [expected].into());
+        }
+        editor.add_camera(DVec3::Y, DVec3::X);
+        run(Action::CameraTool, &mut editor);
+        run(Action::NextCamera, &mut editor);
+        assert_eq!(editor.camera_list().1, 0);
+        run(Action::PreviousCamera, &mut editor);
+        assert_eq!(editor.camera_list().1, 1);
+        assert_eq!(editor.selection, [far].into());
+
+        run(Action::SelectionTool, &mut editor);
+        editor.remember_click(editor::SelectionClick::Ray(0, DVec3::ZERO, -DVec3::X), None);
+        run(Action::NextCamera, &mut editor);
+        assert_eq!(editor.selection, [far].into(), "a modified miss breaks the old cycle");
     }
 }
