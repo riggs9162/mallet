@@ -24,7 +24,7 @@ and the [Selection Tool](https://developer.valvesoftware.com/wiki/Hammer_Selecti
 - [x] Texture painting: Shift and the right mouse button held in a 3D view put the current texture on every face the cursor passes over, without selecting them, as one undo step, with the crosshair painting in mouselook. Mallet
 - [ ] Alt held while rotating turns freely, whatever the rotation snapping. Hammer
 - [ ] Page Up and Page Down step through the objects under the last click, outside the Camera tool. Hammer
-- [ ] Escape leaves the current tool for the Selection tool, as Hammer's does for every tool except Magnify, Texture Application and Overlay. Hammer
+- [ ] Escape leaves the current tool for the Selection tool, as Hammer's does for every tool except Magnify, Texture Application and Overlay. Clip and Cordon already return to Selection once their pending work is cleared. Hammer
 
 
 ## Milestone 1: everyday brush editing
@@ -86,7 +86,7 @@ The tools a mapper reaches for every few minutes.
 - [ ] 3D grid on brush faces (P). Hammer, overhauled in H++
 - [x] Maximise and restore a viewport (Shift+Z). Hammer
 - [x] Resizable viewports: drag the lines between them or the point where they cross; double-click a line to centre it. The layout is remembered. Hammer
-- [ ] Autosize 4 Views (Ctrl+A). Hammer
+- [ ] Autosize 4 Views (Ctrl+A). Double-clicking the intersection of the view dividers already centres both. Hammer
 - [x] An object panel with folding sections that scrolls, wraps and shortens long labels when narrow, and keeps the width it is dragged to. H++
 - [x] F2 to F5 switch the active viewport's type; Tab cycles 2D views. Hammer
 - [x] Preset zoom levels 1 to 9 in 2D, and Ctrl with the mouse wheel zooming every 2D view. Hammer
@@ -96,7 +96,7 @@ The tools a mapper reaches for every few minutes.
 - [x] Camera tool (Shift+C): several cameras, switched with Page Up and Page Down. Hammer
 - [x] Magnify tool (Shift+G). Hammer
 - [x] Drag select: with the Selection tool, holding Shift and the left button selects everything the cursor or crosshair passes over, in 2D and 3D (Hammer++ holds Ctrl). H++
-- [ ] Selection size information and selected brush numbers in the status bar. Hammer
+- [ ] Show selected brush numbers alongside the count and dimensions already in the status bar. Hammer
 - [ ] Local or global gizmo space (Ctrl+J), gizmo axis locks, and a box mode for X to cycle to. H++
 - [x] X shows and hides the 3D gizmo, which starts hidden; dragging an object in the 3D view never moves it. H++
 - [x] Resize handles on the selection's box in the 3D view: drag a face or a corner, as in the 2D views.
@@ -122,7 +122,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Reset shape and reset alpha. Mallet
 - [x] Smooth the whole selection as one surface, keeping its outer edge. Mallet
 - [x] Blend textures by slope or height, for two- and four-texture blends. Mallet
-- [ ] Toggle displacements on and off and a displacement selection mask on the toolbar. Hammer
+- [ ] Toggle displacements on and off and a displacement selection mask on the toolbar. The toolbar already hides displacements in 2D. Hammer
 - [ ] Discard power 0 and 1 displacements on load, with a warning. H++
 
 ## Milestone 3: map organisation
@@ -134,11 +134,11 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] VisGroup tab of Object Properties, for brushes and entities. Hammer
 - [ ] Nesting VisGroups by dragging one onto another, and reordering them. Nested groups from Hammer already load, show and hide. Hammer
 - [ ] Auto VisGroups from the FGD's `@AutoVisGroup` lists, and hiding new objects that fall into a hidden auto VisGroup. Hammer
-- [ ] "Hidden objects too" in Replace Textures, which is greyed out until hiding exists. Hammer
+- [ ] Enable "Hidden objects too" in Replace Textures. The checkbox is still disabled. Hammer
 - [x] Cordon tool: toggle cordon, edit cordon bounds, compile only inside the cordon. Hammer
 - [x] Hide the objects outside an active cordon in the views. Hammer
 - [x] Several named cordons at once that stock VBSP can compile, each with its own switch, in a Cordons window. H++
-- [ ] Draw `func_instance` contents in place, tinted or normal, and hide all instances. Hammer
+- [ ] Add normal colours and a hide-all switch for instances. Mallet already draws and picks tinted `func_instance` contents in place. Hammer
 - [ ] Collapse an instance into the map. Hammer
 - [x] Edit Instance: open the map an instance places in a tab, from the Open button in its Object Properties. Hammer
 - [x] Instance browser: every map an instance can place, with a turnable textured, lit or wireframe 3D preview with real models, its contents and `$parameters`, set on the selected instances or given to the entity tool. Mallet
@@ -152,14 +152,14 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 ### Object Properties
 
 - [x] Model tab: skin, sequence and frame for prop entities, shown in the 3D view. Hammer
-- [ ] Model tab: body groups and attachments. Hammer
+- [ ] Model tab: body groups and attachments. The model browser already previews body groups. Hammer
 - [ ] Browse buttons for sprite, material and particle keyvalues; model and sound keyvalues have theirs. Hammer
 - [x] Go to target (Hammer's Mark) and the eyedropper on an output's target.
 - [ ] Mark, Mark + Add and the eyedropper on target name keyvalues. Hammer
 - [ ] Copy and Paste of keyvalues between entities. Hammer
 - [x] Angles compass with Up and Down. Hammer
 - [x] Suggestions while typing classes, targetnames, keys, choice values and output and input names, also in the Entity tool and the Entity Report.
-- [ ] Help button showing the class's description, keyvalues, inputs and outputs. Hammer
+- [ ] Help button showing the class's description, keyvalues, inputs and outputs. Object Properties already shows contextual help for the class and individual fields. Hammer
 - [ ] Comments field. Hammer
 - [ ] Right-click a keyvalue to reset it to its default. H++
 - [ ] Redesigned colour picker with RGB and HSV, a palette saved per map, opened with C on a light or prop. H++
@@ -171,10 +171,10 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Draw props in the 3D views with their `skin` and `body` keys (or `SetBodyGroup`), showing only the first choice of each body group by default, as the game does.
 - [x] Draw animated props in the pose the game shows: the `DefaultAnim` sequence, else the one `sequence` numbers, at the frame `cycle` gives, skinned through the model's bones.
 - [x] Soundscape browser: the game's soundscapes by script file, what each plays, a listen button and a way to give one to the selected `env_soundscape`.
-- [ ] Room effects (`dsp`) in the sound preview.
+- [ ] Room effects (`dsp`) in the sound preview. The browser lists the requested effect, but the preview does not apply it.
 - [x] Sound browser (Ctrl+Shift+S) with playback of WAV, MP3 and OGG, a volume slider and Reload Sounds, plus the wave with its loop point, game sounds from the sound scripts and from Lua `sound.Add`, stars and recent sounds. Hammer, improved in H++
 - [ ] Particle browser with a preview of each system. Hammer (from Alien Swarm), H++
-- [ ] Alpha channel display in the texture browser. H++
+- [ ] Alpha channel display in the texture browser. The Alpha button shows transparency over a checkerboard. It does not show the channel by itself. H++
 - [ ] Entity Gallery. Hammer (low priority)
 
 ### Entity tools and reports
@@ -191,7 +191,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Graph view in Map Logic: entities as cards in columns, outputs as arrows, with pan, zoom and the list's filters
 - [ ] Move cards by hand in the logic graph and keep where they were put
 - [ ] Overlays on displacements following the displaced surface. Hammer
-- [ ] Overlay handles in the 2D views, and rotating an overlay from a handle. Hammer
+- [ ] Overlay handles in the 2D views, and rotating an overlay from a handle. The Overlay tool already has corner handles in 3D. Hammer
 - [ ] Path tool: place and chain path entities such as `path_track` and `path_corner`. Hammer
 - [ ] Sprinkle tool with presets. Hammer (CS:GO), H++
 - [ ] Physics tool: drag, explode and shoot props, ragdolls and brushes, keeping their poses. H++
@@ -211,30 +211,30 @@ The lighting preview already shows the skybox, fog, glows and tool texture hidin
 items bring the same to the other modes and add Hammer's and Hammer++'s other previews.
 
 - [x] Ropes and cables hanging between `move_rope` and `keyframe_rope` entities as the game hangs them, in the 3D and 2D views. Hammer
-- [ ] Editor sprites for point entities (`iconsprite()`), such as logic and ambient entity icons. Hammer
-- [ ] Show Helpers: spheres, cones, lines and angles the FGD's helpers describe, in every view. Hammer
-- [ ] Toggles for models in 2D and entity names in 2D. Hammer
+- [x] Editor sprites for point entities (`iconsprite()`), such as logic and ambient entity icons. Hammer
+- [ ] Show Helpers: spheres, cones, lines and angles the FGD's helpers describe, in every view. The Helpers switch covers point entity boxes, sprites and editor models in 3D. Hammer
+- [ ] Toggle entity names in 2D. Model Wireframes in 2D is already available from View and the toolbar. Hammer
 - [x] 3D Shaded Textured, with the shading's strength in the options. Hammer
 - [x] A frame rate limit in the options.
 - [ ] 3D Filled Polygons and Draw Materials Opaque modes. Hammer
 - [x] Toggle editor objects: tool textures (Ctrl+Shift+F2) and editor models and sprites (Alt+O) in the textured view. H++
-- [ ] Show nodraw faces, collision model wireframe and detail sprites toggles. Hammer
+- [ ] Add collision model wireframe and detail sprite toggles. Nodraw already has its own toolbar switch. Hammer
 - [x] Props past their fade distance hidden, and distant props drawn with their models' lower levels of detail, as the game does. Mallet
 - [x] Occlusion culling in the textured and lighting views: brushes and props wholly behind what is in front of them are not drawn. Mallet
 - [x] The 2D views can show, and let be clicked, only what the 3D camera sees, so large maps stay workable in 2D. Mallet
 - [x] A toolbar toggle hides displacements in the 2D views, so terrain does not bury the brushwork of large outdoor maps. Mallet
-- [ ] Model fade preview with start and end fade distances. Hammer
-- [ ] 2D skybox and 3D skybox in the textured view, toggled from the toolbar. H++
+- [ ] Model fade preview with start and end fade distances. The preview already hides props beyond `fademaxdist`. Hammer
+- [ ] Toggle the 2D skybox itself in the textured view. Both skies render, and the toolbar already toggles the 3D skybox and sky faces. H++
 - [ ] Fog preview in the textured view, with View > Set Fog Preview choosing the controller. H++
 - [x] Material proxies: animated, scrolling, turning and pulsing textures, for every proxy that time alone drives. H++
 - [x] Detail textures, blend modulate textures, self-illum masks, refracting glass and modulate materials in the 3D views.
-- [ ] Render effects: `rendercolor`, `renderamt`, render modes and bodygroups. H++
+- [ ] Render effects: `rendercolor`, `renderamt`, render modes and bodygroups. Game sprites already use the colour, amount and render mode. Props already respect body groups. H++
 - [ ] Particle systems drawn for `info_particle_system`, all or only selected ones. H++
 - [x] Smoke drawn for `func_smokevolume`, moving and fading near walls as in the game.
 - [x] Rope preview with simulated sag for `move_rope` and `keyframe_rope`, draped over the brushes a `Collide` rope falls against. H++
-- [ ] Selection glow around selected models. H++
-- [ ] Lightmap grid view with luxels tinted by brightness, including static prop luxels. Hammer, improved in H++
-- [ ] Model hotloading: models and materials reload when they change on disk. H++
+- [x] Selection glow around selected models. H++
+- [ ] Lightmap grid view with luxels tinted by brightness, including static prop luxels. The lighting preview can show unfiltered brush luxels. Hammer, improved in H++
+- [x] Model hotloading: models and materials reload when they change on disk. H++
 - [x] Load and show a portal file (`.prt`). Hammer
 
 ## Milestone 6: files, checks and safety
@@ -247,7 +247,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] An offer to restore the autosaved copies when Mallet starts after it did not shut down correctly. Hammer
 - [x] Crash recovery: an error message and autosaved maps when Mallet crashes, and on Windows a report and a dump of faults in native code. H++
 - [x] Ask to save each map with unsaved changes when Mallet closes. Hammer
-- [ ] Precise vertex data saved alongside planes so brushes never drift, with an option to turn it off. H++
+- [ ] Precise vertex data saved alongside planes so brushes never drift, with an option to turn it off. Existing `vertices_plus` data can round-trip, but vertex edits discard stale data. H++
 - [ ] Diff Map File against another VMF. Hammer
 - [x] Export Selection: write the selected brushes, displacements and props as a glTF model (.glb or .gltf) with their textures
 - [ ] Export to DXF and OBJ, and Export Again (Alt+B). Hammer
@@ -265,7 +265,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Show VBSP's portal file (`.prt`) to check how VVIS sees the map, with where the most portals crowd. Hammer
 - [x] Bounced light in the lighting preview, worked out as VRAD's radiosity does it, with ambient cubes for props. Mallet
 - [ ] Bake through VRAD and read the lightmaps back into the lighting preview. Builds on the existing preview
-- [ ] Static prop lighting in the preview, per vertex or per texel as VRAD does it. H++
+- [ ] Static prop lighting in the preview, per vertex or per texel as VRAD does it. The preview already lights props with ambient cubes and draws their shadows. H++
 - [ ] Raytraced preview mode. Hammer (Orange Box "3D raytrace preview", low priority)
 
 ## Not planned
