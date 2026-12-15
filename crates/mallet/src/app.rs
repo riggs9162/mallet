@@ -3905,6 +3905,13 @@ fn run(action: Action, editor: &mut Editor) {
     }
 }
 
+const ARROWS: [(egui::Key, DVec2); 4] = [
+    (egui::Key::ArrowLeft, DVec2::NEG_X),
+    (egui::Key::ArrowRight, DVec2::X),
+    (egui::Key::ArrowUp, DVec2::Y),
+    (egui::Key::ArrowDown, DVec2::NEG_Y),
+];
+
 /// Whether the arrow keys have something to move: the selection with the Selection tool,
 /// or the selected corners and edges with the Vertex tool.
 fn nudges(editor: &Editor) -> bool {
@@ -3924,28 +3931,44 @@ fn nudge(ui: &egui::Ui, view_index: usize, rect: Rect, editor: &mut Editor) {
     if !nudges(editor) || ui.ctx().wants_keyboard_input() {
         return;
     }
-    let snapped = editor.snap_to_grid;
-    let grid = editor.snap_step();
-    let (step, offset, clone) = ui.input(|input| {
-        let step = if input.modifiers.ctrl || !snapped { 1.0 } else { grid };
+    // A quick tap can release Shift before this frame. Use the modifiers on the
+    // arrow press itself, keeping simultaneous directions together as one nudge.
+    let arrows = ui.input(|input| {
+        input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if !modifiers.alt && ARROWS.iter().any(|(arrow, _)| arrow == key) => Some((*key, *modifiers)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    });
+    for presses in arrows.chunk_by(|a, b| a.1 == b.1) {
+        let modifiers = presses[0].1;
         let mut offset = DVec2::ZERO;
-        for (key, direction) in [
-            (egui::Key::ArrowLeft, DVec2::NEG_X),
-            (egui::Key::ArrowRight, DVec2::X),
-            (egui::Key::ArrowUp, DVec2::Y),
-            (egui::Key::ArrowDown, DVec2::NEG_Y),
-        ] {
-            if input.key_pressed(key) && !input.modifiers.alt {
+        for (key, direction) in ARROWS {
+            if presses.contains(&(key, modifiers)) {
                 offset += direction;
             }
         }
-        (step, offset, input.modifiers.shift)
-    });
-    if offset == DVec2::ZERO {
-        return;
+        if offset != DVec2::ZERO {
+            let step = if modifiers.ctrl || !editor.snap_to_grid {
+                1.0
+            } else {
+                editor.snap_step()
+            };
+            let offset = editor.views[view_index].axis.lift(offset * step);
+            nudge_by(editor, view_index, rect, offset, modifiers.shift);
+        }
     }
-    let axis = editor.views[view_index].axis;
-    let offset = axis.lift(offset * step);
+}
+
+fn nudge_by(editor: &mut Editor, view_index: usize, rect: Rect, offset: DVec3, clone: bool) {
     if editor.nudges_vertices() {
         editor.nudge_vertices(offset);
         return;
@@ -3991,12 +4014,7 @@ fn view_keys(ui: &egui::Ui, view_index: usize, editor: &mut Editor) {
             .map(|digit| digit as u32);
         let synced = input.modifiers.ctrl && input.raw_scroll_delta.y != 0.0;
         let mut pan = DVec2::ZERO;
-        for (key, direction) in [
-            (egui::Key::ArrowLeft, DVec2::NEG_X),
-            (egui::Key::ArrowRight, DVec2::X),
-            (egui::Key::ArrowUp, DVec2::Y),
-            (egui::Key::ArrowDown, DVec2::NEG_Y),
-        ] {
+        for (key, direction) in ARROWS {
             if plain && input.key_pressed(key) {
                 pan += direction;
             }
@@ -4124,6 +4142,84 @@ fn menu_toggle(ui: &mut egui::Ui, keymap: &KeyMap, text: &str, on: bool, action:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn press_arrow(editor: &mut Editor, view: usize, key: egui::Key, modifiers: Modifiers) {
+        // A quick tap can release Shift before egui draws the frame containing the press.
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        let _ = egui::Context::default().run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                view_keys(ui, view, editor);
+                nudge(ui, view, ui.max_rect(), editor);
+            });
+        });
+        editor.observe_selection();
+    }
+
+    #[test]
+    fn shift_arrow_nudges_a_separate_group_in_one_undo_step() {
+        use crate::scene::Owner;
+
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.grid = 16.0;
+        let block = editor.create_block(DVec3::ZERO, DVec3::splat(64.0)).unwrap();
+        let light = editor.create_entity("light", DVec3::splat(128.0), &[]).unwrap();
+        editor.select([Owner::Solid(block), Owner::Entity(light)], SelectMode::Replace);
+        editor.group_selection().unwrap();
+        editor.observe_selection();
+        let before = editor.document.as_ref().unwrap().vmf.clone();
+        let originals = editor.selection.clone();
+        let bounds = editor.scene.selection_bounds();
+
+        // Right in the front view moves along Y.
+        press_arrow(&mut editor, 1, egui::Key::ArrowRight, Modifiers::SHIFT);
+        let copies = editor.selection.clone();
+        assert_eq!(copies.len(), 2);
+        assert!(copies.is_disjoint(&originals));
+        assert_eq!(editor.scene.owners().len(), 4);
+        assert_eq!(editor.scene.selection_bounds().min, bounds.min + 16.0 * DVec3::Y);
+        assert_eq!(editor.scene.selection_bounds().max, bounds.max + 16.0 * DVec3::Y);
+        let vmf = &editor.document.as_ref().unwrap().vmf;
+        assert_eq!(vmf.solid_by_id(block), before.solid_by_id(block));
+        assert_eq!(vmf.entity_by_id(light), before.entity_by_id(light));
+        editor.select_picked([*copies.first().unwrap()], SelectMode::Replace);
+        assert_eq!(editor.selection, copies);
+
+        assert!(editor.undo().unwrap());
+        assert_eq!(editor.document.as_ref().unwrap().vmf, before);
+    }
+
+    #[test]
+    fn shift_arrow_uses_the_same_step_as_a_plain_nudge() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.grid = 16.0;
+        editor.create_block(DVec3::ZERO, DVec3::splat(64.0)).unwrap();
+        let original = editor.selection.clone();
+
+        press_arrow(&mut editor, 0, egui::Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(editor.selection, original);
+        assert_eq!(editor.scene.owners().len(), 1);
+        assert_eq!(editor.scene.selection_bounds().min, -16.0 * DVec3::X);
+
+        press_arrow(&mut editor, 2, egui::Key::ArrowUp, Modifiers::CTRL | Modifiers::SHIFT);
+        assert_eq!(editor.scene.owners().len(), 2);
+        assert_eq!(editor.scene.selection_bounds().min, DVec3::new(-16.0, 0.0, 1.0));
+
+        editor.snap_to_grid = false;
+        press_arrow(&mut editor, 0, egui::Key::ArrowDown, Modifiers::SHIFT);
+        assert_eq!(editor.scene.owners().len(), 3);
+        assert_eq!(editor.scene.selection_bounds().min, DVec3::new(-16.0, -1.0, 1.0));
+    }
 
     #[cfg(windows)]
     #[test]
