@@ -672,7 +672,7 @@ impl Editor {
     /// texture runs across them as if they were one face.
     ///
     /// Fit on a hotspot texture works as in Hammer++: each face gets the rectangle of the
-    /// texture that suits its size best, picked at random among equally good ones, so
+    /// texture that suits its shape and size best, picked at random among equally good ones, so
     /// pressing Fit again can give another result. `alternates` limits the choice to the
     /// rectangles marked as alternates, as holding Alt does in Hammer++.
     pub fn justify_faces(

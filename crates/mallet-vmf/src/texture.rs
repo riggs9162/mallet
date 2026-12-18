@@ -31,10 +31,22 @@ pub enum Justify {
 /// World units per texel that hotspot rectangles are matched at, Hammer's default scale.
 pub const HOTSPOT_SCALE: f64 = 0.25;
 
-/// How much two rectangles' fit to a face may differ, as the sum of the logarithms of
-/// their width and height ratios, and still count as equally good, so one is picked at
-/// random.
+/// How much the [`hotspot_error`] of two rectangles may differ while they still count as
+/// equally good, so one is picked at random.
 const HOTSPOT_TIE: f64 = 0.05;
+
+/// How much a rectangle's size counts against its shape in [`hotspot_error`]. Low enough
+/// that a rectangle of the face's proportions wins over one that has to be stretched.
+const HOTSPOT_SIZE_WEIGHT: f64 = 0.25;
+
+/// How badly a rectangle suits a face that is `across` times its width and `down` times
+/// its height; zero for a perfect match. Stretching one direction more than the other
+/// distorts the texture and counts in full, while scaling both alike counts by
+/// [`HOTSPOT_SIZE_WEIGHT`].
+fn hotspot_error(across: f64, down: f64) -> f64 {
+    let (across, down) = (across.ln(), down.ln());
+    (across - down).abs() + HOTSPOT_SIZE_WEIGHT * (across + down).abs()
+}
 
 /// One rectangle of a hotspot texture, in texels from the texture's top left corner, as
 /// a `.rect` file lists them.
@@ -395,8 +407,8 @@ impl Side {
         v.offset = wrap(v.offset, height);
     }
 
-    /// Hammer++'s hotspot fit: picks the rectangle whose size at [`HOTSPOT_SCALE`] best
-    /// matches the face `points`, turned a quarter turn if the rectangle allows it, and
+    /// Hammer++'s hotspot fit: picks the rectangle whose proportions, and then size at
+    /// [`HOTSPOT_SCALE`], best match the face `points`, turned a quarter turn if the rectangle allows it, and
     /// stretches the texture so the face covers exactly that rectangle. Equally good
     /// rectangles are chosen between with `random`, which also decides whether a
     /// reflectable rectangle is flipped. Rectangles marked `alt` are used only with
@@ -440,7 +452,7 @@ impl Side {
             let [texels_across, texels_down] = hotspot.size();
             let rect_width = texels_across * HOTSPOT_SCALE / stretch[0];
             let rect_height = texels_down * HOTSPOT_SCALE / stretch[1];
-            let error = |across: f64, down: f64| (across / rect_width).ln().abs() + (down / rect_height).ln().abs();
+            let error = |across: f64, down: f64| hotspot_error(across / rect_width, down / rect_height);
             candidates.push((error(width, height), *hotspot, false));
             if hotspot.rotate {
                 candidates.push((error(height, width), *hotspot, true));
@@ -680,6 +692,53 @@ side { "id" "6" "plane" "(128 0 0) (0 0 0) (0 0 32)" "material" "A" "uaxis" "[1 
             (spans[0] - 256.0).abs() < 1e-6 && (spans[1] - 512.0).abs() < 1e-6,
             "{spans:?}"
         );
+    }
+
+    #[test]
+    fn hotspot_prefers_the_rectangle_of_the_faces_proportions() {
+        let hotspots = [
+            [0.0, 0.0, 256.0, 512.0],
+            [256.0, 0.0, 512.0, 512.0],
+            [512.0, 0.0, 640.0, 512.0],
+            [640.0, 0.0, 768.0, 512.0],
+            [0.0, 512.0, 512.0, 1024.0],
+            [0.0, 0.0, 256.0, 128.0],
+            [512.0, 0.0, 640.0, 128.0],
+            [0.0, 128.0, 256.0, 512.0],
+            [512.0, 128.0, 640.0, 512.0],
+            [0.0, 512.0, 512.0, 640.0],
+        ]
+        .map(|[left, top, right, bottom]| Hotspot {
+            min: [left, top],
+            max: [right, bottom],
+            rotate: false,
+            reflect: false,
+            alt: false,
+        });
+        let doubled = TexelTransform::from_normalised([[2.0, 0.0], [0.0, 2.0]], [0.0, 0.0], [1024.0, 1024.0]);
+        let shown = |width: f64, height: f64, random: u64| {
+            let points = [
+                DVec3::new(0.0, 0.0, 32.0),
+                DVec3::new(width, 0.0, 32.0),
+                DVec3::new(width, height, 32.0),
+                DVec3::new(0.0, height, 32.0),
+            ];
+            let mut side = side_facing(DVec3::Z);
+            assert!(side.hotspot(&points, &hotspots, &doubled, false, random));
+            let [u, v] = [side.uaxis, side.vaxis].map(|axis| {
+                let (min, max) = extent(axis.axis, &points);
+                [min, max].map(|at| ((at / axis.scale + axis.offset) * 2.0).round())
+            });
+            [u[0], v[0], u[1], v[1]]
+        };
+        let narrow = [0, 1].map(|random| shown(32.0, 128.0, random));
+        assert_eq!(
+            narrow,
+            [[512.0, 0.0, 640.0, 512.0], [640.0, 0.0, 768.0, 512.0]],
+            "a narrow face gets the narrow rectangles, not a wider one squeezed onto it"
+        );
+        assert_eq!(shown(256.0, 64.0, 0), [0.0, 512.0, 512.0, 640.0], "a long face gets the long strip");
+        assert_eq!(shown(32.0, 64.0, 0), [0.0, 0.0, 256.0, 512.0], "an exact match still wins");
     }
 
     #[test]

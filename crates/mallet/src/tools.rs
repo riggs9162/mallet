@@ -999,7 +999,7 @@ fn editor_definitions() -> Value {
             "Change brush faces like Face Edit: material, scale, shift, rotation, lightmap scale (a \
              displacement never goes finer than the finest scale at which its lightmap fits in 125 luxels a \
              side, as in Hammer; the answer shows the scale it got), alignment to world or face, and justify (left, right, top, bottom, center, fit). Fit on a hotspot texture (one \
-             whose VMT names a .rect file with %rectanglemap) fits each face into its best matching rectangle, \
+             whose VMT names a .rect file with %rectanglemap) fits each face into the rectangle closest to its proportions, then size, \
              as in Hammer++. Applies to the given sides, the selected faces, or every face of the selected \
              brushes. Undoable.",
             json!({

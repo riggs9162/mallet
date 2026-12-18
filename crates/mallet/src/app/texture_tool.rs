@@ -599,7 +599,7 @@ fn justify_card(ui: &mut egui::Ui, editor: &mut Editor, state: &mut FaceEditStat
                     let pad = [
                         [
                             Some((Justify::Fit, "Fit", "Fit the texture once across the face. On a hotspot texture, \
-                                each face gets the rectangle that suits it best; press again for another pick, or hold \
+                                each face gets the rectangle that suits its shape best; press again for another pick, or hold \
                                 Alt for the alternate rectangles")),
                             Some((Justify::Top, icon::ARROW_UP, "Top")),
                             None,
