@@ -622,7 +622,8 @@ click ends the pick, and a face pick and a position pick never run together.
 (Quake's base axes, floors first), face axes that follow slopes, rotation about the face
 normal, and justify and fit, all on `u = point · axis / scale + offset`. Hotspot fit
 (`Side::hotspot`) reads `.rect` rectangles (`Hotspot::parse_rect_file`) and scores each one,
-and its quarter turn when allowed, against the face at 0.25 units per texel. With `a`
+and its quarter turn when allowed, against the face at 0.25 units per texel, whatever
+`$basetexturetransform` the material sets (it is only undone when the axes are set). With `a`
 and `b` the logarithms of the width and height ratios, the score is `|a - b| + 0.25 |a + b|`, so
 a rectangle of the face's proportions beats one of a nearer size that would be stretched; scores within 0.05 of the best tie and are picked between at
 random. `Materials::rectangle_file` finds the file through the VMT's `%rectanglemap`,

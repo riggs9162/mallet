@@ -776,7 +776,9 @@ proportions, and among those the one closest to its size, turned a quarter turn 
 rectangle allows it (`rotate`), and flipped at random
 where it allows that (`reflect`). Among equally good rectangles one is picked at random, so
 pressing Fit again gives another look. Hold Alt while pressing Fit to use only the rectangles
-marked `alt`.
+marked `alt`. Sizes are compared at the default texture scale, 0.25 units per pixel, so a
+128 x 128 pixel rectangle suits a 32 x 32 unit face whatever texture transform the material
+sets.
 
 The texture browser lists every material the game mounts, including the Counter-Strike:
 Source and Half-Life 2 content Garry's Mod ships built in (no `cfg/mount.cfg` entry or
