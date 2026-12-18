@@ -163,12 +163,6 @@ impl TexelTransform {
         let offset = std::array::from_fn(|row| -(matrix[row][0] * self.offset[0] + matrix[row][1] * self.offset[1]));
         Some(Self { matrix, offset })
     }
-
-    /// How many shown texels each texel of the face's axes becomes across and down: a
-    /// rectangle looks this many times smaller on a face than its texels say.
-    fn stretch(&self) -> [f64; 2] {
-        self.matrix.map(|[x, y]| x.hypot(y).max(1e-9))
-    }
 }
 
 /// The axes Hammer and the compilers pick for a face aligned to the world: the major axis
@@ -415,9 +409,10 @@ impl Side {
     /// `alternates`, and then they are the only ones used, unless the texture has none.
     /// Returns whether a rectangle was applied; faces with no area are left alone.
     ///
-    /// `transform` is the material's texture transform. Rectangles are matched at the
-    /// size the transform shows them at, and the axes are set so that, once the game
-    /// applies it, the face shows exactly the chosen rectangle.
+    /// `transform` is the material's texture transform. The axes are set so that, once the
+    /// game applies it, the face shows exactly the chosen rectangle. It does not affect
+    /// which rectangle is chosen: ported materials use it to bring every texture to the
+    /// same size in the editor, so it says nothing about the size a rectangle is meant for.
     pub fn hotspot(
         &mut self,
         points: &[DVec3],
@@ -442,16 +437,13 @@ impl Side {
         if width < 1e-3 || height < 1e-3 {
             return false;
         }
-        let (undo, stretch) = match transform.inverse() {
-            Some(undo) => (undo, transform.stretch()),
-            None => (TexelTransform::IDENTITY, [1.0, 1.0]),
-        };
+        let undo = transform.inverse().unwrap_or_default();
         let wanted_alt = alternates && hotspots.iter().any(|hotspot| hotspot.alt);
         let mut candidates: Vec<(f64, Hotspot, bool)> = Vec::new();
         for hotspot in hotspots.iter().filter(|hotspot| hotspot.alt == wanted_alt) {
             let [texels_across, texels_down] = hotspot.size();
-            let rect_width = texels_across * HOTSPOT_SCALE / stretch[0];
-            let rect_height = texels_down * HOTSPOT_SCALE / stretch[1];
+            let rect_width = texels_across * HOTSPOT_SCALE;
+            let rect_height = texels_down * HOTSPOT_SCALE;
             let error = |across: f64, down: f64| hotspot_error(across / rect_width, down / rect_height);
             candidates.push((error(width, height), *hotspot, false));
             if hotspot.rotate {
@@ -738,7 +730,19 @@ side { "id" "6" "plane" "(128 0 0) (0 0 0) (0 0 32)" "material" "A" "uaxis" "[1 
             "a narrow face gets the narrow rectangles, not a wider one squeezed onto it"
         );
         assert_eq!(shown(256.0, 64.0, 0), [0.0, 512.0, 512.0, 640.0], "a long face gets the long strip");
-        assert_eq!(shown(32.0, 64.0, 0), [0.0, 0.0, 256.0, 512.0], "an exact match still wins");
+        assert_eq!(shown(64.0, 128.0, 0), [0.0, 0.0, 256.0, 512.0], "an exact match still wins");
+        for size in [16.0, 32.0, 40.0, 48.0] {
+            assert_eq!(
+                shown(size, size, 0),
+                [512.0, 0.0, 640.0, 128.0],
+                "a {size} unit square gets the small square"
+            );
+        }
+        assert_eq!(
+            shown(128.0, 128.0, 0),
+            [0.0, 512.0, 512.0, 1024.0],
+            "a wall-sized square gets the large square"
+        );
     }
 
     #[test]
@@ -788,8 +792,8 @@ side { "id" "6" "plane" "(128 0 0) (0 0 0) (0 0 32)" "material" "A" "uaxis" "[1 
         assert!(side.hotspot(&points, &hotspots, &scaled, false, 0));
         let (u, v) = shown_corners(&scaled, &side);
         assert!(
-            near(u, [0.0, 1024.0]) && near(v, [1024.0, 1536.0]),
-            "a four times scale picks the rectangle that looks the face's size and shows it whole: {u:?} {v:?}"
+            near(u, [1024.0, 1536.0]) && near(v, [0.0, 256.0]),
+            "a four times scale does not change the pick, and the rectangle is shown whole: {u:?} {v:?}"
         );
 
         let (sin, cos) = 30f64.to_radians().sin_cos();
