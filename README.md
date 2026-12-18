@@ -771,8 +771,9 @@ and Replace Textures work as in Hammer.
 
 Hotspot textures work as in Hammer++. A hotspot texture is a trim sheet whose VMT names a
 `.rect` file of rectangles with `%rectanglemap`; the sheet says so under the current texture.
-Apply it, select the faces and press Fit: each face gets the rectangle that suits its size
-best, turned a quarter turn where the rectangle allows it (`rotate`), and flipped at random
+Apply it, select the faces and press Fit: each face gets the rectangle closest to its
+proportions, and among those the one closest to its size, turned a quarter turn where the
+rectangle allows it (`rotate`), and flipped at random
 where it allows that (`reflect`). Among equally good rectangles one is picked at random, so
 pressing Fit again gives another look. Hold Alt while pressing Fit to use only the rectangles
 marked `alt`.
