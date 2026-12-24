@@ -379,7 +379,7 @@ fn check(
     if has_unsafe_text(&connection) {
         issue(
             IssueKind::UnsafeText,
-            "A quotation mark in an output stops Hammer and the compilers reading the map".to_owned(),
+            "A quotation mark or line break in an output can stop Hammer and the compilers reading the map".to_owned(),
         );
     }
     match &pattern.kind {

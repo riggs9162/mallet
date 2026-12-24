@@ -738,18 +738,20 @@ impl MapNames {
     }
 
     /// The new name of each named entity in one copy, by its old name in lower case.
-    /// Names that stay the same are left out.
+    /// Names that stay the same are left out. The prefix and suffix are cleaned as entered
+    /// text is, see [`kv::clean_text`].
     fn renames(&mut self, entities: &[Entity], options: &PasteOptions) -> HashMap<String, String> {
         let mut renames = HashMap::new();
         if options.prefix.is_empty() && options.suffix.is_empty() && !options.unique_names {
             return renames;
         }
+        let (prefix, suffix) = (kv::clean_text(&options.prefix), kv::clean_text(&options.suffix));
         for name in entities.iter().filter_map(|entity| entity.get("targetname")) {
             let key = name.to_ascii_lowercase();
             if name.is_empty() || renames.contains_key(&key) {
                 continue;
             }
-            let mut renamed = format!("{}{name}{}", options.prefix, options.suffix);
+            let mut renamed = format!("{prefix}{name}{suffix}");
             if options.unique_names && self.taken.contains(&renamed.to_ascii_lowercase()) {
                 let stem = renamed.trim_end_matches(|c: char| c.is_ascii_digit()).to_owned();
                 renamed = (1..)

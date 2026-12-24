@@ -56,7 +56,8 @@ pub fn definitions() -> Vec<Value> {
             "set_entity_keys",
             "Set several keys on several entities as one undo step: on the entities with the given ids, or on \
              the selected entities when none are given. A key with a string value is set, added if missing; a \
-             key with null is removed. Returns how many keyvalues changed.",
+             key with null is removed. Line breaks and quotation marks in values become spaces and apostrophes, as \
+             with set_entity_key. Returns how many keyvalues changed.",
             json!({
                 "ids": { "type": "array", "items": { "type": "integer" }, "description": "Entity ids; default the selected entities." },
                 "keys": {

@@ -384,6 +384,23 @@ impl Entity {
         self.set_connections_as(connections, false);
     }
 
+    /// The entity's keys, in file order.
+    pub fn keys(&self) -> impl Iterator<Item = &Pair> {
+        self.items.iter().filter_map(|item| match item {
+            EntityItem::Key(pair) => Some(pair),
+            _ => None,
+        })
+    }
+
+    /// Whether an output, as it stands in the map file, holds text the file cannot carry.
+    pub fn has_unsafe_connections(&self) -> bool {
+        self.items
+            .iter()
+            .filter_map(connections_block)
+            .flat_map(Block::pairs)
+            .any(|pair| mallet_kv::is_unsafe_text(&pair.key) || mallet_kv::is_unsafe_text(&pair.value))
+    }
+
     /// Whether the entity's outputs are written with the escape character newer Hammers
     /// put between their fields.
     pub fn connections_escaped(&self) -> bool {
@@ -477,6 +494,20 @@ impl Connection {
             delay: field(3 + extra).trim().parse().unwrap_or(0.0),
             refires: field(4 + extra).trim().parse().unwrap_or(-1),
         })
+    }
+
+    /// The connection with every field as the map file can carry it. See
+    /// [`mallet_kv::clean_text`].
+    pub fn cleaned(&self) -> Self {
+        let clean = |field: &str| mallet_kv::clean_text(field).into_owned();
+        Self {
+            output: clean(&self.output),
+            target: clean(&self.target),
+            input: clean(&self.input),
+            parameter: clean(&self.parameter),
+            delay: self.delay,
+            refires: self.refires,
+        }
     }
 
     /// Whether a field holds a comma, so the fields cannot be separated by commas.

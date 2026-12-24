@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use mallet_content::EntityClass;
 use mallet_vmf::edit::Edit;
+use mallet_vmf::kv::clean_text;
 use mallet_vmf::{Connection, Entity};
 
 use crate::editor::Editor;
@@ -61,6 +62,7 @@ impl Editor {
     /// Sets a key on several entities as one undoable step. Entities that already have
     /// the value are left alone.
     pub fn set_key_on(&mut self, ids: &[u32], key: &str, value: &str) -> Result<(), String> {
+        let (key, value) = (&*clean_text(key), &*clean_text(value));
         let edits: Vec<Edit> = ids
             .iter()
             .filter(|id| self.entity(**id).and_then(|entity| entity.get(key)) != Some(value))
@@ -82,11 +84,11 @@ impl Editor {
         for id in ids {
             let entity = self.entity(*id).ok_or_else(|| format!("no entity has id {id}"))?;
             for (key, value) in keys {
-                match value {
-                    Some(value) if entity.get(key) != Some(value.as_str()) => edits.push(Edit::SetKey {
+                match value.as_deref().map(clean_text) {
+                    Some(value) if entity.get(&clean_text(key)) != Some(&*value) => edits.push(Edit::SetKey {
                         entity: *id,
-                        key: key.clone(),
-                        value: value.clone(),
+                        key: clean_text(key).into_owned(),
+                        value: value.into_owned(),
                     }),
                     None if entity.get(key).is_some() => edits.push(Edit::RemoveKey {
                         entity: *id,
@@ -213,6 +215,7 @@ impl Editor {
 
     /// Replaces an entity's outputs as one undoable step.
     pub fn set_outputs(&mut self, id: u32, connections: Vec<Connection>) -> Result<(), String> {
+        let connections: Vec<Connection> = connections.iter().map(Connection::cleaned).collect();
         if self
             .entity(id)
             .ok_or_else(|| format!("no entity has id {id}"))?
@@ -330,4 +333,100 @@ pub fn spawnflags(entity: &Entity) -> u32 {
         .get("spawnflags")
         .and_then(|flags| flags.trim().parse().ok())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::DVec3;
+    use serde_json::json;
+
+    use super::*;
+    use crate::tools::run;
+    use crate::tools::test_game::json_of;
+
+    /// Checks that every line of the saved map ends as the compilers expect: a quoted
+    /// string never runs on to the next line.
+    fn saved(editor: &Editor) -> String {
+        let text = editor.document.as_ref().unwrap().vmf.to_text();
+        for line in text.split("\r\n") {
+            assert!(!line.contains(['\r', '\n']), "{line:?}");
+            assert_eq!(line.matches('"').count() % 2, 0, "{line:?}");
+        }
+        text
+    }
+
+    #[test]
+    fn entered_line_breaks_and_quotes_stay_out_of_the_map() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let keys = [("fogcolor2\n".to_owned(), "1 2 3\r\n".to_owned())];
+        let sky = editor.create_entity("sky_camera\n", DVec3::ZERO, &keys).unwrap();
+        editor.set_key_on(&[sky], "fogcolor", "79 67 57\n").unwrap();
+        let steps = |editor: &Editor| editor.document.as_ref().unwrap().history.undo_steps();
+        let before = steps(&editor);
+        editor.set_key_on(&[sky], "fogcolor", "79 67 57\n").unwrap();
+        assert_eq!(steps(&editor), before, "the entity has the value already");
+
+        let relay = editor.create_entity("logic_relay", DVec3::ZERO, &[]).unwrap();
+        let calls = [
+            ("set_entity_key", json!({ "id": sky, "key": "fogdir", "value": "1 0 0\n" })),
+            ("set_entity_keys", json!({ "ids": [sky], "keys": { "targetname": "the \"sky\"\r\n" } })),
+            ("set_entity_key", json!({ "id": relay, "key": "message", "value": "one\\ntwo" })),
+            (
+                "set_entity_outputs",
+                json!({ "id": relay, "outputs": [
+                    { "output": "OnTrigger\n", "target": "sky\n", "input": "AddOutput", "parameter": "message \"a\nb\"\n" }
+                ] }),
+            ),
+            (
+                "add_entity_outputs",
+                json!({ "id": relay, "outputs": [{ "output": "OnSpawn", "target": "sky", "input": "Kill\r\n" }] }),
+            ),
+        ];
+        for (tool, args) in calls {
+            assert!(!run(&mut editor, tool, &args).is_error, "{tool}");
+        }
+        let text = saved(&editor);
+        for line in [
+            "\t\"classname\" \"sky_camera\"\r\n",
+            "\t\"fogcolor\" \"79 67 57\"\r\n",
+            "\t\"fogcolor2\" \"1 2 3\"\r\n",
+            "\t\"fogdir\" \"1 0 0\"\r\n",
+            "\t\"targetname\" \"the 'sky'\"\r\n",
+            "\t\"message\" \"one\\ntwo\"\r\n",
+            "\t\t\"OnTrigger\" \"sky,AddOutput,message 'a b',0,-1\"\r\n",
+            "\t\t\"OnSpawn\" \"sky,Kill,,0,-1\"\r\n",
+        ] {
+            assert!(text.contains(line), "{line:?} is not in {text}");
+        }
+    }
+
+    #[test]
+    fn names_given_while_pasting_and_tying_are_cleaned() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let keys = [("targetname".to_owned(), "lamp".to_owned())];
+        let light = editor.create_entity("light", DVec3::ZERO, &keys).unwrap();
+        assert!(!run(&mut editor, "select", &json!({ "entities": [light] })).is_error);
+        assert!(!run(&mut editor, "copy_selection", &json!({})).is_error);
+        let paste = run(&mut editor, "paste", &json!({ "prefix": "a\n", "suffix": "\"b\"\r\n" }));
+        json_of(&paste);
+        assert!(editor.targetnames().contains(&"alamp'b'".to_owned()), "{:?}", editor.targetnames());
+
+        let block = json!({ "min": [0, 0, 0], "max": [64, 64, 64] });
+        assert!(!run(&mut editor, "create_block", &block).is_error);
+        assert!(!run(&mut editor, "tie_to_entity", &json!({ "classname": "func_\"detail\"" })).is_error);
+        let document = editor.document.as_ref().unwrap();
+        assert!(document.vmf.entities().any(|entity| entity.classname() == "func_'detail'"));
+    }
+
+    #[test]
+    fn a_map_opened_with_a_line_break_in_a_value_is_saved_without_it() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let map = "world { \"id\" \"1\" \"classname\" \"worldspawn\" }\n\
+                   hidden { entity { \"id\" \"2\" \"classname\" \"sky_camera\" \"fogcolor\" \"79 67 57\n\" } }";
+        editor.document.as_mut().unwrap().vmf = mallet_vmf::Vmf::parse(map).unwrap();
+        assert!(saved(&editor).contains("\"fogcolor\" \"79 67 57\"\r\n"));
+    }
 }

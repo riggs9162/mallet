@@ -4,6 +4,7 @@
 //! such as an MCP server, is expressed as an [`Edit`]. Applying an edit returns its inverse,
 //! which is what makes undo and redo work the same way for every caller.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
@@ -11,7 +12,8 @@ use std::fmt;
 use glam::{DMat4, DVec3};
 
 use crate::geometry::Bounds;
-use crate::kv::{Block, Item};
+use crate::io::has_unsafe_text;
+use crate::kv::{clean_text, is_unsafe_text, Block, Item, Pair};
 use crate::transform::{self, TextureLock};
 use crate::{Connection, Entity, EntityItem, Solid, SolidItem, TopLevel, Vmf, WORLD_CLASS};
 
@@ -36,6 +38,14 @@ pub enum Edit {
         entity: u32,
         /// Key name.
         key: String,
+    },
+    /// Replaces all keys of the entity with the given id, names and values alike. The new
+    /// keys take the places of the old ones, in order.
+    ReplaceKeys {
+        /// Target entity id.
+        entity: u32,
+        /// The new keys, in file order.
+        keys: Vec<Pair>,
     },
     /// Replaces all outputs of the entity with the given id.
     SetConnections {
@@ -254,6 +264,29 @@ fn reclasses_world(vmf: &Vmf, entity: u32, key: &str, value: Option<&str>) -> bo
         && vmf.world().is_some_and(|world| world.id() == Some(entity))
 }
 
+/// Puts `keys` where the entity's keys stand, in order, and returns the old keys. Places
+/// left over go, and keys left over follow the last one placed.
+fn replace_keys(entity: &mut Entity, keys: &[Pair]) -> Vec<Pair> {
+    let mut old = Vec::new();
+    let mut new = keys.iter().cloned();
+    let mut items = Vec::with_capacity(entity.items.len());
+    let mut last = 0;
+    for item in std::mem::take(&mut entity.items) {
+        let EntityItem::Key(pair) = item else {
+            items.push(item);
+            continue;
+        };
+        old.push(pair);
+        if let Some(pair) = new.next() {
+            items.push(EntityItem::Key(pair));
+            last = items.len();
+        }
+    }
+    items.splice(last..last, new.map(EntityItem::Key));
+    entity.items = items;
+    old
+}
+
 /// The brushes and entities an edit changes where they stand, by id.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Touched {
@@ -292,6 +325,12 @@ impl Edit {
                 touched.wiring |= ["classname", "targetname", "id"]
                     .iter()
                     .any(|read| key.eq_ignore_ascii_case(read));
+                true
+            }
+            Self::ReplaceKeys { entity, .. } => {
+                touched.entities.insert(*entity);
+                touched.grouping = true;
+                touched.wiring = true;
                 true
             }
             Self::SetConnections { entity, .. } => {
@@ -357,6 +396,35 @@ impl Edit {
         }
     }
 
+    /// The edit with the keys, values and outputs it sets as a map file can carry them. See
+    /// [`mallet_kv::clean_text`]. Meant for edits made from entered text: undoing an edit
+    /// must bring back exactly what the map held.
+    pub fn cleaned(&self) -> Cow<'_, Self> {
+        match self {
+            Self::SetKey { entity, key, value } if is_unsafe_text(key) || is_unsafe_text(value) => {
+                Cow::Owned(Self::SetKey {
+                    entity: *entity,
+                    key: clean_text(key).into_owned(),
+                    value: clean_text(value).into_owned(),
+                })
+            }
+            Self::SetConnections { entity, connections } if connections.iter().any(has_unsafe_text) => {
+                Cow::Owned(Self::SetConnections {
+                    entity: *entity,
+                    connections: connections.iter().map(Connection::cleaned).collect(),
+                })
+            }
+            Self::Batch(edits) => {
+                let cleaned: Vec<Cow<'_, Self>> = edits.iter().map(Self::cleaned).collect();
+                if cleaned.iter().all(|edit| matches!(edit, Cow::Borrowed(_))) {
+                    return Cow::Borrowed(self);
+                }
+                Cow::Owned(Self::Batch(cleaned.into_iter().map(Cow::into_owned).collect()))
+            }
+            _ => Cow::Borrowed(self),
+        }
+    }
+
     /// Applies the edit and returns the edit that undoes it.
     ///
     /// An edit that fails changes nothing: a batch that fails part-way is rolled back
@@ -395,6 +463,16 @@ impl Edit {
                     entity: *entity,
                     key: key.clone(),
                     value: old,
+                })
+            }
+            Self::ReplaceKeys { entity, keys } => {
+                let class = keys.iter().find(|pair| pair.key.eq_ignore_ascii_case("classname"));
+                if reclasses_world(vmf, *entity, "classname", class.map(|pair| pair.value.as_str())) {
+                    return Err(EditError::CannotReclassWorld);
+                }
+                Ok(Self::ReplaceKeys {
+                    entity: *entity,
+                    keys: replace_keys(entity_mut(vmf, *entity)?, keys),
                 })
             }
             Self::SetConnections { entity, connections } => {
@@ -1109,6 +1187,56 @@ entity { "id" "3" "classname" "info_target" }
 
     fn entity(vmf: &Vmf, id: u32) -> &Entity {
         vmf.entities().find(|entity| entity.id() == Some(id)).unwrap()
+    }
+
+    fn line(entity: u32, key: &str, value: &str) -> Edit {
+        Edit::SetKey {
+            entity,
+            key: key.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+
+    #[test]
+    fn cleaned_edits_set_text_a_map_file_can_hold() {
+        let say = |parameter: &str| Connection {
+            output: "OnTrigger".to_owned(),
+            target: "text".to_owned(),
+            input: "SetText".to_owned(),
+            parameter: parameter.to_owned(),
+            delay: 0.0,
+            refires: -1,
+        };
+        let outputs = |parameter: &str| Edit::SetConnections {
+            entity: 2,
+            connections: vec![say(parameter)],
+        };
+        let entered = Edit::Batch(vec![line(3, "fogcolor\n", "79 67 57\r\n"), outputs("\"Go\"\n")]);
+        let expected = Edit::Batch(vec![line(3, "fogcolor", "79 67 57"), outputs("'Go'")]);
+        assert_eq!(*entered.cleaned(), expected);
+        let kept = line(3, "message", "one\\ntwo ");
+        assert!(matches!(kept.cleaned(), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn replaced_keys_keep_their_places_and_undo_exactly() {
+        let map = "world { \"id\" \"1\" \"classname\" \"worldspawn\" }\n\
+                   entity { \"id\" \"2\" editor { } \"message\" \"a\nb\" \"message\" \"c\n\" }";
+        let mut vmf = Vmf::parse(map).unwrap();
+        let original = vmf.clone();
+        let mut history = History::default();
+        let keys = |values: &[&str]| -> Vec<Pair> { values.iter().map(|value| Pair::new("message", *value)).collect() };
+        let mut new = vec![Pair::new("id", "2")];
+        new.extend(keys(&["a b", "c"]));
+        let edit = Edit::ReplaceKeys { entity: 2, keys: new.clone() };
+        history.apply(&mut vmf, &edit).unwrap();
+        assert_eq!(entity(&vmf, 2).keys().cloned().collect::<Vec<_>>(), new);
+        assert!(matches!(entity(&vmf, 2).items[1], EntityItem::Other(_)));
+        history.undo(&mut vmf).unwrap();
+        assert_eq!(vmf.items, original.items);
+
+        let world = Edit::ReplaceKeys { entity: 1, keys: vec![Pair::new("id", "1"), Pair::new("classname", "light")] };
+        assert_eq!(history.apply(&mut vmf, &world), Err(EditError::CannotReclassWorld));
     }
 
     #[test]

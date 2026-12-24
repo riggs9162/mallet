@@ -14,6 +14,7 @@ use glam::{DVec2, DVec3};
 use mallet_vmf::build::box_solid;
 use mallet_vmf::edit::{Edit, Touched};
 use mallet_vmf::geometry::Bounds;
+use mallet_vmf::kv::clean_text;
 use mallet_vmf::overlay::DECAL_CLASS;
 use mallet_vmf::sides::{CopiedSides, OtherFaces};
 use mallet_vmf::transform::TextureLock;
@@ -1168,8 +1169,11 @@ impl Editor {
         self.document.as_ref().is_some_and(|document| document.path.is_none())
     }
 
-    /// Applies an edit through the undo history and refreshes the viewports.
+    /// Applies an edit through the undo history and refreshes the viewports. Keys, values
+    /// and outputs are set as a map file can carry them (see [`Edit::cleaned`]), so pasted
+    /// text or text from an automation client never breaks the saved map.
     pub fn apply_edit(&mut self, edit: &Edit) -> Result<(), String> {
+        let edit = &*edit.cleaned();
         let document = self.document.as_mut().ok_or("no map is open")?;
         document
             .history
@@ -1181,8 +1185,10 @@ impl Editor {
     }
 
     /// Applies an edit that continues the previous one when both have the same `group`,
-    /// as each step of a drag does, so the whole drag undoes at once.
+    /// as each step of a drag does, so the whole drag undoes at once. Text is cleaned as in
+    /// [`Editor::apply_edit`].
     pub fn apply_edit_grouped(&mut self, edit: &Edit, group: u64) -> Result<(), String> {
+        let edit = &*edit.cleaned();
         let document = self.document.as_mut().ok_or("no map is open")?;
         document
             .history
@@ -2148,7 +2154,7 @@ impl Editor {
     /// Creates a point entity at `origin` with an id, the class, its FGD defaults (or zero
     /// angles without game data) and any extra keys, and selects it. Undoable. Returns the new entity's id.
     pub fn create_entity(&mut self, classname: &str, origin: DVec3, keys: &[(String, String)]) -> Result<u32, String> {
-        let classname = classname.trim();
+        let classname = &*clean_text(classname.trim());
         if classname.is_empty() {
             return Err("choose an entity class first".to_owned());
         }
@@ -2162,7 +2168,7 @@ impl Editor {
         }
         entity.set("origin", format_vec3(origin));
         for (key, value) in keys {
-            entity.set(key, value.clone());
+            entity.set(&clean_text(key), clean_text(value));
         }
         self.apply_edit(&Edit::AddEntity { index: None, entity })?;
         self.overlay.entity = None;

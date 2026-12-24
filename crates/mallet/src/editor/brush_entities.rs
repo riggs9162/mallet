@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use mallet_content::ClassKind;
 use mallet_vmf::edit::Edit;
+use mallet_vmf::kv::clean_text;
 use mallet_vmf::{Entity, EntityItem, IdAllocator, Solid};
 
 use super::{find_entity, Editor, SelectMode};
@@ -87,7 +88,7 @@ impl Editor {
     fn brush_entity(&self, id: u32, classname: &str, solids: &[Solid]) -> Entity {
         let mut entity = Entity::default();
         entity.set("id", id.to_string());
-        entity.set("classname", classname);
+        entity.set("classname", clean_text(classname));
         if self
             .entity_class(classname)
             .is_some_and(|class| class.kind == ClassKind::Solid)

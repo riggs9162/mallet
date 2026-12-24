@@ -104,12 +104,13 @@ impl TargetPattern {
     }
 }
 
-/// Whether a field of an output holds a character the map file cannot carry: a quotation
-/// mark ends the text early, which stops Hammer and the compilers reading the map.
+/// Whether a field of an output holds a character the map file cannot carry, such as a
+/// quotation mark, which ends the text early, or a line break. Either stops Hammer and the
+/// compilers reading the map.
 pub fn has_unsafe_text(connection: &Connection) -> bool {
     [&connection.output, &connection.target, &connection.input, &connection.parameter]
         .iter()
-        .any(|field| field.contains('"'))
+        .any(|field| mallet_kv::is_unsafe_text(field))
 }
 
 /// The parts of an `AddOutput` parameter, `output target:input:parameter:delay:refires`,

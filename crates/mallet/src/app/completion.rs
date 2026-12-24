@@ -65,6 +65,8 @@ struct ListState {
 /// is only called while the field has the focus, so fields that are not being typed in
 /// cost nothing.
 ///
+/// Pasted text goes in as one line a map file can hold: see [`pasted_line`].
+///
 /// Returns the field's response and the suggestion taken this frame, if any. A taken
 /// suggestion is already written into `text`, and the field gives up the focus, so a
 /// caller that applies on lost focus should apply the taken name and not apply again.
@@ -78,6 +80,15 @@ pub(super) fn completing_text_edit(
     let state_id = id.with("completion");
     let mut state: ListState = ui.data(|data| data.get_temp(state_id)).unwrap_or_default();
     let focused = ui.memory(|memory| memory.has_focus(id));
+    if focused {
+        ui.input_mut(|input| {
+            for event in &mut input.events {
+                if let egui::Event::Paste(pasted) = event {
+                    *pasted = pasted_line(pasted);
+                }
+            }
+        });
+    }
     let suggestions = if focused { suggestions() } else { Vec::new() };
     let suggestions = suggestions.as_slice();
     let mut taken = pressed_row(ui, &state);
@@ -134,6 +145,13 @@ pub(super) fn completing_text_edit(
     }
     ui.data_mut(|data| data.insert_temp(state_id, state));
     (response, taken)
+}
+
+/// Pasted text as a single-line field takes it: without the characters a map file cannot
+/// hold, such as the line break that comes along with a copied line, and without
+/// whitespace at the end. A field would otherwise keep the line break where nobody sees it.
+fn pasted_line(text: &str) -> String {
+    mallet_vmf::kv::clean_text(text).trim_end().to_owned()
 }
 
 /// The name of the row the pointer was pressed on this frame, read from where the rows
@@ -257,5 +275,42 @@ fn suggestion_row(ui: &mut egui::Ui, suggestion: &Suggestion, highlighted: bool)
         response
     } else {
         response.on_hover_text(&suggestion.note)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One frame of a window with nothing but a completing field in it.
+    fn frame(ctx: &egui::Context, text: &mut String, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            events,
+            ..egui::RawInput::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let id = egui::Id::new("field");
+                completing_text_edit(ui, id, text, Vec::new, |edit| edit);
+                ui.memory_mut(|memory| memory.request_focus(id));
+            });
+        });
+    }
+
+    #[test]
+    fn pasting_a_copied_line_leaves_its_line_break_out() {
+        for (pasted, expected) in [
+            ("79 67 57\n", "79 67 57"),
+            ("79 67 57 \r\n", "79 67 57"),
+            ("79 67 57  ", "79 67 57"),
+            ("one\ntwo", "one two"),
+            ("one\\ntwo", "one\\ntwo"),
+        ] {
+            let ctx = egui::Context::default();
+            let mut text = String::new();
+            frame(&ctx, &mut text, Vec::new());
+            frame(&ctx, &mut text, vec![egui::Event::Paste(pasted.to_owned())]);
+            assert_eq!(text, expected, "{pasted:?}");
+        }
     }
 }
