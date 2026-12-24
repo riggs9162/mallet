@@ -557,6 +557,10 @@ struct StaticFaces {
     generation: u64,
     opaque: FaceMesh,
     translucent: Vec<TranslucentFace>,
+    /// Which of [`Self::translucent`] each chunk holds, so a frame leaves out the faces
+    /// of chunks that are out of view without looking at each face, and those of hidden
+    /// chunks that lie inside the chunk's box.
+    translucent_cells: Vec<TranslucentCell>,
     /// Every face of [`Self::translucent`] in one vertex buffer, each at its
     /// [`TranslucentFace::uploaded`] range. A map's blended displacements put hundreds of
     /// thousands of vertices here, far too many to copy into a new buffer every frame.
@@ -760,6 +764,10 @@ enum TranslucentDraw {
     /// A run of the map's own faces that share a texture, as a range of
     /// [`StaticFaces::translucent_buffer`].
     Uploaded(String, Range<u32>),
+    /// A run of the map's own small faces that share a texture, as a range of
+    /// [`Translucent::indices`]. The faces follow each other in the drawing order but
+    /// lie anywhere in the buffer, which is why they are drawn through a list.
+    Listed(String, Range<u32>),
     /// The see-through meshes of one prop: its model, and its place in the frame's
     /// instance buffer.
     Prop(String, u32),
@@ -769,7 +777,63 @@ enum TranslucentDraw {
 struct Translucent {
     /// The faces' vertices, when any face is in view.
     faces: Option<wgpu::Buffer>,
+    /// The vertices of the map's own small faces in view, in drawing order, as their
+    /// numbers in [`StaticFaces::translucent_buffer`].
+    indices: Option<wgpu::Buffer>,
     draws: Vec<TranslucentDraw>,
+}
+
+/// The most vertices a see-through face of the map can have to be drawn through the
+/// frame's list, where faces of one texture that follow each other become one draw: a
+/// street's cables, clip brushes and decals are thousands of such faces. A larger one,
+/// such as a blended displacement, is drawn straight from the buffer, so its vertices
+/// are not listed again every frame.
+const LISTED_FACE_VERTICES: usize = 96;
+
+/// The see-through faces of one chunk of the map, as a run of
+/// [`StaticFaces::translucent`].
+struct TranslucentCell {
+    cell: [i32; 3],
+    /// The box around the faces themselves. It can reach outside the chunk's own box,
+    /// which is the box around the meshes: an overlay's picture spreads over the wall
+    /// beyond the mesh it belongs to.
+    min: Vec3,
+    max: Vec3,
+    faces: Range<usize>,
+    /// Whether each face lies inside the box occlusion culling asks about for the
+    /// chunk. Only those are hidden when the chunk is.
+    enclosed: Vec<bool>,
+}
+
+/// How much of the margin occlusion culling grows a chunk's box by a see-through face may
+/// use and still count as inside the box that was asked about.
+const ENCLOSED_MARGIN: f32 = occlusion::MARGIN - 0.5;
+
+/// The see-through faces of `cells` in one list, chunk after chunk, and where each
+/// chunk's are in it.
+fn gather_translucent(cells: &HashMap<[i32; 3], CellFaces>) -> (Vec<TranslucentFace>, Vec<TranslucentCell>) {
+    let mut faces = Vec::new();
+    let mut runs = Vec::new();
+    for (cell, held) in cells.iter().filter(|(_, held)| !held.translucent.is_empty()) {
+        let start = faces.len();
+        faces.extend(held.translucent.iter().cloned());
+        let (low, high) = (held.min - ENCLOSED_MARGIN, held.max + ENCLOSED_MARGIN);
+        let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+        let mut enclosed = Vec::with_capacity(held.translucent.len());
+        for face in &held.translucent {
+            min = min.min(face.min);
+            max = max.max(face.max);
+            enclosed.push(face.min.cmpge(low).all() && face.max.cmple(high).all());
+        }
+        runs.push(TranslucentCell {
+            cell: *cell,
+            min,
+            max,
+            faces: start..faces.len(),
+            enclosed,
+        });
+    }
+    (faces, runs)
 }
 
 /// Lines in vertex buffers. A map with many instances or props can have more line
@@ -1942,12 +2006,27 @@ impl Renderer3D {
             sprites::FrameSprites::default()
         };
         self.animating[slot] = game_sprites.animated || self.materials_animating;
+        let occluded_chunks = self.occluded_chunks(&planes, occlusion_frame.as_mut(), &mut stats);
         let translucent = match (&self.faces, textured) {
             (Some(faces), true) => {
                 // A selected brush's cached faces give way to its tinted copy, except in a
                 // clone drag, which leaves the original where it is.
                 let keep_originals = overlay.transform.is_some() && overlay.cloning;
-                let unselected = faces.translucent.iter().filter(|face| {
+                let dragged = self.drag_faces.as_ref().map(|drag| &drag.cells);
+                let in_view = faces
+                    .translucent_cells
+                    .iter()
+                    .filter(|cell| box_visible(&planes, cell.min, cell.max))
+                    .flat_map(|cell| {
+                        let hidden = occluded_chunks.contains(&cell.cell)
+                            && !dragged.is_some_and(|cells| cells.contains(&cell.cell));
+                        faces.translucent[cell.faces.clone()]
+                            .iter()
+                            .zip(&cell.enclosed)
+                            .filter(move |(_, enclosed)| !(hidden && **enclosed))
+                            .map(|(face, _)| face)
+                    });
+                let unselected = in_view.filter(|face| {
                     keep_originals
                         || !selection.is_some_and(|selection| {
                             face.owner.is_some_and(|owner| selection.owners.contains(&owner))
@@ -2046,7 +2125,6 @@ impl Renderer3D {
                 }
             }
         }
-        let occluded_chunks = self.occluded_chunks(&planes, occlusion_frame.as_mut(), &mut stats);
         {
             let mut pass = if skybox_drawn.is_some() {
                 over_skybox_pass(&mut encoder, target)
@@ -2408,10 +2486,20 @@ impl Renderer3D {
         }
         visible.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut vertices = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
         let mut draws: Vec<TranslucentDraw> = Vec::new();
         for (_, item) in visible {
             match item {
                 SortedItem::Face(face) => match &face.uploaded {
+                    Some(at) if at.len() <= LISTED_FACE_VERTICES => {
+                        let start = indices.len() as u32;
+                        indices.extend(at.clone());
+                        let end = indices.len() as u32;
+                        match draws.last_mut() {
+                            Some(TranslucentDraw::Listed(key, range)) if *key == face.key => range.end = end,
+                            _ => draws.push(TranslucentDraw::Listed(face.key.clone(), start..end)),
+                        }
+                    }
                     Some(at) => match draws.last_mut() {
                         Some(TranslucentDraw::Uploaded(key, range)) if *key == face.key && range.end == at.start => {
                             range.end = at.end;
@@ -2438,7 +2526,14 @@ impl Renderer3D {
                 usage: wgpu::BufferUsages::VERTEX,
             })
         });
-        Some(Translucent { faces, draws })
+        let indices = (!indices.is_empty()).then(|| {
+            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mallet translucent face list"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: wgpu::BufferUsages::INDEX,
+            })
+        });
+        Some(Translucent { faces, indices, draws })
     }
 
     /// Draws everything see-through in view in the order [`Self::sorted_translucent`]
@@ -2464,17 +2559,24 @@ impl Renderer3D {
         }
         let uploaded = self.faces.as_ref().and_then(|faces| faces.translucent_buffer.as_ref());
         let mut drawing = None;
+        let mut listing = false;
         for draw in &translucent.draws {
             match draw {
-                TranslucentDraw::Faces(key, range) | TranslucentDraw::Uploaded(key, range) => {
+                TranslucentDraw::Faces(key, range)
+                | TranslucentDraw::Uploaded(key, range)
+                | TranslucentDraw::Listed(key, range) => {
                     let (source, buffer) = match draw {
                         TranslucentDraw::Faces(..) => (Source::Frame, translucent.faces.as_ref()),
                         _ => (Source::Uploaded, uploaded),
                     };
+                    let list = match draw {
+                        TranslucentDraw::Listed(..) => translucent.indices.as_ref(),
+                        _ => None,
+                    };
                     let Some(buffer) = buffer else {
                         continue;
                     };
-                    if hidden(key) {
+                    if hidden(key) || (list.is_none() && matches!(draw, TranslucentDraw::Listed(..))) {
                         continue;
                     }
                     if drawing != Some(source) {
@@ -2486,7 +2588,16 @@ impl Renderer3D {
                     }
                     stats.triangles_drawn += range.len() / 3;
                     pass.set_bind_group(1, &self.texture_for(key).bind_group, &[]);
-                    pass.draw(range.clone(), 0..1);
+                    match list {
+                        Some(list) => {
+                            if !listing {
+                                pass.set_index_buffer(list.slice(..), wgpu::IndexFormat::Uint32);
+                                listing = true;
+                            }
+                            pass.draw_indexed(range.clone(), 0, 0..1);
+                        }
+                        None => pass.draw(range.clone(), 0..1),
+                    }
                 }
                 TranslucentDraw::Prop(key, instance) => {
                     let (Some(instances), Some(Some(model))) = (instances, self.gpu_models.get(key)) else {
@@ -2499,6 +2610,7 @@ impl Renderer3D {
                     }
                     pass.set_vertex_buffer(0, model.vertices.slice(..));
                     pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    listing = false;
                     for (material, range) in &model.meshes {
                         let texture = self.texture_for(material);
                         if !texture.alpha.see_through() || hidden(material) {
@@ -3389,15 +3501,13 @@ impl Renderer3D {
         }
         let cells = self.cell_faces(scene.meshes.iter(), None, 0.0, true);
         let opaque = self.upload_cells(&cells);
-        let mut translucent: Vec<TranslucentFace> = cells
-            .values()
-            .flat_map(|cell| cell.translucent.iter().cloned())
-            .collect();
+        let (mut translucent, translucent_cells) = gather_translucent(&cells);
         let translucent_buffer = self.upload_translucent(&mut translucent);
         self.faces = Some(StaticFaces {
             generation: scene.geometry_generation,
             opaque,
             translucent,
+            translucent_cells,
             translucent_buffer,
             cells,
         });
@@ -3441,11 +3551,7 @@ impl Renderer3D {
         if !translucent_changed {
             return;
         }
-        faces.translucent = faces
-            .cells
-            .values()
-            .flat_map(|cell| cell.translucent.iter().cloned())
-            .collect();
+        (faces.translucent, faces.translucent_cells) = gather_translucent(&faces.cells);
         faces.translucent_buffer = self.upload_translucent(&mut faces.translucent);
     }
 

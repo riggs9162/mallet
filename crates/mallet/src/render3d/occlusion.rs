@@ -30,7 +30,7 @@ const CELL: f32 = 256.0;
 const CELLS_PER_CHUNK: i32 = 4;
 /// How far a box is grown past what it holds before it is asked about, so a face lying
 /// on the box's own side cannot hide the box.
-const MARGIN: f32 = 4.0;
+pub(super) const MARGIN: f32 = 4.0;
 /// Vertices in the triangles of one box.
 const BOX_VERTICES: u32 = 36;
 /// The corners of a box's twelve triangles, as indices into [`corners`].
