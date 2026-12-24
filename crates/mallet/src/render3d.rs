@@ -22,7 +22,7 @@ mod wire_layer;
 
 pub use lit::{LightingInput, LightingStats};
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -45,7 +45,8 @@ use mallet_vmf::displacement::Surface as DisplacementSurface;
 use crate::lighting::TextureLights;
 use crate::model_loading::ModelCache;
 use crate::scene::{
-    box_edges, box_faces, cordon_color, entity_marker_edges, model_origin_edges, Overlay, Owner, Remap, Scene, SceneFace, WireMesh,
+    box_edges, box_faces, cordon_color, entity_marker_edges, model_origin_edges, Blockers, Overlay, Owner, Remap, Scene, SceneFace,
+    WireMesh,
     AGENT_CAMERA_COLOR, MODEL_ORIGIN_COLOR, MODEL_ORIGIN_LENGTH, ORIGIN_MARK_COLOR,
 };
 use crate::scene::{ModelWires, WireGroups, MODEL_WIRE_COLOR};
@@ -926,6 +927,10 @@ pub struct Renderer3D {
     smoke: HashMap<u32, smoke::SmokeSim>,
     /// The time, in seconds since [`Self::started`], the smoke was last run to.
     smoke_time: f64,
+    /// What can hide a glow from the camera, sorted for sight lines, with the geometry
+    /// and model generations it was made from. It is made when a frame first has a
+    /// glow in view, as a map without glows never needs it.
+    sight_blockers: RefCell<Option<((u64, u64), Blockers)>>,
     /// Uploaded prop models by model key; `None` when the model could not be loaded.
     gpu_models: HashMap<String, Option<GpuModel>>,
     line_pipeline: wgpu::RenderPipeline,
@@ -1229,6 +1234,7 @@ impl Renderer3D {
             seen_edges: None,
             smoke: HashMap::new(),
             smoke_time: 0.0,
+            sight_blockers: RefCell::new(None),
             gpu_models: HashMap::new(),
             line_pipeline,
             hidden_line_pipeline,

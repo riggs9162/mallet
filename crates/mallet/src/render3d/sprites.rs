@@ -13,7 +13,7 @@ use mallet_vmf::light::Fog;
 
 use super::{box_visible, material_key, GpuTexture, Renderer3D, COLOR_FORMAT, DEPTH_FORMAT, SELECTION_TINT};
 use crate::model_loading::ModelCache;
-use crate::scene::{GameSprite, Overlay, Scene, SceneFace, WireMesh};
+use crate::scene::{Blockers, GameSprite, Overlay, Scene, SceneFace, WireMesh};
 use crate::view3d::Camera3D;
 
 /// The format the camera image is viewed in for sprites that blend in gamma space: its
@@ -510,12 +510,20 @@ impl Renderer3D {
         animated |= smoke.animated;
         quads.extend(smoke.quads);
         let eye = camera.position.as_vec3();
-        quads.retain(|quad| {
-            box_visible(planes, quad.min, quad.max)
-                && quad
-                    .sight
-                    .is_none_or(|proxy| !self.glow_hidden(scene, models, camera, proxy))
-        });
+        quads.retain(|quad| box_visible(planes, quad.min, quad.max));
+        if quads.iter().any(|quad| quad.sight.is_some()) {
+            let mut cache = self.sight_blockers.borrow_mut();
+            let made_from = (scene.geometry_generation, models.generation());
+            if cache.as_ref().is_none_or(|(known, _)| *known != made_from) {
+                *cache = Some((made_from, scene.blockers(models)));
+            }
+            if let Some((_, blockers)) = cache.as_ref() {
+                quads.retain(|quad| {
+                    quad.sight
+                        .is_none_or(|proxy| !self.glow_hidden(blockers, scene, models, camera, proxy))
+                });
+            }
+        }
         quads.sort_by(|a, b| {
             b.center
                 .distance_squared(eye)
@@ -667,15 +675,23 @@ impl Renderer3D {
     }
 
     /// Whether a glow's proxy point is out of the camera's sight, behind a face the game
-    /// draws, so the glow does not show, as `StandardGlowBlend` tests it.
-    fn glow_hidden(&self, scene: &Scene, models: &ModelCache, camera: &Camera3D, proxy: DVec3) -> bool {
+    /// draws, so the glow does not show, as `StandardGlowBlend` tests it. `blockers` is
+    /// the scene's, which [`Self::frame_sprites`] keeps.
+    fn glow_hidden(
+        &self,
+        blockers: &Blockers,
+        scene: &Scene,
+        models: &ModelCache,
+        camera: &Camera3D,
+        proxy: DVec3,
+    ) -> bool {
         let drawn = |face: &SceneFace| {
             face.material.as_deref().is_none_or(|material| {
                 let texture = self.texture_for(&material_key(material));
                 !matches!(texture.surface, Surface::Tool | Surface::Nodraw) && !texture.alpha.see_through()
             })
         };
-        scene.line_blocked(camera.position, proxy, models, drawn)
+        scene.line_blocked(blockers, camera.position, proxy, models, drawn)
     }
 
     /// Uploads sorted sprites into one vertex buffer, in runs that share a texture and a

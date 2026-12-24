@@ -1054,6 +1054,7 @@ mod tests {
             lods: Vec::new(),
             min: [-6.5, -6.5, -3.25],
             max: [6.5, 6.5, 6.0],
+            rays: Default::default(),
         };
         editor
             .models

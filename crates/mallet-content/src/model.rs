@@ -1,10 +1,12 @@
 //! Studio models (`.mdl` with its `.vvd` and `.vtx`), as placed by prop entities.
 
+use glam::DVec3;
 use mallet_kv::{Block, Item};
 use vmdl::mdl::BodyPart;
 use vmdl::{Mdl, Vtx, Vvd};
 
 use crate::pose;
+use crate::ray_tree::RayCache;
 use crate::vpk::normalize;
 use crate::GameFs;
 
@@ -52,12 +54,37 @@ pub struct Model {
     pub min: [f32; 3],
     /// Largest corner of the model's box.
     pub max: [f32; 3],
+    /// What the model has worked out for rays so far; a new model starts with
+    /// `RayCache::default()`.
+    pub rays: RayCache,
 }
 
 impl Model {
     /// Number of triangles in all meshes.
     pub fn triangle_count(&self) -> usize {
         self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum()
+    }
+
+    /// How far along a ray, in lengths of `direction`, it first meets a triangle of the
+    /// highest level of detail from either side, nearer than `reach`. The ray is in the
+    /// model's own space. The first ray sorts the triangles into a tree, which later
+    /// rays walk instead of trying every triangle.
+    pub fn ray_hit(&self, origin: DVec3, direction: DVec3, reach: f64) -> Option<f64> {
+        self.rays.nearest(&self.vertices, &self.meshes, origin, direction, reach)
+    }
+
+    /// Whether a ray in the model's own space meets any triangle of the highest level of
+    /// detail nearer than `reach`, which takes less work than finding the nearest.
+    pub fn ray_blocked(&self, origin: DVec3, direction: DVec3, reach: f64) -> bool {
+        self.rays.blocked(&self.vertices, &self.meshes, origin, direction, reach)
+    }
+
+    /// The smallest and largest coordinates of the model's vertices. The model's box,
+    /// [`Model::min`] to [`Model::max`], is the hull it was compiled with, which the
+    /// vertices can reach outside of. A model without vertices has an empty extent, its
+    /// smallest corner above its largest.
+    pub fn extent(&self) -> ([f32; 3], [f32; 3]) {
+        self.rays.extent(&self.vertices)
     }
 }
 
@@ -591,6 +618,7 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
             lods,
             min,
             max,
+            rays: RayCache::default(),
         },
         details,
     ))

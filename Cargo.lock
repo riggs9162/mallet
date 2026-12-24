@@ -1956,6 +1956,7 @@ dependencies = [
 name = "mallet-content"
 version = "0.130.3"
 dependencies = [
+ "glam",
  "mallet-kv",
  "symphonia",
  "texpresso",

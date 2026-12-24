@@ -2042,11 +2042,28 @@ impl Scene {
         )
     }
 
+    /// The meshes that can stand in a sight line's way, sorted into a tree of boxes for
+    /// [`Scene::line_blocked`]. It holds mesh numbers, so it is good for this scene until
+    /// its geometry changes or a model arrives.
+    pub fn blockers(&self, models: &ModelCache) -> Blockers {
+        Blockers::new(
+            self.meshes
+                .iter()
+                .enumerate()
+                .filter(|(_, mesh)| blocks_lines(mesh))
+                .filter_map(|(index, mesh)| Some((index as u32, blocker_box(mesh, models)?)))
+                .collect(),
+        )
+    }
+
     /// Whether something drawn in the game stands between `from` and `to`, as for a glow
     /// sprite's visibility test: a brush whose face the line enters through is
     /// `drawn`, or a prop's triangles. Point entity boxes and decals do not count.
+    /// `blockers` is this scene's [`Scene::blockers`], which names the few meshes the
+    /// line passes; without it every mesh of the map would be tried for every line.
     pub fn line_blocked(
         &self,
+        blockers: &Blockers,
         from: DVec3,
         to: DVec3,
         models: &ModelCache,
@@ -2057,33 +2074,20 @@ impl Scene {
         if length <= f64::EPSILON {
             return false;
         }
-        let direction = offset / length;
-        let line = Bounds {
-            min: from.min(to),
-            max: from.max(to),
+        let line = Line {
+            from,
+            direction: offset / length,
+            length,
+            bounds: Bounds {
+                min: from.min(to),
+                max: from.max(to),
+            },
         };
-        self.meshes
-            .iter()
-            .filter(|mesh| {
-                !mesh.decal
-                    && mesh.owner.is_some()
-                    && mesh.bounds.min.cmple(line.max).all()
-                    && mesh.bounds.max.cmpge(line.min).all()
-            })
-            .any(|mesh| {
-                if mesh.model.is_some() {
-                    return mesh_hit(mesh, from, direction, models).is_some_and(|distance| distance < length);
-                }
-                if mesh.sprite.is_some() || mesh.faces.iter().all(|face| face.side.is_none()) {
-                    return false;
-                }
-                if let Some((distance, face)) = displacement_hit(mesh, from, direction) {
-                    return distance < length && drawn(&mesh.faces[face]);
-                }
-                ray_convex_face(from, direction, &mesh.planes).is_some_and(|(distance, plane)| {
-                    distance < length && plane.and_then(|plane| mesh.faces.get(plane)).is_none_or(&drawn)
-                })
-            })
+        blockers.any_along(&line, |index| {
+            self.meshes
+                .get(index)
+                .is_some_and(|mesh| blocks_line(mesh, &line, models, &drawn))
+        })
     }
 
     /// Whether a brush stands between `from` and `to`, as a brush-only trace in the game:
@@ -2448,21 +2452,6 @@ fn segment_distance(point: DVec2, a: DVec2, b: DVec2) -> f64 {
     point.distance(a + along * t)
 }
 
-/// Distance along a ray to where it meets a mesh: the triangles of a prop's model, or
-/// the planes of a brush or entity box. A prop whose model is not loaded counts as its box.
-fn mesh_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, models: &ModelCache) -> Option<f64> {
-    let loaded = mesh
-        .model
-        .as_ref()
-        .and_then(|instance| Some((instance, models.get(&instance.key)?.as_deref()?)));
-    match loaded {
-        Some((instance, model)) => ray_model(origin, direction, instance, model),
-        None => displacement_hit(mesh, origin, direction)
-            .map(|(distance, _)| distance)
-            .or_else(|| ray_convex(origin, direction, &mesh.planes)),
-    }
-}
-
 /// What a 3D view draws, so clicks there pick only what can be seen and pass through
 /// what is hidden to whatever shows behind it.
 pub struct Sight<'a> {
@@ -2506,9 +2495,9 @@ fn draws_everything(_: Option<&str>) -> bool {
     true
 }
 
-/// How far along a ray it meets a mesh where the mesh is drawn, as [`mesh_hit`] does
-/// for everything: a prop must be shown, and a brush is hit only where the face the ray
-/// enters through is drawn, since faces are seen from the front only.
+/// How far along a ray it meets a mesh where the mesh is drawn: a prop must be shown,
+/// and a brush is hit only where the face the ray enters through is drawn, since faces
+/// are seen from the front only.
 fn seen_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, models: &ModelCache, sight: &Sight) -> Option<f64> {
     if !sight.sees_model(mesh) {
         return None;
@@ -2547,13 +2536,13 @@ fn displacement_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3) -> Option<
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
-/// Distance along a ray to the nearest triangle of a placed model, from either side.
-fn ray_model(origin: DVec3, direction: DVec3, instance: &ModelInstance, model: &Model) -> Option<f64> {
+/// A ray in the space of a placed model, when it passes through the model's box: where it
+/// starts and its direction there. An affine transform keeps distances along the ray in
+/// proportion, so a distance found with it is the distance in the world.
+fn model_ray(origin: DVec3, direction: DVec3, instance: &ModelInstance, model: &Model) -> Option<(DVec3, DVec3)> {
     if instance.transform.determinant().abs() < 1e-12 {
         return None;
     }
-    // An affine transform keeps distances along the ray in proportion, so the distance
-    // found in model space is the distance in the world.
     let inverse = instance.transform.inverse();
     let local_origin = inverse.transform_point3(origin);
     let local_direction = inverse.transform_vector3(direction);
@@ -2562,45 +2551,220 @@ fn ray_model(origin: DVec3, direction: DVec3, instance: &ModelInstance, model: &
         max: DVec3::from_array(model.max.map(f64::from)),
     };
     ray_box(local_origin, local_direction, &local_bounds)?;
-    let corner = |index: u32| {
-        model
-            .vertices
-            .get(index as usize)
-            .map(|vertex| DVec3::from_array(vertex.position.map(f64::from)))
-    };
-    model
-        .meshes
-        .iter()
-        .flat_map(|mesh| mesh.indices.as_chunks::<3>().0)
-        .filter_map(|&[a, b, c]| {
-            let [a, b, c] = [corner(a)?, corner(b)?, corner(c)?];
-            ray_triangle(local_origin, local_direction, a, b, c)
-        })
-        .min_by(f64::total_cmp)
+    Some((local_origin, local_direction))
 }
 
-/// Möller-Trumbore: distance along a ray to a triangle, hit from either side.
-fn ray_triangle(origin: DVec3, direction: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
-    let edge1 = b - a;
-    let edge2 = c - a;
-    let p = direction.cross(edge2);
-    let determinant = edge1.dot(p);
-    if determinant.abs() < 1e-12 {
-        return None;
+/// Distance along a ray to the nearest triangle of a placed model, from either side.
+fn ray_model(origin: DVec3, direction: DVec3, instance: &ModelInstance, model: &Model) -> Option<f64> {
+    let (local_origin, local_direction) = model_ray(origin, direction, instance, model)?;
+    model.ray_hit(local_origin, local_direction, f64::INFINITY)
+}
+
+/// A sight line: where it starts, its unit direction, how long it is and the box around
+/// it.
+struct Line {
+    from: DVec3,
+    direction: DVec3,
+    length: f64,
+    bounds: Bounds,
+}
+
+/// Whether a mesh is of a kind that can stand in a sight line's way at all: a prop, or a
+/// brush with faces of its own. Decals, point entity boxes and meshes that belong to
+/// nothing never do.
+fn blocks_lines(mesh: &WireMesh) -> bool {
+    !mesh.decal
+        && mesh.owner.is_some()
+        && (mesh.model.is_some() || (mesh.sprite.is_none() && mesh.faces.iter().any(|face| face.side.is_some())))
+}
+
+/// Whether a mesh that [`blocks_lines`] stands in the way of `line`: a prop when the line
+/// meets one of its triangles, or its box while its model is not loaded, and a brush when
+/// the face the line enters it through, or its displacement where the line meets it, is
+/// `drawn`.
+fn blocks_line(mesh: &WireMesh, line: &Line, models: &ModelCache, drawn: &impl Fn(&SceneFace) -> bool) -> bool {
+    if !(mesh.bounds.min.cmple(line.bounds.max).all() && mesh.bounds.max.cmpge(line.bounds.min).all()) {
+        return false;
     }
-    let inverse = 1.0 / determinant;
-    let s = origin - a;
-    let u = s.dot(p) * inverse;
-    if !(0.0..=1.0).contains(&u) {
-        return None;
+    let (from, direction, length) = (line.from, line.direction, line.length);
+    if let Some(instance) = &mesh.model {
+        return match models.get(&instance.key).and_then(Option::as_deref) {
+            Some(model) => model_ray(from, direction, instance, model)
+                .is_some_and(|(origin, direction)| model.ray_blocked(origin, direction, length)),
+            None => displacement_hit(mesh, from, direction)
+                .map(|(distance, _)| distance)
+                .or_else(|| ray_convex(from, direction, &mesh.planes))
+                .is_some_and(|distance| distance < length),
+        };
     }
-    let q = s.cross(edge1);
-    let v = direction.dot(q) * inverse;
-    if v < 0.0 || u + v > 1.0 {
-        return None;
+    if let Some((distance, face)) = displacement_hit(mesh, from, direction) {
+        return distance < length && drawn(&mesh.faces[face]);
     }
-    let t = edge2.dot(q) * inverse;
-    (t > 0.0).then_some(t)
+    ray_convex_face(from, direction, &mesh.planes).is_some_and(|(distance, plane)| {
+        distance < length && plane.and_then(|plane| mesh.faces.get(plane)).is_none_or(drawn)
+    })
+}
+
+/// The box a sight line must pass for a mesh to stand in its way: everything the mesh
+/// draws and its own geometry, and for a prop every vertex of its model, which can reach
+/// outside the model's box. `None` for a mesh without a box.
+fn blocker_box(mesh: &WireMesh, models: &ModelCache) -> Option<Bounds> {
+    let mut bounds = mesh.bounds;
+    for corner in [mesh.geometry_bounds.min, mesh.geometry_bounds.max] {
+        if !mesh.geometry_bounds.is_empty() {
+            bounds.add_point(corner);
+        }
+    }
+    let model = mesh
+        .model
+        .as_ref()
+        .and_then(|instance| Some((instance, models.get(&instance.key)?.as_deref()?)));
+    if let Some((instance, model)) = model {
+        let (min, max) = model.extent();
+        if (0..3).all(|axis| min[axis] <= max[axis]) {
+            for corner in 0..8 {
+                let point: [f32; 3] = std::array::from_fn(|axis| if corner >> axis & 1 == 0 { min[axis] } else { max[axis] });
+                bounds.add_point(instance.transform.transform_point3(DVec3::from_array(point.map(f64::from))));
+            }
+        }
+    }
+    bounds.min.cmple(bounds.max).all().then_some(bounds)
+}
+
+/// The most meshes a leaf of [`Blockers`] holds.
+const BLOCKER_LEAF: usize = 4;
+/// How far a box of [`Blockers`] is grown, plus [`BLOCKER_PAD_SHARE`] of each coordinate:
+/// more than its corners lose when they are stored as single-precision numbers.
+const BLOCKER_PAD: f64 = 0.25;
+const BLOCKER_PAD_SHARE: f64 = 1.0e-6;
+
+/// One box of [`Blockers`].
+#[derive(Clone, Copy)]
+struct BlockerNode {
+    min: [f32; 3],
+    max: [f32; 3],
+    /// A leaf's first mesh, or an inner node's first child; the second follows it.
+    first: u32,
+    /// A leaf's meshes; 0 for an inner node.
+    count: u32,
+}
+
+/// The meshes of a scene that can stand in a sight line's way, by their number among the
+/// scene's meshes, sorted into a tree of boxes. A line then tries the few meshes whose
+/// boxes it passes instead of every mesh of the map: a city has tens of thousands of
+/// meshes and hundreds of glows, each asking every frame the camera moves.
+#[derive(Default)]
+pub struct Blockers {
+    nodes: Vec<BlockerNode>,
+    meshes: Vec<u32>,
+}
+
+impl Blockers {
+    /// Sorts meshes, each with its number and its box, into a tree.
+    fn new(mut boxes: Vec<(u32, Bounds)>) -> Self {
+        let mut nodes = vec![BlockerNode {
+            min: [0.0; 3],
+            max: [0.0; 3],
+            first: 0,
+            count: boxes.len() as u32,
+        }];
+        let mut pending = vec![0usize];
+        while let Some(index) = pending.pop() {
+            let BlockerNode { first, count, .. } = nodes[index];
+            let range = first as usize..(first + count) as usize;
+            let mut around = Bounds::EMPTY;
+            let mut middles = Bounds::EMPTY;
+            for (_, bounds) in &boxes[range.clone()] {
+                around.add_point(bounds.min);
+                around.add_point(bounds.max);
+                middles.add_point(bounds.min + bounds.max);
+            }
+            let pad = |value: f64| BLOCKER_PAD + value.abs() * BLOCKER_PAD_SHARE;
+            nodes[index].min = around.min.to_array().map(|value| (value - pad(value)) as f32);
+            nodes[index].max = around.max.to_array().map(|value| (value + pad(value)) as f32);
+            if range.len() <= BLOCKER_LEAF {
+                continue;
+            }
+            let spread = middles.max - middles.min;
+            let axis = if spread.x >= spread.y && spread.x >= spread.z {
+                0
+            } else if spread.y >= spread.z {
+                1
+            } else {
+                2
+            };
+            let half = range.len() / 2;
+            boxes[range].select_nth_unstable_by(half, |a, b| (a.1.min + a.1.max)[axis].total_cmp(&(b.1.min + b.1.max)[axis]));
+            let children = nodes.len() as u32;
+            nodes[index].first = children;
+            nodes[index].count = 0;
+            let child = |first, count| BlockerNode {
+                min: [0.0; 3],
+                max: [0.0; 3],
+                first,
+                count,
+            };
+            nodes.push(child(first, half as u32));
+            nodes.push(child(first + half as u32, count - half as u32));
+            pending.push(children as usize);
+            pending.push(children as usize + 1);
+        }
+        Self {
+            nodes,
+            meshes: boxes.into_iter().map(|(mesh, _)| mesh).collect(),
+        }
+    }
+
+    /// Whether `blocks` says yes for any of the meshes whose boxes `line` passes, given
+    /// each one's number among the scene's meshes.
+    fn any_along(&self, line: &Line, mut blocks: impl FnMut(usize) -> bool) -> bool {
+        if self.meshes.is_empty() {
+            return false;
+        }
+        let mut stack = [0u32; 64];
+        let mut depth = 1;
+        while depth > 0 {
+            depth -= 1;
+            let node = &self.nodes[stack[depth] as usize];
+            if !line_passes(line, node) {
+                continue;
+            }
+            if node.count == 0 {
+                stack[depth] = node.first;
+                stack[depth + 1] = node.first + 1;
+                depth += 2;
+                continue;
+            }
+            let leaf = node.first as usize..(node.first + node.count) as usize;
+            if self.meshes[leaf].iter().any(|mesh| blocks(*mesh as usize)) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Whether a sight line passes through a box of [`Blockers`].
+fn line_passes(line: &Line, node: &BlockerNode) -> bool {
+    let mut near = 0.0f64;
+    let mut far = line.length;
+    for axis in 0..3 {
+        let (low, high) = (f64::from(node.min[axis]), f64::from(node.max[axis]));
+        let (start, step) = (line.from[axis], line.direction[axis]);
+        if step == 0.0 {
+            if start < low || start > high {
+                return false;
+            }
+            continue;
+        }
+        let (first, second) = ((low - start) / step, (high - start) / step);
+        near = near.max(first.min(second));
+        far = far.min(first.max(second));
+        if near > far {
+            return false;
+        }
+    }
+    true
 }
 
 /// Distance along a ray to an axis-aligned box, or 0 when it starts inside.
@@ -3566,6 +3730,7 @@ mod tests {
             lods: Vec::new(),
             min: [-32.0, -32.0, 0.0],
             max: [32.0, 32.0, 64.0],
+            rays: Default::default(),
         };
         let transform = DMat4::from_translation(DVec3::new(100.0, 0.0, 0.0));
         let mut prop = box_mesh(
@@ -3582,6 +3747,73 @@ mod tests {
         });
         let models = ModelCache::from([("fence.mdl".to_owned(), Some(Arc::new(model)))]);
         (prop, models)
+    }
+
+    #[test]
+    fn sight_lines_try_the_meshes_they_pass_and_miss_none() {
+        let (fence, models) = fence();
+        let noise = |seed: u32| {
+            let mut bits = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+            bits ^= bits >> 16;
+            bits = bits.wrapping_mul(0x7FEB_352D);
+            bits ^= bits >> 15;
+            f64::from(bits >> 8) / f64::from(1u32 << 24)
+        };
+        let place = |seed: u32| {
+            DVec3::new(noise(seed) * 4000.0 - 2000.0, noise(seed + 1) * 4000.0 - 2000.0, noise(seed + 2) * 400.0)
+        };
+        let mut scene = Scene::default();
+        for index in 0..400u32 {
+            let mut prop = fence.clone();
+            let instance = prop.model.as_mut().unwrap();
+            instance.transform = DMat4::from_translation(place(index * 3)) * DMat4::from_rotation_z(noise(index + 9000) * 6.0);
+            if index % 4 == 0 {
+                instance.key = "missing.mdl".to_owned();
+            }
+            let mut bounds = Bounds::EMPTY;
+            for corner in 0..8 {
+                let at = |axis: usize, low: f64, high: f64| if corner >> axis & 1 == 0 { low } else { high };
+                bounds.add_point(
+                    instance
+                        .transform
+                        .transform_point3(DVec3::new(at(0, -32.0, 32.0), at(1, -32.0, 32.0), at(2, 0.0, 64.0))),
+                );
+            }
+            prop.owner = Some(Owner::Entity(index + 10));
+            prop.planes = box_planes(&bounds);
+            prop.bounds = bounds;
+            prop.geometry_bounds = bounds;
+            scene.meshes.push(prop);
+        }
+        let mut decal = scene.meshes[0].clone();
+        decal.decal = true;
+        scene.meshes.push(decal);
+        scene.meshes.push(box_mesh(Owner::Solid(1), DVec3::splat(-3000.0), DVec3::splat(3000.0)));
+
+        let blockers = scene.blockers(&models);
+        let mut blocked = 0;
+        for index in 0..3000u32 {
+            let (from, to) = (place(50_000 + index * 6), place(50_003 + index * 6));
+            let offset = to - from;
+            let line = Line {
+                from,
+                direction: offset / offset.length(),
+                length: offset.length(),
+                bounds: Bounds {
+                    min: from.min(to),
+                    max: from.max(to),
+                },
+            };
+            let expected = scene
+                .meshes
+                .iter()
+                .filter(|mesh| blocks_lines(mesh))
+                .any(|mesh| blocks_line(mesh, &line, &models, &|_| true));
+            assert_eq!(scene.line_blocked(&blockers, from, to, &models, |_| true), expected, "line {index}");
+            blocked += usize::from(expected);
+        }
+        assert!(blocked > 100 && blocked < 2900, "{blocked} of 3000 lines were blocked");
+        assert!(!Scene::default().line_blocked(&Blockers::default(), DVec3::ZERO, DVec3::X, &models, |_| true));
     }
 
     /// A map with a prop at 100 0 0 that shows `fence.mdl`, and what an instance placing

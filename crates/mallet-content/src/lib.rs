@@ -13,6 +13,7 @@ pub mod model;
 mod motion;
 pub mod physics;
 pub mod pose;
+mod ray_tree;
 pub mod sound;
 pub mod steam;
 pub mod vpk;
@@ -32,4 +33,5 @@ pub use model::{
     PropData, PropTraits, PROP_CLASSES,
 };
 pub use physics::{load_collision, parse_collision, CollisionModel, CollisionSolid};
+pub use ray_tree::RayCache;
 pub use sound::{decode_sound, load_sound, SoundData};
