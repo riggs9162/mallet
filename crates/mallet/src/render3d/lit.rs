@@ -1219,8 +1219,6 @@ pub(super) struct LitState {
     props: Option<PropCasters>,
     /// The zones, with the geometry generation they were found in.
     zones: Option<(u64, Zones)>,
-    /// Draw every small shadow map still waiting in the next frame, as screenshots need.
-    draw_all: bool,
     luxels: Option<Luxels>,
     /// A luxel layout being made on a worker thread, and what it is for.
     luxel_loading: Loading<u64, LuxelLayout>,
@@ -1647,7 +1645,6 @@ impl LitState {
             casters: None,
             props: None,
             zones: None,
-            draw_all: false,
             luxels: None,
             luxel_loading: None,
             blank_light: blank("mallet blank luxel light", LUXEL_FORMAT),
@@ -1672,10 +1669,11 @@ impl LitState {
         self.stats.waiting > 0 || self.stats.baking.is_some() || self.luxel_loading.is_some() || self.bounce.pending()
     }
 
-    /// Draws every small shadow map still waiting in the next frame, as screenshots need.
-    pub(super) fn draw_all_shadows(&mut self) {
-        self.draw_all = true;
-        self.version += 1;
+    /// Whether all that is left to do is bounced light being worked out on worker threads,
+    /// so drawing more frames changes nothing until they are done.
+    pub(super) fn on_workers(&self) -> bool {
+        let drawing = self.stats.waiting > 0 || self.stats.baking.is_some() || self.luxel_loading.is_some();
+        !drawing && self.bounce.on_workers()
     }
 
     /// A fingerprint of what the preview shows besides the scene and camera, for cached
@@ -1692,8 +1690,8 @@ impl LitState {
         })
     }
 
-    /// Takes in projected textures that finished loading; with `wait`, waits for those
-    /// still loading, as screenshots do.
+    /// Takes in projected textures that finished loading, and bounced light as it is worked
+    /// out; with `wait`, waits for the textures still loading, as screenshots do.
     pub(super) fn poll(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, wait: bool) {
         let receive = |receiver: &mpsc::Receiver<Vec<Option<Vec<u8>>>>| {
             if wait {
@@ -1718,7 +1716,7 @@ impl LitState {
                 Err(mpsc::TryRecvError::Disconnected) => {}
             }
         }
-        self.poll_bounce(device, queue, wait);
+        self.poll_bounce(device, queue);
     }
 
     /// Starts making bounced light's patches on a worker thread when the geometry or its
@@ -1854,16 +1852,12 @@ impl LitState {
     }
 
     /// Takes in finished patches, reads back the direct light drawn at them and starts
-    /// bouncing it, and shows the bounced light once it is worked out; with `wait`, waits
-    /// for each step, as screenshots do.
-    fn poll_bounce(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, wait: bool) {
+    /// bouncing it, and shows the bounced light once it is worked out. Never waits for the
+    /// worker threads or the graphics card: on a large map they take far longer than the
+    /// editor can stand still.
+    fn poll_bounce(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         if let Some((key, receiver)) = self.bounce.loading.take() {
-            let received = if wait {
-                receiver.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
-            } else {
-                receiver.try_recv()
-            };
-            match received {
+            match receiver.try_recv() {
                 Ok(ready) => {
                     self.bounce.gpu = ready.map(|ready| BounceGpu::new(device, queue, ready));
                     self.bounce.stage = BounceStage::Idle;
@@ -1889,11 +1883,7 @@ impl LitState {
                     self.bounce.stage = BounceStage::Reading(key, receiver);
                 }
                 BounceStage::Reading(key, receiver) => {
-                    let _ = device.poll(if wait {
-                        wgpu::Maintain::Wait
-                    } else {
-                        wgpu::Maintain::Poll
-                    });
+                    let _ = device.poll(wgpu::Maintain::Poll);
                     match receiver.try_recv() {
                         Ok(true) => {
                             let direct = gpu.read_direct();
@@ -1918,12 +1908,7 @@ impl LitState {
                     }
                 }
                 BounceStage::Solving(key, receiver) => {
-                    let received = if wait {
-                        receiver.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
-                    } else {
-                        receiver.try_recv()
-                    };
-                    match received {
+                    match receiver.try_recv() {
                         Ok(Some(bounced)) => {
                             gpu.upload(queue, &bounced);
                             self.bounce.average = bounced.average;
@@ -2076,7 +2061,7 @@ impl LitState {
         self.update_casters(renderer, scene, settled);
         self.update_props(scene, renderer, options);
         let luxel_mode = options.detail == LightingDetail::Luxels && !scene.bounds.is_empty();
-        self.update_luxels(scene, renderer, (settled, self.draw_all), luxel_mode);
+        self.update_luxels(scene, renderer, settled, luxel_mode);
         let appearance = |light: &PreviewLight| match (&light.light.pattern, options.animate) {
             (Some(pattern), true) => pattern_brightness(pattern, seconds),
             _ => 1.0,
@@ -2096,7 +2081,6 @@ impl LitState {
             },
             |(_, zones)| zones,
         );
-        let draw_all = std::mem::take(&mut self.draw_all);
         let bake_list = if luxel_mode {
             self.bake_list(options)
         } else {
@@ -2246,7 +2230,7 @@ impl LitState {
         allocate_runs(&mut self.atlas_slots, room, &wanted);
         let atlas_base = matrices.len() as u32;
         matrices.resize(matrices.len() + self.atlas.tiles.len(), Mat4::IDENTITY);
-        let mut budget = if draw_all { usize::MAX } else { ATLAS_TILES_PER_FRAME };
+        let mut budget = ATLAS_TILES_PER_FRAME;
         let mut pending: Vec<(u32, Mat4, u64)> = Vec::new();
         let (mut small_ready, mut waiting) = (0, 0);
         for &index in &small {
@@ -2671,10 +2655,9 @@ impl LitState {
     }
 
     /// Lays the luxels out again on a worker thread when the faces or their textures
-    /// changed, faces being lit per pixel until it is done, and takes in a finished layout;
-    /// with `wait`, waits for it, as screenshots do. Lets the luxels go when faces are lit
-    /// per pixel.
-    fn update_luxels(&mut self, scene: &Scene, renderer: &Renderer3D, (settled, wait): (u64, bool), wanted: bool) {
+    /// changed, faces being lit per pixel until it is done, and takes in a finished layout.
+    /// Lets the luxels go when faces are lit per pixel.
+    fn update_luxels(&mut self, scene: &Scene, renderer: &Renderer3D, settled: u64, wanted: bool) {
         if !wanted {
             self.luxel_loading = None;
             if self.luxels.take().is_some() {
@@ -2702,12 +2685,7 @@ impl LitState {
         let Some((loading, receiver)) = self.luxel_loading.take() else {
             return;
         };
-        let received = if wait {
-            receiver.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
-        } else {
-            receiver.try_recv()
-        };
-        match received {
+        match receiver.try_recv() {
             Ok(layout) => {
                 self.luxels = Some(Luxels::new(&renderer.device, &renderer.queue, layout));
                 self.group = None;
@@ -3359,6 +3337,11 @@ impl BounceState {
         self.loading.is_some()
             || !matches!(self.stage, BounceStage::Idle)
             || (self.gpu.is_some() && self.wanted.is_some() && self.wanted != self.shown)
+    }
+
+    /// Whether a worker thread is making the patches or bouncing the light.
+    fn on_workers(&self) -> bool {
+        self.loading.is_some() || matches!(self.stage, BounceStage::Solving(..))
     }
 
     /// Whether faces show bounced light.

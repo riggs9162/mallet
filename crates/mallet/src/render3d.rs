@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -74,6 +74,10 @@ const CHUNK_SIZE: f64 = 1024.0;
 const UPLOAD_BYTES_PER_FRAME: usize = 24 << 20;
 /// Longest a frame spends sending textures to the graphics card.
 const UPLOAD_TIME_PER_FRAME: Duration = Duration::from_millis(6);
+/// How often waiting for the lighting preview looks whether its worker threads are done.
+const LIGHTING_POLL: Duration = Duration::from_millis(5);
+/// How often [`SentWork::wait`] asks the graphics card whether it is done.
+const SENT_WORK_POLL: Duration = Duration::from_millis(1);
 /// How many loaded textures may wait to be sent to the graphics card. The loading threads
 /// pause while it is full, so decoded pictures never pile up in memory.
 const LOADED_QUEUE: usize = 16;
@@ -1001,6 +1005,30 @@ pub struct Renderer3D {
     texture_lights: Arc<TextureLights>,
 }
 
+/// Work sent to the graphics card, as [`Renderer3D::sent_work`] gives it.
+pub struct SentWork {
+    device: wgpu::Device,
+    done: Arc<AtomicBool>,
+}
+
+impl SentWork {
+    /// Waits until the graphics card has done the work, until `deadline` at the latest.
+    /// Returns whether it is done. A game drawing at the same time can keep the card busy
+    /// for seconds.
+    pub fn wait(&self, deadline: Instant) -> bool {
+        loop {
+            let _ = self.device.poll(wgpu::Maintain::Poll);
+            if self.done.load(Ordering::Acquire) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(SENT_WORK_POLL);
+        }
+    }
+}
+
 impl Renderer3D {
     /// `gamma_view` says whether the graphics card can view an image without its sRGB
     /// curve, which sprites that blend in gamma space need.
@@ -1260,12 +1288,27 @@ impl Renderer3D {
     }
 
     /// Waits for every background texture load and uploads the results, so a screenshot
-    /// shows real textures instead of loading placeholders, and has the lighting preview
-    /// draw all its small shadow maps in its next frame.
-    pub fn finish_loading(&mut self) {
+    /// shows real textures instead of loading placeholders. Textures that take past
+    /// `deadline` stay loading. Does not wait for bounced light, which
+    /// [`Self::wait_for_lighting`] does.
+    pub fn finish_loading(&mut self, deadline: Instant) {
         let mut waiting = 0;
         for batch in std::mem::take(&mut self.incoming) {
-            while let Ok(loaded) = batch.recv() {
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let received = if left.is_zero() {
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                } else {
+                    batch.recv_timeout(left)
+                };
+                let loaded = match received {
+                    Ok(loaded) => loaded,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        self.incoming.push(batch);
+                        break;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
                 waiting += self.upload_loaded(loaded);
                 if waiting >= UPLOAD_BYTES_PER_FRAME {
                     waiting = 0;
@@ -1278,7 +1321,6 @@ impl Renderer3D {
         self.sky.finish(&self.device, &self.queue);
         if let Some(lit) = &mut self.lit {
             lit.poll(&self.device, &self.queue, true);
-            lit.draw_all_shadows();
         }
     }
 
@@ -1286,6 +1328,37 @@ impl Renderer3D {
     /// shadow maps to draw or luxels to bake.
     pub fn lighting_pending(&self) -> bool {
         self.lit.as_ref().is_some_and(lit::LitState::pending)
+    }
+
+    /// Whether a 3D view drawn as `style` still changes by itself: its textures are
+    /// loading, or its light is being worked out.
+    pub fn unfinished(&self, style: CameraStyle) -> bool {
+        let light = || self.lit.as_ref().is_some_and(|lit| lit.loading() > 0 || lit.pending());
+        match style {
+            CameraStyle::Wireframe => false,
+            CameraStyle::Lit => !self.loading.is_empty() || self.sky.loading() || light(),
+            _ => !self.loading.is_empty() || self.sky.loading(),
+        }
+    }
+
+    /// Takes in what the lighting preview's worker threads have finished, and returns
+    /// whether they are still busy with all that is left to do.
+    pub fn lighting_on_workers(&mut self) -> bool {
+        let Some(lit) = &mut self.lit else {
+            return false;
+        };
+        if lit.on_workers() {
+            lit.poll(&self.device, &self.queue, false);
+        }
+        lit.on_workers()
+    }
+
+    /// Waits while only worker threads have something left to do for the lighting preview,
+    /// until `deadline` at the latest.
+    pub fn wait_for_lighting(&mut self, deadline: Instant) {
+        while self.lighting_on_workers() && Instant::now() < deadline {
+            std::thread::sleep(LIGHTING_POLL);
+        }
     }
 
     /// Changes whenever a draw of camera slot `slot` saw something else than the draw
@@ -1344,10 +1417,18 @@ impl Renderer3D {
         self.occlusion.get(slot).is_some_and(occlusion::SlotOcclusion::pending)
     }
 
-    /// Waits for the graphics card to answer every occlusion query asked so far, so a
+    /// Everything sent to the graphics card so far, to wait for, also without the renderer
+    /// at hand. Once it is done, the occlusion queries asked are answered, so a
     /// screenshot's next draw knows what is hidden.
-    pub fn finish_occlusion(&self) {
-        self.device.poll(wgpu::Maintain::Wait);
+    pub fn sent_work(&self) -> SentWork {
+        let done = Arc::new(AtomicBool::new(false));
+        let finished = Arc::clone(&done);
+        self.queue
+            .on_submitted_work_done(move || finished.store(true, Ordering::Release));
+        SentWork {
+            device: self.device.clone(),
+            done,
+        }
     }
 
     /// Runs every loaded material's proxies for this moment, so textures scroll, turn

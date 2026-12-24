@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{Color32, Pos2, Rect, Vec2};
 use glam::{DVec2, DVec3};
@@ -267,9 +268,10 @@ const DEFAULT_GRID: f64 = 64.0;
 /// What drags snap to while Snap to Grid is off or Alt is held: fine enough to move
 /// freely, yet coarse enough that coordinates stay short in the saved map.
 const FREE_STEP: f64 = 1.0 / 64.0;
-/// The most frames a screenshot draws to let textures load, small shadow maps draw and
-/// luxels bake, a batch of lights a frame.
-const SCREENSHOT_ROUNDS: usize = 600;
+/// How long a screenshot holds the editor while it draws frame after frame to let textures
+/// load, small shadow maps draw and luxels bake, before it shows what there is so far and
+/// lets the window go on.
+const SCREENSHOT_HOLD: Duration = Duration::from_millis(500);
 /// Up to this many owners are looked for in the scene one by one when the selection
 /// changes; more are checked against a list of everything in it, read once.
 const FEW_OWNERS: usize = 4;
@@ -2947,8 +2949,24 @@ impl Editor {
         }
     }
 
+    /// Whether the latest screenshot of `target` shows a 3D view before all its textures
+    /// were loaded, all its light was worked out or it was known what is hidden.
+    pub fn picture_unfinished(&self, target: ShotTarget) -> bool {
+        let Some(gpu) = &self.gpu else {
+            return false;
+        };
+        let unfinished = |slot: usize| {
+            let style = self.layout[slot].camera_style();
+            style.is_some_and(|style| gpu.unfinished(style) || gpu.occlusion_pending(slot))
+        };
+        match target {
+            ShotTarget::All => (0..self.layout.len()).any(unfinished),
+            _ => self.slot_for(target).is_ok_and(unfinished),
+        }
+    }
+
     /// Renders a 3D slot on the GPU, when the window has created the renderer, and reads
-    /// it back.
+    /// it back. Waits up to [`SCREENSHOT_HOLD`] for textures and the lighting preview.
     fn render_camera_gpu(&mut self, slot: usize, style: CameraStyle) -> Option<PixmapCanvas> {
         let overlay = self.display_overlay();
         let size = self.slot_pixels(slot);
@@ -2957,38 +2975,33 @@ impl Editor {
             texture_lights: &self.texture_lights,
         };
         let filter = self.view_filter();
-        let gpu = self.gpu.as_mut()?;
-        gpu.render(
-            slot,
-            style,
-            &self.scene,
-            &overlay,
-            &self.camera,
-            size,
-            self.materials.as_mut(),
-            &self.models,
-            lighting,
-            filter,
-        );
-        let mut rounds = 0;
-        while (gpu.textures_loading() > 0 || gpu.lighting_pending() || gpu.occlusion_pending(slot))
-            && rounds < SCREENSHOT_ROUNDS
-        {
-            gpu.finish_loading();
-            gpu.finish_occlusion();
-            gpu.render(
-                slot,
-                style,
-                &self.scene,
-                &overlay,
-                &self.camera,
-                size,
-                self.materials.as_mut(),
-                &self.models,
-                lighting,
-                filter,
-            );
-            rounds += 1;
+        let Self {
+            gpu,
+            scene,
+            camera,
+            materials,
+            models,
+            ..
+        } = self;
+        let gpu = gpu.as_mut()?;
+        let mut draw = |gpu: &mut Renderer3D| {
+            gpu.render(slot, style, scene, &overlay, camera, size, materials.as_mut(), models, lighting, filter);
+        };
+        draw(gpu);
+        let lit = style == CameraStyle::Lit;
+        let deadline = Instant::now() + SCREENSHOT_HOLD;
+        while (gpu.occlusion_pending(slot) || gpu.unfinished(style)) && Instant::now() < deadline {
+            gpu.finish_loading(deadline);
+            if !gpu.sent_work().wait(deadline) {
+                break;
+            }
+            draw(gpu);
+            if lit {
+                gpu.wait_for_lighting(deadline);
+            }
+        }
+        if lit {
+            draw(gpu);
         }
         let (width, height, rgba) = gpu.read_pixels(slot)?;
         PixmapCanvas::from_rgba(width, height, rgba)

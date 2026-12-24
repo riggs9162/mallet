@@ -154,7 +154,7 @@ fn bench_renderer() {
             if gpu.textures_loading() == 0 {
                 break;
             }
-            gpu.finish_loading();
+            gpu.finish_loading(Instant::now() + Duration::from_secs(60));
         }
     }
     let base = editor.camera.position;

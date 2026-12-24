@@ -95,6 +95,11 @@ const PAN_PIXELS: f64 = 64.0;
 pub const DRAG_THRESHOLD_PIXELS: f32 = 2.0;
 /// How long `send_input` waits for the window to handle its input.
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a `screenshot` call waits for textures to load and the lighting preview to work
+/// out a map's light before it answers with what there is.
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a waiting `screenshot` call leaves the editor to the window between two looks.
+const PICTURE_PAUSE: Duration = Duration::from_millis(50);
 /// The invite to Mallet's Discord server, which never expires. The menu bar's Discord
 /// button and Help > Join the Discord open it in the browser.
 const DISCORD_INVITE: &str = "https://discord.gg/b5a8QB9A4p";
@@ -3045,7 +3050,10 @@ fn call_tool(shared: &Mutex<Editor>, ctx: &egui::Context, name: &str, arguments:
             Err(message) => mcp::ToolResult::error(message),
         });
     }
-    let mut outcome = tools::call(shared, name, arguments);
+    let mut outcome = match name {
+        "screenshot" => viewport_screenshot(shared, arguments),
+        _ => tools::call(shared, name, arguments),
+    };
     ctx.request_repaint();
     let focus = arguments.get("focus").and_then(serde_json::Value::as_bool) == Some(true);
     if name == "open_map" && focus {
@@ -3070,6 +3078,44 @@ fn call_tool(shared: &Mutex<Editor>, ctx: &egui::Context, name: &str, arguments:
         }
     }
     outcome
+}
+
+/// Takes a screenshot, and takes it again while textures were loading or the lighting preview
+/// had not worked out all its light, until [`PICTURE_TIMEOUT`] has passed. The window has the
+/// editor to itself in between.
+fn viewport_screenshot(shared: &Mutex<Editor>, arguments: &serde_json::Value) -> tools::Called {
+    let deadline = Instant::now() + PICTURE_TIMEOUT;
+    let sent = editor::lock(shared).gpu.as_ref().map(Renderer3D::sent_work);
+    if let Some(sent) = sent {
+        sent.wait(deadline);
+    }
+    loop {
+        let outcome = tools::call(shared, "screenshot", arguments);
+        if !tools::picture_unfinished(&outcome.result) || !wait_for_picture(shared, deadline) {
+            return outcome;
+        }
+    }
+}
+
+/// Leaves the editor to the window until the graphics card and the lighting preview's worker
+/// threads are done with what they have, so there is something new to draw. Returns whether
+/// that was before `deadline`.
+fn wait_for_picture(shared: &Mutex<Editor>, deadline: Instant) -> bool {
+    while Instant::now() < deadline {
+        thread::sleep(PICTURE_PAUSE);
+        let sent = {
+            let mut editor = editor::lock(shared);
+            let Some(gpu) = editor.gpu.as_mut() else {
+                return true;
+            };
+            if gpu.lighting_on_workers() {
+                continue;
+            }
+            gpu.sent_work()
+        };
+        return sent.wait(deadline);
+    }
+    false
 }
 
 /// Waits, without holding the editor, until the compile ends or the time is up.

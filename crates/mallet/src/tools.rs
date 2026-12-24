@@ -25,7 +25,7 @@ use crate::editor::{
 use crate::face_pick::PickMode;
 use crate::faces::{FaceChange, FaceInfo, FaceValues};
 use crate::input::{self, InputFrame};
-use crate::mcp::ToolResult;
+use crate::mcp::{Content, ToolResult};
 use crate::editor::{AtlasFormat, PropperOptions, PropperOrigin, PropperSkin, PropperSwap};
 use crate::gltf_export::{GltfOptions, GltfOrigin};
 use crate::prop_brushes::{PropBrushOptions, PropCarveOptions, PropCut, PropShape};
@@ -44,6 +44,12 @@ const DEFAULT_LIST_LIMIT: u64 = 200;
 
 /// What a tool says when it needs the game's files and no game folder is set.
 const NO_GAME: &str = "choose a game folder first, with set_game_dir or in Mallet Options";
+
+/// What a screenshot says beside a picture whose textures were not all loaded, or whose light
+/// the lighting preview had not all worked out, in time.
+const UNFINISHED_PICTURE: &str = "This picture is not finished: Mallet is still loading textures or working out the \
+lighting preview's light in the background, so some textures, baked light or bounced light may be missing. Take the \
+screenshot again in a few seconds; get_status shows how far the light is under lighting_preview.";
 
 /// The tools that read and draw the game's content, which takes a while. Each gathers
 /// what it needs from the editor and hands back a [`Job`] that does the rest.
@@ -1441,7 +1447,8 @@ fn editor_definitions() -> Value {
             "screenshot",
             "Render viewports to a PNG at their on-screen size, or smaller with scale. Works while the window \
              is covered or minimized. With viewport all, the layout is camera top-left, top top-right, front \
-             bottom-left, side bottom-right; viewport labels are not drawn. While view.only_seen_2d is set \n             (Map > Only What the Camera Sees in 2D), the top, front and side viewports show only what the 3D \n             camera sees; clear it with set_settings to see the whole map.",
+             bottom-left, side bottom-right; viewport labels are not drawn. While view.only_seen_2d is set \n             (Map > Only What the Camera Sees in 2D), the top, front and side viewports show only what the 3D \n             camera sees; clear it with set_settings to see the whole map. On a large map the picture may come \
+             before every texture is loaded or the lighting preview's light is worked out; a note beside it then says so.",
             json!({
                 "viewport": {
                     "type": "string",
@@ -1509,6 +1516,14 @@ pub fn call(shared: &Mutex<Editor>, name: &str, args: &Value) -> Called {
         Err(message) => ToolResult::error(message),
     };
     Called { result, history: None }
+}
+
+/// Whether a `screenshot` call answered with a picture that was not finished in time.
+pub fn picture_unfinished(result: &ToolResult) -> bool {
+    result
+        .content
+        .iter()
+        .any(|content| matches!(content, Content::Text(text) if text == UNFINISHED_PICTURE))
 }
 
 /// Runs the `batch` tool: several calls in one request. `call` runs one of them the way
@@ -3054,7 +3069,11 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             if !(0.1..=1.0).contains(&share) {
                 return Err("\"scale\" must be from 0.1 to 1".to_owned());
             }
-            Ok(ToolResult::png(editor.render_png(target, share as f32)?))
+            let mut result = ToolResult::png(editor.render_png(target, share as f32)?);
+            if editor.picture_unfinished(target) {
+                result.content.push(Content::Text(UNFINISHED_PICTURE.to_owned()));
+            }
+            Ok(result)
         }
         _ => Err(format!("unknown tool \"{name}\"")),
     }
