@@ -1318,9 +1318,10 @@ impl Renderer3D {
             }
         }
         self.swap_in();
-        self.sky.finish(&self.device, &self.queue);
+        let left = || deadline.saturating_duration_since(Instant::now());
+        self.sky.poll(&self.device, &self.queue, left());
         if let Some(lit) = &mut self.lit {
-            lit.poll(&self.device, &self.queue, true);
+            lit.poll(&self.device, &self.queue, left());
         }
     }
 
@@ -1348,7 +1349,7 @@ impl Renderer3D {
             return false;
         };
         if lit.on_workers() {
-            lit.poll(&self.device, &self.queue, false);
+            lit.poll(&self.device, &self.queue, Duration::ZERO);
         }
         lit.on_workers()
     }
@@ -1638,7 +1639,7 @@ impl Renderer3D {
             let state = self.lit.get_or_insert_with(|| {
                 lit::LitState::new(&self.device, &self.queue, &self.uniform_layout, &self.texture_layout)
             });
-            state.poll(&self.device, &self.queue, false);
+            state.poll(&self.device, &self.queue, Duration::ZERO);
         }
         let lit_fingerprint = self
             .lit

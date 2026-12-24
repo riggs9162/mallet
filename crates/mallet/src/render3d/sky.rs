@@ -4,6 +4,7 @@
 //! lighting preview adds the sun's glow.
 
 use std::sync::mpsc;
+use std::time::Duration;
 
 use eframe::wgpu::{self, util::DeviceExt};
 use glam::DVec3;
@@ -166,7 +167,7 @@ impl SkyBackground {
                 self.loading = Some((name.clone(), receiver));
             }
         }
-        self.poll(device, queue, false);
+        self.poll(device, queue, Duration::ZERO);
         let painted = name == "painted" && scene.lighting.sky.paint.is_some();
         let loaded = self.ready && self.name.as_deref() == Some(name.as_str());
         self.mode = match (painted, loaded) {
@@ -176,20 +177,10 @@ impl SkyBackground {
         };
     }
 
-    /// Waits for the skybox images still loading and takes them in, as screenshots do.
-    pub(super) fn finish(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        self.poll(device, queue, true);
-    }
-
-    /// Takes in the skybox images that finished loading; with `wait`, waits for them.
-    fn poll(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, wait: bool) {
+    /// Takes in the skybox images that finished loading, waiting up to `wait` for them.
+    pub(super) fn poll(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, wait: Duration) {
         if let Some((loaded, receiver)) = self.loading.take() {
-            let received = if wait {
-                receiver.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
-            } else {
-                receiver.try_recv()
-            };
-            match received {
+            match receiver.recv_timeout(wait) {
                 Ok(faces) => {
                     self.ready = faces.iter().all(Option::is_some);
                     let layers: Vec<Vec<u8>> = faces.into_iter().flatten().collect();
@@ -202,8 +193,8 @@ impl SkyBackground {
                     self.group = None;
                     self.version += 1;
                 }
-                Err(mpsc::TryRecvError::Empty) => self.loading = Some((loaded, receiver)),
-                Err(mpsc::TryRecvError::Disconnected) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => self.loading = Some((loaded, receiver)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {}
             }
         }
         if self.group.is_none() {

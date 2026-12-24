@@ -30,7 +30,7 @@ use std::hash::Hash;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32};
 use eframe::wgpu::{self, util::DeviceExt};
@@ -1691,17 +1691,10 @@ impl LitState {
     }
 
     /// Takes in projected textures that finished loading, and bounced light as it is worked
-    /// out; with `wait`, waits for the textures still loading, as screenshots do.
-    pub(super) fn poll(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, wait: bool) {
-        let receive = |receiver: &mpsc::Receiver<Vec<Option<Vec<u8>>>>| {
-            if wait {
-                receiver.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
-            } else {
-                receiver.try_recv()
-            }
-        };
+    /// out. Waits up to `wait` for the textures still loading.
+    pub(super) fn poll(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, wait: Duration) {
         if let Some((names, receiver)) = self.cookie_loading.take() {
-            match receive(&receiver) {
+            match receiver.recv_timeout(wait) {
                 Ok(images) => {
                     let layers: Vec<Vec<u8>> = images
                         .into_iter()
@@ -1712,8 +1705,8 @@ impl LitState {
                     self.group = None;
                     self.version += 1;
                 }
-                Err(mpsc::TryRecvError::Empty) => self.cookie_loading = Some((names, receiver)),
-                Err(mpsc::TryRecvError::Disconnected) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => self.cookie_loading = Some((names, receiver)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {}
             }
         }
         self.poll_bounce(device, queue);
