@@ -1293,7 +1293,7 @@ changes, never for selection changes or camera moves:
   wait to be uploaded, a frame uploads a bounded amount, and what has arrived is swapped
   into the picture a few times a second, rebuilding only the chunks that use it. A texture
   the graphics card refuses, as when its memory is full, shows as missing. MCP screenshots
-  wait for the loads to finish.
+  wait for the loads to finish, within the time limit described under the lighting preview.
 - The camera has a draw distance (default 5000 units) that sets the projection's far
   plane, so frustum culling also drops everything beyond it. Chunks are 1024 units.
 - Occlusion culling (`render3d/occlusion.rs`, `ViewFilter::occlusion`) leaves out chunks
@@ -1314,7 +1314,7 @@ changes, never for selection changes or camera moves:
   `Renderer3D::occlusion_pending` has the window repaint until the answer for the latest
   view has come back the same as what its frame left out. Views drawn once never set the
   flag, as stale answers would stay in their picture: the instance browser turns it off,
-  and screenshots draw until nothing is pending. The query, resolve and readback buffers
+  and screenshots draw until nothing is pending or their time is up. The query, resolve and readback buffers
   are kept and used again, as making them every frame cost more than the culling saved.
 - The 2D views can show only what the 3D camera sees (`ViewOptions::only_seen_2d`).
   Chunks are too coarse for that, so `ViewFilter::brush_cells` has the camera view also
@@ -1468,8 +1468,7 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   the sky, weighted by how much the surface faces them), and cube maps or single spot maps
   for the lights nearest and brightest around the camera, kept while they stay chosen.
   Many more lights past those get small shadow maps, tiles of a 16-bit depth atlas drawn
-  at most 96 a frame; a light uses them once all its tiles are drawn, and screenshots
-  draw every waiting tile first. Every layer and tile remembers what it was drawn from,
+  at most 96 a frame; a light uses them once all its tiles are drawn. Every layer and tile remembers what it was drawn from,
   so only changed ones are drawn again.
 - Shadow maps draw from their own caster buffers, rebuilt from the cached faces when the
   geometry or textures change: opaque faces as bare positions in 512-unit chunks, one
@@ -1533,7 +1532,9 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   `mat_filterlightmaps 0` shows them.
 - Bounced light follows VRAD's radiosity (`render3d::bounce`). When the geometry or its
   textures change, a worker thread lays every lightmapped face out again in a patch atlas
-  four luxels to a patch (VRAD's default chop, coarser past 65536 patches), cuts
+  four luxels to a patch (VRAD's default chop, coarser past 65536 patches; as a face never
+  takes less than its smallest grid, maps with more than about 7000 lightmapped faces get
+  up to 262144, and the smallest faces past that are left out of the atlas), cuts
   displacements and other unlightmapped lit faces into 64-unit patches, puts every
   triangle that blocks light in a bounding volume tree, and traces 128 cosine-weighted
   rays from each patch, keeping the share of rays that land on each other patch. It
@@ -1549,7 +1550,15 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   bounces), and uploads the light arriving at the atlas patches and the ambient cubes.
   Faces sample the patch atlas as they sample luxels, filtered; models and displacements
   take the ambient cubes by their normal. The fake bounce share is zero while bounced
-  light is on.
+  light is on. The rays leave two cores free for the window and the game.
+- Nothing waits for the worker threads or the graphics card with the editor locked for
+  long. An MCP screenshot draws frame after frame for at most half a second
+  (`SCREENSHOT_HOLD`) while textures load, shadow maps draw and luxels bake. When the
+  picture is unfinished then (`Renderer3D::unfinished`), `call_tool` lets the window have
+  the editor until the workers and the card are done with what they have
+  (`lighting_on_workers`, `SentWork`) and takes it again. After three seconds
+  (`PICTURE_TIMEOUT`) it answers with what there is and a note saying so. Only views in
+  the lighting preview wait for light.
 
 ## Sound preview
 
@@ -1772,7 +1781,7 @@ Tools:
 | `list_soundscapes`, `describe_soundscape` | The game's soundscapes, read straight from its scripts on every call, and what one plays line by line, with the sound files the game lacks and the positions the map's entities are missing |
 | `soundscape_at` | Which soundscape a player hears at points of the map, with the nearest soundscape entities and whether each is in range and in sight |
 | `set_camera`, `set_view_2d` | Aim the 3D camera, pan and zoom the 2D views |
-| `screenshot` | PNG of one or all viewports, rendered offscreen at full size or scaled down, from the agent's view or the user's (`view: "user"`), or of the whole window (`window`) |
+| `screenshot` | PNG of one or all viewports, rendered offscreen at full size or scaled down, from the agent's view or the user's (`view: "user"`), or of the whole window (`window`). Says so when textures or light were not ready in time |
 | `set_entity_outputs` | Replace an entity's outputs |
 | `add_entity_outputs` | Add outputs to an entity and report what each reaches and anything wrong with it |
 | `list_connections` | Every output in the map, or those of one entity, a filter or with issues only |

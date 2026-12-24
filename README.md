@@ -622,8 +622,10 @@ patches four luxels across, as VRAD chops them, and each patch traces rays to th
 patches it sees; every surface reflects the share of light its material's
 `$reflectivity` or its texture's reflectivity gives, so a lit orange floor throws warm
 light onto the walls and ceiling around it. The bounces are worked out on worker
-threads, a few seconds on a big map, and again whenever the map or its lights change;
-the bounced light shown stays until the new one is ready. Props and displacements take
+threads, a few seconds on a big map and ten or more on a city full of detailed buildings,
+and again whenever the map or its lights change; the bounced light shown stays until the
+new one is ready, and the editor keeps running meanwhile. On maps with a very large number
+of faces the smallest ones take their bounced light the way props do. Props and displacements take
 bounced light from a grid of ambient cubes, as the game lights props from VRAD's
 ambient cubes. With Bounced light off, a "fake bounce" adds a little light around each
 light instead.
@@ -1246,6 +1248,10 @@ A program in its own view can still see your side: what you have selected and wh
 camera and 2D views look (`get_user_view`), take your selection over to work on it (`select`
 with `user_selection`), and take a picture of your view (`screenshot` with `view: "user"`),
 so you can select something and ask it to change "this".
+
+A picture of a large map never holds the window up for long. When its textures are still
+loading or the lighting preview is still working out its light after about three seconds, the
+program gets the picture as far as it is, with a note to take it again shortly.
 
 [skills/mallet-mapping](skills/mallet-mapping/SKILL.md) holds staged mapping guidelines for
 clients that read skill files.
