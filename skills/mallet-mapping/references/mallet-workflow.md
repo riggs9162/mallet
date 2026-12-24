@@ -38,6 +38,9 @@ Never build blind. After every meaningful batch:
   way a player would arrive. Editor fly-cam angles flatter a map and hide scale errors.
 - Switch a viewport with `set_viewport_type` to `lighting` to judge light, `textured` to judge
   materials, `shaded` to judge shapes, `wireframe` to judge brush count and overlaps.
+- On a large map a `screenshot` may come with a note that it is not finished: textures or the
+  preview's light were still being worked out. Do other work for a few seconds, then take it
+  again before judging light or materials.
 - Use `top` for layout proportions and alignment; `front` and `side` for heights.
 - Judge each picture against the stage's exit gate, name what is wrong, fix, look again.
 
