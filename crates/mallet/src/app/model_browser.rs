@@ -44,6 +44,7 @@ const MAX_PREVIEW_SIDE: f32 = 1024.0;
 const THUMBNAIL_VARIANT: ModelVariant = ModelVariant {
     skin: 0,
     body: Some(0),
+    hardware: None,
     sequence: None,
     cycle: 0,
 };
@@ -251,6 +252,8 @@ struct Preview {
     /// Whether the skin or a body group was changed here, so that using the model also
     /// writes them to the entities.
     look_chosen: bool,
+    /// The second body group, which holds a door's handle, was changed by hand.
+    handle_chosen: bool,
     orbit: Orbit,
     /// The request sent last, so the same picture is not asked for twice.
     asked: Option<PreviewRequest>,
@@ -271,6 +274,10 @@ impl Preview {
         ModelVariant {
             skin: self.skin,
             body: Some(body),
+            hardware: self
+                .handle_chosen
+                .then(|| self.body.get(1).map(|choice| *choice as u32))
+                .flatten(),
             sequence: None,
             cycle: 0,
         }
@@ -281,6 +288,7 @@ impl Preview {
         self.skin = 0;
         self.body.clear();
         self.look_chosen = false;
+        self.handle_chosen = false;
         self.orbit.distance = 1.0;
         self.info = None;
         self.error = None;
@@ -558,7 +566,12 @@ fn use_model(
         Pick::Keys { ids, key } => {
             editor.set_key_on(ids, key, model)?;
             if look_chosen && key.eq_ignore_ascii_case("model") {
-                for (look, value) in [("skin", variant.skin as u32), ("body", variant.body.unwrap_or(0))] {
+                let looks = [
+                    ("skin", Some(variant.skin as u32)),
+                    ("body", Some(variant.body.unwrap_or(0))),
+                    ("hardware", variant.hardware),
+                ];
+                for (look, value) in looks.into_iter().filter_map(|(look, value)| Some((look, value?))) {
                     let takers: Vec<u32> = ids
                         .iter()
                         .copied()
@@ -1341,6 +1354,7 @@ impl ModelBrowserState {
                                         let name = choice_name(choice, index);
                                         if ui.selectable_label(index == chosen, name).clicked() && index != chosen {
                                             preview.body[number] = index;
+                                            preview.handle_chosen |= number == 1;
                                             preview.look_chosen = true;
                                         }
                                     }

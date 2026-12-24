@@ -90,9 +90,10 @@ Steam; if the open game does not change map, close it and compile again. GMod's 
 disk; fetch `base.fgd`, `halflife2.fgd` and `garrysmod.fgd` from the Facepunch/garrysmod
 repository into the `garrysmod` folder, or list them in Mallet Options.
 
-Prop entities with a `model` key show their model in the 3D view, textured with the
-default skin and placed by `origin`, `angles` and `modelscale`. An animated model is drawn
-in the pose the game starts it in: the sequence a dynamic prop's `DefaultAnim` names, or
+Prop entities with a `model` key show their model in the 3D view, with the skin and
+body groups their `skin` and `body` keys pick, placed by `origin`, `angles` and
+`modelscale`. A `prop_door_rotating` shows the handle its `hardware` key picks.
+An animated model is drawn in the pose the game starts it in: the sequence a dynamic prop's `DefaultAnim` names, or
 else the one its `sequence` key numbers, or its first, at the point of it its `cycle` key
 gives, so a gate modelled open but idling closed stands closed and a ragdoll shows the pose
 it falls from. The Model tab of Object Properties sets all three.
@@ -940,8 +941,9 @@ double-click to reset. Under it are its skins and body groups to try, its size, 
 count, the prop classes it works as, materials (missing ones in orange) and animation
 sequences. A warning names each class of the entities it is for that would lose the model,
 and says why, such as an oil drum with prop data on a `prop_static`. A skin or body group
-chosen there is written to the entity's `skin` and `body` keys along with the model. The
-3D views still draw every prop with its first skin.
+chosen there is written to the entity's `skin` and `body` keys along with the model, and
+the handle chosen for a `prop_door_rotating` to its `hardware` key. The 3D views draw the
+prop that way.
 
 Thumbnails use the loading threads and the memory limit set for the texture browser in
 Mallet Options.

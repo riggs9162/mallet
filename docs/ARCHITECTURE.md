@@ -509,6 +509,12 @@ model's `$cdmaterials` folders in order, as the engine does. The parser panics o
 features it lacks, so a panic counts as a failed load; a model whose animations live in an
 `.ani` file is read again with its local animations left out of the header.
 
+A model that a `prop_door_rotating` shows takes the choice of its second body group from the
+`hardware` key (`ModelVariant::hardware`) whatever `body` packs for that group, as
+the game does; a missing key counts as 0, and a choice the group lacks leaves the group to
+`body`. The box Carve with Prop cuts (`prop_box`) leaves the handle out, so it stays as deep
+as the door.
+
 A model that is not a static prop is drawn in a frame of the sequence it starts on
 (`ModelVariant::sequence`, from `DefaultAnim`, else the `sequence` key's number, else
 sequence 0), at the point `ModelVariant::cycle` gives in thousandths, from the `cycle` key.

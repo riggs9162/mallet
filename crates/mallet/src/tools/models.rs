@@ -36,6 +36,7 @@ const MAX_SEQUENCES: usize = 40;
 const DEFAULT_VARIANT: ModelVariant = ModelVariant {
     skin: 0,
     body: Some(0),
+    hardware: None,
     sequence: None,
     cycle: 0,
 };
@@ -327,6 +328,7 @@ pub fn describe(editor: &mut Editor, args: &Value) -> Result<Job, String> {
     let variant = ModelVariant {
         skin: whole_number(args, "skin")?.unwrap_or(0) as usize,
         body: Some(whole_number(args, "body")?.unwrap_or(0) as u32),
+        hardware: None,
         sequence: optional_string(args, "sequence")?
             .map(|name| name.trim().to_ascii_lowercase())
             .filter(|name| !name.is_empty()),

@@ -334,19 +334,23 @@ impl Editor {
     }
 
     /// The box around a prop's model as it is drawn, turned and scaled with the prop. A
-    /// model the views have not loaded yet is read from the game's files.
+    /// model the views have not loaded yet is read from the game's files. A door counts
+    /// without its handle, which stands out from it and would make the box deeper than the
+    /// door.
     pub(crate) fn prop_box(&self, entity: &Entity) -> Result<OrientedBox, String> {
         let (path, transform) = prop_placement(entity)?;
+        let mut variant = entity_variant(entity);
+        variant.hardware = variant.hardware.filter(|_| variant.body != Some(0)).map(|_| 0);
         let cached = self
             .models
-            .get(&variant_key(path, &entity_variant(entity)))
+            .get(&variant_key(path, &variant))
             .cloned()
             .flatten();
         let (min, max) = match cached {
             Some(model) => drawn_bounds(&model),
             None => {
                 let materials = self.materials.as_ref().ok_or("choose a game folder first")?;
-                drawn_bounds(&load_model_variant(materials.filesystem(), path, entity_variant(entity))?.0)
+                drawn_bounds(&load_model_variant(materials.filesystem(), path, variant)?.0)
             }
         };
         if (max - min).min_element() <= 0.0 {
@@ -400,4 +404,27 @@ fn prop_model(entity: &Entity) -> Option<&str> {
         .get("model")
         .map(str::trim)
         .filter(|path| path.to_ascii_lowercase().ends_with(".mdl"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_doors_handle_does_not_deepen_the_box_it_is_carved_with() {
+        let Some(dir) = std::env::var_os("MALLET_GAME_DIR") else {
+            return;
+        };
+        let mut editor = Editor::default();
+        editor.set_game_dir(std::path::Path::new(&dir)).unwrap();
+        let half = |hardware: &str| {
+            let mut door = Entity::default();
+            door.set("classname", "prop_door_rotating");
+            door.set("model", "models/props_c17/door01_left.mdl");
+            door.set("origin", "0 0 0");
+            door.set("hardware", hardware);
+            editor.prop_box(&door).unwrap().half
+        };
+        assert_eq!(half("2"), half("0"));
+    }
 }

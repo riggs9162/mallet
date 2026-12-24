@@ -169,6 +169,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Model browser: thumbnails, folder tree, search with wildcards and `!` negation, model preview with skins and bodygroups. Hammer, improved in H++
 - [ ] Model browser: several panels, and attachments in the preview. H++
 - [x] Draw props in the 3D views with their `skin` and `body` keys (or `SetBodyGroup`), showing only the first choice of each body group by default, as the game does.
+- [x] Draw the handle a `prop_door_rotating` picks with its `hardware` key.
 - [x] Draw animated props in the pose the game shows: the `DefaultAnim` sequence, else the one `sequence` numbers, at the frame `cycle` gives, skinned through the model's bones.
 - [x] Soundscape browser: the game's soundscapes by script file, what each plays, a listen button and a way to give one to the selected `env_soundscape`.
 - [ ] Room effects (`dsp`) in the sound preview. The browser lists the requested effect, but the preview does not apply it.

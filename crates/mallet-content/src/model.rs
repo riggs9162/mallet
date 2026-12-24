@@ -70,6 +70,10 @@ pub struct ModelVariant {
     /// The body groups to show, as an entity's `body` key packs them. `None` loads the
     /// sub-models of every group at once.
     pub body: Option<u32>,
+    /// The choice of the second body group, whatever `body` packs for it, as the
+    /// `hardware` key of a `prop_door_rotating` picks its handle. `None`, or a choice the
+    /// group lacks, leaves the group to `body`. Only counts when `body` is given.
+    pub hardware: Option<u32>,
     /// The sequence that poses the model, by its name or activity, as a dynamic prop's
     /// `DefaultAnim` names it, or by its number, as an entity's `sequence` key gives it.
     /// `None`, or a sequence the model lacks, poses it in its first sequence, as the game
@@ -235,6 +239,24 @@ fn body_choices(counts: &[usize], body: u32) -> Vec<usize> {
             choice as usize
         })
         .collect()
+}
+
+/// The body group the game shows a door's hardware with.
+const HARDWARE_GROUP: usize = 1;
+
+/// The choice a variant shows of each body group with these many sub-models; `None` when
+/// it shows them all.
+fn shown_choices(counts: &[usize], variant: &ModelVariant) -> Option<Vec<usize>> {
+    let mut choices = body_choices(counts, variant.body?);
+    let hardware = variant.hardware.map(|hardware| hardware as usize);
+    if let (Some(choice), Some(count), Some(hardware)) =
+        (choices.get_mut(HARDWARE_GROUP), counts.get(HARDWARE_GROUP), hardware)
+    {
+        if hardware < *count {
+            *choice = hardware;
+        }
+    }
+    Some(choices)
 }
 
 /// The four bytes every compiled model's `.mdl` file starts with.
@@ -422,7 +444,7 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
         })
         .collect();
     let group_sizes: Vec<usize> = body_groups.iter().map(|group| group.choices.len()).collect();
-    let shown = variant.body.map(|body| body_choices(&group_sizes, body));
+    let shown = shown_choices(&group_sizes, &variant);
     let mut details = ModelDetails {
         skins: 1,
         body_groups,
@@ -1020,6 +1042,51 @@ mod tests {
         ];
         assert_eq!(read, expected);
         assert!(body_parts(&file[..file.len() - 1]).is_none(), "a file cut short");
+    }
+
+    #[test]
+    fn door_hardware_picks_the_second_body_group() {
+        let shown = |body: Option<u32>, hardware: Option<u32>| {
+            let variant = ModelVariant {
+                body,
+                hardware,
+                ..ModelVariant::default()
+            };
+            shown_choices(&[2, 4, 3], &variant)
+        };
+        assert_eq!(shown(Some(0), Some(2)), Some(vec![0, 2, 0]));
+        assert_eq!(shown(Some(11), None), Some(vec![1, 1, 1]));
+        assert_eq!(shown(Some(11), Some(0)), Some(vec![1, 0, 1]));
+        assert_eq!(shown(Some(11), Some(9)), Some(vec![1, 1, 1]), "a choice the group lacks");
+        assert_eq!(shown(None, Some(2)), None);
+        let one_group = ModelVariant {
+            body: Some(0),
+            hardware: Some(1),
+            ..ModelVariant::default()
+        };
+        assert_eq!(shown_choices(&[2], &one_group), Some(vec![0]));
+    }
+
+    #[test]
+    fn a_real_door_shows_the_handle_its_hardware_picks() {
+        let Some(dir) = std::env::var_os("MALLET_GAME_DIR") else {
+            return;
+        };
+        let filesystem = GameFs::with_mounts(std::path::Path::new(&dir), &|_| false).unwrap();
+        let triangles = |body: u32, hardware: Option<u32>| {
+            let variant = ModelVariant {
+                body: Some(body),
+                hardware,
+                ..ModelVariant::default()
+            };
+            let (model, details) =
+                load_model_variant(&filesystem, "models/props_c17/door01_left.mdl", variant).unwrap();
+            assert_eq!(details.body_groups[1].choices[1], "door01_left_handle01_reference.smd");
+            model.triangle_count()
+        };
+        assert!(triangles(1, None) > triangles(0, None));
+        assert_eq!(triangles(0, Some(1)), triangles(1, None));
+        assert_eq!(triangles(1, Some(0)), triangles(0, None));
     }
 
     #[test]

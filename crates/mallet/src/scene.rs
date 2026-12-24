@@ -789,7 +789,8 @@ pub fn model_key(path: &str) -> String {
 
 /// The look of its model an entity shows, as the game shows it: the skin family its
 /// `skin` key picks, the body groups its `body` (or `SetBodyGroup`) key packs, which
-/// is the first choice of every group when it has none, and the pose of the sequence its
+/// is the first choice of every group when it has none, with the handle the `hardware` key
+/// of a `prop_door_rotating` picks in the second group whatever `body` says, and the pose of the sequence its
 /// `DefaultAnim` key names, or else its `sequence` key numbers, which is the first
 /// sequence's when it has neither, at the point of it its `cycle` key gives.
 pub fn entity_variant(entity: &Entity) -> ModelVariant {
@@ -803,16 +804,23 @@ pub fn entity_variant(entity: &Entity) -> ModelVariant {
         .and_then(|value| value.trim().parse::<f32>().ok())
         .filter(|cycle| cycle.is_finite())
         .map_or(0, |cycle| (cycle.clamp(0.0, 1.0) * 1000.0).round() as u16);
+    let body = number("body").or_else(|| number("SetBodyGroup")).unwrap_or(0);
+    let hardware = entity
+        .classname()
+        .eq_ignore_ascii_case("prop_door_rotating")
+        .then(|| number("hardware").unwrap_or(0))
+        .filter(|hardware| *hardware != 0 || body != 0);
     ModelVariant {
         skin: number("skin").unwrap_or(0) as usize,
-        body: Some(number("body").or_else(|| number("SetBodyGroup")).unwrap_or(0)),
+        body: Some(body),
+        hardware,
         sequence: named.or_else(|| number("sequence").filter(|index| *index != 0).map(|index| index.to_string())),
         cycle,
     }
 }
 
 /// The cache key for a model in one look: the path's [`model_key`], followed by
-/// `#skin=N`, `#body=N`, `#anim=NAME` and `#cycle=N` when they are not the default.
+/// `#skin=N`, `#body=N`, `#hardware=N`, `#anim=NAME` and `#cycle=N` when they are not the default.
 pub fn variant_key(path: &str, variant: &ModelVariant) -> String {
     let mut key = model_key(path);
     if variant.skin != 0 {
@@ -820,6 +828,9 @@ pub fn variant_key(path: &str, variant: &ModelVariant) -> String {
     }
     if let Some(body) = variant.body.filter(|body| *body != 0) {
         key.push_str(&format!("#body={body}"));
+    }
+    if let Some(hardware) = variant.hardware {
+        key.push_str(&format!("#hardware={hardware}"));
     }
     if let Some(sequence) = &variant.sequence {
         key.push_str(&format!("#anim={sequence}"));
@@ -837,6 +848,7 @@ pub fn split_variant_key(key: &str) -> (&str, ModelVariant) {
     let mut variant = ModelVariant {
         skin: 0,
         body: Some(0),
+        hardware: None,
         sequence: None,
         cycle: 0,
     };
@@ -844,6 +856,7 @@ pub fn split_variant_key(key: &str) -> (&str, ModelVariant) {
         match part.split_once('=') {
             Some(("skin", value)) => variant.skin = value.parse().unwrap_or(0),
             Some(("body", value)) => variant.body = Some(value.parse().unwrap_or(0)),
+            Some(("hardware", value)) => variant.hardware = value.parse().ok(),
             Some(("anim", value)) => variant.sequence = Some(value.to_owned()),
             Some(("cycle", value)) => variant.cycle = value.parse().unwrap_or(0),
             _ => {}
@@ -3382,6 +3395,28 @@ mod tests {
         assert_eq!(fade_distance(&entity), 0.0);
         entity.set("fademaxdist", "far");
         assert_eq!(fade_distance(&entity), 0.0);
+    }
+
+    #[test]
+    fn a_rotating_door_shows_the_handle_its_hardware_key_picks() {
+        let key = |class: &str, keys: &[(&str, &str)]| {
+            let mut entity = Entity::default();
+            entity.set("classname", class);
+            for (name, value) in keys {
+                entity.set(name, *value);
+            }
+            let variant = entity_variant(&entity);
+            let key = variant_key("models/door.mdl", &variant);
+            assert_eq!(split_variant_key(&key), ("models/door.mdl", variant));
+            key
+        };
+        assert_eq!(key("prop_door_rotating", &[("hardware", "2")]), "models/door.mdl#hardware=2");
+        assert_eq!(key("prop_door_rotating", &[]), "models/door.mdl");
+        assert_eq!(
+            key("prop_door_rotating", &[("body", "1")]),
+            "models/door.mdl#body=1#hardware=0"
+        );
+        assert_eq!(key("prop_dynamic", &[("hardware", "2")]), "models/door.mdl");
     }
 
     fn box_mesh(owner: Owner, min: DVec3, max: DVec3) -> WireMesh {
