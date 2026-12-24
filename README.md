@@ -235,7 +235,8 @@ The 3D skybox shows there too, as the game draws it: the room around the `sky_ca
 seen from where the camera would stand in it and scaled up by the sky camera's `scale`
 (16 unless it says otherwise), with the 2D skybox behind it. The map's sky faces open onto
 it, so it shows wherever the game would show it, in the textured view and the lighting
-preview alike. Fly into the skybox room to edit it as it is built. View > 3D Skybox, or
+preview alike. The draw distance never cuts it short: all of it shows however little of
+the map is drawn. Fly into the skybox room to edit it as it is built. View > 3D Skybox, or
 the mountains button on the toolbar, turns it off.
 
 Tools > Sky Browser lists every 2D skybox among the game's materials, with the same
@@ -367,7 +368,8 @@ selection always stays shown. The views follow the camera as it moves. What coun
 is worked out in blocks 256 units across, so a few things just behind a wall can show too.
 With occlusion culling off, or a wireframe 3D view, everything in the camera's view shows,
 hidden or not. Screenshots taken by connected programs follow the setting too. View > 3D draw distance
-sets how far the 3D view draws, like Hammer's back clipping plane. Terrain can bury
+sets how far the 3D view draws the map, like Hammer's back clipping plane; the 3D skybox
+shows whatever it is. Terrain can bury
 the brushwork in the 2D views too: Map > Displacements in 2D, or the waves button on the
 toolbar, hides every brush with displacements there, so they are neither drawn nor
 clicked or box-selected in 2D. Selected displacements still show, and the 3D views are

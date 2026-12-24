@@ -1327,7 +1327,10 @@ changes, never for selection changes or camera moves:
   the graphics card refuses, as when its memory is full, shows as missing. MCP screenshots
   wait for textures and models to load, within the time limit described under the lighting preview.
 - The camera has a draw distance (default 5000 units) that sets the projection's far
-  plane, so frustum culling also drops everything beyond it. Chunks are 1024 units.
+  plane, so frustum culling also drops everything beyond it. Chunks are 1024 units. The
+  3D skybox is drawn with a far plane of its own, put behind the far corner of its room
+  (`skybox_view` in `render3d/skybox3d.rs`), so the draw distance never cuts it. The depth
+  buffer is cleared between the skybox and the map, so the two far planes never meet.
 - Occlusion culling (`render3d/occlusion.rs`, `ViewFilter::occlusion`) leaves out chunks
   and props hidden behind what the view drew. After a frame's passes, the box around every
   chunk in view and around the props in view of every 256-unit cell is drawn against that
