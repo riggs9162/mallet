@@ -1915,6 +1915,9 @@ impl Editor {
             | Tool::Camera
             | Tool::Magnify => None,
             Tool::Select => {
+                if self.selection.is_empty() {
+                    return None;
+                }
                 let bounds = self.scene.selection_bounds();
                 (!bounds.is_empty()).then(|| self.overlay.transform.map_or(bounds, |remap| remap.map_bounds(&bounds)))
             }
