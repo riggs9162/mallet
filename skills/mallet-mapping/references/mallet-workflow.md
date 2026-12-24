@@ -141,6 +141,8 @@ Never leave a prop floating or sunk: always derive Z from a trace, never from a 
   reports what each reaches and any issue; `set_entity_outputs` **replaces** the whole
   output list, so read with `get_entity` first and send the full list back.
   `list_connections` lists the map's outputs with their issues.
+- Values are one line of text. Line breaks become spaces and quotation marks become
+  apostrophes, so write a line break in an `editor_text` message as a backslash and an n.
 - Name everything that is targeted. Use a consistent scheme such as
   `area_thing_role` (`lobby_door_main`, `lobby_relay_alarm`).
 
