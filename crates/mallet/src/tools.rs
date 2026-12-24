@@ -237,7 +237,9 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "set_entity_key",
-            "Set a key on an entity, adding it if missing. Undoable.",
+            "Set a key on an entity, adding it if missing. Undoable. A value is one line of text: line breaks in \
+             it become spaces and quotation marks become apostrophes, as a map file cannot hold them. Keys that \
+             show several lines, such as an editor_text message, take a backslash and an n for a line break.",
             json!({ "id": id, "key": { "type": "string" }, "value": { "type": "string" } }),
             &["id", "key", "value"],
         ),
@@ -528,7 +530,8 @@ fn editor_definitions() -> Value {
             "Hammer's Check for Problems (Alt+P): a missing player start, entities with no class or a class the \
              game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and \
              parents naming entities that do not exist, unused \
-             keyvalues, lightmap scales of 0, displacements whose lightmaps are more than 125 luxels a side \
+             keyvalues, line breaks and quotation marks in keys, values and outputs, which can stop VBSP reading the \
+             map (fix takes them out), lightmap scales of 0, displacements whose lightmaps are more than 125 luxels a side \
              at their luxel scale (fix gives each the finest scale that fits) and duplicate ids. It also finds props whose class loses their \
              model in the map compiler or in game, such as a model with prop data on a prop_static, and says \
              why. With fix, also fixes the ones that can be fixed (as one undo step) and checks again; a prop \

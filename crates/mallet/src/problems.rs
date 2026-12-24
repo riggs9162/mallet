@@ -8,7 +8,8 @@ use mallet_vmf::edit::Edit;
 use mallet_vmf::displacement::{polygon_corners, DEFAULT_LIGHTMAP_SCALE};
 use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Face, MAP_LIMIT};
 use mallet_vmf::lightmap::{displacement_luxels, MAX_DISPLACEMENT_LUXELS};
-use mallet_vmf::{Entity, Solid};
+use mallet_vmf::kv::{clean_text, is_unsafe_text, Pair};
+use mallet_vmf::{Connection, Entity, Solid};
 
 use crate::editor::Editor;
 use crate::logic::IssueKind;
@@ -88,9 +89,11 @@ pub enum ProblemKind {
     EmptyBrushEntity,
     InvalidSolid,
     MissingTarget,
-    /// An output that does nothing or breaks the map file: no target, no input, or a
-    /// quotation mark in a field.
+    /// An output that does nothing: no target or no input.
     BrokenOutput,
+    /// A key, a value or an output holds a line break or a quotation mark, which can
+    /// stop Hammer and the compilers reading the map file.
+    UnsafeText,
     /// An output the entity's class does not fire.
     UnknownOutput,
     /// An input the target's class does not take.
@@ -122,6 +125,7 @@ impl ProblemKind {
             Self::InvalidSolid => "Invalid solid structure",
             Self::MissingTarget => "Missing target",
             Self::BrokenOutput => "Broken output",
+            Self::UnsafeText => "Text that breaks the map file",
             Self::UnknownOutput => "Unknown output",
             Self::UnknownInput => "Unknown input",
             Self::BadParameter => "Output parameter",
@@ -163,6 +167,7 @@ impl Problem {
             | ProblemKind::BadLightmapScale
             | ProblemKind::DisplacementLightmapTooBig => true,
             ProblemKind::WrongPropClass => !self.items.is_empty(),
+            ProblemKind::UnsafeText => self.object.is_some(),
             ProblemKind::NoPlayerStart
             | ProblemKind::MissingTarget
             | ProblemKind::BrokenOutput
@@ -239,6 +244,30 @@ impl PropModels {
     }
 }
 
+/// The problem with the text of `entity`, when a key, a value or an output holds something
+/// a map file cannot carry, such as the line break of a pasted line.
+fn unsafe_text_problem(entity: &Entity, owner: Option<Owner>) -> Option<Problem> {
+    let mut places: Vec<String> = entity
+        .keys()
+        .filter(|pair| is_unsafe_text(&pair.key) || is_unsafe_text(&pair.value))
+        .map(|pair| clean_text(&pair.key).into_owned())
+        .collect();
+    if entity.has_unsafe_connections() {
+        places.push("its outputs".to_owned());
+    }
+    (!places.is_empty()).then(|| Problem {
+        kind: ProblemKind::UnsafeText,
+        object: owner,
+        detail: format!(
+            "{} {} has a line break or a quotation mark in {}, which can stop Hammer and the compilers reading the map",
+            clean_text(entity.classname()),
+            entity.id().unwrap_or(0),
+            places.join(", ")
+        ),
+        items: Vec::new(),
+    })
+}
+
 /// What is wrong with a brush whose box reaches the map border, or `None` for one well
 /// inside it. VBSP stops at a brush past the border, and VBSP++ at one that touches it.
 fn border_problem(id: u32, bounds: &Bounds) -> Option<String> {
@@ -300,6 +329,7 @@ impl Editor {
             if let Some(id) = entity.id().filter(|_| !world) {
                 *entity_ids.entry(id).or_default() += 1;
             }
+            problems.extend(unsafe_text_problem(entity, owner));
             for solid in entity.solids() {
                 let solid_owner = if world { solid.id().map(Owner::Solid) } else { owner };
                 if let Some(id) = solid.id() {
@@ -346,11 +376,12 @@ impl Editor {
         for wire in &logic.wires {
             let label = logic.label(wire.source);
             let classname = label.map_or("entity", |label| label.classname.as_str());
-            for issue in &wire.issues {
+            for issue in wire.issues.iter().filter(|issue| issue.kind != IssueKind::UnsafeText) {
                 problems.push(Problem {
                     kind: match issue.kind {
                         IssueKind::MissingTarget => ProblemKind::MissingTarget,
-                        IssueKind::NoTarget | IssueKind::NoInput | IssueKind::UnsafeText => ProblemKind::BrokenOutput,
+                        IssueKind::NoTarget | IssueKind::NoInput => ProblemKind::BrokenOutput,
+                        IssueKind::UnsafeText => ProblemKind::UnsafeText,
                         IssueKind::UnknownOutput => ProblemKind::UnknownOutput,
                         IssueKind::UnknownInput => ProblemKind::UnknownInput,
                         IssueKind::MissingParameter | IssueKind::BadParameter => ProblemKind::BadParameter,
@@ -487,6 +518,7 @@ impl Editor {
                 mallet_vmf::EntityItem::Key(pair) => Some(pair.key.clone()),
                 _ => None,
             })
+            .filter(|key| !is_unsafe_text(key))
             .filter(|key| {
                 !ALWAYS_USED.iter().any(|always| always.eq_ignore_ascii_case(key)) && class.property(key).is_none()
             })
@@ -534,10 +566,35 @@ impl Editor {
         edits
     }
 
+    /// The edits that make an entity's keys, values and outputs text a map file can carry.
+    fn clean_text_edits(&self, id: u32) -> Vec<Edit> {
+        let Some(entity) = self.entity(id) else {
+            return Vec::new();
+        };
+        let mut edits = Vec::new();
+        if entity.keys().any(|pair| is_unsafe_text(&pair.key) || is_unsafe_text(&pair.value)) {
+            edits.push(Edit::ReplaceKeys {
+                entity: id,
+                keys: entity
+                    .keys()
+                    .map(|pair| Pair::new(clean_text(&pair.key), clean_text(&pair.value)))
+                    .collect(),
+            });
+        }
+        if entity.has_unsafe_connections() {
+            edits.push(Edit::SetConnections {
+                entity: id,
+                connections: entity.connections().iter().map(Connection::cleaned).collect(),
+            });
+        }
+        edits
+    }
+
     /// Fixes the problems that can be fixed, as one undo step: entities with no class or
     /// no brushes and invalid brushes are deleted, unused keys removed, lightmap scales
     /// of 0 set to 16, displacements whose lightmaps are too big given the finest scale
-    /// at which they fit, and a prop with the wrong class is given the class that stands in
+    /// at which they fit, line breaks and quotation marks taken out of keys, values and
+    /// outputs, and a prop with the wrong class is given the class that stands in
     /// for its own. Returns how many problems were fixed.
     pub fn fix_problems(&mut self, problems: &[Problem]) -> Result<usize, String> {
         let mut edits = Vec::new();
@@ -563,6 +620,9 @@ impl Editor {
                         entity,
                         key: key.clone(),
                     }));
+                }
+                (ProblemKind::UnsafeText, Some(Owner::Entity(entity))) => {
+                    edits.extend(self.clean_text_edits(entity));
                 }
                 (ProblemKind::BadLightmapScale, _) => {
                     scales.extend(problem.items.iter().filter_map(|id| id.parse::<u32>().ok()));
@@ -786,6 +846,64 @@ mod tests {
         let fixed = json_of(&run(&mut editor, "check_for_problems", &json!({ "fix": true })));
         assert!(wrong(&fixed).is_empty());
         assert_eq!(editor.entity(drum).unwrap().classname(), "prop_dynamic_override");
+    }
+
+    /// A map as a program that knows nothing of the limits of a map file wrote it.
+    const BROKEN: &str = "world\n{\n\"id\" \"1\"\n\"classname\" \"worldspawn\"\n\"message\" \"A map\n\"\n}\n\
+        entity\n{\n\"id\" \"2\"\n\"classname\" \"sky_camera\"\n\"fogcolor\" \"79 67 57\n\"\n\"origin\" \"0 0 0\"\n}\n\
+        entity\n{\n\"id\" \"3\"\n\"classname\" \"logic_relay\"\n\"targetname\" \"relay\"\nconnections\n{\n\
+        \"OnTrigger\" \"relay,Disable,,0,-1\r\n\"\n}\n}\n\
+        entity\n{\n\"id\" \"4\"\n\"classname\" \"editor_text\"\n\"message\" \"one\\ntwo\"\n}\n";
+
+    #[test]
+    fn line_breaks_in_a_saved_map_are_found_and_fixed() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.document.as_mut().unwrap().vmf = mallet_vmf::Vmf::parse(BROKEN).unwrap();
+        let broken = |editor: &Editor| -> Vec<Problem> {
+            let mut problems = editor.check_for_problems();
+            problems.retain(|problem| problem.kind == ProblemKind::UnsafeText);
+            problems
+        };
+        let found = broken(&editor);
+        let owners: Vec<Option<Owner>> = found.iter().map(|problem| problem.object).collect();
+        assert_eq!(owners, [1, 2, 3].map(|id| Some(Owner::Entity(id))));
+        assert!(found[1].detail.starts_with("sky_camera 2 has a line break"), "{}", found[1].detail);
+        assert!(found[1].detail.contains("in fogcolor,"), "{}", found[1].detail);
+        assert!(found[2].detail.contains("in its outputs,"), "{}", found[2].detail);
+        assert!(found.iter().all(Problem::fixable));
+
+        assert_eq!(editor.fix_problems(&found), Ok(3));
+        assert!(broken(&editor).is_empty());
+        assert_eq!(editor.entity(1).unwrap().get("message"), Some("A map"));
+        assert_eq!(editor.entity(2).unwrap().get("fogcolor"), Some("79 67 57"));
+        assert_eq!(editor.entity(4).unwrap().get("message"), Some("one\\ntwo"));
+        assert_eq!(editor.entity(3).unwrap().connections().len(), 1);
+
+        assert_eq!(editor.step_history(false), Ok(true));
+        let values = [(1, "message", "A map\n"), (2, "fogcolor", "79 67 57\n")];
+        for (id, key, value) in values {
+            assert_eq!(editor.entity(id).unwrap().get(key), Some(value), "the whole fix is one step to undo");
+        }
+    }
+
+    #[test]
+    fn a_key_with_a_line_break_in_its_name_is_fixed_with_everything_else() {
+        let game = TestGame::new("unsafe-keys");
+        let mut editor = game.editor();
+        editor.game_data = Some(std::sync::Arc::new(
+            mallet_content::GameData::parse("@PointClass = light : \"A light.\" [ style(integer) : \"Style\" : 0 ]").unwrap(),
+        ));
+        let map = "world { \"id\" \"1\" \"classname\" \"worldspawn\" }\n\
+                   entity { \"id\" \"2\" \"classname\" \"light\" \"style\n\" \"1\" \"extra\n\" \"2\" \"more\" \"3\" }";
+        editor.document.as_mut().unwrap().vmf = mallet_vmf::Vmf::parse(map).unwrap();
+        let problems = editor.check_for_problems();
+        assert!(editor.fix_problems(&problems).is_ok());
+        let light = editor.entity(2).unwrap();
+        assert_eq!(["style", "extra", "more"].map(|key| light.get(key)), [Some("1"), Some("2"), None]);
+        let unused = editor.check_for_problems();
+        let unused = unused.iter().find(|problem| problem.kind == ProblemKind::UnusedKeys).unwrap();
+        assert_eq!(unused.items, ["extra"]);
     }
 
     #[test]
