@@ -8,7 +8,7 @@ maps through a built-in MCP server.
 
 | Crate | Purpose |
 | --- | --- |
-| `mallet-kv` | Reads and writes Valve KeyValues text. Keeps every key, block and duplicate in order and writes Hammer's exact layout (tabs, CRLF). |
+| `mallet-kv` | Reads and writes Valve KeyValues text. Keeps every key, block and duplicate in order and writes Hammer's exact layout (tabs, CRLF). `clean_text` turns text into what a quoted string can hold, and the writer applies it to every key, value and block name. |
 | `mallet-vmf` | Typed VMF model on top of `mallet-kv`, brush geometry, the edit/undo layer, Source's lighting rules (`light`), where VBSP puts a face's luxels (`lightmap`) and Source's ambient sound rules (`sound`). No UI dependencies. |
 | `mallet-format` | The `.mallet` map format: the `Vmf` model as compact binary, with a checksum per section and room for the editor's own state. |
 | `mallet-content` | Game content: `gameinfo.txt` search paths, VPK archives, VMT materials, VTF textures, MDL models, WAV and MP3 sounds and FGD entity classes. |
@@ -571,7 +571,7 @@ trailing `*` for any text; names starting with `!` are only known in game.
 `logic::LogicIndex` is the map's logic worked out once: every output as a `Wire` with its
 source, the entities it reaches and its `Issue`s (missing target, output or input the
 FGD class lacks, parameter of the wrong type or missing, no target or input, a quotation
-mark). `Editor::logic` caches it until the map or the game data changes. The Outputs and
+mark or line break). `Editor::logic` caches it until the map or the game data changes. The Outputs and
 Inputs tabs, Map Logic, the Entity Report's links, Check for Problems, the connection
 lines and the `get_entity`, `add_entity_outputs` and `list_connections` tools all read
 it, so they agree. Targets inside an instance (the instance's name before or after a
@@ -599,6 +599,15 @@ ordered by where their neighbours are, and unconnected chains stacked), and View
 (`app/logic_lines.rs`) draws the selection's wires in the views. Help for the hovered key shows at the bottom. Text fields commit
 when they lose focus, and every change is an undoable edit; Apply commits whatever is
 still being typed, as Hammer's Apply does.
+
+A map file has no way to write a line break or a quotation mark inside a value, so
+`mallet_kv::clean_text` takes them out in three places. `app/completion.rs` cleans text as
+it is pasted into a field, since egui keeps the line breaks of a paste even in a
+single-line field. `Editor::apply_edit` applies `Edit::cleaned`, which covers the
+automation tools and typed quotation marks; undo goes past it, so it restores exactly what
+the map held. The VMF writer cleans whatever is left, such as text from a map that was
+opened with it. Check for Problems (`ProblemKind::UnsafeText`) reports such text in an open
+map, and its Fix rewrites it with `Edit::ReplaceKeys` and `Edit::SetConnections`.
 
 Fields that name something suggest names as they are typed: the class field, target
 fields, the new key field, keys with choices or that name a class, and output and input
@@ -1722,7 +1731,7 @@ Tools:
 | `list_tabs`, `switch_tab`, `close_tab` | Work with the open map tabs; closing unsaved work needs `discard`, and `list_tabs` names the autosaved copy of a tab with unsaved changes |
 | `list_entities`, `get_entity` | Browse entities, filtered by classname, targetname, key values (`*` stands for any text), a box and the selection, with extra keys on request, or counted by class |
 | `list_solids` | Brushes with the box around each, their entity and their materials, filtered by entity, material, box and selection |
-| `set_entity_key`, `remove_entity_key` | Undoable key edits |
+| `set_entity_key`, `remove_entity_key` | Undoable key edits. Line breaks in a value become spaces and quotation marks become apostrophes |
 | `set_entity_keys` | Set or remove several keys on several entities as one undo step |
 | `get_selection`, `select`, `clear_selection` | Read or change the selection: by ids, by class, material and box, the user's selection in the window (`user_selection`), or everything at once; a large selection comes back as ranges of ids |
 | `trace_line` | The first brush face each of some lines meets, passing through tool brushes: for finding floors and walls and checking lines of sight |
@@ -1739,7 +1748,7 @@ Tools:
 | `group_selection`, `ungroup_selection` | Hammer's Group and Ungroup |
 | `hide_selection`, `hide_unselected`, `show_all_hidden` | Hammer's QuickHide: hide the selection or everything else, and show what QuickHide hid again |
 | `list_visgroups`, `create_visgroup`, `move_selection_to_visgroup`, `set_visgroup_visible`, `edit_visgroup`, `delete_visgroup`, `select_visgroup` | Hammer's VisGroups: list the user's and the automatic groups, make a group from the selection, move objects in and out, show and hide groups, rename, recolour and remove them, and select their members |
-| `check_for_problems` | Hammer's Check for Problems, and props whose class loses their model, optionally fixing what it can |
+| `check_for_problems` | Hammer's Check for Problems, props whose class loses their model, and line breaks and quotation marks a map file cannot hold, optionally fixing what it can |
 | `make_hollow`, `carve` | Hammer's Make Hollow and Carve: walls of a set width in place of the selected brushes, and their shape cut out of the brushes they overlap |
 | `carve_with_props` | Carve with Props: a hole that fits each selected prop, cut into the brushes it reaches into from the box around its model or from its collision model, carried through thin brushes unless told otherwise |
 | `merge_brushes` | Merge Brushes: with `mode` set to `exact` (the default), one brush when the selected brushes fill a convex shape, else a failure that says how much a hull would add; `hull` wraps them in their convex hull; `parts` merges only the groups that do form convex shapes. Returns the selection and a message |
