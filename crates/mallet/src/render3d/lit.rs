@@ -23,6 +23,7 @@
 //! graphics card and read back, and the bounced light comes back as a patch atlas faces
 //! read like their luxels and a grid of ambient cubes for models and displacements.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::hash::Hash;
@@ -94,6 +95,9 @@ const LUXEL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const MAX_FACE_LUXELS: u32 = 256;
 /// The most luxels the atlas holds; maps with more get coarser luxels everywhere.
 const MAX_LUXELS: usize = 1 << 22;
+/// Room the smallest face takes in the atlas at the coarsest luxels, three along each side
+/// when its corners fall between them.
+const LEAST_FACE_LUXELS: usize = 9;
 /// Texels along each side of the largest luxel atlas.
 const MAX_LUXEL_SIDE: u32 = 8192;
 /// Faces with luxels are found by the cubes of this many units they touch.
@@ -107,8 +111,11 @@ const BAKE_LIGHTS: usize = 48;
 const BOUNCE_PATCH: f64 = 4.0;
 /// The most share of light any colour of a surface reflects, as VRAD clamps it.
 const MOST_REFLECTIVITY: f32 = 0.99;
-/// The most patches of bounced light in the atlas; they get coarser past it.
+/// Patches of bounced light in the atlas before they get coarser.
 const MAX_BOUNCE_PATCHES: usize = 1 << 16;
+/// The most patches of bounced light in the atlas of a map with so many faces that
+/// coarser patches alone do not fit them into [`MAX_BOUNCE_PATCHES`].
+const MOST_BOUNCE_PATCHES: usize = 1 << 18;
 /// Texels across a row of the target the direct light at each patch is drawn into.
 const PATCH_ROW: u32 = 1024;
 /// Format of the target the direct light at each patch is drawn into, read back.
@@ -824,6 +831,7 @@ struct LuxelLayout {
 
 /// A face to lay luxels out for, copied from the scene for the worker thread that lays
 /// them out: its number, corners, normal, texture axes and units per luxel.
+#[derive(Clone)]
 struct LuxelFace {
     id: u32,
     corners: Vec<DVec3>,
@@ -877,8 +885,13 @@ impl LuxelFace {
 
 impl LuxelLayout {
     /// Lays out the luxels of `lit`, of a scene with `total` faces. Luxels get coarser
-    /// everywhere when the map has too many for the atlas.
-    fn build(lit: &[LuxelFace], total: usize, key: u64, most: usize) -> Self {
+    /// everywhere when the map has too many for the atlas, down to [`LEAST_FACE_LUXELS`]
+    /// a face. When even those are more than `most`, the atlas grows to hold them, up to
+    /// `ceiling`. The smallest faces past that get no place in it, so a layout is found
+    /// however many faces the map has.
+    fn build(lit: &[LuxelFace], total: usize, key: u64, (most, ceiling): (usize, usize)) -> Self {
+        let most = most.max((lit.len() * LEAST_FACE_LUXELS).min(ceiling));
+        let lit = &largest_faces(lit, most / LEAST_FACE_LUXELS)[..];
         let mut coarser = 1.0;
         loop {
             let grids: Vec<Option<LuxelGrid>> = lit
@@ -1018,6 +1031,23 @@ impl LuxelLayout {
             }
         }
     }
+}
+
+/// The `most` largest faces of `lit` in the order they come, or all of them when there
+/// are no more than that.
+fn largest_faces(lit: &[LuxelFace], most: usize) -> Cow<'_, [LuxelFace]> {
+    if lit.len() <= most {
+        return Cow::Borrowed(lit);
+    }
+    let mut order: Vec<(f64, usize)> = lit
+        .iter()
+        .enumerate()
+        .map(|(index, face)| (polygon_area(&face.corners, face.normal), index))
+        .collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut kept: Vec<usize> = order.into_iter().take(most).map(|(_, index)| index).collect();
+    kept.sort_unstable();
+    Cow::Owned(kept.into_iter().map(|index| lit[index].clone()).collect())
 }
 
 /// The cube of [`LUXEL_CELL`] units a point is in.
@@ -2665,7 +2695,7 @@ impl LitState {
             let spawned = std::thread::Builder::new()
                 .name("mallet luxel layout".to_owned())
                 .spawn(move || {
-                    let _ = sender.send(LuxelLayout::build(&faces, total, key, MAX_LUXELS));
+                    let _ = sender.send(LuxelLayout::build(&faces, total, key, (MAX_LUXELS, MAX_LUXELS)));
                 });
             self.luxel_loading = spawned.ok().map(|_| (key, receiver));
         }
@@ -3407,7 +3437,7 @@ fn build_bounce(
     bounds: Bounds,
     cancel: &AtomicBool,
 ) -> Option<BounceReady> {
-    let layout = LuxelLayout::build(&faces, total, 0, MAX_BOUNCE_PATCHES);
+    let layout = LuxelLayout::build(&faces, total, 0, (MAX_BOUNCE_PATCHES, MOST_BOUNCE_PATCHES));
     let mut atlas_faces = HashMap::new();
     let mut atlas_normals = HashMap::new();
     for face in &faces {
