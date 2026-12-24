@@ -1056,6 +1056,8 @@ pub struct Renderer3D {
     seen_edges: Option<(u64, Option<LineMesh>)>,
     /// The running smoke of each `func_smokevolume`, by entity id.
     smoke: HashMap<u32, smoke::SmokeSim>,
+    /// Where the smoke volumes are and what stands near them, as last read from the map.
+    smoke_setup: Option<smoke::SmokeSetup>,
     /// The time, in seconds since [`Self::started`], the smoke was last run to.
     smoke_time: f64,
     /// Which of the scene's meshes are props, icons, sprites, text and selected.
@@ -1370,6 +1372,7 @@ impl Renderer3D {
             brush_cells: None,
             seen_edges: None,
             smoke: HashMap::new(),
+            smoke_setup: None,
             smoke_time: 0.0,
             mesh_lists: MeshLists::unmade(),
             text_cache: None,

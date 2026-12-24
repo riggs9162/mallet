@@ -110,6 +110,19 @@ struct VolumeBox {
     selected: bool,
 }
 
+/// Where the smoke volumes are and what stands near them, as read from the map, kept
+/// while the map, the selection, the textures and the volumes stay as they are and no
+/// drag moves the selection. Reading it looks at every mesh of the map for each volume,
+/// which took over a millisecond of every frame on a city map.
+pub(super) struct SmokeSetup {
+    /// The geometry and selection generations and the textures' version it was read at.
+    made_from: (u64, u64, u64),
+    volumes: Vec<SmokeVolume>,
+    boxes: HashMap<u32, VolumeBox>,
+    /// Each volume's [`smoke_signature`], by its entity.
+    signatures: HashMap<u32, u64>,
+}
+
 /// The boxes of the brushes of each smoke volume in the scene.
 fn volume_boxes(scene: &Scene, overlay: &Overlay) -> HashMap<u32, VolumeBox> {
     let mut boxes: HashMap<u32, VolumeBox> = scene
@@ -435,25 +448,41 @@ impl Renderer3D {
         self.smoke_time = now;
         if scene.smoke.is_empty() {
             self.smoke.clear();
+            self.smoke_setup = None;
             return;
         }
-        let boxes = volume_boxes(scene, overlay);
+        let made_from = (scene.geometry_generation, scene.selection_generation, self.textures_version);
+        let still = overlay.transform.is_none();
+        let setup = self
+            .smoke_setup
+            .take()
+            .filter(|setup| still && setup.made_from == made_from && setup.volumes == scene.smoke)
+            .unwrap_or_else(|| {
+                let boxes = volume_boxes(scene, overlay);
+                let signatures = scene
+                    .smoke
+                    .iter()
+                    .filter_map(|volume| {
+                        let bounds = &boxes.get(&volume.entity)?.placed;
+                        let blockers = self.smoke_blockers(scene, volume, bounds);
+                        Some((volume.entity, smoke_signature(volume, bounds, &blockers)))
+                    })
+                    .collect();
+                SmokeSetup {
+                    made_from,
+                    volumes: scene.smoke.clone(),
+                    boxes,
+                    signatures,
+                }
+            });
         let mut kept = HashMap::new();
         for volume in &scene.smoke {
-            let Some(VolumeBox { placed: bounds, .. }) = boxes.get(&volume.entity) else {
+            let (Some(VolumeBox { placed: bounds, .. }), Some(signature)) = (
+                setup.boxes.get(&volume.entity),
+                setup.signatures.get(&volume.entity).copied(),
+            ) else {
                 continue;
             };
-            let reach = volume.draw_width.abs() * 0.5 + FADE_TRACE;
-            let around = Bounds {
-                min: bounds.min - DVec3::splat(reach),
-                max: bounds.max + DVec3::splat(reach),
-            };
-            let blockers: Vec<&WireMesh> = scene
-                .meshes
-                .iter()
-                .filter(|mesh| overlaps(&mesh.bounds, &around) && self.smoke_blocker(scene, mesh))
-                .collect();
-            let signature = smoke_signature(volume, bounds, &blockers);
             let mut sim = self
                 .smoke
                 .remove(&volume.entity)
@@ -465,7 +494,7 @@ impl Renderer3D {
                         sim.density = volume.density;
                     }
                 }
-                _ => sim = SmokeSim::fill(volume, signature, bounds, &blockers),
+                _ => sim = SmokeSim::fill(volume, signature, bounds, &self.smoke_blockers(scene, volume, bounds)),
             }
             if let Some(mut sim) = sim {
                 sim.advance(step);
@@ -473,6 +502,22 @@ impl Renderer3D {
             }
         }
         self.smoke = kept;
+        self.smoke_setup = still.then_some(setup);
+    }
+
+    /// The brushes near a smoke volume in the box `bounds` that are solid to its
+    /// particles: those within reach of a particle's fade trace.
+    fn smoke_blockers<'a>(&self, scene: &'a Scene, volume: &SmokeVolume, bounds: &Bounds) -> Vec<&'a WireMesh> {
+        let reach = volume.draw_width.abs() * 0.5 + FADE_TRACE;
+        let around = Bounds {
+            min: bounds.min - DVec3::splat(reach),
+            max: bounds.max + DVec3::splat(reach),
+        };
+        scene
+            .meshes
+            .iter()
+            .filter(|mesh| overlaps(&mesh.bounds, &around) && self.smoke_blocker(scene, mesh))
+            .collect()
     }
 
     /// The particles of every smoke volume in view, as `RenderParticles` draws them:
@@ -494,7 +539,14 @@ impl Renderer3D {
         if self.smoke.is_empty() {
             return frame;
         }
-        let boxes = volume_boxes(scene, overlay);
+        let read;
+        let boxes = match &self.smoke_setup {
+            Some(setup) => &setup.boxes,
+            None => {
+                read = volume_boxes(scene, overlay);
+                &read
+            }
+        };
         let forward = camera.forward();
         let view_right = camera.right();
         let view_up = view_right.cross(forward).normalize_or(DVec3::Z);
