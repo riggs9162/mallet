@@ -354,7 +354,10 @@ reused their last image, and how many textures are still loading. The textured a
 views skip brushes and props that sit wholly behind what is in front of them, which keeps
 large maps lighter to look around in. What comes out from behind a wall can show
 a frame or two late while the camera moves; a view at rest always shows everything it
-should. Options > Viewports > Occlusion culling turns it off.
+should. Options > Viewports > Occlusion culling turns it off. A street full of lamp
+glows, cables, clip brushes and labels stays smooth to fly along as well: glows find out
+what hides them without trying every object of the map, and see-through faces behind a
+wall are left out like everything else there.
 
 Options > Viewports > Frame rate limit caps how many frames Mallet draws each second, from
 10 to 1000, which keeps the graphics card cool and quiet while flying around with vertical

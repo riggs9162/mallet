@@ -248,7 +248,8 @@ selection lives in `Editor` as a set of `Owner`s, so the window and MCP tools sh
 centre × first and then its outline, preferring the smallest brush; empty space inside a
 brush picks nothing. 3D clicks cast a ray against each brush's planes, skipping a brush
 the camera is inside; in mouselook the ray goes through the crosshair. Props are tested
-against their model's triangles, in model space through the inverse of their placement,
+against their model's triangles, in model space through the inverse of their placement
+and the tree the model sorts its triangles into for rays (`Model::ray_hit`),
 so a click through a gap in a fence picks the wall behind it; only when the ray hits
 nothing at all does a prop's bounding box count, so thin or hollow models can still be
 picked. The texture tool uses the same test, so props block it only where they are.
@@ -1251,6 +1252,15 @@ changes, never for selection changes or camera moves:
   (`TranslucentDraw::Uploaded`). Only faces made for the frame, the selection's tinted copy
   and sprites, are copied into a per-frame buffer. A city of blended displacements has
   hundreds of thousands of layer vertices, and copying them every frame cost over 20 ms.
+  The faces are kept chunk by chunk (`StaticFaces::translucent_cells`), so a frame skips
+  those of chunks that are out of view without looking at each face, and those of chunks
+  that occlusion culling found hidden where they lie inside the box it asked about
+  (`TranslucentCell::enclosed`); the chunks a drag is rebuilding are left alone. A street's cables, clip brushes and decals are thousands of
+  small faces of a few textures: those of at most `LISTED_FACE_VERTICES` vertices are
+  drawn through a list of vertex numbers written for the frame
+  (`TranslucentDraw::Listed`), where faces that follow each other in the drawing order
+  with one texture become one draw wherever they lie in the buffer. The order they are
+  drawn in is unchanged; the number of draws about halves.
 - The device is asked for the card's own largest buffer (`max_buffer_size`) instead of
   wgpu's 256 MB default, and the face uploads never exceed whatever the device allows:
   `upload_cells` gives each chunk that would overflow the shared buffer a buffer of its
@@ -1291,6 +1301,14 @@ changes, never for selection changes or camera moves:
   resize drag multiplies its transform into their matrices. In the scene a prop is an
   entity whose box is its model's rotated bounds, so picking, selection and the 2D views
   treat it like any other entity.
+- What a frame needs of every prop, its box, origin, fade distance, matrix and model,
+  is kept side by side in `MeshLists::props` (`PropRow`), made again only when the
+  scene's geometry changes. `MeshLists` also lists which meshes are editor icons, game
+  sprites, text and selected, and keeps the faces picked with the texture tool. A city
+  has close to twenty thousand meshes, and looking through all of them for each kind,
+  several times a frame, took milliseconds. A prop's mesh is still read to ask whether
+  a prop that occlusion culling hides is selected, and while a drag is under way every
+  prop's mesh is read to see whether the drag moves it.
 - Each lower level of detail of a model is uploaded as a model of its own, keyed
   `<model>#lod<n>`, with its own indices over a clone of the full model's vertex buffer.
   `init_buffer` gives a model, level or wireframe with nothing in it a small zeroed
@@ -1381,7 +1399,15 @@ changes, never for selection changes or camera moves:
   Source SDK's `C_SpriteRenderer` and `Sprite_DX9`: the material's `$spriteorientation`
   and `$spriteorigin`, the render mode's blend and depth test, the client's glow fade,
   screen size and visibility test (a line to the `GlowProxySize` sphere through drawn
-  brushes and props), render effects, and animation frames loaded from the VTF. `Sprite`
+  brushes and props), render effects, and animation frames loaded from the VTF. A city
+  has hundreds of glows in view, each asking every frame the camera moves, so the line
+  test is kept cheap twice over: `Scene::blockers` sorts the meshes that can stand in a
+  line's way into a tree of boxes (`Blockers`), which the renderer keeps until the
+  geometry changes or a model arrives, and a line only tries the meshes whose boxes it
+  passes; and a model sorts its triangles into a tree the first time a ray asks
+  (`mallet_content::RayCache`, behind `Model::ray_hit` and `Model::ray_blocked`), which
+  clicks on props walk too. Before, every line tried every mesh of the map and every
+  triangle of each prop it passed, which on a city street took over 50 ms a frame. `Sprite`
   materials read, tint and blend in gamma space by default (`$nosrgb`), so they are drawn
   in their own pass through a view of the image without the sRGB curve, where the
   graphics card has one; other shaders blend in linear light. Lines are drawn after them.
@@ -1395,7 +1421,9 @@ changes, never for selection changes or camera moves:
   other's place, and all of them turn. A volume is filled anew when its keys, its box or
   the brushes near it change, and only ramps when its density alone changes (or takes
   the new density at once with a ramp speed of 0); a drag
-  moves the running smoke without refilling it. Each particle becomes a camera-facing
+  moves the running smoke without refilling it. Where the volumes are and what stands
+  near them is read from the map once and kept (`SmokeSetup`) while the map, the
+  selection, the textures and the volumes stay as they are and no drag is under way. Each particle becomes a camera-facing
   quad sorted and drawn among the game sprites. Its colour and opacity reach the
   texture as vertex colour and alpha, which `ParticleSphere` and `SpriteCard` materials
   always take and other shaders take with `$vertexcolor` and `$vertexalpha`. The game tints the particles with the
@@ -1435,8 +1463,9 @@ changes, never for selection changes or camera moves:
   what clicks, the selection box and culling use, so the entity needs no box. The
   letters are cells of one picture of egui's monospace typeface, drawn white with a
   black outline the first time a map shows text (about 10 MB on the graphics card), and
-  are built every frame as translucent faces tinted with the entity's `color`, from
-  both sides. An entity with no text to show keeps its box.
+  are built as translucent faces tinted with the entity's `color`, from both sides,
+  and kept until the map, the selection or the typeface changes; a drag of the selection
+  builds them for every frame. An entity with no text to show keeps its box.
 - The selection's outline (red in 2D; in 3D yellow, with blue boxes around props) and, in
   3D, its faces drawn again over the cached geometry at equal depth, tinted red, are kept
   until the selection, the map, a drag or a texture changes, so looking around a large
