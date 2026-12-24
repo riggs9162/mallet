@@ -38,9 +38,12 @@ Never build blind. After every meaningful batch:
   way a player would arrive. Editor fly-cam angles flatter a map and hide scale errors.
 - Switch a viewport with `set_viewport_type` to `lighting` to judge light, `textured` to judge
   materials, `shaded` to judge shapes, `wireframe` to judge brush count and overlaps.
-- On a large map a `screenshot` may come with a note that it is not finished: textures or the
-  preview's light were still being worked out. Do other work for a few seconds, then take it
-  again before judging light or materials.
+- On a large map a `screenshot` may come with a note that it is not finished: models, textures
+  or the preview's light were still being worked out. Do other work for a few seconds, then
+  take it again before judging light or materials.
+- `open_map` answers before all prop models are loaded. While `get_status` shows a number under
+  `models.loading`, props that still wait are small boxes: wait for 0 before you measure
+  props, trace lines against them or rely on `bounds` of unselected ones.
 - Use `top` for layout proportions and alignment; `front` and `side` for heights.
 - Judge each picture against the stage's exit gate, name what is wrong, fix, look again.
 
