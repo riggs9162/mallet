@@ -323,7 +323,8 @@ struct MaterialFacts {
     water: Option<Water>,
     /// Blends four textures on displacements by their painted weights.
     four_way: bool,
-    /// `$basetexturetransform`, applied to face texture coordinates.
+    /// `$basetexturetransform`, applied to the texture coordinates of faces as they are
+    /// worked out and to those of models by the shaders.
     base_transform: TextureTransform,
     /// How the material shines in the lighting preview.
     gloss: Option<Gloss>,
@@ -353,7 +354,7 @@ struct MaterialFacts {
 }
 
 /// Numbers in a material's uniform, as the shaders read it.
-const MATERIAL_UNIFORM_LEN: usize = 64;
+const MATERIAL_UNIFORM_LEN: usize = 72;
 /// Where what a material's proxies drive starts in its uniform, in bytes: the two
 /// textures' transforms and the pulse.
 const MOTION_UNIFORM_OFFSET: u64 = 32;
@@ -410,8 +411,8 @@ impl MaterialFacts {
     /// colour models multiply the texture by; the two textures' transforms and the
     /// pulse, which [`Renderer3D::animate_materials`] writes each frame for materials
     /// with proxies; the detail pattern and its tint; the self-illum tint; the
-    /// colour of the texture light it is, if any; then how it shines and glows, as
-    /// `lit.wgsl` lists it. Sky, nodraw and the other tool textures are unlit, so the
+    /// colour of the texture light it is, if any; how it shines and glows, as `lit.wgsl`
+    /// lists it; then the transform of the texture on models. Sky, nodraw and the other tool textures are unlit, so the
     /// lighting preview draws them full bright as Hammer++ does.
     fn uniform(&self, emissive: Option<DVec3>) -> [f32; MATERIAL_UNIFORM_LEN] {
         let [test, blend] = alpha_uniform(self.alpha);
@@ -483,6 +484,9 @@ impl MaterialFacts {
         if let Some(fresnel) = self.self_illum_fresnel {
             uniform[60..64].copy_from_slice(&[fresnel.scale, fresnel.bias, fresnel.exponent, fresnel.brightness]);
         }
+        let [across, down] = self.base_transform.matrix;
+        uniform[64..68].copy_from_slice(&[across[0], across[1], down[0], down[1]]);
+        uniform[68..70].copy_from_slice(&self.base_transform.offset);
         uniform
     }
 }

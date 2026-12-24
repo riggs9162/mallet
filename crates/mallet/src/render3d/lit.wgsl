@@ -50,6 +50,10 @@ struct Material {
     // $selfillumfresnelminmaxexp as the engine packs it: x scale, y bias, z exponent,
     // w brightness.
     glow: vec4<f32>,
+    // $basetexturetransform on models, whose texture coordinates come without it, laid out
+    // as base_matrix and offsets.xy are. Those of faces have it worked in.
+    model_matrix: vec4<f32>,
+    model_offset: vec4<f32>,
 };
 
 // What one frame of the lighting preview needs besides the lights.
@@ -250,11 +254,12 @@ fn vs_lit_face(input: FaceIn) -> LitOut {
 
 @vertex
 fn vs_lit_model(input: ModelIn) -> LitOut {
+    let uv = placed(input.uv, material.model_matrix, material.model_offset.xy);
     let model = mat4x4<f32>(input.column0, input.column1, input.column2, input.column3);
     let world = model * vec4<f32>(input.position, 1.0);
     var out: LitOut;
     out.clip = view.view_proj * world;
-    out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
+    out.uv = placed(uv, material.base_matrix, material.offsets.xy);
     out.second_uv = placed(input.uv, material.second_matrix, material.offsets.zw);
     out.tint = vec4<f32>(input.tint.rgb, 1.0);
     out.highlight = input.tint.a;
@@ -1013,10 +1018,11 @@ fn vs_shadow_face(input: FaceIn) -> ShadowOut {
 
 @vertex
 fn vs_shadow_model(input: ModelIn) -> ShadowOut {
+    let uv = placed(input.uv, material.model_matrix, material.model_offset.xy);
     let model = mat4x4<f32>(input.column0, input.column1, input.column2, input.column3);
     var out: ShadowOut;
     out.clip = view.view_proj * (model * vec4<f32>(input.position, 1.0));
-    out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
+    out.uv = placed(uv, material.base_matrix, material.offsets.xy);
     out.alpha = material.alpha.x;
     return out;
 }

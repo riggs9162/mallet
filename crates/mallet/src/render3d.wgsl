@@ -40,6 +40,12 @@ struct Material {
     detail: vec4<f32>,
     // rgb: $detailtint.
     detail_tint: vec4<f32>,
+    // What only the lighting preview reads, as lit.wgsl lists it.
+    lit: array<vec4<f32>, 8>,
+    // $basetexturetransform on models, whose texture coordinates come without it, laid out
+    // as base_matrix and offsets.xy are. Those of faces have it worked in.
+    model_matrix: vec4<f32>,
+    model_offset: vec4<f32>,
 };
 
 // alpha.z of a material holds its flags; this one says its texture is multiplied by a
@@ -236,13 +242,14 @@ struct ModelIn {
 // direction like brushes.
 @vertex
 fn vs_model(input: ModelIn) -> FaceOut {
+    let uv = placed(input.uv, material.model_matrix, material.model_offset.xy);
     let model = mat4x4<f32>(input.column0, input.column1, input.column2, input.column3);
     let world = model * vec4<f32>(input.position, 1.0);
     let normal = normalize((model * vec4<f32>(input.normal, 0.0)).xyz);
     let shade = facing_shade(normal, 0.0);
     var out: FaceOut;
     out.clip = uniforms.view_proj * world;
-    out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
+    out.uv = placed(uv, material.base_matrix, material.offsets.xy);
     out.second_uv = placed(input.uv, material.second_matrix, material.offsets.zw);
     out.color = vec4<f32>(input.tint.rgb * shade, 1.0);
     out.highlight = input.tint.a;
