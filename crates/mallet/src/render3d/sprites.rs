@@ -454,9 +454,7 @@ impl Renderer3D {
         let Some(loader) = loader else {
             return;
         };
-        let mut wanted: Vec<String> = scene
-            .meshes
-            .iter()
+        let mut wanted: Vec<String> = super::listed(scene, &self.mesh_lists.game_sprites)
             .filter_map(|mesh| self.game_sprite(mesh))
             .filter(|(game, _, texture)| game.framerate > 0.0 && texture.facts.frames > 2)
             .flat_map(|(_, key, texture)| {
@@ -488,7 +486,7 @@ impl Renderer3D {
     ) -> FrameSprites {
         let mut animated = false;
         let mut quads: Vec<SpriteQuad> = Vec::new();
-        for mesh in &scene.meshes {
+        for mesh in super::listed(scene, &self.mesh_lists.game_sprites) {
             let Some((game, key, texture)) = self.game_sprite(mesh) else {
                 continue;
             };

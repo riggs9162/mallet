@@ -177,7 +177,7 @@ impl Renderer3D {
     /// when drawing.
     pub(super) fn selected_model_instances(&self, scene: &Scene, overlay: &Overlay, helpers: bool) -> Option<Batches> {
         let mut by_model: Vec<(&str, Vec<ModelInstanceData>)> = Vec::new();
-        for mesh in scene.meshes.iter().filter(|mesh| mesh.selected) {
+        for mesh in super::listed(scene, &self.mesh_lists.selected) {
             let Some(instance) = mesh.model.as_ref().filter(|instance| helpers || !instance.helper) else {
                 continue;
             };

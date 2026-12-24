@@ -686,6 +686,73 @@ enum SortedItem<'a> {
     Prop(&'a PropInView),
 }
 
+/// The numbers, among the scene's meshes, of the meshes of each kind a camera view asks
+/// for on every frame. A city has tens of thousands of meshes, and looking through all of
+/// them for the few hundred of one kind, several times a frame, took milliseconds.
+#[derive(Default)]
+struct MeshLists {
+    /// The geometry generation the lists were made from.
+    generation: u64,
+    /// The selection generation `selected` and `selected_faces` were made from.
+    selection: u64,
+    /// Meshes that show a model, each with what a frame needs of it.
+    props: Vec<PropRow>,
+    /// The keys of the models the props show, each once; [`PropRow::model`] counts in it.
+    models: Vec<String>,
+    /// Point entities shown as an editor icon.
+    icons: Vec<u32>,
+    /// Point entities the game draws as a sprite.
+    game_sprites: Vec<u32>,
+    /// Entities that show text.
+    texts: Vec<u32>,
+    /// Meshes that belong to nothing, such as a leak line.
+    ownerless: Vec<u32>,
+    /// Selected meshes.
+    selected: Vec<u32>,
+    /// The faces picked with the texture tool, as meshes of their own.
+    selected_faces: Arc<Vec<WireMesh>>,
+}
+
+impl MeshLists {
+    /// Lists that match no scene, so the first frame makes them.
+    fn unmade() -> Self {
+        Self {
+            generation: u64::MAX,
+            selection: u64::MAX,
+            ..Self::default()
+        }
+    }
+}
+
+/// What a frame needs of one prop to decide whether to draw it and where, side by side
+/// in memory. Reading it from the scene's meshes instead took a visit to each prop's
+/// mesh, far apart in memory, for thousands of props a frame.
+struct PropRow {
+    /// The prop's mesh, by its number among the scene's meshes.
+    mesh: u32,
+    /// The prop's model, by its number in [`MeshLists::models`].
+    model: u32,
+    /// An editor model rather than the entity's own.
+    helper: bool,
+    /// Part of what an instance places.
+    instanced: bool,
+    fade_max: f32,
+    /// The box around the prop where the map has it.
+    min: Vec3,
+    max: Vec3,
+    center: DVec3,
+    /// Where the map has the prop's origin.
+    origin: Vec3,
+    /// The model's place in the world, as the instance buffer takes it.
+    transform: [f32; 16],
+}
+
+/// The meshes of `scene` that `list` numbers. A number past the scene's last mesh, as a
+/// list made for another scene would hold, names nothing.
+fn listed<'a>(scene: &'a Scene, list: &'a [u32]) -> impl Iterator<Item = &'a WireMesh> + 'a {
+    list.iter().filter_map(|index| scene.meshes.get(*index as usize))
+}
+
 /// One step of drawing what is see-through.
 enum TranslucentDraw {
     /// A run of faces that share a texture, as a range of [`Translucent::faces`].
@@ -927,6 +994,12 @@ pub struct Renderer3D {
     smoke: HashMap<u32, smoke::SmokeSim>,
     /// The time, in seconds since [`Self::started`], the smoke was last run to.
     smoke_time: f64,
+    /// Which of the scene's meshes are props, icons, sprites, text and selected.
+    mesh_lists: MeshLists,
+    /// The letters of the map's text entities, with the geometry and selection
+    /// generations they were built from and whether the typeface was loaded. They do
+    /// not depend on the camera, and a map can show thousands of letters.
+    text_cache: Option<((u64, u64, bool), Arc<Vec<TranslucentFace>>)>,
     /// What can hide a glow from the camera, sorted for sight lines, with the geometry
     /// and model generations it was made from. It is made when a frame first has a
     /// glow in view, as a map without glows never needs it.
@@ -1234,6 +1307,8 @@ impl Renderer3D {
             seen_edges: None,
             smoke: HashMap::new(),
             smoke_time: 0.0,
+            mesh_lists: MeshLists::unmade(),
+            text_cache: None,
             sight_blockers: RefCell::new(None),
             gpu_models: HashMap::new(),
             line_pipeline,
@@ -1703,6 +1778,7 @@ impl Renderer3D {
         }
         self.signatures[slot] = Some(signature);
         let loader = materials.as_deref().map(Materials::loader);
+        self.update_mesh_lists(scene);
         if textured {
             if self.textures_checked != scene.geometry_generation {
                 let changed = changed_meshes(scene, self.textures_checked).map(|(meshes, _)| meshes);
@@ -1729,6 +1805,11 @@ impl Renderer3D {
         } else {
             self.update_edges(scene, overlay);
         }
+        let texts = if textured && filter.helpers {
+            self.text_faces(scene, overlay)
+        } else {
+            Arc::default()
+        };
         self.update_selection_edges_3d(scene, overlay, &look);
         if culling && filter.brush_cells {
             self.update_brush_cells(scene);
@@ -1742,17 +1823,17 @@ impl Renderer3D {
         let selection = self.selection_faces.as_ref();
         let tinted = selection.map(|selection| &selection.opaque);
         let selection_edges = self.selection_edges_3d.as_ref().and_then(|(_, mesh)| mesh.as_ref());
-        let selected_faces = selected_face_meshes(scene);
+        let selected_faces = Arc::clone(&self.mesh_lists.selected_faces);
         // Faces picked with the texture tool get a lighter tint, so the texture being
         // lined up stays easy to see.
         let face_tinted = (textured && !selected_faces.is_empty() && !overlay.hide_face_mask)
             .then(|| self.face_mesh(selected_faces.iter(), None, FACE_TINT, false).0);
         let mut outline = Vec::new();
         // Lines that belong to nothing, such as a leak line, show in the textured view too.
-        for mesh in scene.meshes.iter().filter(|mesh| mesh.owner.is_none()) {
+        for mesh in listed(scene, &self.mesh_lists.ownerless) {
             push_edges(&mut outline, &mesh.edges, None, mesh.color);
         }
-        for mesh in &selected_faces {
+        for mesh in selected_faces.iter() {
             push_edges(&mut outline, &mesh.edges, None, look.selected_faces);
         }
         if let Some(block) = &overlay.block {
@@ -1808,14 +1889,12 @@ impl Renderer3D {
             format!("{overlay:?}").hash(hasher);
         });
         let helpers = filter.helpers;
-        let sprites = if textured && helpers {
-            let mut faces = self.sprite_faces(scene, overlay, camera);
-            faces.extend(self.text_faces(scene, overlay));
-            faces
+        let icons = if textured && helpers {
+            self.sprite_faces(scene, overlay, camera, &planes)
         } else {
             Vec::new()
         };
-        let selected = scene.meshes.iter().filter(|mesh| mesh.selected);
+        let selected = listed(scene, &self.mesh_lists.selected);
         for transform in selected.filter_map(|mesh| mesh.model_transform(overlay, helpers)) {
             let origin = transform.w_axis.truncate().as_vec3();
             if box_visible(&planes, origin, origin) {
@@ -1876,7 +1955,7 @@ impl Renderer3D {
                 });
                 let tinted_translucent = selection.map_or(&[][..], |selection| &selection.translucent);
                 self.sorted_translucent(
-                    unselected.chain(tinted_translucent).chain(&sprites),
+                    unselected.chain(tinted_translucent).chain(&icons).chain(texts.iter()),
                     &see_through_props,
                     camera.position.as_vec3(),
                     &planes,
@@ -2107,6 +2186,66 @@ impl Renderer3D {
             &self.targets[slot].as_ref().expect("target exists").color_view,
             recreated,
         )
+    }
+
+    /// Brings [`Self::mesh_lists`] up to the scene: the lists by kind when its geometry
+    /// changed, and what is selected when that or the selection did.
+    fn update_mesh_lists(&mut self, scene: &Scene) {
+        let lists = &mut self.mesh_lists;
+        let rebuilt = lists.generation != scene.geometry_generation;
+        if rebuilt {
+            lists.generation = scene.geometry_generation;
+            for list in [
+                &mut lists.icons,
+                &mut lists.game_sprites,
+                &mut lists.texts,
+                &mut lists.ownerless,
+            ] {
+                list.clear();
+            }
+            lists.props.clear();
+            lists.models.clear();
+            let mut numbered: HashMap<&str, u32> = HashMap::new();
+            for (index, mesh) in scene.meshes.iter().enumerate() {
+                let index = index as u32;
+                if let Some(instance) = &mesh.model {
+                    let model = *numbered.entry(instance.key.as_str()).or_insert_with(|| {
+                        lists.models.push(instance.key.clone());
+                        lists.models.len() as u32 - 1
+                    });
+                    lists.props.push(PropRow {
+                        mesh: index,
+                        model,
+                        helper: instance.helper,
+                        instanced: mesh.instanced,
+                        fade_max: instance.fade_max,
+                        min: mesh.bounds.min.as_vec3(),
+                        max: mesh.bounds.max.as_vec3(),
+                        center: mesh.bounds.center(),
+                        origin: instance.transform.w_axis.truncate().as_vec3(),
+                        transform: instance.transform.as_mat4().to_cols_array(),
+                    });
+                }
+                match &mesh.sprite {
+                    Some(sprite) if sprite.game.is_some() => lists.game_sprites.push(index),
+                    Some(_) => lists.icons.push(index),
+                    None => {}
+                }
+                if mesh.text.is_some() {
+                    lists.texts.push(index);
+                }
+                if mesh.owner.is_none() {
+                    lists.ownerless.push(index);
+                }
+            }
+        }
+        if rebuilt || lists.selection != scene.selection_generation {
+            lists.selection = scene.selection_generation;
+            lists.selected = (0..scene.meshes.len() as u32)
+                .filter(|index| scene.meshes[*index as usize].selected)
+                .collect();
+            lists.selected_faces = Arc::new(selected_face_meshes(scene));
+        }
     }
 
     /// Keeps [`Self::selection_edges_3d`] matching the selection and the drag it is in, as
@@ -2461,52 +2600,83 @@ impl Renderer3D {
         mut culling: Option<&mut occlusion::Frame>,
         stats: &mut RenderStats,
     ) -> (Option<Batches>, Vec<PropInView>) {
+        let lists = &self.mesh_lists;
+        let uploaded: Vec<Option<&GpuModel>> = lists
+            .models
+            .iter()
+            .map(|key| self.gpu_models.get(key).and_then(Option::as_ref))
+            .collect();
+        let dragging = overlay.transform.is_some();
         let mut by_model: HashMap<&str, Vec<(ModelInstanceData, Vec3)>> = HashMap::new();
-        for mesh in &scene.meshes {
-            let Some(instance) = mesh.model.as_ref().filter(|instance| helpers || !instance.helper) else {
-                continue;
-            };
-            if within.is_some_and(|bounds| !skybox3d::contains(bounds, mesh.bounds.center())) {
+        for prop in lists.props.iter().filter(|prop| helpers || !prop.helper) {
+            if within.is_some_and(|bounds| !skybox3d::contains(bounds, prop.center)) {
                 continue;
             }
-            let Some(Some(model)) = self.gpu_models.get(&instance.key) else {
+            let (Some(model), Some(key)) = (
+                uploaded.get(prop.model as usize).copied().flatten(),
+                lists.models.get(prop.model as usize),
+            ) else {
                 continue;
             };
             stats.models += 1;
+            let mesh = || scene.meshes.get(prop.mesh as usize);
+            let moved = if dragging { mesh().filter(|mesh| mesh.selected) } else { None };
+            let Some(moved) = moved else {
+                if !box_visible(planes, prop.min, prop.max) {
+                    continue;
+                }
+                let Some(key) = detail.key(key, model, prop.fade_max, prop.origin) else {
+                    continue;
+                };
+                let hidden = culling
+                    .as_deref_mut()
+                    .is_some_and(|frame| frame.prop_hidden(prop.min, prop.max, false));
+                if hidden && !mesh().is_some_and(|mesh| mesh.selected) {
+                    stats.models_occluded += 1;
+                    continue;
+                }
+                stats.models_drawn += 1;
+                let [red, green, blue] = if prop.instanced { INSTANCE_TINT } else { [1.0; 3] };
+                by_model.entry(key).or_default().push((
+                    ModelInstanceData {
+                        transform: prop.transform,
+                        tint: [red, green, blue, 0.0],
+                    },
+                    prop.center.as_vec3(),
+                ));
+                continue;
+            };
+            let Some(instance) = &moved.model else {
+                continue;
+            };
             // A clone drag leaves the original where it is, so draw it there as well.
-            let original = mesh.selected && overlay.transform.is_some() && overlay.cloning;
-            let origin = instance.transform.w_axis.truncate().as_vec3();
-            let original_key = (original && box_visible(planes, mesh.bounds.min.as_vec3(), mesh.bounds.max.as_vec3()))
-                .then(|| detail.key(&instance.key, model, instance.fade_max, origin))
+            let original_key = (overlay.cloning && box_visible(planes, prop.min, prop.max))
+                .then(|| detail.key(key, model, prop.fade_max, prop.origin))
                 .flatten();
             if let Some(key) = original_key {
                 by_model.entry(key).or_default().push((
                     ModelInstanceData {
-                        transform: instance.transform.as_mat4().to_cols_array(),
+                        transform: prop.transform,
                         tint: [1.0, 1.0, 1.0, 0.0],
                     },
-                    mesh.bounds.center().as_vec3(),
+                    prop.center.as_vec3(),
                 ));
             }
-            let (_, remap) = mesh.appearance(overlay);
-            let bounds = mesh.mapped_bounds(remap.as_ref());
+            let (_, remap) = moved.appearance(overlay);
+            let bounds = moved.mapped_bounds(remap.as_ref());
             if !box_visible(planes, bounds.min.as_vec3(), bounds.max.as_vec3()) {
                 continue;
             }
             let transform = remap.map_or(instance.transform, |remap| remap.matrix() * instance.transform);
             let origin = transform.w_axis.truncate().as_vec3();
-            let Some(key) = detail.key(&instance.key, model, instance.fade_max, origin) else {
+            let Some(key) = detail.key(key, model, prop.fade_max, origin) else {
                 continue;
             };
-            let occluded = culling
-                .as_deref_mut()
-                .is_some_and(|frame| frame.prop_hidden(bounds.min.as_vec3(), bounds.max.as_vec3(), mesh.selected));
-            if occluded {
-                stats.models_occluded += 1;
-                continue;
+            if let Some(frame) = culling.as_deref_mut() {
+                frame.prop_hidden(bounds.min.as_vec3(), bounds.max.as_vec3(), true);
             }
             stats.models_drawn += 1;
-            let [red, green, blue] = if mesh.instanced { INSTANCE_TINT } else { [1.0; 3] };
+            let [red, green, blue] = if prop.instanced { INSTANCE_TINT } else { [1.0; 3] };
             by_model.entry(key).or_default().push((
                 ModelInstanceData {
                     transform: transform.as_mat4().to_cols_array(),
@@ -3050,15 +3220,21 @@ impl Renderer3D {
     /// They are blended by the texture's alpha and face the textured view's light, so
     /// they are drawn at full brightness. Sprites of the game's own are drawn by
     /// [`Self::frame_sprites`].
-    fn sprite_faces(&self, scene: &Scene, overlay: &Overlay, camera: &Camera3D) -> Vec<TranslucentFace> {
+    ///
+    /// Only the icons in view through `planes` are built: a map has a thousand of them,
+    /// and a frame draws those in view alone.
+    fn sprite_faces(
+        &self,
+        scene: &Scene,
+        overlay: &Overlay,
+        camera: &Camera3D,
+        planes: &[Vec4; 6],
+    ) -> Vec<TranslucentFace> {
         let forward = camera.forward();
         let right = camera.right();
         let up = right.cross(forward).normalize_or(DVec3::Z);
         let normal = Vec3::new(0.3, 0.5, 1.0).normalize().to_array();
-        scene
-            .meshes
-            .iter()
-            .filter(|mesh| mesh.sprite.as_ref().is_some_and(|sprite| sprite.game.is_none()))
+        listed(scene, &self.mesh_lists.icons)
             .filter_map(|mesh| {
                 let texture = self.sprite_texture(mesh)?;
                 let (_, remap) = mesh.appearance(overlay);
@@ -3087,6 +3263,14 @@ impl Renderer3D {
                     corner(1.0, 1.0),
                     corner(-1.0, 1.0),
                 ];
+                let middle = center.as_vec3();
+                let (min, max) = quad.iter().fold((middle, middle), |(min, max), vertex| {
+                    let point = Vec3::from_array(vertex.position);
+                    (min.min(point), max.max(point))
+                });
+                if !box_visible(planes, min, max) {
+                    return None;
+                }
                 Some(TranslucentFace::new(
                     center.as_vec3(),
                     material_key(&mesh.sprite.as_ref()?.material),
@@ -3118,14 +3302,30 @@ impl Renderer3D {
     /// each character, standing where the entity's angles put it, in the text's colour at
     /// full brightness. The quads are drawn from both sides, so text seen from behind
     /// shows mirrored instead of vanishing. Selected text is tinted and follows a drag.
-    fn text_faces(&self, scene: &Scene, overlay: &Overlay) -> Vec<TranslucentFace> {
+    ///
+    /// The letters are kept from frame to frame while the map, the selection and the
+    /// typeface stay as they are; while a drag moves the selection they are built anew.
+    fn text_faces(&mut self, scene: &Scene, overlay: &Overlay) -> Arc<Vec<TranslucentFace>> {
+        let loaded = matches!(self.textures.get(world_text::TEXTURE_KEY), Some(Some(_)));
+        let made_from = (scene.geometry_generation, scene.selection_generation, loaded);
+        if overlay.transform.is_some() {
+            return Arc::new(self.build_text_faces(scene, overlay));
+        }
+        if let Some((_, faces)) = self.text_cache.as_ref().filter(|(known, _)| *known == made_from) {
+            return Arc::clone(faces);
+        }
+        let faces = Arc::new(self.build_text_faces(scene, overlay));
+        self.text_cache = Some((made_from, Arc::clone(&faces)));
+        faces
+    }
+
+    /// The letters [`Self::text_faces`] keeps.
+    fn build_text_faces(&self, scene: &Scene, overlay: &Overlay) -> Vec<TranslucentFace> {
         if !matches!(self.textures.get(world_text::TEXTURE_KEY), Some(Some(_))) {
             return Vec::new();
         }
         let normal = Vec3::new(0.3, 0.5, 1.0).normalize().to_array();
-        scene
-            .meshes
-            .iter()
+        listed(scene, &self.mesh_lists.texts)
             .filter_map(|mesh| {
                 let text = mesh.text.as_ref()?;
                 let (_, remap) = mesh.appearance(overlay);
@@ -4457,8 +4657,8 @@ fn lod_key(key: &str, level: usize) -> String {
 /// Which of a model's levels of detail the game draws at LOD `metric`: the last whose
 /// switch point the metric has reached, with 0 the full detail. `switches` holds the
 /// switch points of the lower levels, from the most detailed down.
-fn lod_level(switches: &[f32], metric: f32) -> usize {
-    switches.iter().take_while(|switch| **switch <= metric).count()
+fn lod_level<'a>(switches: impl IntoIterator<Item = &'a f32>, metric: f32) -> usize {
+    switches.into_iter().take_while(|switch| **switch <= metric).count()
 }
 
 /// Whether a prop with fade distance `fade_max` is past it at `distance`, so the game
@@ -4512,8 +4712,7 @@ impl PropDetail {
         if self.lod_per_unit <= 0.0 || model.lods.is_empty() {
             return Some(key);
         }
-        let switches: Vec<f32> = model.lods.iter().map(|(switch, _)| *switch).collect();
-        match lod_level(&switches, distance * self.lod_per_unit) {
+        match lod_level(model.lods.iter().map(|(switch, _)| switch), distance * self.lod_per_unit) {
             0 => Some(key),
             level => Some(model.lods[level - 1].1.as_str()),
         }
