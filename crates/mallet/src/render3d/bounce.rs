@@ -17,6 +17,8 @@ pub(super) const PATCH_RAYS: usize = 128;
 const CUBE_RAYS: usize = 96;
 /// Triangles in a leaf of the ray tree.
 const LEAF_TRIANGLES: usize = 4;
+/// Cores left alone while rays are traced, so the window and the game keep running smoothly.
+const SPARE_CORES: usize = 2;
 /// How far rays reach.
 const RAY_REACH: f32 = 65536.0;
 /// How far above a surface its rays start, so they do not hit it.
@@ -418,11 +420,12 @@ fn loose_cell(point: Vec3) -> [i32; 3] {
     (point / LOOSE_PATCH).floor().as_ivec3().to_array()
 }
 
-/// Runs `work` over `0..count` on every core, each thread taking a run of indices, and
-/// returns the results in order. Stops early, with what it has, once `cancel` is set.
+/// Runs `work` over `0..count` on all cores but [`SPARE_CORES`], each thread taking a run of
+/// indices, and returns the results in order. Stops early, with what it has, once `cancel` is set.
 fn parallel<T: Send>(count: usize, cancel: &AtomicBool, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism()
         .map_or(4, |count| count.get())
+        .saturating_sub(SPARE_CORES)
         .max(1);
     let run = count.div_ceil(threads).max(1);
     std::thread::scope(|scope| {
