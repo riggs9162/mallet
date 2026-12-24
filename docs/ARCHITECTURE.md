@@ -214,6 +214,13 @@ another looks beside its own file only, as VBSP does. Nothing else is searched, 
 instance Mallet shows is one VBSP compiles, and one it cannot find is a Check for Problems
 entry instead of a failed compile.
 
+`instance::place` adds the instance's name to every key `instance::is_name_key` lists. VBSP
+does so for each key the FGD gives a target type; Mallet places instances without the FGD,
+so the list holds the keys something in Mallet looks an entity up by (`NextKey` of ropes,
+`SourceEntityName`, `MainSoundscapeName`, `position0` to `position7`, and `soundscape` in
+a `trigger_soundscape` only, as other classes name a soundscape with it). A new feature that
+follows a name inside an instance has to add its key there.
+
 `app/instance_browser.rs` lists the maps an instance can place. On another thread it walks
 the open map's folder, its `maps` folder when that is not inside it and each game instance
 folder, a few levels deep, and names each map it finds by the shortest name (down from the

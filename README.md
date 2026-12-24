@@ -455,6 +455,8 @@ that map's path, then in the game's instance folder, the `InstancePath` its `gam
 names (`maps/instances/` for Garry's Mod) in each of its search folders. An instance inside
 another instance looks beside its own file instead of the map's, down to eight deep.
 `replaceNN` variables and the instance's name fix-up are applied as VBSP applies them.
+The name fix-up reaches the names ropes and sounds point at as well, so the ropes of an
+instance with a name hang, and several copies of one instance keep their ropes apart.
 
 What an instance places is drawn a little cooler and darker in the 3D views, and in a
 colour leaning towards the instance's in the 2D views. It cannot be edited from the map:
