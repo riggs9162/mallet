@@ -1,6 +1,7 @@
 //! Studio models (`.mdl` with its `.vvd` and `.vtx`), as placed by prop entities.
 
 use mallet_kv::{Block, Item};
+use vmdl::mdl::BodyPart;
 use vmdl::{Mdl, Vtx, Vvd};
 
 use crate::pose;
@@ -294,46 +295,99 @@ pub fn load_model_variant(
 }
 
 /// Where the model's own name sits in an `.mdl` header: after the id, version and checksum.
-const HEADER_NAME: std::ops::Range<usize> = 12..76;
+const HEADER_NAME: usize = 12;
 /// Where the header keeps its body part count and the offset of the first body part.
 const BODY_PARTS_OFFSET: usize = 232;
-/// The size of one body part record and of one model record inside it, whose first 64
-/// bytes are the model's name.
+/// The sizes of a body part record, of a sub-model record, which starts with its name,
+/// and of a mesh record.
 const BODY_PART_SIZE: usize = 16;
 const SUBMODEL_SIZE: usize = 148;
+const MESH_SIZE: usize = 116;
+/// The size of one vertex in the `.vvd`, which a sub-model's first vertex is counted in.
+const VERTEX_SIZE: i32 = 48;
 const NAME_SIZE: usize = 64;
 
-/// Puts a terminating zero in each fixed 64-byte name that has none: the header's own
-/// name and every body part model's. Studiomdl fills the whole field when a name is 64
-/// characters or longer, and the engine copies it with a length limit, but the parser
-/// refuses a name with no zero. Ported models named after long source meshes hit this.
-fn terminate_names(mut data: Vec<u8>) -> Vec<u8> {
-    fn terminate(data: &mut [u8], start: usize) {
-        if let Some(name) = data.get_mut(start..start + NAME_SIZE) {
-            if !name.contains(&0) {
-                name[NAME_SIZE - 1] = 0;
-            }
+/// A fixed 64-byte name the parser takes: one that ends in a zero and is plain text.
+/// Studiomdl fills the whole field when a name is 64 characters or longer, and the
+/// engine copies it with a length limit, but the parser refuses a name with no zero.
+/// Ported models named after long source meshes hit this.
+fn readable_name(mut name: [u8; NAME_SIZE]) -> [u8; NAME_SIZE] {
+    name[NAME_SIZE - 1] = 0;
+    let length = name.iter().position(|byte| *byte == 0).unwrap_or(0);
+    if std::str::from_utf8(&name[..length]).is_err() {
+        for byte in name.iter_mut().filter(|byte| !byte.is_ascii()) {
+            *byte = b'?';
         }
     }
-    let int = |data: &[u8], at: usize| {
-        data.get(at..at + 4)
-            .map_or(0, |bytes| i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-    };
-    terminate(&mut data, HEADER_NAME.start);
-    let parts = int(&data, BODY_PARTS_OFFSET).clamp(0, 256) as usize;
-    let first = int(&data, BODY_PARTS_OFFSET + 4).max(0) as usize;
-    for part in 0..parts {
-        let record = first + part * BODY_PART_SIZE;
-        let models = int(&data, record + 4).clamp(0, 1024) as usize;
-        let offset = int(&data, record + 12);
-        let Some(models_at) = record.checked_add_signed(offset as isize) else {
-            continue;
-        };
-        for model in 0..models {
-            terminate(&mut data, models_at + model * SUBMODEL_SIZE);
-        }
+    name
+}
+
+/// The `.mdl` as the parser is given it: with a name it can read, and without its body
+/// parts, which [`body_parts`] reads instead.
+fn without_body_parts(mdl: &[u8]) -> Vec<u8> {
+    let mut data = mdl.to_vec();
+    if let Some(name) = data.get_mut(HEADER_NAME..HEADER_NAME + NAME_SIZE) {
+        let mut fixed = [0; NAME_SIZE];
+        fixed.copy_from_slice(name);
+        name.copy_from_slice(&readable_name(fixed));
+    }
+    if let Some(count) = data.get_mut(BODY_PARTS_OFFSET..BODY_PARTS_OFFSET + 4) {
+        count.fill(0);
     }
     data
+}
+
+/// The body parts of an `.mdl` with the sub-models each chooses between and their meshes;
+/// `None` when a record lies outside the file.
+///
+/// The parser takes a sub-model record for four bytes shorter than it is, so it finds
+/// every sub-model after the first of a body part in the wrong place, without a name or
+/// meshes.
+fn body_parts(mdl: &[u8]) -> Option<Vec<BodyPart>> {
+    let int = |at: usize| -> Option<i32> { Some(i32::from_le_bytes(mdl.get(at..at.checked_add(4)?)?.try_into().ok()?)) };
+    let records = |record: usize, count_at: usize, offset_at: usize, size: usize| -> Option<Vec<usize>> {
+        let count = usize::try_from(int(record + count_at)?).unwrap_or(0);
+        if count == 0 {
+            return Some(Vec::new());
+        }
+        let start = record.checked_add_signed(int(record + offset_at)? as isize)?;
+        let end = start.checked_add(count.checked_mul(size)?)?;
+        (end <= mdl.len()).then(|| (0..count).map(|index| start + index * size).collect())
+    };
+    let mesh = |at: usize| -> Option<vmdl::mdl::Mesh> {
+        Some(vmdl::mdl::Mesh {
+            material: int(at)?,
+            vertex_offset: int(at + 12)?,
+        })
+    };
+    let sub_model = |at: usize| -> Option<vmdl::mdl::Model> {
+        let name: [u8; NAME_SIZE] = mdl.get(at..at + NAME_SIZE)?.try_into().ok()?;
+        Some(vmdl::mdl::Model {
+            name: readable_name(name).try_into().ok()?,
+            ty: int(at + 64)?,
+            bounding_radius: f32::from_bits(int(at + 68)? as u32),
+            meshes: records(at, 72, 76, MESH_SIZE)?.into_iter().map(mesh).collect::<Option<_>>()?,
+            vertex_offset: int(at + 84)? / VERTEX_SIZE,
+        })
+    };
+    let first = usize::try_from(int(BODY_PARTS_OFFSET + 4)?).ok()?;
+    let count = usize::try_from(int(BODY_PARTS_OFFSET)?).unwrap_or(0);
+    let end = first.checked_add(count.checked_mul(BODY_PART_SIZE)?)?;
+    if count > 0 && end > mdl.len() {
+        return None;
+    }
+    (0..count)
+        .map(|index| first + index * BODY_PART_SIZE)
+        .map(|part| {
+            Some(BodyPart {
+                name_index: int(part)?,
+                models: records(part, 4, 12, SUBMODEL_SIZE)?
+                    .into_iter()
+                    .map(sub_model)
+                    .collect::<Option<_>>()?,
+            })
+        })
+        .collect()
 }
 
 fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<(Model, ModelDetails), String> {
@@ -344,7 +398,7 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
             .read(&format!("{base}{suffix}"))
             .ok_or_else(|| format!("{base}{suffix} not found"))
     };
-    let mdl_data = terminate_names(read(".mdl")?);
+    let mdl_data = read(".mdl")?;
     let mdl = parse_mdl(&mdl_data)?;
     let vtx_data = crate::vtx_layout::classic(read(".dx90.vtx").or_else(|_| read(".vtx"))?);
     let vtx = Vtx::read(&vtx_data).map_err(|error| error.to_string())?;
@@ -620,14 +674,18 @@ fn prop_data(key_values: &str) -> Option<PropData> {
 
 /// Reads a model's `.mdl`. The parser stops on animations kept in an `.ani` file, so a
 /// model it cannot read whole is read again without its local animations, which the pose
-/// is read from separately.
+/// is read from separately. The body parts are read by [`body_parts`].
 fn parse_mdl(data: &[u8]) -> Result<Mdl, String> {
-    let parsed = std::panic::catch_unwind(|| Mdl::read(data));
-    match parsed {
+    let body_parts = body_parts(data).ok_or("the body parts reach outside the .mdl file")?;
+    let data = without_body_parts(data);
+    let parsed = std::panic::catch_unwind(|| Mdl::read(&data));
+    let mut mdl = match parsed {
         Ok(result) => result,
-        Err(_) => Mdl::read(&pose::without_local_animations(data)),
+        Err(_) => Mdl::read(&pose::without_local_animations(&data)),
     }
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    mdl.body_parts = body_parts;
+    Ok(mdl)
 }
 
 /// Moves a vertex from the model's reference pose by the bones it is weighted to, as the
@@ -898,6 +956,70 @@ mod tests {
         assert_eq!(read("other"), None, "a file that is not a model is not read");
         assert_eq!(read("missing"), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The body parts of an `.mdl`: a door with one choice, and a handle group of these
+    /// choices, each by name with the material and first vertex of its only mesh, or
+    /// `None` for a blank one.
+    fn door_file(handles: &[(&[u8], Option<(i32, i32)>)]) -> Vec<u8> {
+        let put = |file: &mut Vec<u8>, at: usize, value: usize| {
+            file[at..at + 4].copy_from_slice(&(value as i32).to_le_bytes());
+        };
+        let parts = 400;
+        let door = parts + 2 * BODY_PART_SIZE;
+        let first_handle = door + SUBMODEL_SIZE;
+        let meshes = first_handle + handles.len() * SUBMODEL_SIZE;
+        let mut file = vec![0_u8; meshes + (handles.len() + 1) * MESH_SIZE];
+        put(&mut file, BODY_PARTS_OFFSET, 2);
+        put(&mut file, BODY_PARTS_OFFSET + 4, parts);
+        put(&mut file, parts + 4, 1);
+        put(&mut file, parts + 12, door - parts);
+        let handle_part = parts + BODY_PART_SIZE;
+        put(&mut file, handle_part + 4, handles.len());
+        put(&mut file, handle_part + 12, first_handle - handle_part);
+        let door_model: (&[u8], Option<(i32, i32)>) = (b"door", Some((0, 0)));
+        for (index, (name, mesh)) in std::iter::once(&door_model).chain(handles).enumerate() {
+            let model = door + index * SUBMODEL_SIZE;
+            file[model..model + name.len()].copy_from_slice(name);
+            put(&mut file, model + 84, index * 100 * VERTEX_SIZE as usize);
+            if let Some((material, vertex)) = mesh {
+                let at = meshes + index * MESH_SIZE;
+                put(&mut file, model + 72, 1);
+                put(&mut file, model + 76, at - model);
+                put(&mut file, at, *material as usize);
+                put(&mut file, at + 12, *vertex as usize);
+            }
+        }
+        file
+    }
+
+    #[test]
+    fn choices_after_a_blank_one_keep_their_names_and_meshes() {
+        let long = [b'a'; NAME_SIZE];
+        let file = door_file(&[(b"", None), (b"lever.smd", Some((3, 7))), (&long, Some((4, 9)))]);
+        let parts = body_parts(&file).unwrap();
+        let read: Vec<Vec<(String, i32, Vec<(i32, i32)>)>> = parts
+            .iter()
+            .map(|part| {
+                part.models
+                    .iter()
+                    .map(|model| {
+                        let meshes = model.meshes.iter().map(|mesh| (mesh.material, mesh.vertex_offset));
+                        (model.name.as_str().to_owned(), model.vertex_offset, meshes.collect())
+                    })
+                    .collect()
+            })
+            .collect();
+        let expected = vec![
+            vec![("door".to_owned(), 0, vec![(0, 0)])],
+            vec![
+                (String::new(), 100, vec![]),
+                ("lever.smd".to_owned(), 200, vec![(3, 7)]),
+                ("a".repeat(NAME_SIZE - 1), 300, vec![(4, 9)]),
+            ],
+        ];
+        assert_eq!(read, expected);
+        assert!(body_parts(&file[..file.len() - 1]).is_none(), "a file cut short");
     }
 
     #[test]

@@ -498,8 +498,11 @@ that cannot be found render as Hammer's pink and black checkers.
 `load_model` reads a studio model's `.mdl`, `.dx90.vtx` and `.vvd` through `vmdl` with
 skin 0: the first level of detail as `meshes`, and each lower one in `lods` with its switch
 point. `vmdl` refuses a fixed 64-byte name with no terminating zero, which studiomdl writes
-for names of 64 characters or more and the engine accepts, so `terminate_names` puts a
-zero at the end of the header's name and each body part model's before parsing. The `.vtx` files of the Alien Swarm branch end each strip group and strip header with two more numbers, which `vmdl` would misread without end, so `vtx_layout::classic` shortens those headers first when only that layout accounts for every strip group's indices. `vmdl` builds only the first level, so `lower_lod_strips` walks the `.vtx` itself for
+for names of 64 characters or more and the engine accepts, so `readable_name` puts a
+zero at the end of the header's name and each sub-model's. `vmdl` also steps through the
+sub-models of a body part in records of 144 bytes where they are 148, which left every
+choice after the first without a name or meshes, so `body_parts` reads the body parts
+itself and `vmdl` is given a header without any. The `.vtx` files of the Alien Swarm branch end each strip group and strip header with two more numbers, which `vmdl` would misread without end, so `vtx_layout::classic` shortens those headers first when only that layout accounts for every strip group's indices. `vmdl` builds only the first level, so `lower_lod_strips` walks the `.vtx` itself for
 the others; every level indexes the same vertices. Shadow levels (negative switch points)
 are left out. Each mesh's material is resolved against the
 model's `$cdmaterials` folders in order, as the engine does. The parser panics on some
@@ -672,8 +675,8 @@ worker threads paint thumbnails newest request first, and one preview thread kee
 selected model loaded and redraws it for the newest camera angle only, at a lower quality
 while it is being dragged. `load_model_variant` loads a model with a chosen skin and body
 groups and returns `ModelDetails` (skins, body groups, static prop flag, prop data,
-sequences, the sequence it is posed in) for the preview; `load_model` still loads the first skin with every body group
-for the 3D views.
+sequences, the sequence it is posed in) for the preview and the
+3D views; `load_model` loads the first skin with every body group.
 
 ## Clipping
 

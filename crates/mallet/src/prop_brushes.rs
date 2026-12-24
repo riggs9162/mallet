@@ -10,7 +10,7 @@
 
 use glam::{DMat4, DVec3};
 use mallet_content::load_collision;
-use mallet_content::model::{load_model, Model};
+use mallet_content::model::{load_model_variant, Model};
 use mallet_vmf::build::convex_solid;
 use mallet_vmf::edit::Edit;
 use mallet_vmf::hull::{convex_hull, convex_parts, Hull};
@@ -346,7 +346,7 @@ impl Editor {
             Some(model) => drawn_bounds(&model),
             None => {
                 let materials = self.materials.as_ref().ok_or("choose a game folder first")?;
-                drawn_bounds(&load_model(materials.filesystem(), path)?)
+                drawn_bounds(&load_model_variant(materials.filesystem(), path, entity_variant(entity))?.0)
             }
         };
         if (max - min).min_element() <= 0.0 {
