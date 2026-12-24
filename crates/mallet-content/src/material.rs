@@ -481,6 +481,37 @@ impl TextureTransform {
         *self == Self::IDENTITY
     }
 
+    /// The transform that undoes this one; `None` when it flattens the texture.
+    pub fn inverse(&self) -> Option<Self> {
+        let [[a, b], [c, d]] = self.matrix;
+        let determinant = a * d - b * c;
+        if determinant.abs() < 1e-9 {
+            return None;
+        }
+        let matrix = [[d / determinant, -b / determinant], [-c / determinant, a / determinant]];
+        let offset = matrix.map(|row| -(row[0] * self.offset[0] + row[1] * self.offset[1]));
+        Some(Self { matrix, offset })
+    }
+
+    /// This transform of what `first` makes of the coordinates, as one transform.
+    pub fn after(&self, first: &Self) -> Self {
+        let matrix = self.matrix.map(|row| {
+            [0, 1].map(|column| row[0] * first.matrix[0][column] + row[1] * first.matrix[1][column])
+        });
+        Self {
+            matrix,
+            offset: self.apply(first.offset),
+        }
+    }
+
+    /// The transform as a VMT writes a whole matrix: sixteen numbers in brackets, row by
+    /// row, which [`TextureTransform::parse`] reads back.
+    pub fn text(&self) -> String {
+        let [[a, b], [c, d]] = self.matrix;
+        let [u, v] = self.offset;
+        format!("[{a} {b} 0 {u} {c} {d} 0 {v} 0 0 1 0 0 0 0 1]")
+    }
+
     /// Transforms normalised texture coordinates.
     pub fn apply(&self, uv: [f32; 2]) -> [f32; 2] {
         std::array::from_fn(|row| self.matrix[row][0] * uv[0] + self.matrix[row][1] * uv[1] + self.offset[row])
@@ -2371,6 +2402,19 @@ fn material_key(material: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undoes_joins_and_writes_texture_transforms() {
+        let turned = TextureTransform::from_parts([0.5, 0.5], [2.0, 4.0], 30.0, [0.25, 0.0]);
+        let moved = TextureTransform::from_parts([0.0, 0.0], [1.0, 3.0], 0.0, [0.0, 0.5]);
+        let close = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5;
+        let spot = [0.3, 0.7];
+        assert!(close(turned.inverse().unwrap().apply(turned.apply(spot)), spot));
+        assert!(close(moved.after(&turned).apply(spot), moved.apply(turned.apply(spot))));
+        let read = TextureTransform::parse(&turned.text()).unwrap();
+        assert!(close(read.apply(spot), turned.apply(spot)));
+        assert_eq!(TextureTransform::from_parts([0.0; 2], [0.0, 1.0], 0.0, [0.0; 2]).inverse(), None);
+    }
 
     #[test]
     fn lists_the_game_materials_and_makes_thumbnails() {

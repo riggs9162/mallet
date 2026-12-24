@@ -47,6 +47,10 @@ const PHYSICS_MATERIAL: &str = "propper_physics";
 /// before a piece is split further.
 const DISPLACEMENT_TOLERANCE: f64 = 4.0;
 
+/// Textures beside `$basetexture` with a transform of their own: its key, then the key
+/// that names the texture.
+const SIDE_TRANSFORMS: [(&str, &str); 2] = [("$bumptransform", "$bumpmap"), ("$envmapmasktransform", "$envmapmask")];
+
 /// How deep, in units, a flat piece of a displacement's collision is made.
 const DISPLACEMENT_THICKNESS: f64 = 2.0;
 
@@ -1473,6 +1477,9 @@ impl Editor {
             return Ok((own_directory.to_owned(), short.to_owned()));
         }
         let mut changed = convert_material(&mut block, options);
+        if brush_material {
+            changed |= settle_transforms(&mut block, model_look(loader, material).base_transform);
+        }
         let relocate = options.relocate_materials || decal;
         if decal {
             changed = true;
@@ -1742,6 +1749,35 @@ fn convert_material(block: &mut Block, options: &PropperOptions) -> bool {
         !(key.starts_with('%') || options.remove_bump && bump || renamed && blend)
     });
     *block != before
+}
+
+/// Takes out of a material what already went into the mesh: `baked` is the
+/// `$basetexturetransform` its texture coordinates were worked out with, which the game
+/// would otherwise apply once more. The other textures were placed without it, so each
+/// one's own transform gets it undone. Returns whether anything changed.
+fn settle_transforms(block: &mut Block, baked: TextureTransform) -> bool {
+    if baked.is_identity() {
+        return false;
+    }
+    let own = SIDE_TRANSFORMS.map(|(key, texture)| {
+        let transform = block.get(key).and_then(TextureTransform::parse).unwrap_or_default();
+        (key, block.get(texture).is_some(), transform)
+    });
+    block.items.retain(|item| {
+        let Item::Pair(pair) = item else { return true };
+        !pair.key.eq_ignore_ascii_case("$basetexturetransform")
+            && !SIDE_TRANSFORMS.iter().any(|(key, _)| pair.key.eq_ignore_ascii_case(key))
+    });
+    let Some(undone) = baked.inverse() else {
+        return true;
+    };
+    for (key, used, transform) in own {
+        let settled = transform.after(&undone);
+        if used && transform != baked && !settled.is_identity() {
+            block.push_pair(key, settled.text());
+        }
+    }
+    true
 }
 
 /// A mesh with every triangle split in two across its longest edge, again and again,
@@ -2039,4 +2075,47 @@ fn hide_window(_command: &mut Command) {}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn material(keys: &[(&str, &str)]) -> Block {
+        let mut block = Block::new("VertexLitGeneric");
+        for (key, value) in keys {
+            block.push_pair(*key, *value);
+        }
+        block
+    }
+
+    fn transform(block: &Block, key: &str) -> Option<TextureTransform> {
+        block.get(key).and_then(TextureTransform::parse)
+    }
+
+    #[test]
+    fn leaves_a_texture_scale_in_the_mesh_only() {
+        const FOUR: &str = "center 0 0 scale 4 4 rotate 0 translate 0 0";
+        let mut block = material(&[
+            ("$basetexture", "wall"),
+            ("$basetexturetransform", FOUR),
+            ("$bumpmap", "wall_normal"),
+            ("$bumptransform", FOUR),
+            ("$envmapmask", "wall_mask"),
+        ]);
+        let baked = transform(&block, "$basetexturetransform").unwrap();
+        assert!(settle_transforms(&mut block, baked));
+        assert_eq!(block.get("$basetexture"), Some("wall"));
+        assert_eq!(block.get("$basetexturetransform"), None);
+        assert_eq!(block.get("$bumptransform"), None, "the bump map lies as the texture does");
+        let mask = transform(&block, "$envmapmasktransform").unwrap();
+        assert_eq!(mask.apply(baked.apply([0.5, 0.25])), [0.5, 0.25], "the mask was not scaled");
+    }
+
+    #[test]
+    fn keeps_a_transform_the_mesh_does_not_have() {
+        let mut block = material(&[("$basetexture", "belt"), ("$basetexturetransform", "scale 2 2")]);
+        assert!(!settle_transforms(&mut block, TextureTransform::IDENTITY));
+        assert_eq!(block.get("$basetexturetransform"), Some("scale 2 2"));
+    }
 }
