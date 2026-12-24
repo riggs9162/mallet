@@ -527,8 +527,33 @@ space and multiplies each by its `poseToBone`; `skin` then moves every `.vvd` ve
 weighted bones. When no pose can be read, the older root-bone turn is used. Delta
 sequences, blends beyond the first animation, bone controllers and procedural bones are
 not applied. `ModelDetails::posed_by` names the sequence used.
-The editor loads every model a map uses in parallel when the map opens and keeps them in
-a cache shared by all tabs, with the error for each model that failed.
+The editor loads every model a map uses when the map opens and keeps them in a cache shared
+by all tabs, with the error for each model that failed.
+
+Models load on background threads (`model_loading.rs`), as reading a city's 500 models from
+a cold disk takes ten seconds or more, and everything else about opening it half a second.
+`Editor::ensure_models` starts the threads and waits 0.3 seconds (`MODELS_HOLD`), enough for
+a map whose files Windows still has in memory to open complete, or up to a second for a
+handful of models (`FEW_MODELS`), as an edit brings, whose sizes are used right away. The
+rest arrive later:
+
+- `ModelCache` knows which models are on their way. A prop whose model is becomes a box
+  without faces that holds what it will show (`WireMesh::awaited`): the model's key, where it
+  stands and what its class says. That is enough to finish it without the entity, so props in
+  instances need not be placed again.
+- `Editor::take_loaded_models` takes in what has arrived, each frame and before each tool
+  call, and `Scene::show_models` turns the boxes into models, at most a few times a second
+  and never while a drag or a paste is moving the selection. It is noted as a change to those
+  meshes only (`Scene::retextures`), so the renderer keeps its cached faces.
+- Each scene remembers the `ModelCache::generation` it shows, so the scene of a parked tab or
+  of an agent's tab catches up when it comes to the front.
+- Tools that answer with the selection's bounds load up to 64 models it waits for first, and
+  with more say under `models_loading` how many are missing.
+- What works out something lasting from a prop's size or shape, such as aligning, pasting,
+  exporting or Propper, first calls `Editor::finish_selected_models`, which loads the models
+  the selection still waits for ahead of the others.
+- Changing the game or a model's files drops the loads under way: every load has a number,
+  and what arrives for a key under another number is thrown away.
 
 ## Entity classes
 
@@ -1293,7 +1318,7 @@ changes, never for selection changes or camera moves:
   wait to be uploaded, a frame uploads a bounded amount, and what has arrived is swapped
   into the picture a few times a second, rebuilding only the chunks that use it. A texture
   the graphics card refuses, as when its memory is full, shows as missing. MCP screenshots
-  wait for the loads to finish, within the time limit described under the lighting preview.
+  wait for textures and models to load, within the time limit described under the lighting preview.
 - The camera has a draw distance (default 5000 units) that sets the projection's far
   plane, so frustum culling also drops everything beyond it. Chunks are 1024 units.
 - Occlusion culling (`render3d/occlusion.rs`, `ViewFilter::occlusion`) leaves out chunks
@@ -1554,8 +1579,8 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
 - Nothing waits for the worker threads or the graphics card with the editor locked for
   long. An MCP screenshot draws frame after frame for at most half a second
   (`SCREENSHOT_HOLD`) while textures load, shadow maps draw and luxels bake. When the
-  picture is unfinished then (`Renderer3D::unfinished`), `call_tool` lets the window have
-  the editor until the workers and the card are done with what they have
+  picture is unfinished then (`Editor::picture_unfinished`), `call_tool` lets the window have
+  the editor until the models are loaded and the workers and the card are done with what they have
   (`lighting_on_workers`, `SentWork`) and takes it again. After three seconds
   (`PICTURE_TIMEOUT`) it answers with what there is and a note saying so. Only views in
   the lighting preview wait for light.
@@ -1729,7 +1754,7 @@ Tools:
 
 | Tool | What it does |
 | --- | --- |
-| `get_status` | Open map, counts, bounds, grid, camera, 2D views, undo/redo state, and what the lighting preview drew last |
+| `get_status` | Open map, counts, bounds, grid, camera, 2D views, undo/redo state, how many models are loaded, still loading or failed, and what the lighting preview drew last |
 | `set_game_dir` | Mount a game's content for textures and remember it |
 | `batch` | Several tool calls in one request, in order; their edits become one undo step, and a failing call stops the batch, is passed over or has the batch undone |
 | `new_map`, `open_map`, `save_map` | Start an empty map or load a VMF or `.mallet` map in a new tab (`focus` also brings the window to the front); save in place or to a new path, the extension picking the format |
@@ -1781,7 +1806,7 @@ Tools:
 | `list_soundscapes`, `describe_soundscape` | The game's soundscapes, read straight from its scripts on every call, and what one plays line by line, with the sound files the game lacks and the positions the map's entities are missing |
 | `soundscape_at` | Which soundscape a player hears at points of the map, with the nearest soundscape entities and whether each is in range and in sight |
 | `set_camera`, `set_view_2d` | Aim the 3D camera, pan and zoom the 2D views |
-| `screenshot` | PNG of one or all viewports, rendered offscreen at full size or scaled down, from the agent's view or the user's (`view: "user"`), or of the whole window (`window`). Says so when textures or light were not ready in time |
+| `screenshot` | PNG of one or all viewports, rendered offscreen at full size or scaled down, from the agent's view or the user's (`view: "user"`), or of the whole window (`window`). Says so when models, textures or light were not ready in time |
 | `set_entity_outputs` | Replace an entity's outputs |
 | `add_entity_outputs` | Add outputs to an entity and report what each reaches and anything wrong with it |
 | `list_connections` | Every output in the map, or those of one entity, a filter or with issues only |

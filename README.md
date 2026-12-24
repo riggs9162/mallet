@@ -99,6 +99,12 @@ gives, so a gate modelled open but idling closed stands closed and a ragdoll sho
 it falls from. The Model tab of Object Properties sets all three.
 Models the game does not have stay as entity boxes; `get_status` lists why they failed.
 
+A map opens without waiting for its models. Those that take longer than a moment to read, as
+on a slow or busy disk, load in the background: you can look around and edit meanwhile, their
+props show as empty boxes in the 2D views and turn into the models as they arrive, and the
+status bar counts how many are left. Aligning, flipping, snapping or exporting props that
+still wait loads their models first, so it works with their real size.
+
 As in the game, a prop past its fade distance (`fademaxdist`) is not drawn, and a distant
 prop is drawn with the simpler level of detail its model carries for that size on screen,
 switching at the model's own `$lod` distances. Both keep big maps quick; turn either off in
@@ -1249,9 +1255,9 @@ camera and 2D views look (`get_user_view`), take your selection over to work on 
 with `user_selection`), and take a picture of your view (`screenshot` with `view: "user"`),
 so you can select something and ask it to change "this".
 
-A picture of a large map never holds the window up for long. When its textures are still
-loading or the lighting preview is still working out its light after about three seconds, the
-program gets the picture as far as it is, with a note to take it again shortly.
+A picture of a large map never holds the window up for long. When its models
+or textures are still loading or the lighting preview is still working out its light after about
+three seconds, the program gets the picture as far as it is, with a note to take it again shortly.
 
 [skills/mallet-mapping](skills/mallet-mapping/SKILL.md) holds staged mapping guidelines for
 clients that read skill files.

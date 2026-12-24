@@ -224,6 +224,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Occlusion culling in the textured and lighting views: brushes and props wholly behind what is in front of them are not drawn. Mallet
 - [x] The 2D views can show, and let be clicked, only what the 3D camera sees, so large maps stay workable in 2D. Mallet
 - [x] A toolbar toggle hides displacements in the 2D views, so terrain does not bury the brushwork of large outdoor maps. Mallet
+- [x] Prop models load in the background, so a large map opens at once however slow the disk is. Mallet
 - [ ] Model fade preview with start and end fade distances. The preview already hides props beyond `fademaxdist`. Hammer
 - [ ] Toggle the 2D skybox itself in the textured view. Both skies render, and the toolbar already toggles the 3D skybox and sky faces. H++
 - [ ] Fog preview in the textured view, with View > Set Fog Preview choosing the controller. H++
