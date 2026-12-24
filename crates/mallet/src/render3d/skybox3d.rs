@@ -14,6 +14,10 @@ use crate::view3d::Camera3D;
 /// The scale a sky_camera without one of its own uses.
 const DEFAULT_SCALE: f64 = 16.0;
 
+/// How much further than the far corner of the 3D skybox's room its far plane is put, for
+/// the props that stand in the room and reach out of it.
+const REACH_MARGIN: f64 = 1.25;
+
 /// The 3D skybox's faces, kept apart from the map's so they can be drawn from the sky
 /// camera, rebuilt when the map or a texture changes.
 pub(super) struct SkyboxFaces {
@@ -28,7 +32,8 @@ pub(super) struct SkyboxFaces {
 /// Where the 3D skybox is seen from in one frame.
 pub(super) struct SkyboxView {
     /// The camera's view and projection, with the skybox moved and scaled to where the
-    /// game shows it.
+    /// game shows it, and the far plane behind the whole skybox whatever the draw
+    /// distance is.
     pub(super) matrix: Mat4,
     /// Where the camera stands in the skybox.
     pub(super) eye: Vec3,
@@ -70,7 +75,10 @@ impl Renderer3D {
     }
 
     /// Where the 3D skybox is seen from by `camera`, or `None` when the map has none or
-    /// the camera is inside it, where the skybox is drawn as it is built.
+    /// the camera is inside it, where the skybox is drawn as it is built. The draw
+    /// distance does not cut the skybox short, as it is the backdrop of the map rather
+    /// than part of it: its far plane is put behind the far corner of its room instead,
+    /// which the depth buffer cleared between the skybox and the map allows.
     pub(super) fn skybox_view(&self, scene: &Scene, camera: &Camera3D, aspect: f32) -> Option<SkyboxView> {
         let bounds = self.skybox.as_ref()?.bounds?;
         let origin = scene.lighting.sky.camera?;
@@ -80,11 +88,13 @@ impl Renderer3D {
         let scale = Some(scene.lighting.sky.camera_scale)
             .filter(|scale| *scale > 0.0)
             .unwrap_or(DEFAULT_SCALE);
+        let eye = origin + camera.position / scale;
+        let far = (farthest_corner(&bounds, eye) * scale * REACH_MARGIN).max(camera.far);
         let to_map = DMat4::from_scale_rotation_translation(DVec3::splat(scale), DQuat::IDENTITY, -origin * scale);
-        let matrix = (camera.view_projection(f64::from(aspect)) * to_map).as_mat4();
+        let matrix = (camera.view_projection_reaching(f64::from(aspect), far) * to_map).as_mat4();
         Some(SkyboxView {
             matrix,
-            eye: (origin + camera.position / scale).as_vec3(),
+            eye: eye.as_vec3(),
             planes: frustum_planes(matrix),
             bounds,
         })
@@ -158,6 +168,11 @@ pub(super) fn draw_chunks<'a>(
             pass.draw(range.clone(), 0..1);
         }
     }
+}
+
+/// How far the corner of `bounds` furthest from `point` is from it.
+fn farthest_corner(bounds: &Bounds, point: DVec3) -> f64 {
+    (point - bounds.min).abs().max((point - bounds.max).abs()).length()
 }
 
 /// Whether `point` is in `bounds`, give or take a unit.

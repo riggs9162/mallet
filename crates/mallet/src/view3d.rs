@@ -243,15 +243,27 @@ impl Camera3D {
     /// camera's horizontal field of view, the near plane at [`NEAR`] and the far plane at
     /// the draw distance.
     pub fn build_projection_matrix(&self, aspect: f64) -> DMat4 {
+        self.projection_reaching(aspect, self.far)
+    }
+
+    /// The same projection with the far plane `far` units away instead of at the draw
+    /// distance, for what shows however far the view draws.
+    pub fn projection_reaching(&self, aspect: f64, far: f64) -> DMat4 {
         let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { DEFAULT_ASPECT };
         let horizontal = self.fov.clamp(1.0, 179.0).to_radians();
         let vertical = 2.0 * ((horizontal * 0.5).tan() / aspect).atan();
-        DMat4::perspective_rh(vertical, aspect, NEAR, self.far.max(NEAR * 2.0))
+        DMat4::perspective_rh(vertical, aspect, NEAR, far.max(NEAR * 2.0))
     }
 
     /// The projection times the view matrix, for a view `aspect` wide.
     pub fn view_projection(&self, aspect: f64) -> DMat4 {
         self.build_projection_matrix(aspect) * self.build_view_matrix()
+    }
+
+    /// [`Self::view_projection`] with the far plane `far` units away instead of at the
+    /// draw distance.
+    pub fn view_projection_reaching(&self, aspect: f64, far: f64) -> DMat4 {
+        self.projection_reaching(aspect, far) * self.build_view_matrix()
     }
 
     /// The inverse of [`Self::view_projection`], which turns screen points back into the

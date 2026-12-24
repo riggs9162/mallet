@@ -340,7 +340,7 @@ impl MalletApp {
                     ),
                     (
                         icon::MOUNTAINS,
-                        "3D skybox: show the 3D skybox around the sky_camera behind the map's sky faces in the 3D views, scaled up as the game shows it",
+                        "3D skybox: show the 3D skybox around the sky_camera behind the map's sky faces in the 3D views, scaled up as the game shows it and whatever the draw distance is",
                         Action::Toggle3DSkybox,
                         editor.config.view.skybox_3d,
                     ),

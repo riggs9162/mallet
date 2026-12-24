@@ -1376,7 +1376,7 @@ fn editor_definitions() -> Value {
                 "yaw": { "type": "number", "description": "Degrees." },
                 "pitch": { "type": "number", "description": "Degrees, clamped to -90..90." },
                 "look_at": { "allOf": [vec3], "description": "Aim at this point after moving; overrides yaw and pitch." },
-                "draw_distance": { "type": "number", "description": "How far the 3D view draws, like Hammer's back clipping plane; default 5000." }
+                "draw_distance": { "type": "number", "description": "How far the 3D view draws the map, like Hammer's back clipping plane; default 5000. The 3D skybox shows whatever it is." }
             }),
             &[],
         ),

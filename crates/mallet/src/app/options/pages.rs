@@ -410,7 +410,8 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             ui.add(egui::Slider::new(&mut view.fov, 50.0..=120.0).integer().suffix("°"))
                 .changed()
         });
-        form.row(ui, "Draw distance", "Nothing further from the camera than this is drawn.", |ui| {
+        let draw_distance_hint = "Nothing of the map further from the camera than this is drawn. The 3D skybox always shows.";
+        form.row(ui, "Draw distance", draw_distance_hint, |ui| {
             ui.add(
                 egui::Slider::new(&mut view.draw_distance, 1024.0..=65536.0)
                     .logarithmic(true)

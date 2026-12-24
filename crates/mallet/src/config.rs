@@ -1200,7 +1200,7 @@ pub struct ViewOptions {
     /// Draw editor-only helpers in the 3D views: point entity boxes, editor sprites and
     /// the editor models some classes show.
     pub helpers: bool,
-    /// How far the 3D view draws, in units.
+    /// How far the 3D view draws the map, in units. The 3D skybox shows whatever this is.
     pub draw_distance: f64,
     /// Horizontal field of view of the 3D view, in degrees.
     pub fov: f64,
