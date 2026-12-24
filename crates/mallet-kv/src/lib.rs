@@ -4,11 +4,55 @@
 //! so a parsed document can be written back without losing information. Values are kept
 //! as raw strings: VMF files do not use escape sequences, so none are interpreted.
 
+use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 
 /// Line ending Hammer uses when it saves a VMF.
 const NEWLINE: &str = "\r\n";
+
+/// Whether text holds a character a quoted string cannot carry. A quotation mark ends the
+/// string early and a null character ends the text. A carriage return and line feed make
+/// VBSP crash and VBSP++ stop with "unterminated string or string too long".
+pub fn is_unsafe_text(text: &str) -> bool {
+    text.contains(['"', '\r', '\n', '\0'])
+}
+
+/// The text as a quoted string can carry it. A line break becomes one space together with
+/// the spaces around it, or goes when it is at the start or the end, a quotation mark
+/// becomes an apostrophe, and null characters go. The two characters `\n`, which some
+/// entities read as a line break, are ordinary text and stay, and so does the escape
+/// character between the fields of an output.
+pub fn clean_text(text: &str) -> Cow<'_, str> {
+    if !is_unsafe_text(text) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut space = String::new();
+    for character in text.chars().filter(|character| *character != '\0') {
+        if character.is_whitespace() {
+            space.push(character);
+            continue;
+        }
+        push_space(&mut out, &space);
+        space.clear();
+        out.push(if character == '"' { '\'' } else { character });
+    }
+    if !space.contains(['\r', '\n']) {
+        out.push_str(&space);
+    }
+    Cow::Owned(out)
+}
+
+/// Adds the whitespace between two words to cleaned text, with a line break in it turned
+/// into one space, or into nothing at the start of the text.
+fn push_space(out: &mut String, space: &str) {
+    if !space.contains(['\r', '\n']) {
+        out.push_str(space);
+    } else if !out.is_empty() {
+        out.push(' ');
+    }
+}
 
 /// A key and its raw string value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,7 +286,8 @@ fn parse_items(lexer: &mut Lexer<'_>, open_at: Option<usize>) -> Result<Vec<Item
 }
 
 /// Writes items in the layout Hammer itself produces: tab indentation, CRLF line endings,
-/// block names on their own line and braces on the line after.
+/// block names on their own line and braces on the line after. Text a quoted string cannot
+/// carry is written as [`clean_text`] gives it, so the file can always be read back.
 pub fn write(items: &[Item]) -> String {
     let mut out = String::new();
     write_items(&mut out, items, 0);
@@ -262,9 +307,9 @@ fn write_items(out: &mut String, items: &[Item], depth: usize) {
             Item::Pair(pair) => {
                 indent(out, depth);
                 out.push('"');
-                out.push_str(&pair.key);
+                out.push_str(&clean_text(&pair.key));
                 out.push_str("\" \"");
-                out.push_str(&pair.value);
+                out.push_str(&clean_text(&pair.value));
                 out.push('"');
                 out.push_str(NEWLINE);
             }
@@ -277,7 +322,7 @@ fn write_block_into(out: &mut String, block: &Block, depth: usize) {
     indent(out, depth);
     if needs_quotes(&block.name) {
         out.push('"');
-        out.push_str(&block.name);
+        out.push_str(&clean_text(&block.name));
         out.push('"');
     } else {
         out.push_str(&block.name);
@@ -302,5 +347,48 @@ fn needs_quotes(name: &str) -> bool {
 fn indent(out: &mut String, depth: usize) {
     for _ in 0..depth {
         out.push('\t');
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsafe_text_is_cleaned() {
+        for (text, cleaned) in [
+            ("79 67 57\n", "79 67 57"),
+            ("79 67 57 \r\n\r\n", "79 67 57"),
+            ("\n79 67 57", "79 67 57"),
+            ("one \r\n  two\rthree", "one two three"),
+            ("say \"hi\"", "say 'hi'"),
+            ("a\0b", "ab"),
+            ("\n", ""),
+        ] {
+            assert_eq!(clean_text(text), cleaned, "{text:?}");
+            assert!(!is_unsafe_text(&clean_text(text)));
+        }
+    }
+
+    #[test]
+    fn text_a_map_can_hold_is_left_alone() {
+        for text in ["", "Hello\\nWorld", " two  spaces ", "door\u{1b}Open\u{1b}\u{1b}0\u{1b}-1", "a\tb", "models\\a.mdl"] {
+            assert!(matches!(clean_text(text), Cow::Borrowed(same) if same == text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn written_strings_stay_on_one_line() {
+        let mut outputs = Block::new("connections");
+        outputs.push_pair("OnTrigger\n", "text\u{1b}Say\u{1b}\"hi\"\u{1b}0\u{1b}-1\r\n");
+        let mut entity = Block::new("entity\n");
+        entity.push_pair("fogcolor", "79 67 57\n");
+        entity.push_pair("mess\"age", "one\\ntwo");
+        entity.push_block(outputs);
+        let text = write(&[Item::Block(entity)]);
+        let expected = "\"entity\"\r\n{\r\n\t\"fogcolor\" \"79 67 57\"\r\n\t\"mess'age\" \"one\\ntwo\"\r\n\
+                        \tconnections\r\n\t{\r\n\
+                        \t\t\"OnTrigger\" \"text\u{1b}Say\u{1b}'hi'\u{1b}0\u{1b}-1\"\r\n\t}\r\n}\r\n";
+        assert_eq!(text, expected);
     }
 }
