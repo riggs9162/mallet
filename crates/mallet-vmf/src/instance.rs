@@ -25,15 +25,32 @@ pub const MAX_DEPTH: usize = 8;
 /// Entities that only steer how an instance is placed, which VBSP leaves out of the map.
 const PLACEMENT_CLASSES: [&str; 3] = ["func_instance_parms", "func_instance_origin", "func_instance_io_proxy"];
 
-/// Keys that hold an entity name, which get the instance's name added.
-const NAME_KEYS: [&str; 6] = [
+/// Keys that hold an entity name in every class that has them, which get the instance's
+/// name added. VBSP adds it to every key the FGD gives a target type; these are the ones
+/// the views and the sounds follow, and the ones nearly every class has.
+const NAME_KEYS: [&str; 17] = [
     "targetname",
     "parentname",
     "target",
     "filtername",
     "damagefilter",
     "lightingorigin",
+    "NextKey",
+    "SourceEntityName",
+    "MainSoundscapeName",
+    "position0",
+    "position1",
+    "position2",
+    "position3",
+    "position4",
+    "position5",
+    "position6",
+    "position7",
 ];
+
+/// Keys that hold an entity name in one class and something else in the others: the class,
+/// then the key.
+const CLASS_NAME_KEYS: [(&str, &str); 1] = [("trigger_soundscape", "soundscape")];
 
 /// Light classes VRAD aims by `angles` with its own `pitch` and `angle` keys.
 const AIMED_LIGHTS: [&str; 3] = ["light_spot", "light_environment", "light_directional"];
@@ -240,9 +257,18 @@ fn is_placement_entity(entity: &Entity) -> bool {
         .any(|class| entity.classname().eq_ignore_ascii_case(class))
 }
 
+/// Whether `key` holds the name of an entity in an entity of the class `classname`.
+fn is_name_key(classname: &str, key: &str) -> bool {
+    NAME_KEYS.iter().any(|name| key.eq_ignore_ascii_case(name))
+        || CLASS_NAME_KEYS
+            .iter()
+            .any(|(class, name)| classname.eq_ignore_ascii_case(class) && key.eq_ignore_ascii_case(name))
+}
+
 /// Replaces the instance's variables in every key of `entity` and gives its names the
 /// instance's name.
 fn fix_keys(entity: &mut Entity, placement: &Placement) {
+    let classname = entity.classname().to_owned();
     for item in &mut entity.items {
         let EntityItem::Key(pair) = item else {
             continue;
@@ -250,7 +276,7 @@ fn fix_keys(entity: &mut Entity, placement: &Placement) {
         if !placement.replacements.is_empty() {
             pair.value = placement.replace(&pair.value);
         }
-        if NAME_KEYS.iter().any(|key| pair.key.eq_ignore_ascii_case(key)) {
+        if is_name_key(&classname, &pair.key) {
             *pair = Pair::new(pair.key.clone(), placement.fix_name(pair.value.trim()));
         }
     }
@@ -485,6 +511,25 @@ entity
         assert_eq!(prop.origin(), Some(DVec3::new(1000.0, 16.0, 64.0)));
         assert_eq!(prop.get("angles"), Some("0 180 0"));
         assert_eq!(prop.get("model"), Some("models/props_c17/bench01a.mdl"));
+    }
+
+    #[test]
+    fn names_what_ropes_and_sounds_point_at() {
+        let renamed = |classname: &str, key: &str| {
+            let instance = entity(&[("classname", "func_instance"), ("targetname", "road")]);
+            let mut inner = entity(&[("classname", classname), (key, "end")]);
+            fix_keys(&mut inner, &Placement::of(&instance));
+            inner.get(key).unwrap().to_owned()
+        };
+        assert_eq!(renamed("move_rope", "NextKey"), "road-end");
+        assert_eq!(renamed("keyframe_rope", "nextkey"), "road-end");
+        assert_eq!(renamed("ambient_generic", "SourceEntityName"), "road-end");
+        assert_eq!(renamed("env_soundscape_proxy", "MainSoundscapeName"), "road-end");
+        assert_eq!(renamed("env_soundscape", "position3"), "road-end");
+        assert_eq!(renamed("trigger_soundscape", "soundscape"), "road-end");
+        assert_eq!(renamed("env_soundscape", "soundscape"), "end");
+        assert_eq!(renamed("env_soundscape_triggerable", "soundscape"), "end");
+        assert_eq!(renamed("move_rope", "RopeMaterial"), "end");
     }
 
     #[test]
