@@ -1982,7 +1982,7 @@ impl LitState {
         let device = &renderer.device;
         let queue = &renderer.queue;
         self.request_textures(scene, loader);
-        let settled = if renderer.loading.is_empty() {
+        let settled = if renderer.loading.is_empty() && !renderer.awaiting_models {
             renderer.textures_version
         } else {
             0

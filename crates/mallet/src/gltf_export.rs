@@ -223,10 +223,11 @@ impl Editor {
     /// Whether the selection holds anything Export Selection can write: a textured brush
     /// face or a prop's model.
     pub fn can_export_geometry(&self) -> bool {
+        let prop = |mesh: &WireMesh| self.mesh_model(mesh).is_some() || mesh.awaited.is_some();
         self.scene
             .meshes
             .iter()
-            .any(|mesh| exportable(mesh) && (self.mesh_model(mesh).is_some() || mesh.faces.iter().any(textured)))
+            .any(|mesh| exportable(mesh) && (prop(mesh) || mesh.faces.iter().any(textured)))
     }
 
     /// Writes the selected brushes, displacements and props to `path` as glTF: a `.glb`,
@@ -240,6 +241,7 @@ impl Editor {
         if self.document.is_none() {
             return Err("no map is open".to_owned());
         }
+        self.finish_selected_models();
         let space = Space::gltf(if options.metres { UNIT_METRES } else { 1.0 });
         let loader = self.materials.as_ref().map(|materials| materials.loader());
         let mut looks: BTreeMap<String, Material> = BTreeMap::new();

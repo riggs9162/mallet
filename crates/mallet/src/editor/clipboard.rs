@@ -20,7 +20,8 @@ use mallet_vmf::{format_vec3, parse_vec3, Entity, EntityItem, IdAllocator, Solid
 use super::groups::CopyGroups;
 use super::{find_entity, Editor, SelectMode};
 use crate::document::Document;
-use crate::scene::{point_entity_bounds, ModelCache, Owner, Remap};
+use crate::model_loading::ModelCache;
+use crate::scene::{point_entity_bounds, Owner, Remap};
 use crate::transform::rotation_xyz;
 use crate::view2d::Axis2D;
 
@@ -287,6 +288,7 @@ impl Editor {
     /// back. Over a 2D view, or no view, they are placed at once.
     pub fn paste_at_cursor(&mut self) -> Result<usize, String> {
         let at = self.paste_point();
+        self.finish_copied_models();
         let seat = self.clipboard.seat_bounds(self.game_data.as_deref(), &self.models);
         let count = self.paste_seated(at, &PasteOptions::default(), seat)?;
         if matches!(self.paste_cursor, Some(PasteCursor::Ray { .. })) {
@@ -391,6 +393,7 @@ impl Editor {
     /// with them in the same copy. Faces that were not pasted are taken off their lists,
     /// since the map pasted into may use those ids for unrelated faces.
     pub fn paste(&mut self, at: PasteAt, options: &PasteOptions) -> Result<usize, String> {
+        self.finish_copied_models();
         let seat = self.clipboard.seat_bounds(self.game_data.as_deref(), &self.models);
         self.paste_seated(at, options, seat)
     }

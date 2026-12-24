@@ -1082,9 +1082,10 @@ impl InstanceBrowserState {
                     });
                 }
             }
-            let Some(built) = scene.as_ref() else {
+            let Some(built) = scene.as_mut() else {
                 return;
             };
+            built.scene.show_models(&editor.models);
             let target = GpuTarget {
                 render_state,
                 gpu,

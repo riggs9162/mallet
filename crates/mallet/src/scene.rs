@@ -21,6 +21,7 @@ use mallet_vmf::sound::MapSounds;
 use mallet_vmf::{parse_vec3, Entity, Side, Solid, TexAxis, Vmf};
 
 use crate::instances::{InstanceProblem, Placed, PlacedInstance};
+use crate::model_loading::ModelCache;
 use crate::rope::{self, Rope};
 use crate::view2d::Axis2D;
 use crate::world_text::WorldText;
@@ -656,6 +657,60 @@ impl WireMesh {
         Some(remap.map_or(instance.transform, |remap| remap.matrix() * instance.transform))
     }
 
+    /// The model this mesh waits for, by its key in the [`ModelCache`].
+    pub fn awaited_model(&self) -> Option<&str> {
+        self.awaited.as_deref().map(|awaited| awaited.instance.key.as_str())
+    }
+
+    /// This mesh with the model it waits for, or as the box of an entity without one when
+    /// the model could not be loaded. `None` when it waits for none or the model has not
+    /// arrived.
+    fn with_awaited(&self, models: &ModelCache) -> Option<Self> {
+        let awaited = self.awaited.as_deref()?;
+        let arrived = models.get(&awaited.instance.key)?;
+        let mut mesh = self.clone();
+        mesh.awaited = None;
+        match arrived {
+            Some(model) => mesh.show_model(awaited.instance.clone(), awaited.hull, model),
+            None => {
+                mesh.faces = box_faces(&mesh.bounds);
+                mesh.sprite = awaited.sprite.clone();
+            }
+        }
+        Some(mesh)
+    }
+
+    /// Makes this the mesh of an entity that shows `model`: outlined, clicked and measured
+    /// by the model's box, turned with it, or by `hull` where the entity's class has one.
+    fn show_model(&mut self, instance: ModelInstance, hull: Option<Bounds>, model: &Model) {
+        let local = Bounds {
+            min: DVec3::from_array(model.min.map(f64::from)),
+            max: DVec3::from_array(model.max.map(f64::from)),
+        };
+        let place = |point: DVec3| instance.transform.transform_point3(point);
+        let (edges, bounds) = match hull {
+            Some(bounds) => (box_edges(&bounds), bounds),
+            None => {
+                let edges: Vec<[DVec3; 2]> = box_edges(&local)
+                    .into_iter()
+                    .map(|[a, b]| [place(a), place(b)])
+                    .collect();
+                let mut bounds = Bounds::EMPTY;
+                for point in edges.iter().flatten() {
+                    bounds.add_point(*point);
+                }
+                (edges, bounds)
+            }
+        };
+        self.edges = edges;
+        self.faces = Vec::new();
+        self.planes = box_planes(&bounds);
+        self.bounds = bounds;
+        self.geometry_bounds = bounds;
+        self.sprite = None;
+        self.model = Some(instance);
+    }
+
     /// What [`Scene::patch`] leaves where a mesh was taken out: nothing to draw, pick
     /// or select, in a place that keeps the meshes after it where they are.
     fn hole() -> Self {
@@ -670,6 +725,7 @@ impl WireMesh {
             solid: None,
             selected: false,
             model: None,
+            awaited: None,
             sprite: None,
             text: None,
             origin: None,
@@ -779,9 +835,6 @@ pub struct SurfaceHit<'a> {
     pub normal: DVec3,
 }
 
-/// Loaded prop models by [`model_key`]; `None` when a model could not be loaded.
-pub type ModelCache = HashMap<String, Option<Arc<Model>>>;
-
 /// The cache key for a model path: lower case with forward slashes.
 pub fn model_key(path: &str) -> String {
     path.trim().replace('\\', "/").to_ascii_lowercase()
@@ -889,6 +942,17 @@ pub struct ModelInstance {
     pub fade_max: f32,
 }
 
+/// What an entity whose model is still loading shows once it is there.
+#[derive(Clone, Debug)]
+pub struct AwaitedModel {
+    instance: ModelInstance,
+    /// The box of the entity's class, which an editor model is outlined by in place of
+    /// its own.
+    hull: Option<Bounds>,
+    /// The sprite shown when the model turns out not to load.
+    sprite: Option<Sprite>,
+}
+
 /// The geometry of one brush or point entity.
 #[derive(Clone)]
 pub struct WireMesh {
@@ -913,6 +977,10 @@ pub struct WireMesh {
     pub selected: bool,
     /// The prop model drawn for this entity in the 3D view, instead of `faces`.
     pub model: Option<ModelInstance>,
+    /// The model this entity shows once it has loaded. Until then the mesh is a box
+    /// without faces, so the 3D view need not build its cached faces again when the model
+    /// takes the box's place.
+    pub awaited: Option<Box<AwaitedModel>>,
     /// The sprite drawn for this point entity in the 3D view. Once its texture loads, the
     /// sprite replaces the entity's flat box, the way Hammer shows lights, sounds and cube
     /// maps.
@@ -987,6 +1055,8 @@ pub struct Scene {
     /// The [`crate::instances::InstanceLibrary::generation`] the instances were placed
     /// from.
     pub instances_read: u64,
+    /// The [`ModelCache::generation`] the meshes show the models of.
+    models_seen: u64,
     /// Which meshes the 2D views show and let be clicked, while they show only what the
     /// 3D camera sees; `None` shows everything.
     pub only_2d: Option<Seen2D>,
@@ -1075,6 +1145,7 @@ impl Scene {
             cordon,
             geometry_generation: next_generation(),
             selection_generation: next_generation(),
+            models_seen: models.generation(),
             ..Self::default()
         };
         std::thread::scope(|scope| {
@@ -1555,6 +1626,41 @@ impl Scene {
         }
         self.note_changed(step.changed, step.previous);
         true
+    }
+
+    /// Shows the models that have arrived since the scene was built, or last asked this,
+    /// on the props that waited for them, wherever they are: in the map or in what an
+    /// instance places. A model that turned out not to load leaves its prop the box of an
+    /// entity without one. Returns whether anything changed.
+    pub fn show_models(&mut self, models: &ModelCache) -> bool {
+        if self.models_seen == models.generation() {
+            return false;
+        }
+        self.models_seen = models.generation();
+        let ready: Vec<(usize, WireMesh)> = self
+            .meshes
+            .iter()
+            .enumerate()
+            .filter_map(|(at, mesh)| Some((at, mesh.with_awaited(models)?)))
+            .collect();
+        if ready.is_empty() {
+            return false;
+        }
+        let mut step = PatchStep::default();
+        for (at, mesh) in ready {
+            self.put(Some(at), Some(mesh), &mut step);
+        }
+        self.bounds = Bounds::EMPTY;
+        for mesh in self.meshes.iter().filter(|mesh| mesh.first_face.is_some()) {
+            self.bounds.add_bounds(&mesh.bounds);
+        }
+        self.note_changed(step.changed, step.previous);
+        true
+    }
+
+    /// Whether any prop still waits for its model.
+    pub fn awaits_models(&self) -> bool {
+        self.meshes.iter().any(|mesh| mesh.awaited.is_some())
     }
 
     /// Whether the views show a world brush: always without a cordon, and with one when
@@ -2721,8 +2827,8 @@ pub fn point_entity_bounds(entity: &Entity, game_data: Option<&GameData>, models
 }
 
 /// The mesh of an entity without brushes: its loaded model, outlined by the model's
-/// rotated bounding box, or else the box its FGD class gives, or a small box. `None`
-/// for an entity without an origin.
+/// rotated bounding box, or else the box its FGD class gives, or a small box, which also
+/// stands in for a model that is still loading. `None` for an entity without an origin.
 fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache) -> Option<WireMesh> {
     let origin = entity.origin()?;
     let color = to_color(entity.editor_color().or_else(|| class.and_then(|class| class.color)));
@@ -2730,91 +2836,34 @@ fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache)
     if let Some(text) = WorldText::read(entity, class, origin) {
         return Some(text_mesh(text, color, owner));
     }
-    let loaded = entity_model_key(entity, class).and_then(|key| Some((models.get(&key)?.clone()?, key)));
-    let Some((model, key)) = loaded else {
-        let (min, max) = match class.and_then(|class| class.size) {
-            Some((min, max)) => (DVec3::from_array(min), DVec3::from_array(max)),
-            None => point_entity_box(entity.classname()),
-        };
-        let bounds = Bounds {
+    let class_box = class.and_then(|class| class.size).map(|(min, max)| Bounds {
+        min: origin + DVec3::from_array(min),
+        max: origin + DVec3::from_array(max),
+    });
+    let bounds = class_box.unwrap_or_else(|| {
+        let (min, max) = point_entity_box(entity.classname());
+        Bounds {
             min: origin + min,
             max: origin + max,
-        };
-        let picked = if is_overlay(entity) || is_decal(entity) {
-            node_pick_bounds(origin, &bounds)
-        } else {
-            bounds
-        };
-        return Some(WireMesh {
-            color,
-            edges: box_edges(&bounds),
-            faces: box_faces(&bounds),
-            bounds,
-            geometry_bounds: bounds,
-            planes: box_planes(&picked),
-            owner,
-            solid: None,
-            selected: false,
-            model: None,
-            sprite: entity_sprite(entity, class),
-            text: None,
-            origin: Some(origin),
-            first_face: None,
-            shadowless: false,
-            decal: false,
-            instanced: false,
-        });
-    };
-    let transform = if class.is_some_and(|class| class.light_prop) {
-        light_prop_transform(origin, entity)
+        }
+    });
+    let picked = if is_overlay(entity) || is_decal(entity) {
+        node_pick_bounds(origin, &bounds)
     } else {
-        entity_transform(origin, entity)
+        bounds
     };
-    let local = Bounds {
-        min: DVec3::from_array(model.min.map(f64::from)),
-        max: DVec3::from_array(model.max.map(f64::from)),
-    };
-    let edges: Vec<[DVec3; 2]> = box_edges(&local)
-        .into_iter()
-        .map(|[a, b]| [transform.transform_point3(a), transform.transform_point3(b)])
-        .collect();
-    let own_model = entity
-        .get("model")
-        .is_some_and(|path| path.trim().to_ascii_lowercase().ends_with(".mdl"));
-    let hull = class.and_then(|class| class.size).filter(|_| !own_model);
-    let (edges, bounds) = match hull {
-        Some((min, max)) => {
-            let bounds = Bounds {
-                min: origin + DVec3::from_array(min),
-                max: origin + DVec3::from_array(max),
-            };
-            (box_edges(&bounds), bounds)
-        }
-        None => {
-            let mut bounds = Bounds::EMPTY;
-            for point in edges.iter().flatten() {
-                bounds.add_point(*point);
-            }
-            (edges, bounds)
-        }
-    };
-    Some(WireMesh {
+    let mut mesh = WireMesh {
         color,
-        edges,
+        edges: box_edges(&bounds),
         faces: Vec::new(),
-        planes: box_planes(&bounds),
         bounds,
         geometry_bounds: bounds,
+        planes: box_planes(&picked),
         owner,
         solid: None,
         selected: false,
-        model: Some(ModelInstance {
-            key,
-            transform,
-            casts_shadows: own_model && !shadows_off(entity),
-            helper: !own_model,
-            fade_max: if own_model { fade_distance(entity) } else { 0.0 },
-        }),
+        model: None,
+        awaited: None,
         sprite: None,
         text: None,
         origin: Some(origin),
@@ -2822,7 +2871,40 @@ fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache)
         shadowless: false,
         decal: false,
         instanced: false,
-    })
+    };
+    let sprite = entity_sprite(entity, class);
+    let key = entity_model_key(entity, class).filter(|key| match models.get(key) {
+        Some(model) => model.is_some(),
+        None => models.is_loading(key),
+    });
+    let Some(key) = key else {
+        mesh.faces = box_faces(&bounds);
+        mesh.sprite = sprite;
+        return Some(mesh);
+    };
+    let model = models.get(&key).cloned().flatten();
+    let own_model = entity
+        .get("model")
+        .is_some_and(|path| path.trim().to_ascii_lowercase().ends_with(".mdl"));
+    let instance = ModelInstance {
+        key,
+        transform: if class.is_some_and(|class| class.light_prop) {
+            light_prop_transform(origin, entity)
+        } else {
+            entity_transform(origin, entity)
+        },
+        casts_shadows: own_model && !shadows_off(entity),
+        helper: !own_model,
+        fade_max: if own_model { fade_distance(entity) } else { 0.0 },
+    };
+    let hull = class_box.filter(|_| !own_model);
+    match model {
+        Some(model) => mesh.show_model(instance, hull, &model),
+        None => {
+            mesh.awaited = Some(Box::new(AwaitedModel { instance, hull, sprite }));
+        }
+    }
+    Some(mesh)
 }
 
 /// The mesh of an entity that shows text: the rectangle around the text, which is what is
@@ -2860,6 +2942,7 @@ fn text_mesh(text: WorldText, color: Color32, owner: Option<Owner>) -> WireMesh 
         solid: None,
         selected: false,
         model: None,
+        awaited: None,
         sprite: None,
         origin: Some(text.origin),
         text: Some(text),
@@ -3080,6 +3163,7 @@ fn brush_mesh(solid: &Solid, color: Color32, owner: Option<Owner>) -> Option<Wir
         solid: solid.id(),
         selected: false,
         model: None,
+        awaited: None,
         sprite: None,
         text: None,
         origin: None,
@@ -3214,6 +3298,7 @@ fn decal_mesh(
         solid: None,
         selected: false,
         model: None,
+        awaited: None,
         sprite: None,
         text: None,
         origin: entity.origin(),
@@ -3432,6 +3517,7 @@ mod tests {
             solid: None,
             selected: false,
             model: None,
+            awaited: None,
             sprite: None,
             text: None,
             origin: None,
@@ -3496,6 +3582,89 @@ mod tests {
         });
         let models = ModelCache::from([("fence.mdl".to_owned(), Some(Arc::new(model)))]);
         (prop, models)
+    }
+
+    /// A map with a prop at 100 0 0 that shows `fence.mdl`, and what an instance placing
+    /// the same prop 1000 units further along places.
+    fn fence_map() -> (Vmf, Placed) {
+        let prop = |id: u32, x: f64| {
+            let mut entity = Entity::default();
+            entity.set("id", id.to_string());
+            entity.set("classname", "prop_static");
+            entity.set("model", "fence.mdl");
+            entity.set("origin", format!("{x} 0 0"));
+            let mut vmf = Vmf::new_map();
+            vmf.items.push(mallet_vmf::TopLevel::Entity(entity));
+            vmf
+        };
+        let placed = Placed {
+            instances: vec![PlacedInstance {
+                entity: 50,
+                parts: vec![prop(7, 1100.0)],
+                files: Vec::new(),
+            }],
+            problems: Vec::new(),
+        };
+        (prop(7, 100.0), placed)
+    }
+
+    #[test]
+    fn props_are_boxes_until_their_models_arrive() {
+        let (_, loaded) = fence();
+        let (vmf, placed) = fence_map();
+        let mut models = ModelCache::default();
+        models.expect("fence.mdl".to_owned(), 1);
+        let mut scene = Scene::build(&vmf, &models, None, &DecalSizes::new());
+        scene.add_instances(placed, &models, None, &DecalSizes::new());
+        scene.mark_selected(&BTreeSet::from([Owner::Entity(7)]));
+        assert!(scene.awaits_models());
+        assert!(!scene.show_models(&models), "nothing has arrived yet");
+        let waiting = &scene.meshes[0];
+        assert!(waiting.model.is_none() && waiting.faces.is_empty());
+        assert_eq!(waiting.bounds.size(), DVec3::splat(POINT_ENTITY_HALF_SIZE * 2.0));
+
+        let before = scene.geometry_generation;
+        models.insert("fence.mdl".to_owned(), loaded["fence.mdl"].clone());
+        assert!(scene.show_models(&models));
+        assert!(!scene.awaits_models() && !scene.show_models(&models));
+        assert_eq!(scene.retextures.last().map(|step| step.from), Some(before));
+        assert_eq!(scene.retextures.last().map(|step| step.meshes.len()), Some(2));
+        assert!(scene.meshes[0].selected, "the prop stays selected");
+        assert_eq!(scene.meshes[0].bounds.min, DVec3::new(68.0, -32.0, 0.0));
+        assert_eq!(scene.meshes[1].bounds.max, DVec3::new(1132.0, 32.0, 64.0));
+        assert_eq!(scene.bounds.min, DVec3::new(68.0, -32.0, 0.0));
+        assert_eq!(scene.bounds.max, DVec3::new(1132.0, 32.0, 64.0));
+        for (at, x, owner) in [(0, 100.0, 7), (1, 1100.0, 50)] {
+            let eye = |y: f64| DVec3::new(x + 20.0, y, 4.0);
+            let hit = |y: f64| seen_hit(&scene.meshes[at], eye(y), DVec3::NEG_X, &models, &Sight::EVERYTHING);
+            assert_eq!(
+                scene.pick_ray(eye(-28.0), DVec3::NEG_X, &models, false),
+                Some(Owner::Entity(owner))
+            );
+            assert_eq!(hit(-28.0), Some(20.0), "a click hits the model's own surface");
+            assert_eq!(hit(28.0), None, "a ray beside the model, in its box, goes past it");
+        }
+        let (vmf, placed) = fence_map();
+        let mut built = Scene::build(&vmf, &models, None, &DecalSizes::new());
+        built.add_instances(placed, &models, None, &DecalSizes::new());
+        for (streamed, built) in scene.meshes.iter().zip(&built.meshes) {
+            assert_eq!(streamed.edges, built.edges, "the prop is as if its model had been there");
+            assert_eq!(streamed.color, built.color);
+            assert_eq!(streamed.instanced, built.instanced);
+        }
+    }
+
+    #[test]
+    fn props_whose_model_does_not_load_stay_solid_boxes() {
+        let (vmf, _) = fence_map();
+        let mut models = ModelCache::default();
+        models.expect("fence.mdl".to_owned(), 1);
+        let mut scene = Scene::build(&vmf, &models, None, &DecalSizes::new());
+        models.insert("fence.mdl".to_owned(), None);
+        assert!(scene.show_models(&models));
+        assert!(!scene.awaits_models());
+        assert_eq!(scene.meshes[0].faces.len(), 6);
+        assert!(scene.meshes[0].model.is_none());
     }
 
     #[test]

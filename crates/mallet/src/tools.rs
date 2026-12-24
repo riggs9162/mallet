@@ -47,9 +47,10 @@ const NO_GAME: &str = "choose a game folder first, with set_game_dir or in Malle
 
 /// What a screenshot says beside a picture whose textures were not all loaded, or whose light
 /// the lighting preview had not all worked out, in time.
-const UNFINISHED_PICTURE: &str = "This picture is not finished: Mallet is still loading textures or working out the \
-lighting preview's light in the background, so some textures, baked light or bounced light may be missing. Take the \
-screenshot again in a few seconds; get_status shows how far the light is under lighting_preview.";
+const UNFINISHED_PICTURE: &str = "This picture is not finished: Mallet is still loading models or textures, or working \
+out the lighting preview's light, in the background, so some props, textures, baked light or bounced light may be \
+missing. Take the screenshot again in a few seconds; get_status shows how many models are still loading under models \
+and how far the light is under lighting_preview.";
 
 /// The tools that read and draw the game's content, which takes a while. Each gathers
 /// what it needs from the editor and hands back a [`Job`] that does the rest.
@@ -120,7 +121,8 @@ fn editor_definitions() -> Value {
         tool(
             "open_map",
             "Open a map, a .vmf or a .mallet file, in a new tab and switch to it. An untouched empty map in \
-             the current tab is replaced instead.",
+             the current tab is replaced instead. Prop models that take longer to read load in the background: \
+             until get_status shows 0 under models.loading, props still waiting for theirs count as small boxes.",
             json!({
                 "path": { "type": "string", "description": "Absolute path to the .vmf or .mallet file." },
                 "focus": { "type": "boolean", "description": "Also bring the Mallet window to the front; default false." }
@@ -1499,6 +1501,7 @@ pub struct Called {
 pub fn call(shared: &Mutex<Editor>, name: &str, args: &Value) -> Called {
     if !CONTENT_TOOLS.contains(&name) {
         let mut editor = crate::editor::lock(shared);
+        editor.take_loaded_models();
         let before = editor.tool_history_mark();
         let result = run(&mut editor, name, args);
         let after = editor.tool_history_mark();
@@ -2573,10 +2576,12 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 min: required_vec3(args, "min")?,
                 max: required_vec3(args, "max")?,
             };
+            editor.finish_selected_models();
             editor.resize_selection(to)?;
             Ok(ToolResult::json(&selection_json(editor)))
         }
         "transform_selection" => {
+            editor.finish_selected_models();
             transform_selection(editor, args)?;
             Ok(ToolResult::json(&selection_json(editor)))
         }
@@ -3175,6 +3180,7 @@ fn status_json(editor: &Editor) -> Value {
         "lighting_preview": editor.gpu.as_ref().and_then(|gpu| gpu.lighting_stats()).map(|stats| lighting_stats_json(&stats)),
         "models": {
             "loaded": editor.models.values().filter(|model| model.is_some()).count(),
+            "loading": editor.models.loading(),
             "failed": editor.model_errors.len(),
             "failures": model_failures(editor),
         },
@@ -3478,7 +3484,7 @@ fn axis_arg(args: &Value, key: &str) -> Result<usize, String> {
     }
 }
 
-fn selection_json(editor: &Editor) -> Value {
+fn selection_json(editor: &mut Editor) -> Value {
     objects::selection_json(editor)
 }
 

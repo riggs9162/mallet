@@ -43,8 +43,9 @@ use mallet_content::{
 use mallet_vmf::displacement::Surface as DisplacementSurface;
 
 use crate::lighting::TextureLights;
+use crate::model_loading::ModelCache;
 use crate::scene::{
-    box_edges, box_faces, cordon_color, entity_marker_edges, model_origin_edges, ModelCache, Overlay, Owner, Remap, Scene, SceneFace, WireMesh,
+    box_edges, box_faces, cordon_color, entity_marker_edges, model_origin_edges, Overlay, Owner, Remap, Scene, SceneFace, WireMesh,
     AGENT_CAMERA_COLOR, MODEL_ORIGIN_COLOR, MODEL_ORIGIN_LENGTH, ORIGIN_MARK_COLOR,
 };
 use crate::scene::{ModelWires, WireGroups, MODEL_WIRE_COLOR};
@@ -943,6 +944,9 @@ pub struct Renderer3D {
     /// Materials asked for whose textures are not drawn yet: still loading in the
     /// background, or uploaded and waiting in [`Self::arrived`].
     loading: HashSet<String>,
+    /// Whether props of the scene drawn last still wait for their models, which keeps the
+    /// lighting preview from working out light that is wrong as soon as they arrive.
+    awaiting_models: bool,
     /// The requests whose materials are still arriving.
     incoming: Vec<Incoming>,
     /// Textures uploaded but not drawn yet. They are swapped in together a few times a
@@ -1236,6 +1240,7 @@ impl Renderer3D {
             missing,
             loading_texture,
             loading: HashSet::new(),
+            awaiting_models: false,
             incoming: Vec::new(),
             arrived: Vec::new(),
             last_swap: Instant::now(),
@@ -1623,6 +1628,7 @@ impl Renderer3D {
             gamma_view,
         );
         self.poll_loading();
+        self.awaiting_models = models.loading() > 0 && scene.awaits_models();
         if style != CameraStyle::Wireframe {
             let loader = materials.as_deref().map(Materials::loader);
             self.sky.update(&self.device, &self.queue, scene, loader.as_ref());

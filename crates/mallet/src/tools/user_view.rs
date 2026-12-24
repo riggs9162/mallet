@@ -24,7 +24,7 @@ pub fn definitions() -> Vec<Value> {
 }
 
 /// The `get_user_view` tool.
-pub(super) fn get(editor: &Editor) -> Value {
+pub(super) fn get(editor: &mut Editor) -> Value {
     let mut selection = objects::selection_json(editor);
     if selection.get("ids_left_out").is_some() {
         selection["ids_left_out"] = json!(

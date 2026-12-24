@@ -82,6 +82,10 @@ fn bench_renderer() {
         .expect("MALLET_BENCH_GAME set to the game folder");
     editor.set_game_dir(&game_dir).expect("game folder mounts");
     editor.open(&map).expect("map opens");
+    while editor.models.loading() > 0 {
+        editor.take_loaded_models();
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
     let instance = wgpu::Instance::default();
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {

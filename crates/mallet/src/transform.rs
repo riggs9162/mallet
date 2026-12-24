@@ -263,6 +263,7 @@ impl Editor {
 
     /// Rotates the selection by angles about the X, Y and Z axes, in degrees.
     pub fn rotate_selection(&mut self, degrees: DVec3, pivot: Pivot) -> Result<(), String> {
+        self.finish_selected_models();
         let center = self.pivot_point(pivot);
         self.transform_selection(around(center, rotation_xyz(degrees)), true, center)?;
         self.message = format!("Rotated selection by {}", format_vec3(degrees));
@@ -271,6 +272,7 @@ impl Editor {
 
     /// Scales the selection by a factor along each axis. Negative factors mirror it.
     pub fn scale_selection(&mut self, factors: DVec3, pivot: Pivot) -> Result<(), String> {
+        self.finish_selected_models();
         let center = self.pivot_point(pivot);
         let mirrored = factors.x * factors.y * factors.z < 0.0;
         self.transform_selection(around(center, DMat3::from_diagonal(factors)), mirrored, center)?;
@@ -281,6 +283,7 @@ impl Editor {
     /// Mirrors the selection along a world axis (0 to 2) through its centre, like Hammer's
     /// Flip Objects.
     pub fn flip_selection(&mut self, axis: usize) -> Result<(), String> {
+        self.finish_selected_models();
         let center = self.scene.selection_bounds().center();
         let mut factors = DVec3::ONE;
         factors[axis] = -1.0;
@@ -299,6 +302,7 @@ impl Editor {
     /// selected object on its own when `individually` is set, like Hammer's Snap Selected
     /// to Grid and Hammer++'s Snap Selected to Grid Individually.
     pub fn snap_selection_to_grid(&mut self, individually: bool) -> Result<(), String> {
+        self.finish_selected_models();
         let grid = self.grid;
         let snap_offset = |anchor: DVec3| {
             DVec3::new(
@@ -324,6 +328,7 @@ impl Editor {
     /// Lines up every selected object with one side of the selection's bounds: its
     /// minimum or maximum along a world axis, like Hammer's Align Objects.
     pub fn align_selection(&mut self, axis: usize, max: bool) -> Result<(), String> {
+        self.finish_selected_models();
         let bounds = self.scene.selection_bounds();
         if bounds.is_empty() {
             return Err("nothing is selected".to_owned());

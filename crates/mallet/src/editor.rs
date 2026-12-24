@@ -23,7 +23,7 @@ use mallet_vmf::{format_vec3, Entity, IdAllocator, SavedCamera, Solid, Vmf};
 
 use std::sync::Arc;
 
-use mallet_content::{default_fgd, fgd_folders, parallel_map, GameData, GameFs, Materials};
+use mallet_content::{default_fgd, fgd_folders, GameData, GameFs, Materials};
 use mallet_content::model::ModelDetails;
 
 use crate::canvas::PixmapCanvas;
@@ -35,10 +35,11 @@ use crate::input::InputFrame;
 use crate::instances::{InstanceLibrary, Placed};
 use crate::leak::Leak;
 use crate::lighting::{load_texture_lights, TextureLights};
+use crate::model_loading::{self, LoadedModel, ModelCache, ModelLoads};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{
-    decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, FaceHit, ModelCache, ModelWires, Overlay,
-    Owner, Scene, Seen2D, Sight,
+    decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, FaceHit, ModelWires, Overlay,
+    Owner, Scene, Seen2D, Sight, WireMesh,
 };
 use crate::view2d::{Axis2D, View2D};
 use crate::view3d::Camera3D;
@@ -275,6 +276,21 @@ const SCREENSHOT_HOLD: Duration = Duration::from_millis(500);
 /// Up to this many owners are looked for in the scene one by one when the selection
 /// changes; more are checked against a list of everything in it, read once.
 const FEW_OWNERS: usize = 4;
+/// Up to this many models are waited for as long as [`FEW_MODELS_HOLD`], as an edit that
+/// places a prop goes on to use its size.
+const FEW_MODELS: usize = 8;
+/// How long the editor waits for a few models before it goes on without them.
+const FEW_MODELS_HOLD: Duration = Duration::from_secs(1);
+/// How long the editor waits for a map's models before it goes on without them: enough for
+/// a map whose files Windows still has in memory to open with every model in place.
+const MODELS_HOLD: Duration = Duration::from_millis(300);
+/// The shortest time between putting models that arrived into the scene, each of which
+/// the views have to draw anew.
+const MODELS_SHOW_INTERVAL: Duration = Duration::from_millis(200);
+/// The longest time between them, however long the views take to draw.
+const MAX_MODELS_SHOW_INTERVAL: Duration = Duration::from_secs(2);
+/// How many times as long as drawing the models that arrived took the next ones wait.
+const MODELS_COST_FACTOR: u32 = 8;
 /// Pixels between the four viewports.
 pub const VIEWPORT_GAP: f32 = 4.0;
 /// Smallest a viewport gets when the lines between the viewports are dragged, in points.
@@ -521,6 +537,10 @@ pub struct Editor {
     content_watch: Option<ContentWatch>,
     /// Prop models loaded so far, shared by every tab.
     pub models: ModelCache,
+    /// The threads that load the models still on their way.
+    model_loads: ModelLoads,
+    /// When models that arrived may next be put into the scene.
+    models_shown_next: Instant,
     /// The maps instances place, read so far and shared by every tab.
     pub instances: InstanceLibrary,
     /// The prop model wireframes the 2D views show while they are turned on.
@@ -727,7 +747,9 @@ impl Default for Editor {
             gpu_info: String::new(),
             materials: None,
             content_watch: None,
-            models: ModelCache::new(),
+            models: ModelCache::default(),
+            model_loads: ModelLoads::default(),
+            models_shown_next: Instant::now(),
             instances: InstanceLibrary::default(),
             model_wires: ModelWires::default(),
             seen_2d_asked: None,
@@ -2397,6 +2419,7 @@ impl Editor {
         self.content_watch = Some(ContentWatch::start(&materials.shared_filesystem()));
         self.materials = Some(materials);
         self.models.clear();
+        self.model_loads = ModelLoads::default();
         self.decal_sizes.clear();
         self.model_errors.clear();
         self.model_details.clear();
@@ -2495,14 +2518,13 @@ impl Editor {
             return false;
         }
         let changed = |key: &str| models.binary_search_by(|model| model.as_str().cmp(split_variant_key(key).0)).is_ok();
-        let before = self.models.len();
-        self.models.retain(|key, _| !changed(key));
+        let forgotten = self.models.forget(changed);
         self.model_errors.retain(|key, _| !changed(key));
         self.model_details.retain(|key, _| !changed(key));
         if let Some(gpu) = &mut self.gpu {
             gpu.forget_models(models);
         }
-        self.models.len() != before
+        forgotten
     }
 
     /// Reads again the materials that use the changed `files`. Returns their keys, such as
@@ -2699,7 +2721,10 @@ impl Editor {
             .unwrap_or_default()
     }
 
-    /// Loads, in parallel, every prop model the map uses that is not loaded yet.
+    /// Starts loading every prop model the map uses that is not loaded or on its way yet,
+    /// on background threads, and waits a moment for them. A few models, as an edit brings,
+    /// are nearly always there by then; those of a whole map that are not follow later,
+    /// through [`Editor::take_loaded_models`], and their props show as boxes until then.
     fn ensure_models<'a>(&mut self, entities: impl Iterator<Item = &'a Entity>) {
         let Some(materials) = &self.materials else {
             return;
@@ -2707,29 +2732,115 @@ impl Editor {
         let game_data = self.game_data.as_deref();
         let mut missing: Vec<String> = entities
             .filter_map(|entity| entity_model_key(entity, game_data.and_then(|data| data.class(entity.classname()))))
-            .filter(|key| !self.models.contains_key(key))
+            .filter(|key| !self.models.contains_key(key) && !self.models.is_loading(key))
             .collect();
         missing.sort();
         missing.dedup();
         if missing.is_empty() {
             return;
         }
-        let loader = materials.loader();
-        let loaded = parallel_map(&missing, |key| {
-            let (path, variant) = split_variant_key(key);
-            loader.model_variant(path, variant)
-        });
-        for (key, result) in missing.into_iter().zip(loaded) {
-            match result {
-                Ok((model, details)) => {
-                    self.model_details.insert(key.clone(), Arc::new(details));
-                    self.models.insert(key, Some(Arc::new(model)));
-                }
-                Err(error) => {
-                    self.model_errors.insert(key.clone(), error);
-                    self.models.insert(key, None);
-                }
+        let hold = if missing.len() <= FEW_MODELS { FEW_MODELS_HOLD } else { MODELS_HOLD };
+        let deadline = Instant::now() + hold;
+        self.model_loads.start(missing.clone(), &materials.loader(), &mut self.models);
+        while missing.iter().any(|key| self.models.is_loading(key)) {
+            let Some((key, loaded)) = self.model_loads.next(&self.models, deadline) else {
+                break;
+            };
+            self.keep_model(key, loaded);
+        }
+    }
+
+    /// Keeps what loading the model `key` gave.
+    fn keep_model(&mut self, key: String, loaded: LoadedModel) {
+        match loaded {
+            Ok((model, details)) => {
+                self.model_details.insert(key.clone(), Arc::new(details));
+                self.models.insert(key, Some(Arc::new(model)));
             }
+            Err(error) => {
+                self.model_errors.insert(key.clone(), error);
+                self.models.insert(key, None);
+            }
+        }
+    }
+
+    /// Takes in the models that background threads have loaded since the last call and
+    /// shows them on the props that waited for them. Nothing is put into the scene while
+    /// a drag or a paste is moving the selection, so what is being placed keeps its
+    /// shape, nor sooner after the last time than a large map can be redrawn. Returns
+    /// whether props of the open map changed.
+    pub fn take_loaded_models(&mut self) -> bool {
+        while let Some((key, loaded)) = self.model_loads.next(&self.models, Instant::now()) {
+            self.keep_model(key, loaded);
+        }
+        let due = self.models.loading() == 0 || Instant::now() >= self.models_shown_next;
+        let shown = due && self.show_loaded_models();
+        if shown {
+            self.models_shown_next = Instant::now() + MODELS_SHOW_INTERVAL;
+        }
+        shown
+    }
+
+    /// Puts off showing the next models by what drawing the last ones took, `cost`, so the
+    /// lighting preview of a large map does not spend all its time on props that arrive.
+    pub fn pace_loaded_models(&mut self, cost: Duration) {
+        let pause = (cost * MODELS_COST_FACTOR).clamp(MODELS_SHOW_INTERVAL, MAX_MODELS_SHOW_INTERVAL);
+        self.models_shown_next = self.models_shown_next.max(Instant::now() + pause);
+    }
+
+    /// Shows the models that have arrived on the props of the open map that waited for
+    /// them. Returns whether there were any.
+    fn show_loaded_models(&mut self) -> bool {
+        let placing = self.overlay.transform.is_some() || self.paste_placing.is_some();
+        !placing && self.scene.show_models(&self.models)
+    }
+
+    /// Loads the models that the selected props still wait for, ahead of all others, and
+    /// shows them, so what works on the selection has the props' real shapes.
+    pub fn finish_selected_models(&mut self) {
+        let keys = self.selected_awaited_models();
+        self.finish_models(keys.into_iter().collect());
+        self.scene.show_models(&self.models);
+    }
+
+    /// Does what [`Editor::finish_selected_models`] does when at most `most` models are
+    /// missing. Returns how many the selection still waits for.
+    pub fn finish_few_selected_models(&mut self, most: usize) -> usize {
+        let missing = self.selected_awaited_models().len();
+        if missing > most {
+            return missing;
+        }
+        self.finish_selected_models();
+        0
+    }
+
+    /// The models the selected props still wait for, by their keys.
+    fn selected_awaited_models(&self) -> BTreeSet<String> {
+        let selected = self.scene.meshes.iter().filter(|mesh| mesh.selected);
+        selected.filter_map(WireMesh::awaited_model).map(str::to_owned).collect()
+    }
+
+    /// Loads the models that copied props still wait for, ahead of all others, so a paste
+    /// rests on a surface by the props' real shapes.
+    fn finish_copied_models(&mut self) {
+        let game_data = self.game_data.as_deref();
+        let class = |entity: &Entity| game_data.and_then(|data| data.class(entity.classname()));
+        let entities = self.clipboard.entities.iter();
+        let keys = entities.filter_map(|entity| entity_model_key(entity, class(entity))).collect();
+        self.finish_models(keys);
+    }
+
+    /// Loads those of the models `keys` that are still on their way and waits for them.
+    fn finish_models(&mut self, mut keys: Vec<String>) {
+        let Some(materials) = &self.materials else {
+            return;
+        };
+        keys.retain(|key| self.models.is_loading(key));
+        keys.sort();
+        keys.dedup();
+        let loaded = model_loading::load_now(&keys, &materials.loader());
+        for (key, loaded) in keys.into_iter().zip(loaded) {
+            self.keep_model(key, loaded);
         }
     }
 
@@ -2950,8 +3061,11 @@ impl Editor {
     }
 
     /// Whether the latest screenshot of `target` shows a 3D view before all its textures
-    /// were loaded, all its light was worked out or it was known what is hidden.
+    /// or models were loaded, all its light was worked out or it was known what is hidden.
     pub fn picture_unfinished(&self, target: ShotTarget) -> bool {
+        if self.models.loading() > 0 && self.scene.awaits_models() {
+            return true;
+        }
         let Some(gpu) = &self.gpu else {
             return false;
         };

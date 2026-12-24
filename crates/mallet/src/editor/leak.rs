@@ -111,6 +111,7 @@ impl Editor {
             solid: None,
             selected: false,
             model: None,
+            awaited: None,
             sprite: None,
             text: None,
             origin: None,

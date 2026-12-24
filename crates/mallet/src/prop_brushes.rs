@@ -192,6 +192,7 @@ impl Editor {
     /// Rebuilds the selected props as brushes with the current material, as one undo step,
     /// and selects the new brushes. Returns how many brushes were made.
     pub fn props_to_brushes(&mut self, shape: PropShape, options: PropBrushOptions) -> Result<usize, String> {
+        self.finish_selected_models();
         let props = self.selected_props();
         if props.is_empty() {
             return Err("select a prop with a model first".to_owned());

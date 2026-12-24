@@ -293,8 +293,13 @@ fn id_ranges(ids: &[u32]) -> Vec<Value> {
     ranges
 }
 
+/// Up to this many models that selected props still wait for are loaded before a tool
+/// answers with the selection's bounds; with more it says how many are missing.
+const ANSWER_MODELS: usize = 64;
+
 /// What is selected, for the tools that answer with the selection.
-pub(super) fn selection_json(editor: &Editor) -> Value {
+pub(super) fn selection_json(editor: &mut Editor) -> Value {
+    let models_loading = editor.finish_few_selected_models(ANSWER_MODELS);
     let mut solids = Vec::new();
     let mut entities = Vec::new();
     for owner in &editor.selection {
@@ -315,6 +320,9 @@ pub(super) fn selection_json(editor: &Editor) -> Value {
         "pivot_placed": editor.overlay.pivot.is_some(),
         "handles": editor.overlay.handle_mode.label().to_ascii_lowercase(),
     });
+    if models_loading > 0 {
+        selection["models_loading"] = json!(models_loading);
+    }
     for (ids, list, ranges) in [
         (&solids, "solids", "solid_ranges"),
         (&entities, "entities", "entity_ranges"),

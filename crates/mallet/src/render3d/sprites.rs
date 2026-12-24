@@ -12,7 +12,8 @@ use mallet_content::{AlphaMode, MaterialLoader, SpriteLook, SpriteOrientation, S
 use mallet_vmf::light::Fog;
 
 use super::{box_visible, material_key, GpuTexture, Renderer3D, COLOR_FORMAT, DEPTH_FORMAT, SELECTION_TINT};
-use crate::scene::{GameSprite, ModelCache, Overlay, Scene, SceneFace, WireMesh};
+use crate::model_loading::ModelCache;
+use crate::scene::{GameSprite, Overlay, Scene, SceneFace, WireMesh};
 use crate::view3d::Camera3D;
 
 /// The format the camera image is viewed in for sprites that blend in gamma space: its

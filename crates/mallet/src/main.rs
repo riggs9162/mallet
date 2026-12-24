@@ -40,6 +40,7 @@ mod lighting;
 mod logic;
 mod look_buttons;
 mod mcp;
+mod model_loading;
 mod model_render;
 #[cfg(windows)]
 mod native_crash;

@@ -565,6 +565,7 @@ impl Editor {
     /// remembers them for [`Editor::propper_compile`].
     pub fn propper_build(&mut self, options: &PropperOptions) -> Result<&PropperBuild, String> {
         let game_dir = self.game_dir().ok_or("choose a game folder first")?.to_path_buf();
+        self.finish_selected_models();
         let units = self.propper_units()?;
         if units.is_empty() {
             return Err("select brushes, displacements or props first".to_owned());
@@ -916,6 +917,7 @@ impl Editor {
         if self.propper.job.as_ref().is_some_and(PropperJob::running) {
             return Err("Propper is still working".to_owned());
         }
+        self.finish_selected_models();
         let units = self.propper_units()?;
         let unit = units.first().ok_or("select brushes, displacements or props first")?;
         let loader = self.materials.as_ref().ok_or("choose a game folder first")?.loader();
@@ -1105,7 +1107,8 @@ impl Editor {
         let mut steps = 0;
         let mut placed = Vec::new();
         for model in &build.models {
-            self.models.remove(&model_key(&model.model));
+            let built = model_key(&model.model);
+            self.models.forget(|key| key == built);
             self.model_errors.remove(&model_key(&model.model));
             self.model_details.remove(&model_key(&model.model));
             self.select(model.owners.iter().copied(), SelectMode::Replace);

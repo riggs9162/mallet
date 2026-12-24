@@ -95,9 +95,11 @@ const PAN_PIXELS: f64 = 64.0;
 pub const DRAG_THRESHOLD_PIXELS: f32 = 2.0;
 /// How long `send_input` waits for the window to handle its input.
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a `screenshot` call waits for textures to load and the lighting preview to work
-/// out a map's light before it answers with what there is.
+/// How long a `screenshot` call waits for models and textures to load and the lighting
+/// preview to work out a map's light before it answers with what there is.
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(3);
+/// How often the window looks for models that have arrived while a map's are loading.
+const MODELS_POLL: Duration = Duration::from_millis(50);
 /// How long a waiting `screenshot` call leaves the editor to the window between two looks.
 const PICTURE_PAUSE: Duration = Duration::from_millis(50);
 /// The invite to Mallet's Discord server, which never expires. The menu bar's Discord
@@ -341,6 +343,8 @@ pub struct MalletApp {
     frame_wait_ms: f32,
     /// The same for the frame before it, whose time the window reports this frame.
     last_frame_wait_ms: f32,
+    /// Whether the last frame showed models that had just arrived, which made it slower.
+    models_shown: bool,
     /// The compile window's preset, tab and other state.
     compile: compile_window::CompileWindowState,
     /// The Mallet Options window's section.
@@ -477,6 +481,7 @@ impl MalletApp {
             next_frame: Instant::now(),
             frame_wait_ms: 0.0,
             last_frame_wait_ms: 0.0,
+            models_shown: false,
             compile: compile_window::CompileWindowState::default(),
             logo: None,
             face_edit: texture_tool::FaceEditState::default(),
@@ -1247,6 +1252,7 @@ impl MalletApp {
                         ));
                     }
                     compile_status(ui, editor);
+                    models_status(ui, editor);
                 });
             });
         });
@@ -2719,6 +2725,14 @@ impl MalletApp {
         editor.snap_suspended = ctx.input(|input| input.modifiers.alt);
         editor.autosave.pointer_held = ctx.input(|input| input.pointer.any_down());
         self.take_content_changes(ctx, editor);
+        if std::mem::take(&mut self.models_shown) {
+            let cost = editor.timings.previous_frame_cpu_ms.max(0.0) / 1000.0;
+            editor.pace_loaded_models(Duration::from_secs_f64(cost.into()));
+        }
+        self.models_shown = editor.take_loaded_models();
+        if editor.models.loading() > 0 {
+            ctx.request_repaint_after(MODELS_POLL);
+        }
         self.read_texture_browser_keys(ctx, editor);
         self.read_model_browser_keys(ctx, editor);
         self.handle_input(ctx, editor);
@@ -3013,6 +3027,17 @@ fn pick_tolerance(editor: &Editor) -> f64 {
     }
 }
 
+/// How many prop models are still loading in the background, in the status bar.
+fn models_status(ui: &mut egui::Ui, editor: &Editor) {
+    let noun = match editor.models.loading() {
+        0 => return,
+        1 => "model",
+        _ => "models",
+    };
+    ui.label(format!("Loading {} {noun}", editor.models.loading()))
+        .on_hover_text("Props show as boxes until their models are loaded.");
+}
+
 /// A small progress readout of the running or last compile, in the status bar.
 fn compile_status(ui: &mut egui::Ui, editor: &Editor) {
     let Some(job) = &editor.compile_job else { return };
@@ -3080,9 +3105,9 @@ fn call_tool(shared: &Mutex<Editor>, ctx: &egui::Context, name: &str, arguments:
     outcome
 }
 
-/// Takes a screenshot, and takes it again while textures were loading or the lighting preview
-/// had not worked out all its light, until [`PICTURE_TIMEOUT`] has passed. The window has the
-/// editor to itself in between.
+/// Takes a screenshot, and takes it again while models or textures were loading or the
+/// lighting preview had not worked out all its light, until [`PICTURE_TIMEOUT`] has passed.
+/// The window has the editor to itself in between.
 fn viewport_screenshot(shared: &Mutex<Editor>, arguments: &serde_json::Value) -> tools::Called {
     let deadline = Instant::now() + PICTURE_TIMEOUT;
     let sent = editor::lock(shared).gpu.as_ref().map(Renderer3D::sent_work);
@@ -3097,14 +3122,18 @@ fn viewport_screenshot(shared: &Mutex<Editor>, arguments: &serde_json::Value) ->
     }
 }
 
-/// Leaves the editor to the window until the graphics card and the lighting preview's worker
-/// threads are done with what they have, so there is something new to draw. Returns whether
-/// that was before `deadline`.
+/// Leaves the editor to the window until the models still loading are there and the graphics
+/// card and the lighting preview's worker threads are done with what they have, so there is
+/// something new to draw. Returns whether that was before `deadline`.
 fn wait_for_picture(shared: &Mutex<Editor>, deadline: Instant) -> bool {
     while Instant::now() < deadline {
         thread::sleep(PICTURE_PAUSE);
         let sent = {
             let mut editor = editor::lock(shared);
+            editor.take_loaded_models();
+            if editor.models.loading() > 0 {
+                continue;
+            }
             let Some(gpu) = editor.gpu.as_mut() else {
                 return true;
             };

@@ -176,6 +176,9 @@ impl Editor {
         let index = self.tab_index(agent.tab).unwrap_or(self.active_tab);
         self.bring_to_front(index);
         self.swap_agent_map(&mut agent.map);
+        if self.window_tab != Some(self.active_tab) {
+            self.show_loaded_models();
+        }
         self.sync_selection();
 
         let result = run(self);
