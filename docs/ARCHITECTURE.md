@@ -1524,6 +1524,12 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   array. Both load on worker threads.
 - Self-illuminated materials glow by their alpha, texture light materials glow in their
   light's colour, and the result is exposed, clamped or tone mapped and fogged.
+- A static `$basetexturetransform` is worked into a face's texture coordinates when the
+  face is triangulated. Models come with coordinates of their own that many materials
+  share, so there the shaders apply it, from `model_matrix` and `model_offset` at the end
+  of the material's uniform. Propper writes coordinates that have it worked in, so
+  `settle_transforms` takes the key out of the material it writes, or the game would scale
+  the texture twice; `$bumptransform` and `$envmapmasktransform` get it undone.
 - Models shine as `VertexLitGeneric` materials do in the game, following the public SDK's
   `skin_ps20b.fxc`, `common_vertexlitgeneric_dx9.h` and
   `vertexlit_and_unlit_generic_ps2x.fxc`. `mallet_content` reads the `$phong`, `$rimlight`

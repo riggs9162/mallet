@@ -601,6 +601,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | `$halflambert` on models | Light wraps around the model in the lighting preview |
 | `Refract` materials | Glass and haze without a picture of their own show as faint glass in their `$refracttint`; the bending of what is behind is not drawn |
 | `Modulate` materials | Darken what is behind them, with white left clear, or mid grey with `$mod2x` |
+| `$basetexturetransform` on models | Scales, turns and moves the texture in both 3D views, as the game does |
 | `$color2` on models | Tints the prop in both 3D views, through the texture's alpha with `$blendtintbybasealpha` |
 | Material proxies | Proxies that time alone drives play in both 3D views, on brushes and props: `TextureScroll` (with its `texturescale`), `TextureTransform`, `Sine`, `LinearRamp`, `CurrentTime`, `Add`, `Subtract`, `Multiply`, `Divide`, `Equals`, `Clamp`, `Abs`, `Frac` and `AnimatedTexture`. They move, turn and scale the base texture and `$texture2`, and pulse `$alpha`, `$color` and `$selfillumtint`. Proxies that ask the game for something, such as noise, a player or an entity, are skipped |
 | `UnlitTwoTexture` materials | Combine screens, energy fields and the like show both their textures multiplied together, and the second one scrolls as its proxy says |
