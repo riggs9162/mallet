@@ -361,9 +361,17 @@ decals are left out, nodes and pictures alike. A `Landing` says whether it is a 
 `resting_normal` keeps a brush face's own normal, so objects on a slope stay on the grid, and
 squares any other normal to the world axis it faces most, so objects rest exactly on a prop.
 While a paste follows the mouse the pasted objects are still where they were pasted, so
-`landing` skips selected meshes, which covers everything a selected instance places.
+it has `landing` pass over selected meshes, which covers everything a selected instance
+places.
 `Clipboard::seat_bounds` is the box that rests on the surface: brush faces, each point
 entity's box or model, and for an instance its origin alone.
+
+`Editor::landing_in` runs `Scene::landing` for a view. Besides paste, the Entity tool
+(`entity_tool_click`), the sound position pick, three-point clip points (`clip_point_click`)
+and the Propper origin pick take their point from it, without passing over the selection,
+so every tool that sets something down in the 3D view lands on the same things. The
+position pick passes over the `info_target` it is about to move, which would otherwise
+climb onto its own box when picked again in the same place.
 
 ## Map tabs
 
@@ -796,8 +804,8 @@ closing the window, or a selection or tab change.
 
 `position0` to `position7` of an entity that plays a soundscape get a crosshair button next
 to their target name field. It starts a position pick (`position_pick.rs`), which takes
-the next click in the 3D view the same way: `position_pick_click` finds the surface point
-and `place_position` adds an `info_target` there with a free targetname and sets the key
+the next click in the 3D view the same way: `position_pick_click` finds the point with
+`Editor::landing_in` and `place_position` adds an `info_target` there with a free targetname and sets the key
 to it in one batch edit, or moves the single `info_target` the key already names. One
 click ends the pick, and a face pick and a position pick never run together.
 
@@ -923,7 +931,7 @@ and Check for Problems reports displacements over the limit with a fix.
 
 `crates/mallet/src/clipper.rs` holds the tool. Two-point clipping drags a line in a 2D view
 and runs the plane along that view's depth; three-point clipping (C) takes three points from
-the 2D views or from faces in the 3D view. As in Hammer, a click away from the points,
+the 2D views or from whatever a click lands on in the 3D view. As in Hammer, a click away from the points,
 Shift+X or clicking the tool again cycles the halves kept (one side, the other, then both),
 a drag away from the points draws a new line, Enter clips and Esc drops the line, then goes
 back to the selection tool. The front of a two-point line is on the right of the way it was
@@ -988,7 +996,7 @@ edges, and a thin slab around the quad for picking. An overlay is cut to the fac
 decal lands on the nearest brush face within eight units that is not a tool face, takes
 its size from `Editor::decal_sizes` (the texture's size times `$decalscale`, looked up
 once per material) and runs on over faces in the same plane. Meshes marked `decal` are
-skipped by `pick_face` and `surface_hit`, so the texture tool and the tools that place
+skipped by `pick_face` and `Scene::landing`, so the texture tool and the tools that place
 things on surfaces look through them.
 
 A decal also lands on the brush faces an instance places, as it does in the compiled
