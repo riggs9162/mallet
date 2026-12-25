@@ -1830,9 +1830,12 @@ changes, never for selection changes or camera moves:
   the scene a prop is an entity whose box is its model's rotated bounds, so picking,
   selection and the 2D views treat it like any other entity.
 - What a frame needs of every prop, its box, origin, fade distance, matrix and model,
-  is kept side by side in `MeshLists::props` (`PropRow`), made again only when the
-  scene's geometry changes. `MeshLists` also lists which meshes are editor icons, game
-  sprites, text and selected, and keeps the faces picked with the texture tool. A city
+  is kept side by side in `MeshLists::props` (`PropRow`). `MeshLists` also lists which
+  meshes are editor icons, game sprites, text and selected, and keeps the faces picked
+  with the texture tool. An edit that changes up to `MeshLists::FEW` meshes has only
+  those looked at again (`MeshLists::refresh`); a larger one, or one the scene cannot
+  name the meshes of, makes the lists anew, which took close to 3 ms of the frame after
+  every edit on a city map. A city
   has close to twenty thousand meshes, and looking through all of them for each kind,
   several times a frame, took milliseconds. A prop's mesh is still read to ask whether
   a prop that occlusion culling hides is selected, and while a drag is under way every
@@ -1945,12 +1948,21 @@ changes, never for selection changes or camera moves:
   brushes and props), render effects, and animation frames loaded from the VTF. A city
   has hundreds of glows in view, each asking every frame the camera moves, so the line
   test is kept cheap twice over: `Scene::blockers` sorts the meshes that can stand in a
-  line's way into a tree of boxes (`Blockers`), which the renderer keeps until the
-  geometry changes or a model arrives, and a line only tries the meshes whose boxes it
-  passes; and a model sorts its triangles into a tree the first time a ray asks
-  (`mallet_content::RayCache`, behind `Model::ray_hit` and `Model::ray_blocked`), which
-  clicks on props walk too. Before, every line tried every mesh of the map and every
-  triangle of each prop it passed, which on a city street took over 50 ms a frame. `Sprite`
+  line's way into a tree of boxes (`Blockers`), which the renderer keeps, and a line
+  only tries the meshes whose boxes it passes; and a model sorts its triangles into a
+  tree the first time a ray asks (`mallet_content::RayCache`, behind `Model::ray_hit`
+  and `Model::ray_blocked`), which clicks on props walk too. Before, every line tried
+  every mesh of the map and every triangle of each prop it passed, which on a city
+  street took over 50 ms a frame. Sorting the tree takes several milliseconds on such a
+  map, so an edit does not sort it again: `Blockers::loosen` sets the meshes the edit
+  changed loose, and a line tries those one by one beside the tree. It is sorted anew
+  when more than `Blockers::LOOSE_MOST` meshes are loose, when a model arrives or when
+  the scene does not say what changed. The brushes that instances place stand in a
+  line's way like the map's own while `ViewOptions::instances_hide_glows` is set
+  (Options > Viewports > Instances hide glows, on at first): their faces carry no side
+  ids, so they count by having a material, as decals and the overlay tool count them.
+  With the option off, only the props among what an instance places hide a glow, and a
+  lamp inside an instance's building shines through its walls. `Sprite`
   materials read, tint and blend in gamma space by default (`$nosrgb`), so they are drawn
   in their own pass through a view of the image without the sRGB curve, where the
   graphics card has one; other shaders blend in linear light. Lines are drawn after them.
@@ -1965,8 +1977,10 @@ changes, never for selection changes or camera moves:
   the brushes near it change, and only ramps when its density alone changes (or takes
   the new density at once with a ramp speed of 0); a drag
   moves the running smoke without refilling it. Where the volumes are and what stands
-  near them is read from the map once and kept (`SmokeSetup`) while the map, the
-  selection, the textures and the volumes stay as they are and no drag is under way. Each particle becomes a camera-facing
+  near them is read from the map once and kept (`SmokeSetup`) while the volumes, the
+  textures and which volumes are selected stay as they are, no drag is under way and
+  edits change only meshes that belong to no volume and are and were out of every
+  volume's reach (`SmokeSetup::holds`). Each particle becomes a camera-facing
   quad sorted and drawn among the game sprites. Its colour and opacity reach the
   texture as vertex colour and alpha, which `ParticleSphere` and `SpriteCard` materials
   always take and other shaders take with `$vertexcolor` and `$vertexalpha`. The game tints the particles with the
@@ -2007,8 +2021,10 @@ changes, never for selection changes or camera moves:
   letters are cells of one picture of egui's monospace typeface, drawn white with a
   black outline the first time a map shows text (about 10 MB on the graphics card), and
   are built as translucent faces tinted with the entity's `color`, from both sides,
-  and kept until the map, the selection or the typeface changes; a drag of the selection
-  builds them for every frame. An entity with no text to show keeps its box.
+  and kept until a text entity changes, another of them is selected or the typeface
+  arrives (`MeshLists::texts_generation`). An edit that changes a few other meshes
+  leaves them alone; one that makes the lists anew builds them again, and a drag of the
+  selection builds them for every frame. An entity with no text to show keeps its box.
 - The selection's outline (red in 2D; in 3D yellow, with blue boxes around props) and, in
   3D, its faces drawn again over the cached geometry at equal depth, tinted red, are kept
   until the selection, the map, a drag or a texture changes, so looking around a large

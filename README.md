@@ -531,7 +531,9 @@ a frame or two late while the camera moves; a view at rest always shows everythi
 should. Options > Viewports > Occlusion culling turns it off. A street full of lamp
 glows, cables, clip brushes and labels stays smooth to fly along as well: glows find out
 what hides them without trying every object of the map, and see-through faces behind a
-wall are left out like everything else there.
+wall are left out like everything else there. Walls that instances place hide the glows
+behind them as the map's own walls do; Options > Viewports > Instances hide glows turns
+that off, and a lamp inside an instance's building then shines through its walls.
 
 Options > Viewports > Frame rate limit caps how many frames Mallet draws each second, from
 10 to 1000, which keeps the graphics card cool and quiet while flying around with vertical
@@ -643,9 +645,9 @@ colour leaning towards the instance's in the 2D views. It cannot be edited from 
 clicking it selects the `func_instance`, which moves, turns and copies with all of it, and
 saving the map writes only the instance entity. Its lights shine in the lighting preview,
 its soundscapes and ambient sounds play in the sound preview, and its brushes and props
-cast and catch shadows like the map's own. Moving or turning an
-instance rebuilds only what that instance places, so it stays quick on maps built from
-many instances.
+cast and catch shadows like the map's own and hide the glows behind them. Moving or
+turning an instance rebuilds only what that instance places, so it stays quick on maps
+built from many instances.
 
 Tools > Instance Browser lists every map an instance in this map can place: the maps in its
 folder and the folders below it, and those in the game's instance folder, grouped by folder
@@ -844,7 +846,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | `$phong` and `$envmap` materials on models | Highlights from every light and reflections, worked out as the game's shaders do: exponent, boost, tint, Fresnel ranges, rim light, the bump map's normals and the masks in the bump map, the base texture, `$phongexponenttexture` and `$envmapmask`. Materials with `$phong` are also lit with the game's softer half Lambert shading. The editor has no cubemaps, so a reflection shows the light arriving from the way it looks, not a picture of the room |
 | `$envmap` materials on brushes | Reflections as `LightmappedGeneric` draws them: `$envmaptint`, contrast, saturation, `$fresnelreflection`, the bump map's normals and the masks in the bump map's alpha, `$envmapmask` and the base texture's alpha. On faces lit from luxels the reflection takes its light from the luxels |
 | `point_spotlight`, `beam_spotlight`, `env_lightglow`, `env_sun` | Beams, halos and glows, and the sun's glow in the sky |
-| `env_sprite`, `env_sprite_oriented` | Their sprite, drawn as the game draws it in both 3D views: render mode, colour, scale, orientation and animation; Glow sprites keep their size on screen, fade past 1200 units and hide behind walls. The preview also fogs them, scales them by the exposure and `HDRColorScale`, and hides named sprites that start off. As in Hammer, a plain white 4x4 cube marks the centre |
+| `env_sprite`, `env_sprite_oriented` | Their sprite, drawn as the game draws it in both 3D views: render mode, colour, scale, orientation and animation; Glow sprites keep their size on screen, fade past 1200 units and hide behind walls, those that instances place included (Options > Viewports > Instances hide glows). The preview also fogs them, scales them by the exposure and `HDRColorScale`, and hides named sprites that start off. As in Hammer, a plain white 4x4 cube marks the centre |
 | `func_smokevolume` | Its smoke in both 3D views, as the game's client fills the volume: a grid of particles `ParticleSpacingDistance` apart and `ParticleDrawWidth` wide, coloured between `Color1` and `Color2`, turning at `RotationSpeed` and drifting between places at `MovementSpeed`. Particles inside solid world brushes are left out and those near walls fade, and a change of `Density` ramps at `DensityRampSpeed`, or shows at once when that is 0. The game also tints the smoke with the light around it; the preview shows it fully lit |
 | `move_rope`, `keyframe_rope` | The rope or cable each one hangs to the entity its `NextKey` names, in every 3D view and as a line in the 2D views. It hangs as it does in the game, whose rope simulation is run until the rope is at rest: `Slack`, `Type`, `Subdiv`, `Barbed` and `Dangling` shape it, and `Width`, `RopeMaterial` and `TextureScale` set its look. A rope with `Collide` set drapes over the world brushes and `func_detail` it falls against, as in the game, and hangs again when they move. Keys are read the way the game sends them, so a value too large for the game wraps round here too. Wind and collisions with displacements are left out |
 | `env_fog_controller`, `env_skypaint` | Fog, and Garry's Mod's painted sky |
@@ -1454,7 +1456,8 @@ by action or by key.
   compiler output the compile window keeps.
 - **Viewports**: draw distance (5000 units at first), field of view, how strongly the
   shaded textured view shades faces, the frame rate limit, hiding props past their
-  fade distance, lower levels of detail for distant props, occlusion culling, the 3D camera's preview in the 2D views
+  fade distance, lower levels of detail for distant props, occlusion culling, whether walls that instances place hide
+  glows (which they do at first), the 3D camera's preview in the 2D views
   and how far it reaches, where the map border shows (the 2D views, the 3D views, and
   whether brushes and props in front of it hide it in 3D, which they do at first) and
   whether the 2D grid ends at it, camera speed, crouch speed and acceleration,
