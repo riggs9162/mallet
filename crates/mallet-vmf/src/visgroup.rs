@@ -528,6 +528,137 @@ pub fn change_objects(vmf: &Vmf, changes: &[Change]) -> Option<Edit> {
     (!edits.is_empty()).then_some(Edit::Batch(edits))
 }
 
+/// How the members of a group showed: whether any of them did, and whether any was hidden.
+#[derive(Clone, Copy, Default)]
+struct Showing {
+    some: bool,
+    hidden: bool,
+}
+
+impl Showing {
+    fn add(&mut self, shown: bool) {
+        self.some |= shown;
+        self.hidden |= !shown;
+    }
+
+    /// Whether the group has members and hides all of them.
+    fn all_hidden(self) -> bool {
+        self.hidden && !self.some
+    }
+
+    /// Whether the group has members at all.
+    fn known(self) -> bool {
+        self.some || self.hidden
+    }
+}
+
+/// Every group of the list and those nested in it, one after the other.
+fn flattened<'a>(groups: &'a [VisGroup], into: &mut Vec<&'a VisGroup>) {
+    for group in groups {
+        into.push(group);
+        flattened(&group.children, into);
+    }
+}
+
+/// Builds the edit that makes `new` show and hide what `old` did, for a map that another
+/// program wrote again while it was open. Returns `None` when nothing would change.
+///
+/// A group that hid all its members hides those it has now, and one that hid none shows
+/// them. Groups are matched by id and name, or by name alone when their numbers changed
+/// and only one has that name. An object the map had before keeps its own state while its
+/// groups are still the same, so a group that was shown in part stays that way, and one
+/// that QuickHide hid stays hidden. What `old` says nothing about stays as `new` has it.
+pub fn keep_visibility(old: &Vmf, new: &Vmf) -> Option<Edit> {
+    let old_objects = objects(old);
+    let new_objects = objects(new);
+    let mut user: HashMap<u32, Showing> = HashMap::new();
+    let mut auto = [Showing::default(); AutoGroup::ALL.len()];
+    for object in &old_objects {
+        for group in &object.groups {
+            user.entry(*group).or_default().add(object.shown);
+        }
+        for (showing, group) in auto.iter_mut().zip(AutoGroup::ALL) {
+            if object.is_in(group) {
+                showing.add(object.auto_shown);
+            }
+        }
+    }
+    let (old_groups, new_groups) = (groups(old), groups(new));
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    flattened(&old_groups, &mut before);
+    flattened(&new_groups, &mut after);
+    let renamed: HashMap<u32, u32> = after
+        .iter()
+        .filter_map(|group| {
+            let mut same = before.iter().filter(|earlier| earlier.name == group.name);
+            let first = same.next()?;
+            let earlier = match same.next() {
+                None => first,
+                Some(_) => before.iter().find(|earlier| earlier.id == group.id && earlier.name == group.name)?,
+            };
+            Some((group.id, earlier.id))
+        })
+        .collect();
+    let known: HashMap<(bool, u32), &Object> = old_objects
+        .iter()
+        .map(|object| ((object.solid, object.id), object))
+        .collect();
+    let mut changes = Vec::new();
+    let mut quick = (Vec::new(), Vec::new());
+    for object in &new_objects {
+        let earlier = known.get(&(object.solid, object.id)).copied();
+        let members: Vec<u32> = object.groups.iter().filter_map(|group| renamed.get(group).copied()).collect();
+        let shown = kept_flag(
+            members.iter().filter_map(|group| user.get(group).copied()),
+            earlier.filter(|earlier| earlier.groups == members).map(|earlier| earlier.shown),
+            object.shown,
+        );
+        let auto_shown = kept_flag(
+            auto.into_iter().zip(AutoGroup::ALL).filter(|(_, group)| object.is_in(*group)).map(|(showing, _)| showing),
+            earlier.filter(|earlier| earlier.auto == object.auto).map(|earlier| earlier.auto_shown),
+            object.auto_shown,
+        );
+        if shown != object.shown || auto_shown != object.auto_shown {
+            changes.push(Change {
+                shown: Some(shown),
+                auto_shown: Some(auto_shown),
+                ..Change::of(object)
+            });
+        }
+        let quick_hidden = earlier.is_some_and(|earlier| earlier.quick_hidden() && earlier.auto == object.auto);
+        if quick_hidden && shown && auto_shown && !object.hidden {
+            let ids = if object.solid { &mut quick.0 } else { &mut quick.1 };
+            ids.push(object.id);
+        }
+    }
+    let mut edits: Vec<Edit> = change_objects(new, &changes).into_iter().collect();
+    if !quick.0.is_empty() || !quick.1.is_empty() {
+        edits.push(Edit::SetHidden {
+            solids: quick.0,
+            entities: quick.1,
+            hidden: true,
+        });
+    }
+    (!edits.is_empty()).then_some(Edit::Batch(edits))
+}
+
+/// Whether an object shows, from how the groups it is in showed before, its own state
+/// before when it had the same groups, and what its file says when neither is known.
+fn kept_flag(groups: impl Iterator<Item = Showing>, own: Option<bool>, file: bool) -> bool {
+    let mut any_known = false;
+    for showing in groups {
+        if showing.all_hidden() {
+            return false;
+        }
+        any_known |= showing.known();
+    }
+    match own {
+        _ if !any_known => file,
+        Some(own) => own,
+        None => true,
+    }
+}
+
 /// The `editor` block of every world brush and entity that has one, hidden ones included.
 fn editor_blocks(vmf: &Vmf) -> HashMap<(bool, u32), &Block> {
     let mut editors = HashMap::new();
@@ -731,6 +862,68 @@ entity
         assert!(history.undo(&mut vmf).unwrap());
         assert!(history.undo(&mut vmf).unwrap());
         assert_eq!(vmf.to_text(), original);
+    }
+
+    /// The map's brush once more under another id, as a generator adds one.
+    fn with_second_brush(map: &str) -> String {
+        let start = map.find("\tsolid\n").unwrap();
+        let end = map[start..].find("\n\t}\n").unwrap() + start + 4;
+        let brush = map[start..end]
+            .replace("\"id\" \"2\"", "\"id\" \"20\"")
+            .replace("\"id\" \"1\"", "\"id\" \"10\"");
+        format!("{}{brush}{}", &map[..end], &map[end..])
+    }
+
+    fn changed(mut vmf: Vmf, edit: Option<Edit>) -> Vmf {
+        if let Some(edit) = edit {
+            edit.apply(&mut vmf).unwrap();
+        }
+        vmf
+    }
+
+    #[test]
+    fn a_map_written_again_hides_what_the_open_one_hid() {
+        let shown = Vmf::parse(MAP).unwrap();
+        assert!(keep_visibility(&shown, &Vmf::parse(&with_second_brush(MAP)).unwrap()).is_none());
+
+        let hide = Change {
+            shown: Some(false),
+            ..Change::of(&object_of(&shown, true, 2))
+        };
+        let hidden = changed(shown.clone(), change_objects(&shown, &[hide]));
+        for file in [with_second_brush(MAP), with_second_brush(MAP).replace("\"visgroupid\" \"4\"", "\"visgroupid\" \"9\"")] {
+            let new = Vmf::parse(&file).unwrap();
+            let edit = keep_visibility(&hidden, &new);
+            let new = changed(new, edit);
+            assert!(object_of(&new, true, 2).hidden, "the group stays hidden");
+            assert!(object_of(&new, true, 20).hidden, "a brush added to the group is hidden with it");
+            assert!(!object_of(&new, false, 3).hidden);
+        }
+
+        let kept = changed(hidden.clone(), keep_visibility(&shown, &hidden));
+        assert!(!object_of(&kept, true, 2).hidden, "a group that was shown stays shown");
+    }
+
+    #[test]
+    fn a_map_written_again_keeps_automatic_groups_and_quick_hide() {
+        let shown = Vmf::parse(MAP).unwrap();
+        let hide = Change {
+            auto_shown: Some(false),
+            ..Change::of(&object_of(&shown, false, 3))
+        };
+        let quick = Edit::SetHidden {
+            solids: vec![2],
+            entities: Vec::new(),
+            hidden: true,
+        };
+        let hidden = changed(changed(shown.clone(), change_objects(&shown, &[hide])), Some(quick));
+        let new = Vmf::parse(&with_second_brush(MAP)).unwrap();
+        let edit = keep_visibility(&hidden, &new);
+        let new = changed(new, edit);
+        let light = object_of(&new, false, 3);
+        assert!(light.hidden && !light.auto_shown);
+        assert!(object_of(&new, true, 2).quick_hidden());
+        assert!(!object_of(&new, true, 20).hidden, "QuickHide hides single objects, not new ones");
     }
 
     #[test]
