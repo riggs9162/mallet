@@ -11,6 +11,7 @@ use glam::{DMat4, DVec2, DVec3};
 use mallet_content::GameData;
 use mallet_vmf::edit::{hidden_ids, Edit};
 use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds};
+use mallet_vmf::instance::is_instance;
 use mallet_vmf::kv::{self, Block, Item};
 use mallet_vmf::sides::{CopiedSides, OtherFaces};
 use mallet_vmf::transform::{self, around, clean_vec3, TextureLock};
@@ -73,10 +74,13 @@ impl Clipboard {
 
     /// The box everything copied takes up: brush faces, and the box each point entity
     /// is drawn with, its model's for a prop. A paste on a surface rests this box on it,
-    /// so a prop sits on the floor instead of sinking into it.
+    /// so a prop sits on the floor instead of sinking into it. An instance counts by its
+    /// origin alone, the point its map is built around: its box only marks it in the
+    /// editor, and resting that on a floor would leave what it places hanging above it.
     pub fn seat_bounds(&self, game_data: Option<&GameData>, models: &ModelCache) -> Bounds {
         let mut bounds = self.bounds();
-        for entity in self.entities.iter().filter(|entity| entity.solids().next().is_none()) {
+        let boxed = |entity: &&Entity| entity.solids().next().is_none() && !is_instance(entity);
+        for entity in self.entities.iter().filter(boxed) {
             if let Some(entity_bounds) = point_entity_bounds(entity, game_data, models) {
                 bounds.add_bounds(&entity_bounds);
             }

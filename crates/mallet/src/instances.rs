@@ -457,6 +457,62 @@ entity
     }
 
     #[test]
+    fn a_paste_lands_on_what_an_instance_places_and_sets_an_instance_down_by_its_origin() {
+        use crate::editor::{Editor, PasteAt, PasteCursor};
+
+        let root = folder("paste");
+        let mut kit = Editor::default();
+        kit.new_map();
+        kit.create_block(DVec3::new(-32.0, -32.0, 0.0), DVec3::new(32.0, 32.0, 64.0))
+            .unwrap();
+        kit.save(Some(root.join("instances/kit/pillar.vmf"))).unwrap();
+
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.grid = 16.0;
+        editor
+            .create_block(DVec3::new(-256.0, -256.0, -16.0), DVec3::new(256.0, 256.0, 0.0))
+            .unwrap();
+        let file = ("file".to_owned(), "instances/kit/pillar.vmf".to_owned());
+        editor
+            .create_entity("func_instance", DVec3::new(128.0, 0.0, 0.0), &[file])
+            .unwrap();
+        editor.save(Some(root.join("map.vmf"))).unwrap();
+        editor.copy_selection().unwrap();
+        let point_down_at = |editor: &mut Editor, x: f64, y: f64| {
+            editor.paste_cursor = Some(PasteCursor::Ray {
+                slot: 0,
+                origin: DVec3::new(x, y, 512.0),
+                direction: DVec3::NEG_Z,
+            });
+        };
+
+        point_down_at(&mut editor, 120.0, 8.0);
+        let top = editor.paste_point();
+        let wanted = PasteAt::Surface {
+            point: DVec3::new(120.0, 8.0, 64.0),
+            normal: DVec3::Z,
+        };
+        assert_eq!(top, wanted);
+
+        point_down_at(&mut editor, -124.0, 4.0);
+        editor.paste_at_cursor().unwrap();
+        assert!(editor.scene.meshes.iter().any(|mesh| mesh.instanced && mesh.selected));
+        assert!(editor.follow_paste_cursor());
+        assert_eq!(editor.overlay.transform, None);
+        editor.drop_paste();
+        let origins: Vec<DVec3> = editor
+            .document
+            .as_ref()
+            .unwrap()
+            .vmf
+            .entities()
+            .filter_map(mallet_vmf::Entity::origin)
+            .collect();
+        assert!(origins.contains(&DVec3::new(-128.0, 0.0, 0.0)), "{origins:?}");
+    }
+
+    #[test]
     fn finds_maps_only_where_the_compiler_looks() {
         let root = folder("where");
         std::fs::write(root.join("instances/kit/tile.vmf"), INNER).unwrap();
