@@ -1966,16 +1966,21 @@ impl Scene {
     /// selected point entity when only point entities are selected, as Hammer snaps them
     /// by their origin, or else the minimum corner of the selection's bounds.
     pub fn selection_anchor(&self) -> DVec3 {
+        self.selection_origin()
+            .unwrap_or_else(|| self.selection_bounds().min)
+    }
+
+    /// The origin of the first selected point entity when only point entities are
+    /// selected, the point moves snap them by. `None` when a brush is selected, or
+    /// nothing is.
+    pub fn selection_origin(&self) -> Option<DVec3> {
         let mut selected = self
             .meshes
             .iter()
             .filter(|mesh| mesh.selected && !mesh.instanced)
             .peekable();
-        let first = selected.peek().and_then(|mesh| mesh.origin);
-        match first {
-            Some(origin) if selected.all(|mesh| mesh.origin.is_some()) => origin,
-            _ => self.selection_bounds().min,
-        }
+        let first = selected.peek().and_then(|mesh| mesh.origin)?;
+        selected.all(|mesh| mesh.origin.is_some()).then_some(first)
     }
 
     /// Every selectable owner, without duplicates.

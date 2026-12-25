@@ -329,7 +329,7 @@ impl MalletApp {
                     ),
                     (
                         icon::ARROWS_OUT_CARDINAL,
-                        "3D transform gizmo on the selection (X); click its centre or press Q to switch between move, rotate and scale",
+                        "3D transform gizmo on the selection (X); click its centre or press Q to switch between move, rotate and scale, and drag its centre to set the selection down on a surface or to move the pivot",
                         Action::ToggleGizmo,
                         edit.gizmo,
                     ),
@@ -1156,7 +1156,7 @@ pub(super) fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
                 ui,
                 format!("{} {} {}{centre}", short(pivot.x), short(pivot.y), short(pivot.z)),
             )
-            .on_hover_text("Rotations turn around the pivot. Drag it in a 2D view with the rotate handles.");
+            .on_hover_text("Rotations turn around the pivot. Drag it in a 2D view with the rotate handles, or drag the centre of the 3D gizmo in its rotate mode.");
             if reset {
                 editor.set_pivot(None);
             }

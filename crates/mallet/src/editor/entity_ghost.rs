@@ -13,13 +13,9 @@ use mallet_vmf::geometry::Bounds;
 use mallet_vmf::instance::is_instance;
 use mallet_vmf::Entity;
 
-use super::clipboard::{main_axis, paste_shift, resting_normal, PasteAt, SQUARE_FACE};
+use super::seat::SEAT_STEPS;
 use super::Editor;
 use crate::scene::{entity_model_key, EntityGhost, Landing};
-
-/// What a seated origin is rounded to, a part of a unit, which takes out the error of the
-/// ray that found the surface and keeps the saved number short.
-const ORIGIN_STEPS: f64 = 1024.0;
 
 impl Editor {
     /// The entity a click with the Entity tool makes, at `origin` and without an id.
@@ -77,28 +73,8 @@ impl Editor {
         } else {
             EntityGhost::of(&unplaced, game_data, &self.models)?.bounds
         };
-        let normal = resting_normal(landing);
-        let at = PasteAt::Surface {
-            point: landing.point,
-            normal,
-        };
-        let mut shift = paste_shift(at, &point, &seat, self.snap_step());
-        let out = main_axis(normal);
-        if normal[out].abs() <= SQUARE_FACE {
-            let up = DVec3::AXES[out] * normal[out].signum();
-            let touching = if normal[out] > 0.0 {
-                seat.min[out]
-            } else {
-                seat.max[out]
-            };
-            let mut over = shift;
-            over[out] = landing.point[out];
-            let from = over + up * (2.0 * self.grid.max(1.0) + 1.0);
-            if let Some(under) = self.landing_in(slot, from, -up, |_| true) {
-                shift[out] = under.point[out] - touching;
-            }
-        }
-        let origin = (shift * ORIGIN_STEPS).round() / ORIGIN_STEPS + DVec3::ZERO;
+        let shift = self.seated_shift(slot, landing, &point, &seat, |_| true);
+        let origin = (shift * SEAT_STEPS).round() / SEAT_STEPS + DVec3::ZERO;
         EntityGhost::of(&self.tool_entity(origin), game_data, &self.models)
     }
 

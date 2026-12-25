@@ -118,7 +118,7 @@ impl MalletApp {
                         ui.label("Around");
                         ui.selectable_value(&mut state.around, Around::Center, "Selection centre");
                         ui.selectable_value(&mut state.around, Around::Pivot, "Pivot")
-                            .on_hover_text("The pivot placed with the rotation handles in a 2D view");
+                            .on_hover_text("The pivot placed with the rotation handles in a 2D view or the rotate gizmo's centre in 3D");
                         ui.selectable_value(&mut state.around, Around::Origin, "World origin");
                     });
                 }

@@ -7,6 +7,11 @@
 //! egui on top of the 3D view's image. Moves are dragged live along a translation plane by
 //! the window; a rotate or scale drag previews its transform through the overlay, like the
 //! 2D handles, before it is applied as one undoable edit.
+//!
+//! The centre does something different in each mode, and the window carries all three
+//! out: in the move mode it drags the selection over the surfaces under the mouse and
+//! sets it down on them, in the rotate mode it drags the pivot the rings turn around, and
+//! in the scale mode it scales evenly.
 
 use std::f64::consts::{PI, TAU};
 
@@ -51,13 +56,15 @@ const AXIS_COLORS: [Color32; 3] = [
     Color32::from_rgb(80, 135, 250),
 ];
 const HOT_COLOR: Color32 = Color32::from_rgb(255, 220, 60);
+/// The centre of the move gizmo, which sets the selection down on surfaces.
+const SURFACE_COLOR: Color32 = Color32::from_rgb(200, 130, 255);
 const AXES: [DVec3; 3] = [DVec3::X, DVec3::Y, DVec3::Z];
 
 /// A part of the gizmo that can be hovered and dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// The centre: clicking it switches mode; dragging it moves in the view's plane or
-    /// scales evenly.
+    /// The centre: clicking it switches mode; dragging it sets the selection down on
+    /// surfaces, moves the rotation pivot or scales evenly, depending on the mode.
     Center,
     /// The arrow, or scale cube, along a world axis.
     Axis(usize),
@@ -457,26 +464,34 @@ impl Gizmo {
                 }
             }
         }
-        let center_color = if hot == Some(Part::Center) {
-            HOT_COLOR
-        } else {
-            Color32::WHITE
+        let center_color = match (hot == Some(Part::Center), self.mode) {
+            (true, _) => HOT_COLOR,
+            (false, GizmoMode::Move) => SURFACE_COLOR,
+            (false, GizmoMode::Rotate | GizmoMode::Scale) => Color32::WHITE,
         };
-        if self.mode == GizmoMode::Scale {
-            painter.rect(
-                Rect::from_center_size(center, egui::Vec2::splat(CENTER_PIXELS * 1.6)),
-                1.0,
-                center_color,
-                Stroke::new(1.0_f32, Color32::from_black_alpha(160)),
-                egui::StrokeKind::Outside,
-            );
-        } else {
-            painter.circle(
-                center,
-                CENTER_PIXELS * 0.7,
-                center_color,
-                Stroke::new(1.0_f32, Color32::from_black_alpha(160)),
-            );
+        let outline = Stroke::new(1.0_f32, Color32::from_black_alpha(160));
+        match self.mode {
+            GizmoMode::Scale => {
+                painter.rect(
+                    Rect::from_center_size(center, egui::Vec2::splat(CENTER_PIXELS * 1.6)),
+                    1.0,
+                    center_color,
+                    outline,
+                    egui::StrokeKind::Outside,
+                );
+            }
+            GizmoMode::Move => {
+                painter.circle(center, CENTER_PIXELS, center_color, outline);
+                painter.circle_filled(center, CENTER_PIXELS * 0.35, Color32::WHITE);
+            }
+            GizmoMode::Rotate => {
+                let arm = CENTER_PIXELS * 1.5;
+                for reach in [egui::vec2(arm, 0.0), egui::vec2(0.0, arm)] {
+                    painter.line_segment([center - reach, center + reach], Stroke::new(3.0_f32, outline.color));
+                    painter.line_segment([center - reach, center + reach], Stroke::new(1.5_f32, center_color));
+                }
+                painter.circle(center, CENTER_PIXELS * 0.7, center_color, outline);
+            }
         }
     }
 }
@@ -531,7 +546,8 @@ fn snap(value: f64, grid: f64) -> f64 {
 }
 
 impl GizmoDrag {
-    /// Starts a rotate, scale or resize drag of a part; moves are dragged along a
+    /// Starts a rotate, scale or resize drag of a part, or a drag of the rotate mode's
+    /// centre, which moves the pivot; moves are dragged along a
     /// [`crate::translation_plane::TranslationPlane`] instead. `None` when the part cannot
     /// be dragged from this angle.
     #[allow(clippy::too_many_arguments)]
@@ -547,7 +563,7 @@ impl GizmoDrag {
         let (origin, direction) = camera.build_ray(rect, pointer);
         let (start_along, start_point) = match (gizmo.mode, part) {
             (_, Part::Box(handle)) => (0.0, BoxDrag::begin(handle, bounds, camera, rect, pointer)?.start_point),
-            (GizmoMode::Move, _) | (GizmoMode::Rotate, Part::Center) => return None,
+            (GizmoMode::Move, _) => return None,
             (_, Part::Axis(axis)) => (along_axis(gizmo.center, AXES[axis], origin, direction)?, DVec3::ZERO),
             _ => (0.0, DVec3::ZERO),
         };
@@ -560,6 +576,12 @@ impl GizmoDrag {
             start_along,
             start_point,
         })
+    }
+
+    /// Whether the drag moves the pivot rotations turn around and not the selection: a
+    /// drag of the rotate mode's centre.
+    pub fn places_pivot(&self) -> bool {
+        self.gizmo.mode == GizmoMode::Rotate && self.part == Part::Center
     }
 
     /// The point a finished rotation or scale holds still: the gizmo's centre, except that

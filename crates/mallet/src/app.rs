@@ -4,6 +4,7 @@
 
 mod block_tool;
 mod camera_tool;
+mod centre_drag;
 mod chrome;
 mod compile_window;
 mod completion;
@@ -384,6 +385,9 @@ pub struct MalletApp {
     transform: transform_window::TransformState,
     /// The 3D gizmo part being dragged, if any.
     gizmo_drag: Option<crate::gizmo::GizmoDrag>,
+    /// The pivot as it was before the drag of the gizmo's centre that is moving it, which
+    /// Escape puts back: `None` inside when it was at the selection's centre.
+    pivot_before: Option<Option<DVec3>>,
     /// The viewport right-click menu's remembered choices.
     context_menu: context_menu::ContextMenuState,
     /// The vertex tool's drag in progress, if any.
@@ -538,6 +542,7 @@ impl MalletApp {
             applied_scale: None,
             transform: transform_window::TransformState::default(),
             gizmo_drag: None,
+            pivot_before: None,
             context_menu: context_menu::ContextMenuState::default(),
             vertex_drag: None,
             block_drag: None,
@@ -702,6 +707,9 @@ impl MalletApp {
         self.press_2d = None;
         self.gizmo_press = None;
         self.gizmo_drag = None;
+        if let Some(pivot) = self.pivot_before.take() {
+            editor.set_pivot(pivot);
+        }
         self.paint_select = None;
         self.texture_paint = None;
         if self.drag.take().is_some() {
@@ -1857,10 +1865,8 @@ impl MalletApp {
             return None;
         }
         if let Some(drag) = self.gizmo_drag.filter(|drag| drag.slot == slot) {
-            let center = editor
-                .overlay
-                .transform
-                .map_or(drag.gizmo.center, |remap| remap.apply(drag.gizmo.center));
+            let held = if drag.places_pivot() { editor.pivot() } else { drag.gizmo.center };
+            let center = editor.overlay.transform.map_or(held, |remap| remap.apply(held));
             let bounds = editor
                 .overlay
                 .transform
@@ -1881,9 +1887,10 @@ impl MalletApp {
     /// does not move switches its mode. Moves go through a [`TranslationPlane`] and are
     /// applied live: along an arrow the plane holds that axis and the other world axis
     /// most square to the view, constrained to the arrow; a square moves across its axis;
-    /// the centre moves on the plane facing the view. Rotations and scales are previewed
-    /// and applied when the button comes up. Returns whether the mouse is on the gizmo,
-    /// so a click there does not also select.
+    /// the centre sets the selection down on the surfaces under the mouse. Rotations and
+    /// scales are previewed and applied when the button comes up, and the rotate mode's
+    /// centre moves the pivot as it is dragged. Returns whether the mouse is on the
+    /// gizmo, so a click there does not also select.
     fn use_gizmo(
         &mut self,
         slot: usize,
@@ -1895,6 +1902,7 @@ impl MalletApp {
         let Some(gizmo) = self.gizmo_for(slot, rect, editor) else {
             if self.gizmo_drag.is_some_and(|drag| drag.slot == slot) {
                 self.gizmo_drag = None;
+                self.pivot_before = None;
                 editor.overlay.transform = None;
             }
             if self.gizmo_press.is_some_and(|(at, ..)| at == slot) {
@@ -1936,6 +1944,10 @@ impl MalletApp {
             return hovered.is_some();
         };
         response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        if drag.places_pivot() {
+            self.drag_pivot(slot, rect, editor, pointer);
+            return true;
+        }
         let cloning = self.clone_drag || pointer.modifiers.shift;
         let angle_step = editor
             .config
@@ -2005,6 +2017,9 @@ impl MalletApp {
         if gizmo.mode != transform::GizmoMode::Move || matches!(part, GizmoPart::Box(_)) {
             let bounds = editor.scene.selection_bounds();
             self.gizmo_drag = GizmoDrag::begin(slot, gizmo, part, &editor.camera, rect, origin, bounds);
+            if self.gizmo_drag.is_some_and(|drag| drag.places_pivot()) {
+                self.pivot_before = Some(editor.overlay.pivot);
+            }
             return;
         }
         let forward = editor.camera.forward();
@@ -2012,7 +2027,8 @@ impl MalletApp {
             GizmoPart::Axis(axis) => TranslationPlane::along_axis(gizmo.center, axis, forward),
             GizmoPart::Plane(axis) => (TranslationPlane::across_axis(gizmo.center, axis), Constraint::Free),
             GizmoPart::Center | GizmoPart::Ring(_) | GizmoPart::Box(_) => {
-                (TranslationPlane::facing(gizmo.center, forward), Constraint::Free)
+                self.begin_surface_move(slot, rect, origin, editor, pointer);
+                return;
             }
         };
         let (start, direction) = editor.camera.build_ray(rect, origin);

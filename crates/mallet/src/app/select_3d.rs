@@ -11,7 +11,8 @@
 //! the button still steps the selection to the next object behind it along the same ray
 //! every half second. A drag that starts on an object moves nothing, so a stray press
 //! and drag cannot shove geometry across the map: in a 3D view only the gizmo's handles
-//! move the selection, and the gizmo is hidden until it is switched on. The one drag that
+//! move the selection, and the gizmo is hidden until it is switched on. Its centre carries
+//! the selection over the surfaces under the mouse (see `centre_drag`). The one drag that
 //! does change a brush needs Shift held as it starts, on a face of a brush that was
 //! already selected: it pushes or pulls that face (see `face_push`). Letting go of a
 //! press on an object that was already selected, without moving, selects only that object
@@ -24,6 +25,7 @@ use std::collections::BTreeSet;
 use eframe::egui::{self, Modifiers, Pos2, Rect, Response};
 use glam::DVec3;
 
+use super::centre_drag::SurfaceFollow;
 use super::{MalletApp, PointerState, DRAG_THRESHOLD_PIXELS};
 use crate::editor::{Editor, SelectMode, SelectionClick};
 use crate::gizmo::Part as GizmoPart;
@@ -77,6 +79,9 @@ pub(super) struct LiveMove {
     cloned: bool,
     /// The gizmo part being dragged, if the drag started on one, so it stays highlighted.
     pub part: Option<GizmoPart>,
+    /// How the drag follows the mouse over surfaces, when it does that instead of
+    /// sliding along the plane: a drag of the move gizmo's centre.
+    pub surface: Option<SurfaceFollow>,
 }
 
 impl LiveMove {
@@ -112,6 +117,7 @@ impl LiveMove {
             originals,
             cloned: clone,
             part,
+            surface: None,
         })
     }
 
@@ -124,9 +130,13 @@ impl LiveMove {
     /// the grid and kept to the constraint, less what was already applied.
     pub fn follow(&mut self, editor: &mut Editor, origin: DVec3, direction: DVec3) {
         let step = editor.snap_step();
-        let Some(wanted) = self.plane.translation(origin, direction, step, self.constraint) else {
-            return;
-        };
+        if let Some(wanted) = self.plane.translation(origin, direction, step, self.constraint) {
+            self.move_to(editor, wanted);
+        }
+    }
+
+    /// Moves the selection so it has moved by `wanted` in all since the drag started.
+    pub fn move_to(&mut self, editor: &mut Editor, wanted: DVec3) {
         if wanted == self.applied {
             return;
         }
@@ -247,8 +257,13 @@ impl MalletApp {
             return true;
         }
         if let (Some(live), Some(position)) = (self.live_move.as_mut(), pointer.position) {
-            let (origin, direction) = editor.camera.build_ray(rect, position);
-            live.follow(editor, origin, direction);
+            match live.surface {
+                Some(surface) => surface.follow(live, slot, rect, position, editor),
+                None => {
+                    let (origin, direction) = editor.camera.build_ray(rect, position);
+                    live.follow(editor, origin, direction);
+                }
+            }
         }
         true
     }
@@ -427,7 +442,8 @@ impl MalletApp {
         let Some(live) = self
             .live_move
             .as_ref()
-            .filter(|live| live.site == Site::Slot(slot) && editor.config.view.debug_drag_plane)
+            .filter(|live| live.site == Site::Slot(slot) && live.surface.is_none())
+            .filter(|_| editor.config.view.debug_drag_plane)
         else {
             return;
         };

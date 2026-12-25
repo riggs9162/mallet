@@ -66,7 +66,7 @@ impl MalletApp {
                 let has_pivot = editor.clipboard.pivot.is_some();
                 ui.add_enabled(has_pivot, egui::Checkbox::new(&mut options.around_pivot, "Rotate around the pivot"))
                     .on_hover_text("Turn the copies around the pivot placed when they were copied, not their centre")
-                    .on_disabled_hover_text("Place a pivot with the rotation handles before copying");
+                    .on_disabled_hover_text("Place a pivot with the rotation handles or the rotate gizmo's centre before copying");
                 ui.checkbox(&mut options.group, "Group each copy");
                 ui.separator();
                 ui.label("Entity names");
