@@ -35,6 +35,12 @@ goes into the active entry of the `cameras` block (other cameras are kept) and t
 size, Snap to Grid and Show Grid into `viewsettings`. Opening a map puts the camera and grid back, in Mallet and in
 Hammer. This is not an edit, so it neither dirties the map nor enters the undo history.
 
+Mallet adds one setting of its own to `viewsettings`: `mallet3DViewTypes`, the 3D view type
+of every viewport slot by its MCP name (`textured`, `shaded`, `wireframe`, `lighting`),
+with `-` for a slot that shows a 2D view, as in `"lighting - - -"`. `Vmf::camera_view_types`
+and `set_camera_view_types` in `view.rs` read and write it as text. It sits in an
+`Other` block, so the `.mallet` format carries it without knowing it.
+
 Saving also writes the keyvalues Hammer works out as it saves. `breakable::with_breakable_corners`
 gives every `func_breakable_surf` the `lowerleft`, `lowerright`, `upperleft` and `upperright`
 corners of its one face that is not nodraw, and `error` 0, or `error` 1 when it does not
@@ -1667,6 +1673,21 @@ saved afterwards, which keeps `config.interface.viewports` equal to `Editor::lay
 `set_settings` expects. Nothing happens while `in_agent_view` holds: an agent's own layout
 is the same in every tab. `agent_add_tab` adds its tab with `add_tab`, which leaves this
 step out, because the agent's layout stands in for the window's at that moment.
+
+The map file keeps the same types (`mallet3DViewTypes`, see the map model above).
+`Editor::layout.modes` belongs to the tab being edited only when `layout_shows_tab` holds:
+no agent view is running and the tab is `modes_tab`. Saving and opening go through two
+functions built on that rule. `store_view` writes `tab_camera_modes`: the layout's modes
+when it shows the tab, and otherwise what the window would show for the tab, worked out
+from `tab_modes`. So that this also holds for the window's own tab, `with_agent_view` and
+`agent_add_tab` call `keep_tab_camera_modes` before the agent's layout comes in. A map an
+agent saves therefore keeps the window's types, never the agent's, and a tab with nothing
+on file, or a layout without a camera viewport, leaves the setting in the file as it is.
+`show_document` reads the setting with `ViewMode::from_saved_names`, which gives every
+slot a 3D type (its own, or the first the map names, for a map saved from another layout),
+and hands it to `set_tab_camera_modes`: `show_camera_modes` applies it at once when the
+layout shows the tab, and otherwise it is filed in `tab_modes` for when the window brings
+the tab to the front. A map without the setting changes nothing.
 
 The two textured modes share their pipelines: the view uniform
 carries how strongly `facing_shade` in `render3d.wgsl` darkens faces by their normal,

@@ -332,6 +332,14 @@ had: textured, shaded textured, wireframe or lighting preview. A new tab starts 
 types of the tab it was opened from. The layout itself is the same in every tab: where the
 viewports lie, which of them show the camera and which 2D view the others show.
 
+Saving a map keeps its 3D view types in the map file, beside the camera and the grid, in VMF
+and in Mallet's own format. Opening the map brings them back, so a map you saved in the
+lighting preview opens in the lighting preview, also after a restart and on another computer.
+Like the camera, a view type is not an edit: changing it does not mark the map as unsaved, and
+it reaches the file the next time you save. A map without view types, such as one Hammer
+saved, opens with the types on show. If the map was saved from another layout, a camera
+viewport that the map names no type for takes the first one it names.
+
 The toolbar and the tool palette can sit against a side, float over the window or be hidden.
 The toolbar can sit against the top or the bottom, and the tool palette against the left or the
 right. To move one, drag its grip, the six dots at the start of the toolbar or the top of the
