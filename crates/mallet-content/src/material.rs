@@ -1256,19 +1256,29 @@ impl Properties {
         (self.shader.as_deref() == Some("lightmapped_4wayblend")).then(|| self.four_way.mix())
     }
 
+    /// Whether the views draw the material with its own base texture whatever its
+    /// `%tooltexture` is, as blends of two and of four textures are. The tool texture of
+    /// a blend is a picture of its textures already mixed, for the texture browser.
+    /// Hammer's shader for `WorldVertexTransition` fades `$basetexture` into
+    /// `$basetexture2` too, and VBSP leaves plain brush faces `$basetexture` alone.
+    fn draws_base_texture(&self) -> bool {
+        let blends = self.four_way_mix().is_some() || self.shader.as_deref() == Some("worldvertextransition");
+        blends && self.base_texture.is_some()
+    }
+
     /// The texture the views draw the material with. A `%tooltexture` stands in for the
-    /// base texture, but not in a four-texture mix, which reads the base texture's
-    /// brightness.
+    /// base texture, but not on the blends [`Self::draws_base_texture`] names.
     fn drawn_texture(&self) -> Option<&String> {
-        match (&self.base_texture, self.four_way_mix()) {
-            (Some(base), Some(_)) => Some(base),
-            _ => self.texture.as_ref(),
+        if self.draws_base_texture() {
+            self.base_texture.as_ref()
+        } else {
+            self.texture.as_ref()
         }
     }
 
     /// Whether the views draw a `%tooltexture` in place of the base texture.
     fn shows_tool_texture(&self) -> bool {
-        self.tool_texture == Some(true) && self.four_way_mix().is_none()
+        self.tool_texture == Some(true) && !self.draws_base_texture()
     }
 
     /// The colour models multiply the texture by, as [`Material::model_tint`] says. A
@@ -1313,8 +1323,8 @@ impl Properties {
     /// The material's `$detail` texture with the shaders' defaults for the keys left
     /// out, for the shaders that draw one. `WorldTwoTextureBlend` always lays it over the
     /// base texture by its own alpha. `VertexLitGeneric` takes `$detailtint` as a
-    /// colour on screen, the brush shaders as it is written. Not shown under a
-    /// `%tooltexture`.
+    /// colour on screen, the brush shaders as it is written. Not shown where a
+    /// `%tooltexture` stands in for the base texture.
     fn detail(&self) -> Option<Detail> {
         let shader = self.shader.as_deref()?;
         let draws = matches!(
@@ -2241,8 +2251,8 @@ impl MaterialLoader {
         self.filesystem.exists(&format!("{stem}.phy"))
     }
 
-    /// Reads a material's properties. The texture is `%tooltexture` if set, as Hammer
-    /// shows for tool materials, otherwise `$basetexture`. A `patch` material takes the
+    /// Reads a material's properties. The texture is `%tooltexture` if set, as Hammer's
+    /// texture browser shows, otherwise `$basetexture`. A `patch` material takes the
     /// properties of the material it includes and applies its `insert` and `replace`
     /// blocks on top, keeping the included material's shader.
     fn properties(&self, key: &str, depth: usize) -> Option<Properties> {
@@ -2558,12 +2568,35 @@ mod tests {
         assert_eq!(four.texture.as_deref(), Some("road_tool"), "thumbnails keep the tool texture");
         assert!(four.material().detail.is_some());
         assert!(four.material().four_way_bump);
-        let two = properties_of(&text("WorldVertexTransition"));
-        assert_eq!(two.drawn_texture().map(String::as_str), Some("road_tool"));
-        assert!(two.material().detail.is_none() && !two.material().four_way_bump);
+        let plain = properties_of(&text("LightmappedGeneric"));
+        assert_eq!(plain.drawn_texture().map(String::as_str), Some("road_tool"));
+        assert!(plain.material().detail.is_none() && !plain.material().four_way_bump);
         let patched = four.overridden_by(properties_of("replace { \"$basetexture\" \"path\" \"$ssbump\" \"1\" }"));
         assert_eq!(patched.drawn_texture().map(String::as_str), Some("path"));
         assert!(!patched.material().four_way_bump);
+    }
+
+    #[test]
+    fn two_texture_blends_draw_their_base_texture_and_not_the_tool_texture() {
+        let scaled = "center .5 .5 scale 2 2 rotate 0 translate 0 0";
+        let blend = properties_of(&format!(
+            "WorldVertexTransition {{ \"$basetexture\" \"dirt\" \"$basetexture2\" \"grass\" \"%tooltexture\" \"mixed_tool\" \"$detail\" \"noise\" \"$basetexturetransform\" \"{scaled}\" }}"
+        ));
+        assert_eq!(blend.drawn_texture().map(String::as_str), Some("dirt"));
+        assert_eq!(blend.second_texture.as_deref(), Some("grass"));
+        assert_eq!(blend.texture.as_deref(), Some("mixed_tool"), "thumbnails keep the tool texture");
+        assert_eq!(blend.tool_texture, Some(true), "thumbnails keep the tool texture");
+        assert!(blend.material().detail.is_some());
+        assert_eq!(blend.material().base_transform, TextureTransform::parse(scaled).unwrap());
+        let patched = blend.overridden_by(properties_of("replace { \"$basetexture\" \"mud\" }"));
+        assert_eq!(patched.drawn_texture().map(String::as_str), Some("mud"));
+
+        let without = properties_of("WorldVertexTransition { \"$basetexture\" \"dirt\" \"$basetexture2\" \"grass\" }");
+        assert_eq!(without.drawn_texture().map(String::as_str), Some("dirt"));
+        let only_tool = properties_of("WorldVertexTransition { \"%tooltexture\" \"mixed_tool\" }");
+        assert_eq!(only_tool.drawn_texture().map(String::as_str), Some("mixed_tool"));
+        let monitor = properties_of("UnlitTwoTexture { \"$basetexture\" \"_rt_camera\" \"%tooltexture\" \"dev/dev_monitor\" }");
+        assert_eq!(monitor.drawn_texture().map(String::as_str), Some("dev/dev_monitor"));
     }
 
     #[test]
