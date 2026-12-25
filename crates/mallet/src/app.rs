@@ -11,6 +11,7 @@ mod context_menu;
 mod brush_tools;
 mod decal_tools;
 mod displacement_tool;
+mod docks;
 mod entity_report;
 mod entity_tools;
 mod face_push;
@@ -419,6 +420,9 @@ pub struct MalletApp {
     paste_options: editor::PasteOptions,
     /// The modifiers held on their own and when they went down, for the key hints.
     hint_modifiers: Option<(egui::Modifiers, f64)>,
+    /// The group of panes that was just let go of over the window to float there, by its
+    /// number, and where its window starts.
+    float_at: Option<(u32, Pos2)>,
     /// The top edge of the bars along the bottom of the window, the status bar and any
     /// bar moved there, which the key hints sit just above.
     bottom_bars_top: f32,
@@ -537,6 +541,7 @@ impl MalletApp {
             sculpt_brush: None,
             paste_options: editor::PasteOptions::default(),
             hint_modifiers: None,
+            float_at: None,
             bottom_bars_top: 0.0,
             tie_prompt: None,
             hollow: brush_tools::HollowDialog::default(),
@@ -2842,7 +2847,7 @@ impl MalletApp {
         self.toolbar(ctx, editor);
         self.tab_strip(ctx, editor);
         self.key_hints(ctx, editor);
-        self.side_panel(ctx, editor);
+        self.docks(ctx, editor);
         self.tool_palette(ctx, editor);
         self.quit_dialog(ctx, editor);
         self.close_dialog(ctx, editor);

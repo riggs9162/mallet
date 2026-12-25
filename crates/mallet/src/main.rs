@@ -24,6 +24,7 @@ mod content_watch;
 mod crash;
 mod cursor_clip;
 mod decals;
+mod dock_layout;
 mod document;
 mod editor;
 mod face_pick;

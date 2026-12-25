@@ -1,15 +1,17 @@
-//! Moving and hiding the bars and panels around the viewports.
+//! Moving and hiding the bars around the viewports.
 //!
 //! The toolbar and the map tabs sit along the top or the bottom of the window, and the
-//! tool palette and the object panel along its left or right side; any of them can be
-//! hidden. Each has a grip that drags to the other side, a right-click menu, and an entry
-//! under View > Panels, which is also where a hidden one is brought back. Mallet keeps the
-//! places in its settings.
+//! tool palette along its left or right side; any of them can be hidden. Each has a grip
+//! that drags to the other side, a right-click menu, and an entry under View > Panels,
+//! which is also where a hidden one is brought back. The same menu lists the panes of the
+//! object panel, whose docks are in `docks`. Mallet keeps the places in its settings.
 
 use eframe::egui::{self, Color32, CursorIcon, Id, LayerId, Order, Pos2, Rect, RichText, Sense, Stroke, StrokeKind};
 use egui_phosphor::regular as icon;
 
+use super::docks;
 use crate::config::{PanelOptions, PanelPlace};
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 
 /// How thick the band is that shows where a dragged bar or panel would go, in points.
@@ -20,17 +22,16 @@ const BAND_STROKE: Color32 = Color32::from_rgb(90, 150, 220);
 const GRIP_COLOR: Color32 = Color32::from_gray(110);
 const GRIP_HOT_COLOR: Color32 = Color32::from_gray(210);
 
-/// A bar or panel the user can move or hide.
+/// A bar the user can move or hide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Panel {
     Toolbar,
     Tabs,
     ToolPalette,
-    ObjectPanel,
 }
 
 impl Panel {
-    pub(super) const ALL: [Panel; 4] = [Self::Toolbar, Self::Tabs, Self::ToolPalette, Self::ObjectPanel];
+    pub(super) const ALL: [Panel; 3] = [Self::Toolbar, Self::Tabs, Self::ToolPalette];
 
     /// The panel's name in menus.
     pub(super) fn label(self) -> &'static str {
@@ -38,7 +39,6 @@ impl Panel {
             Self::Toolbar => "Toolbar",
             Self::Tabs => "Map Tabs",
             Self::ToolPalette => "Tool Palette",
-            Self::ObjectPanel => "Object Panel",
         }
     }
 
@@ -62,7 +62,6 @@ impl Panel {
             Self::Toolbar => panels.toolbar(),
             Self::Tabs => panels.tabs(),
             Self::ToolPalette => panels.tool_palette(),
-            Self::ObjectPanel => panels.object_panel(),
         }
     }
 
@@ -71,7 +70,6 @@ impl Panel {
             Self::Toolbar => panels.toolbar = place,
             Self::Tabs => panels.tabs = place,
             Self::ToolPalette => panels.tool_palette = place,
-            Self::ObjectPanel => panels.object_panel = place,
         }
     }
 
@@ -111,15 +109,32 @@ pub(super) fn place_entries(ui: &mut egui::Ui, panel: Panel, editor: &mut Editor
     }
 }
 
-/// The View menu's Panels entries: a submenu of places for each panel, and a reset.
+/// The View menu's Panels entries: a submenu of places for each bar and for each pane of
+/// the object panel, and a reset.
 pub(super) fn panels_menu(ui: &mut egui::Ui, editor: &mut Editor) {
     for panel in Panel::ALL {
         ui.menu_button(panel.label(), |ui| place_entries(ui, panel, editor));
     }
     ui.separator();
+    let mut changes = Vec::new();
+    for pane in DockPane::ALL {
+        ui.menu_button(pane.label(), |ui| {
+            docks::place_entries(ui, pane, &editor.config.interface.docks, &mut changes);
+        });
+    }
+    let mut changed = false;
+    for change in changes {
+        if let docks::DockChange::Put(pane, place) = change {
+            changed |= docks::put_pane(editor, pane, place);
+        }
+    }
+    if changed {
+        editor.save_config();
+    }
+    ui.separator();
     if ui.button("Reset Panels").clicked() {
         editor.config.interface.panels = PanelOptions::default();
-        editor.config.interface.side_panel_width = crate::config::DEFAULT_SIDE_PANEL_WIDTH;
+        editor.config.interface.docks.reset();
         editor.message = "Panels back in their starting places".to_owned();
         editor.save_config();
         ui.close_menu();

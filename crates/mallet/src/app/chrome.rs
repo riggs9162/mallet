@@ -1,7 +1,8 @@
 //! The window chrome around the viewports, laid out like Hammer++ to begin with: an icon
 //! toolbar under the menus, browser-style map tabs, the tool palette on the left and the
-//! object panel on the right. Each of them can be moved to the other side of the window
-//! or hidden, as `panels` lets the user do.
+//! object panel on the right. The bars can be moved to the other side of the window or
+//! hidden, as `panels` lets the user do, and the panes of the object panel, which this
+//! module draws, sit in the docks of `docks`.
 
 use std::collections::HashMap;
 
@@ -21,12 +22,8 @@ const TOOLBAR_ICON_SIZE: f32 = 17.0;
 const PALETTE_ICON_SIZE: f32 = 21.0;
 const PALETTE_WIDTH: f32 = 46.0;
 const TEXTURE_PREVIEW_SIZE: f32 = 72.0;
-/// How far into the object panel its inner edge can be grabbed to resize it, in points.
-const SIDE_EDGE_GRAB: f32 = 5.0;
 /// Width of the name column of the object panel's rows, in points.
 const FIELD_NAME_WIDTH: f32 = 54.0;
-/// How far the object panel's sections indent their contents, in points.
-const SECTION_INDENT: f32 = 6.0;
 const ACTIVE_TAB: Color32 = Color32::from_gray(58);
 const INACTIVE_TAB: Color32 = Color32::from_gray(36);
 
@@ -617,49 +614,8 @@ impl MalletApp {
         }
     }
 
-    /// The object panel, on the right unless it was moved to the left of the window or
-    /// hidden: the selection, the current texture, the transform controls, the tools' new
-    /// objects and the VisGroups, each in a section that folds away. It scrolls when it is
-    /// taller than the window, its rows wrap when it is narrow, and the edge it turns to
-    /// the viewports drags to set its width, which Mallet remembers.
-    pub(super) fn side_panel(&mut self, ctx: &egui::Context, editor: &mut Editor) {
-        let place = editor.config.interface.panels.object_panel();
-        let Some(side) = side_panel_at("side_panel", place) else {
-            return;
-        };
-        let area = editor.viewport_area();
-        let width = editor.config.interface.side_width();
-        side.resizable(false)
-            .exact_width(width)
-            .show(ctx, |ui| {
-                panels::background_menu(ui, Panel::ObjectPanel, editor);
-                side_panel_edge(ui, editor, place == PanelPlace::Left);
-                egui::ScrollArea::vertical()
-                    .id_salt("side_panel_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.vertical_centered(|ui| panels::grip(ui, Panel::ObjectPanel, area, editor));
-                        side_section(ui, "side_selection", icon::CURSOR, "Selection", |ui| {
-                            selection_section(ui, editor);
-                        });
-                        side_section(ui, "side_texture", icon::IMAGE_SQUARE, "Texture", |ui| {
-                            self.texture_section(ui, editor);
-                        });
-                        side_section(ui, "side_transform", icon::ARROWS_OUT_CARDINAL, "Transform", |ui| {
-                            transform_section(ui, editor);
-                        });
-                        side_section(ui, "side_new_objects", icon::PLUS_SQUARE, "New objects", |ui| {
-                            self.new_objects_section(ui, editor);
-                        });
-                        side_section(ui, "side_visgroups", icon::STACK, "VisGroups", |ui| {
-                            self.visgroups_section(ui, editor);
-                        });
-                    });
-            });
-    }
-
     /// The current texture: its name, a preview and the texture browser.
-    fn texture_section(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
+    pub(super) fn texture_section(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
         ui.add(egui::TextEdit::singleline(&mut editor.material).desired_width(f32::INFINITY))
             .on_hover_text("Material for new blocks and Apply Current Texture");
         ui.horizontal(|ui| {
@@ -698,7 +654,7 @@ impl MalletApp {
     }
 
     /// What the Block and Entity tools make, and the brush entity buttons.
-    fn new_objects_section(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
+    pub(super) fn new_objects_section(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
         super::new_objects::primitive_row(ui, editor);
         field_row(ui, "Entity", "The class the Entity tool places", |ui| {
             super::new_objects::entity_class_menu(ui, editor);
@@ -969,64 +925,6 @@ fn side_panel_at(id: &'static str, place: PanelPlace) -> Option<egui::SidePanel>
     }
 }
 
-/// The edge the object panel turns to the viewports, its left one unless the panel is
-/// `on_left` of the window, which drags to set the panel's width and goes back to the
-/// starting width on a double-click. The width is saved once the drag ends.
-fn side_panel_edge(ui: &mut egui::Ui, editor: &mut Editor, on_left: bool) {
-    let panel = ui.clip_rect();
-    let grab = if on_left {
-        panel.right() - SIDE_EDGE_GRAB..=panel.right()
-    } else {
-        panel.left()..=panel.left() + SIDE_EDGE_GRAB
-    };
-    let edge = egui::Rect::from_x_y_ranges(grab, panel.y_range());
-    let response = ui
-        .interact(edge, ui.id().with("side_panel_edge"), Sense::click_and_drag())
-        .on_hover_text("Drag to resize the panel; double-click for the starting width");
-    if response.dragged() {
-        if let Some(pointer) = response.interact_pointer_pos() {
-            let widest = (ui.ctx().screen_rect().width() * 0.6).max(*crate::config::SIDE_PANEL_WIDTHS.start());
-            let dragged = if on_left {
-                pointer.x - panel.left()
-            } else {
-                panel.right() - pointer.x
-            };
-            let width = dragged.min(widest);
-            editor.config.interface.side_panel_width = width;
-            editor.config.interface.side_panel_width = editor.config.interface.side_width();
-        }
-    }
-    if response.double_clicked() {
-        editor.config.interface.side_panel_width = crate::config::DEFAULT_SIDE_PANEL_WIDTH;
-        editor.save_config();
-    } else if response.drag_stopped() {
-        editor.save_config();
-    }
-    if response.hovered() || response.dragged() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        let line = if on_left { panel.right() - 1.0 } else { panel.left() + 1.0 };
-        ui.painter().vline(
-            line,
-            panel.y_range(),
-            egui::Stroke::new(2.0_f32, Color32::from_rgb(90, 150, 220)),
-        );
-    }
-}
-
-/// A section of the object panel under a header with an icon, open until it is folded
-/// away. `id` keeps each section's state apart from the others.
-fn side_section(ui: &mut egui::Ui, id: &str, glyph: &str, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
-    ui.spacing_mut().indent = SECTION_INDENT;
-    egui::CollapsingHeader::new(RichText::new(format!("{glyph}  {title}")).strong())
-        .id_salt(id)
-        .default_open(true)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 5.0;
-            add_contents(ui);
-        });
-    ui.add_space(2.0);
-}
-
 /// A row of the object panel: a name in a column of its own on the left, shortened with an
 /// ellipsis when it does not fit, and the row's controls after it, wrapping as a group
 /// under one another when the panel is narrow.
@@ -1066,7 +964,7 @@ fn info_grid(ui: &mut egui::Ui, id: &str, rows: &[(&str, String)]) {
 }
 
 /// The selection section: what clicks select, and the size and centre of what is selected.
-fn selection_section(ui: &mut egui::Ui, editor: &mut Editor) {
+pub(super) fn selection_section(ui: &mut egui::Ui, editor: &mut Editor) {
     field_row(ui, "Select", "What a click selects (Ctrl+W switches)", |ui| {
         for mode in PickMode::ALL {
             let button = egui::Button::new(mode.label()).selected(editor.pick_mode == mode);
@@ -1166,7 +1064,7 @@ fn lighting_menu(ui: &mut egui::Ui, editor: &mut Editor) {
 
 /// The side panel's transform controls: the 2D handle mode, the gizmo's mode, the pivot
 /// and quick flips.
-fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
+pub(super) fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
     let usable = !editor.selection.is_empty() && editor.tool == Tool::Select;
     let hint = "What the 2D handles do; click a selected object to switch";
     field_row(ui, "Handles", hint, |ui| {

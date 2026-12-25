@@ -11,6 +11,7 @@ use super::Command;
 use crate::app::compile_window::{open_folder, path_field};
 use crate::compile::default_presets;
 use crate::config::{self, PanelPlace, ToolKind};
+use crate::dock_layout::{DockPane, PanePlace};
 use crate::editor::Editor;
 use crate::festive::FestiveMode;
 use crate::keymap::KeyMap;
@@ -1597,13 +1598,6 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
                 &mut panels.tool_palette,
                 PanelPlace::SIDE,
             ),
-            (
-                "Object panel",
-                "Which side of the window the object panel is on, or hidden. View > Panels brings a \
-                 hidden panel back.",
-                &mut panels.object_panel,
-                PanelPlace::SIDE,
-            ),
         ];
         for (name, help, place, places) in rows {
             form.row(ui, name, help, |ui| {
@@ -1616,6 +1610,27 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
                         }
                     });
                 changed
+            });
+        }
+        let docks = &mut interface.docks;
+        for pane in DockPane::ALL {
+            let help = "Where this part of the object panel is: in the dock on the left or the right of the \
+                        window, floating over it, or hidden. Dragging its name moves it too, onto another \
+                        part's name to share its place as a tab.";
+            form.row(ui, pane.label(), help, |ui| {
+                let current = docks.place_of(pane);
+                let mut picked = current;
+                egui::ComboBox::from_id_salt(("pane_place", pane))
+                    .selected_text(current.label())
+                    .show_ui(ui, |ui| {
+                        for choice in PanePlace::ALL {
+                            ui.selectable_value(&mut picked, choice, choice.label());
+                        }
+                    });
+                if picked != current {
+                    docks.put(pane, picked);
+                }
+                picked != current
             });
         }
     });

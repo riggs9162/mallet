@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::dock_layout::DockLayout;
 use crate::editor::ViewportLayout;
 
 /// Game folders tried, in order, inside each Steam library when no game is configured.
@@ -791,8 +792,13 @@ pub struct InterfaceOptions {
     /// Seconds a spin arrow has to be held before it starts repeating, so a short press
     /// takes a single step.
     pub spin_delay: f64,
-    /// Width of the object panel, in points. Dragging its inner edge sets it.
-    pub side_panel_width: f32,
+    /// Where the panes of the object panel sit: stacked or tabbed in the docks on the left
+    /// and right of the window, floating over it, or hidden, and how wide the docks are.
+    pub docks: DockLayout,
+    /// The width of the object panel in settings saved before it was split into panes that
+    /// dock on either side. It is read once, into [`Self::docks`], and not written again.
+    #[serde(skip_serializing)]
+    side_panel_width: Option<f32>,
     /// Which viewports are shown, where they lie and what each one shows. Dragging the
     /// lines between the viewports, splitting, closing and moving them and changing their
     /// view types set it.
@@ -813,7 +819,8 @@ impl Default for InterfaceOptions {
             festive: crate::festive::FestiveMode::default(),
             spin_repeat: 4.0,
             spin_delay: 0.5,
-            side_panel_width: DEFAULT_SIDE_PANEL_WIDTH,
+            docks: DockLayout::default(),
+            side_panel_width: None,
             viewports: ViewportLayout::default(),
             panels: PanelOptions::default(),
             viewport_split: None,
@@ -859,16 +866,20 @@ impl PanelPlace {
     }
 }
 
-/// Where the bars and panels around the viewports sit. The toolbar and the map tabs go
-/// along the top or the bottom of the window, the tool palette and the object panel along
-/// its left or right side, and any of them can be hidden.
+/// Where the bars around the viewports sit. The toolbar and the map tabs go along the top
+/// or the bottom of the window and the tool palette along its left or right side, and any
+/// of them can be hidden. The panes of the object panel have places of their own in
+/// [`InterfaceOptions::docks`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelOptions {
     pub toolbar: PanelPlace,
     pub tabs: PanelPlace,
     pub tool_palette: PanelPlace,
-    pub object_panel: PanelPlace,
+    /// Where the whole object panel sat in settings saved before it was split into panes.
+    /// It is read once, into [`InterfaceOptions::docks`], and not written again.
+    #[serde(skip_serializing)]
+    object_panel: Option<PanelPlace>,
 }
 
 impl Default for PanelOptions {
@@ -877,7 +888,7 @@ impl Default for PanelOptions {
             toolbar: PanelPlace::Top,
             tabs: PanelPlace::Top,
             tool_palette: PanelPlace::Left,
-            object_panel: PanelPlace::Right,
+            object_panel: None,
         }
     }
 }
@@ -897,33 +908,19 @@ impl PanelOptions {
     pub fn tool_palette(&self) -> PanelPlace {
         self.tool_palette.among(PanelPlace::SIDE, PanelPlace::Left)
     }
-
-    /// Where the object panel sits: on the right unless it is on the left or hidden.
-    pub fn object_panel(&self) -> PanelPlace {
-        self.object_panel.among(PanelPlace::SIDE, PanelPlace::Right)
-    }
 }
 
-/// Width the object panel starts at, in points.
+/// Width a dock of the object panel starts at, in points.
 pub const DEFAULT_SIDE_PANEL_WIDTH: f32 = 264.0;
 
-/// Narrowest and widest the object panel can be dragged, in points.
+/// Narrowest and widest a dock of the object panel can be dragged, in points.
 pub const SIDE_PANEL_WIDTHS: std::ops::RangeInclusive<f32> = 200.0..=720.0;
 
 impl InterfaceOptions {
-    /// The object panel's width, kept within [`SIDE_PANEL_WIDTHS`].
-    pub fn side_width(&self) -> f32 {
-        if self.side_panel_width.is_finite() {
-            self.side_panel_width
-                .clamp(*SIDE_PANEL_WIDTHS.start(), *SIDE_PANEL_WIDTHS.end())
-        } else {
-            DEFAULT_SIDE_PANEL_WIDTH
-        }
-    }
-
-    /// Brings settings read from a file into a state Mallet can use: a viewport layout
-    /// that cannot be shown becomes Hammer's four views, and the place the four viewports
-    /// met in older settings becomes a layout.
+    /// Brings settings read from a file into a state Mallet can use. A viewport layout or
+    /// a dock layout that cannot be shown is put right. What older settings held instead of
+    /// them is carried over: the place the four viewports met becomes a viewport layout,
+    /// and the side and width of the whole object panel become those of the docks.
     pub fn upgrade(&mut self) {
         if let Some(shares) = self.viewport_split.take() {
             if self.viewports == ViewportLayout::default() {
@@ -931,6 +928,16 @@ impl InterfaceOptions {
             }
         }
         self.viewports = std::mem::take(&mut self.viewports).sanitized();
+        if let Some(width) = self.side_panel_width.take() {
+            self.docks.left_width = width;
+            self.docks.right_width = width;
+        }
+        match self.panels.object_panel.take() {
+            Some(PanelPlace::Left) => self.docks.move_all_left(),
+            Some(PanelPlace::Hidden) => self.docks.hide_all(),
+            _ => {}
+        }
+        self.docks = std::mem::take(&mut self.docks).sanitized();
     }
 
     /// The interface scale, kept between 0.5 and 3.
@@ -1832,6 +1839,37 @@ mod tests {
 
         fs::write(&path, r#"{ "interface": { "viewports": { "panes": ["rows", 9.0, 1, 1] } } }"#).unwrap();
         assert_eq!(Config::load_from(&path).interface.viewports, ViewportLayout::default());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_object_panel_of_older_settings_becomes_docks() {
+        let folder = std::env::temp_dir().join(format!("mallet-docks-{}", std::process::id()));
+        let path = folder.join("config.json");
+        fs::create_dir_all(&folder).unwrap();
+        let older = r#"{ "interface": { "side_panel_width": 400.0, "panels": { "toolbar": "bottom", "object_panel": "left" } } }"#;
+        fs::write(&path, older).unwrap();
+        let config = Config::load_from(&path);
+        let docks = &config.interface.docks;
+        assert_eq!((docks.left.len(), docks.right.len()), (5, 0));
+        assert_eq!((docks.left_width, docks.right_width), (400.0, 400.0));
+        assert_eq!(config.interface.panels.toolbar(), PanelPlace::Bottom);
+
+        config.save_to(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("side_panel_width") && !saved.contains("object_panel"));
+        assert_eq!(Config::load_from(&path), config);
+
+        fs::write(&path, r#"{ "interface": { "panels": { "object_panel": "hidden" } } }"#).unwrap();
+        let hidden = Config::load_from(&path).interface.docks;
+        assert_eq!(hidden.hidden.len(), 5);
+        assert!(hidden.left.is_empty() && hidden.right.is_empty());
+
+        let twice = r#"{ "interface": { "docks": { "right": [{ "id": 1, "tabs": ["texture", "texture"] }] } } }"#;
+        fs::write(&path, twice).unwrap();
+        let fixed = Config::load_from(&path).interface.docks;
+        assert_eq!(fixed.right[0].tabs, [crate::dock_layout::DockPane::Texture]);
+        assert_eq!(fixed.right.len(), 5, "the panes the settings left out are shown");
         fs::remove_dir_all(folder).unwrap();
     }
 

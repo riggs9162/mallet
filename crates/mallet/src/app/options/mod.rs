@@ -188,8 +188,11 @@ impl Section {
             }
             Section::Interface => {
                 let viewports = std::mem::take(&mut config.interface.viewports);
+                let mut docks = std::mem::take(&mut config.interface.docks);
+                docks.reset();
                 config.interface = config::InterfaceOptions::default();
                 config.interface.viewports = viewports;
+                config.interface.docks = docks;
                 config.discord = config::DiscordOptions::default();
                 config.updates.check_on_start = config::UpdateOptions::default().check_on_start;
             }
