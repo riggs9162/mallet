@@ -17,7 +17,7 @@ use mallet_vmf::transform::TextureLock;
 
 use crate::editor::{picture_size, Editor, SelectMode};
 use crate::face_pick::PickMode;
-use crate::scene::{FaceHit, Owner, PictureGhost};
+use crate::scene::{Owner, PictureGhost};
 
 /// The size of a new overlay whose material has no texture to measure, in world units.
 const DEFAULT_OVERLAY_SIZE: f64 = 64.0;
@@ -373,12 +373,13 @@ impl Editor {
     }
 
     /// A click of the Decal tool along a ray: selects a decal under it, or else places a
-    /// new one with the current material where the ray meets a brush face.
+    /// new one with the current material where the ray meets a brush face, the map's own
+    /// or one an instance places.
     pub fn decal_tool_click(&mut self, origin: DVec3, direction: DVec3) {
         if self.select_class_under(origin, direction, DECAL_CLASS) {
             return;
         }
-        let Some((FaceHit { point, .. }, _)) = self.scene.surface_face(origin, direction) else {
+        let Some(point) = self.decal_spot(origin, direction) else {
             self.message = "Click on a brush face to place a decal".to_owned();
             return;
         };
@@ -386,6 +387,12 @@ impl Editor {
         if let Err(error) = self.create_decal(point, &material) {
             self.message = error;
         }
+    }
+
+    /// Where on a brush face a ray puts a decal: the first face it meets, counting the
+    /// faces instances place, which a decal lands on like the map's own.
+    pub fn decal_spot(&self, origin: DVec3, direction: DVec3) -> Option<DVec3> {
+        self.scene.surface_where(origin, direction, |_| true).map(|hit| hit.point)
     }
 
     /// Selects the entity a ray hits first when it is of class `classname`. Returns

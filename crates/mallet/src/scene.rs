@@ -2424,6 +2424,13 @@ impl Scene {
         Some((face.side?, nearest, face.normal))
     }
 
+    /// Where a decal at `point` lands: the nearest point of the brush face nearest to it
+    /// within `reach`, the map's own or one an instance places, and that face's outward
+    /// normal.
+    pub fn nearest_decal_face(&self, point: DVec3, reach: f64) -> Option<(DVec3, DVec3)> {
+        nearest_target(&self.meshes, point, reach, false).map(|(face, nearest)| (nearest, face.normal))
+    }
+
     /// The brush face of the map itself that a ray hits first, with its mesh, seeing
     /// through what [`Scene::surface_face`] sees through.
     pub fn surface_on_map(&self, origin: DVec3, direction: DVec3) -> Option<SurfaceHit<'_>> {
@@ -4185,6 +4192,10 @@ mod tests {
             assert!(face.vertices.iter().all(|vertex| vertex.x.abs() < 1e-9));
         }
         let decal = DVec3::new(4.0, 0.0, 32.0);
+        assert_eq!(
+            scene.nearest_decal_face(decal, overlay::DECAL_REACH),
+            Some((DVec3::new(0.0, 0.0, 32.0), DVec3::X))
+        );
         assert_eq!(
             scene.nearest_face(decal, overlay::DECAL_REACH),
             None,

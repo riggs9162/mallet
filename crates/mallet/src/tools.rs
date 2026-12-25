@@ -793,7 +793,8 @@ fn editor_definitions() -> Value {
         tool(
             "create_decal",
             "Place an infodecal at a point on a brush face and select it. The game projects its texture onto \
-             that face at the texture's own size, upright on walls. Undoable. Returns the new entity id.",
+             that face at the texture's own size, upright on walls. The face may be one a func_instance \
+             places, such as a building's wall. Undoable. Returns the new entity id.",
             json!({
                 "point": { "allOf": [vec3], "description": "A point on a brush face, or within 8 units of one." },
                 "material": { "type": "string", "description": "The decal's texture, such as decals/decalgraffiti001c; default is the editor's current material." }
@@ -2929,8 +2930,8 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             let material = optional_string(args, "material")?.map_or_else(|| editor.material.clone(), str::to_owned);
             let on_face = editor
                 .scene
-                .nearest_face(point, mallet_vmf::overlay::DECAL_REACH)
-                .map_or(point, |(_, nearest, _)| nearest);
+                .nearest_decal_face(point, mallet_vmf::overlay::DECAL_REACH)
+                .map_or(point, |(nearest, _)| nearest);
             let id = editor.create_decal(on_face, &material)?;
             Ok(ToolResult::json(&json!({ "entity": id })))
         }
