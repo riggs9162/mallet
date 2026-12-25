@@ -5,6 +5,9 @@
 //! Shapes that would not be convex are drawn in red and never written to the map. Brushes
 //! with displacements are edited too: a displacement follows the corners of its face, and
 //! a move that would bend that face or take one of its four corners away is refused.
+//!
+//! A step of a drag costs what the dragged brushes cost, not what the map does: only their
+//! part of the scene is built again, as when they are moved.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -76,6 +79,13 @@ struct VertexDrag {
     offset: DVec3,
     group: u64,
     applied: bool,
+    /// Ids for the sides a step adds, read from the map once instead of at every step.
+    /// Each step rebuilds the brushes from how the drag found them, so each starts from a
+    /// copy and gives the same new sides the same ids.
+    ids: IdAllocator,
+    /// The map's count of changes when `ids` was read or the drag last wrote to the map,
+    /// which tells when something else has changed the map since and may have taken ids.
+    changes: u64,
 }
 
 /// What the vertex tool remembers between frames.
@@ -165,6 +175,15 @@ fn vertex_at(mesh: &BrushMesh, point: DVec3) -> Option<usize> {
 
 fn find_solid(vmf: &Vmf, id: u32) -> Option<&Solid> {
     vmf.solid_by_id(id)
+}
+
+/// What sorts a brush into the automatic VisGroups: its materials and whether it has a
+/// displacement.
+fn grouping(solid: &Solid) -> (BTreeSet<&str>, bool) {
+    (
+        solid.sides().map(|side| side.material.as_str()).collect(),
+        solid.sides().any(|side| side.dispinfo().is_some()),
+    )
 }
 
 impl Editor {
@@ -329,20 +348,28 @@ impl Editor {
         if start.is_empty() {
             return;
         }
+        let Some(document) = &self.document else {
+            return;
+        };
         self.vertex.drag = Some(VertexDrag {
             start,
             picked: self.vertex.selected.clone(),
             offset: DVec3::ZERO,
             group: NEXT_GROUP.fetch_add(1, Ordering::Relaxed),
             applied: false,
+            ids: IdAllocator::for_map(&document.vmf),
+            changes: document.history.changes(),
         });
     }
 
     /// Moves the dragged handles `offset` away from where the drag began, rebuilding the
     /// brushes as they go. A shape that is not convex, or that a displacement no longer
     /// fits, is shown in red instead, and the brushes keep their last good shape.
+    ///
+    /// Only the dragged brushes are built again in the scene, and the VisGroups are worked
+    /// out again only when a brush lost a material, as when a face is merged away.
     pub fn drag_vertices(&mut self, offset: DVec3) {
-        let Some(drag) = &self.vertex.drag else {
+        let Some(drag) = &mut self.vertex.drag else {
             return;
         };
         if drag.offset == offset {
@@ -351,7 +378,11 @@ impl Editor {
         let Some(document) = &self.document else {
             return;
         };
-        let mut ids = IdAllocator::for_map(&document.vmf);
+        if drag.changes != document.history.changes() {
+            drag.ids = IdAllocator::for_map(&document.vmf);
+            drag.changes = document.history.changes();
+        }
+        let mut ids = drag.ids.clone();
         let mut built = Vec::new();
         let mut refused = Vec::new();
         let mut error = None;
@@ -386,8 +417,15 @@ impl Editor {
             self.message = format!("Invalid shape: {error}");
             return;
         }
+        let regroup = built.iter().any(|brush| {
+            self.vertex
+                .brushes
+                .iter()
+                .find(|existing| existing.id == brush.id)
+                .is_none_or(|existing| grouping(&existing.built) != grouping(&brush.built))
+        });
         let edit = Edit::ReplaceSolids(built.iter().map(|brush| brush.built.clone()).collect());
-        if let Err(error) = self.apply_vertex_edit(&edit, group) {
+        if let Err(error) = self.apply_vertex_edit(&edit, group, regroup) {
             self.message = error;
             return;
         }
@@ -400,21 +438,30 @@ impl Editor {
         }
         self.vertex.synced = Some((self.scene.geometry_generation, self.scene.selection_generation));
         self.vertex.selected = picked;
+        let changes = self.document.as_ref().map(|document| document.history.changes());
         if let Some(drag) = &mut self.vertex.drag {
             drag.offset = offset;
             drag.applied = true;
+            drag.changes = changes.unwrap_or(drag.changes);
         }
         self.message = format!("Moved vertices by {}", format_vec3(offset));
     }
 
-    fn apply_vertex_edit(&mut self, edit: &Edit, group: u64) -> Result<(), String> {
+    /// Writes a step of a drag to the map and builds the changed brushes again in the
+    /// scene. `regroup` says whether the brushes may now belong to other automatic
+    /// VisGroups, which takes a pass over the whole map to work out.
+    fn apply_vertex_edit(&mut self, edit: &Edit, group: u64, regroup: bool) -> Result<(), String> {
         let document = self.document.as_mut().ok_or("no map is open")?;
         document
             .history
             .apply_grouped(&mut document.vmf, edit, group)
             .map_err(|error| error.to_string())?;
         document.dirty = true;
-        self.rebuild_scene();
+        let mut touched = edit.touched();
+        if let Some(touched) = &mut touched {
+            touched.grouping = regroup;
+        }
+        self.update_scene(touched);
         Ok(())
     }
 

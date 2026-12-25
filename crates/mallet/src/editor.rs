@@ -1299,7 +1299,7 @@ impl Editor {
     /// changed where it stands, as [`Edit::touched`] gives it: only those brushes and
     /// entities are built again. Without it, or when that is not enough, everything is.
     /// The map's logic is worked out again only after an edit that may have changed it.
-    fn update_scene(&mut self, touched: Option<Touched>) {
+    pub(crate) fn update_scene(&mut self, touched: Option<Touched>) {
         if touched.as_ref().is_none_or(|touched| touched.wiring) {
             crate::logic::map_changed();
         }
@@ -3580,5 +3580,119 @@ mod scene_update_tests {
         editor.select([Owner::Entity(decal), Owner::Solid(brushes[6])], SelectMode::Replace);
         assert_eq!(editor.delete_selection().unwrap(), 2);
         check(&editor, "deleting a decal and its brush");
+    }
+
+    fn sides(editor: &Editor, brush: u32) -> usize {
+        let vmf = &editor.document.as_ref().unwrap().vmf;
+        vmf.solid_by_id(brush).unwrap().sides().count()
+    }
+
+    fn vertex_tool_on(editor: &mut Editor, owner: Owner) {
+        editor.set_tool(Tool::Select);
+        editor.select([owner], SelectMode::Replace);
+        editor.set_tool(Tool::Vertex);
+        editor.sync_vertex_tool();
+    }
+
+    /// Nudges the corners `inside` accepts by `offset` with the vertex tool, then checks
+    /// the scene.
+    #[track_caller]
+    fn nudge(editor: &mut Editor, inside: impl Fn(DVec3) -> bool, offset: DVec3, step: &str) {
+        editor.vertex_select_where(inside, false);
+        let changes = editor.document.as_ref().unwrap().history.changes();
+        editor.nudge_vertices(offset);
+        assert_ne!(
+            editor.document.as_ref().unwrap().history.changes(),
+            changes,
+            "{step} was refused: {}",
+            editor.message
+        );
+        check(editor, step);
+    }
+
+    #[test]
+    fn vertex_drags_update_the_scene_in_place() {
+        let (mut editor, brushes, _) = editor_with_grid();
+        vertex_tool_on(&mut editor, Owner::Solid(brushes[0]));
+        let corner = |point: DVec3| point.x < 1.0 && point.y < 1.0 && point.z > 64.0;
+        nudge(&mut editor, |point| point.z > 64.0, DVec3::new(0.0, 0.0, 16.0), "raising the top");
+        nudge(&mut editor, corner, DVec3::new(0.0, 0.0, 16.0), "raising one corner");
+        assert!(sides(&editor, brushes[0]) > 6, "bent faces are cut");
+        nudge(&mut editor, corner, DVec3::new(128.0, 0.0, -16.0), "merging a corner");
+        editor.answer_vertex_merge(true);
+        for step in ["undoing the merge", "undoing the raised corner", "undoing the raised top"] {
+            assert!(editor.step_history(false).unwrap());
+            check(&editor, step);
+        }
+        assert_eq!(sides(&editor, brushes[0]), 6);
+    }
+
+    #[test]
+    fn vertex_drags_of_brush_entities_and_displacements_update_the_scene_in_place() {
+        let (mut editor, brushes, _) = editor_with_grid();
+        editor.select([Owner::Solid(brushes[1])], SelectMode::Replace);
+        let detail = editor.tie_to_new_entity("func_detail").unwrap();
+        vertex_tool_on(&mut editor, Owner::Entity(detail));
+        nudge(
+            &mut editor,
+            |point| point.z > 64.0,
+            DVec3::new(0.0, 0.0, 16.0),
+            "raising the top of a brush entity",
+        );
+        assert!(editor.step_history(false).unwrap());
+        check(&editor, "undoing the raised top of a brush entity");
+
+        editor.set_tool(Tool::Select);
+        let (top, _) = top_face(&editor, brushes[2]);
+        editor.create_displacements(&BTreeSet::from([top]), 2).unwrap();
+        vertex_tool_on(&mut editor, Owner::Solid(brushes[2]));
+        nudge(
+            &mut editor,
+            |point| point.x < 1.0,
+            DVec3::new(-32.0, 0.0, 0.0),
+            "stretching a displacement brush",
+        );
+        assert!(editor.step_history(false).unwrap());
+        check(&editor, "undoing the stretched displacement brush");
+    }
+
+    #[test]
+    fn a_vertex_drag_that_merges_a_face_away_sorts_the_brush_into_its_groups_again() {
+        let (mut editor, brushes, _) = editor_with_grid();
+        let (top, _) = top_face(&editor, brushes[0]);
+        let others: BTreeSet<u32> = editor
+            .scene
+            .meshes
+            .iter()
+            .filter(|mesh| mesh.solid == Some(brushes[0]))
+            .flat_map(|mesh| &mesh.faces)
+            .filter_map(|face| face.side)
+            .filter(|side| *side != top)
+            .collect();
+        assert_eq!(others.len(), 5);
+        editor.apply_material(&others, "tools/toolsnodraw").unwrap();
+        let nodraw = |editor: &Editor| {
+            editor
+                .visgroups
+                .auto
+                .iter()
+                .find(|row| row.group == mallet_vmf::visgroup::AutoGroup::Nodraw)
+                .map(|row| row.members)
+        };
+        assert_eq!(nodraw(&editor), Some(0));
+
+        vertex_tool_on(&mut editor, Owner::Solid(brushes[0]));
+        nudge(
+            &mut editor,
+            |point| point.x < 1.0 && point.z > 64.0,
+            DVec3::new(128.0, 0.0, 0.0),
+            "merging the top face away",
+        );
+        editor.answer_vertex_merge(true);
+        assert_eq!(sides(&editor, brushes[0]), 5);
+        assert_eq!(nodraw(&editor), Some(1), "the brush is all nodraw now");
+        assert!(editor.step_history(false).unwrap());
+        check(&editor, "undoing the merged face");
+        assert_eq!(nodraw(&editor), Some(0));
     }
 }
