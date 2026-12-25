@@ -447,7 +447,7 @@ impl Editor {
         if placed.corners == before {
             return Ok(());
         }
-        let edits = placed
+        let mut edits: Vec<Edit> = placed
             .keys()
             .into_iter()
             .filter(|(key, _)| key.starts_with("uv"))
@@ -457,10 +457,41 @@ impl Editor {
                 value,
             })
             .collect();
+        edits.extend(self.grown_sides(entity, &placed).map(|value| Edit::SetKey {
+            entity,
+            key: "sides".to_owned(),
+            value,
+        }));
         self.apply_edit_grouped(&Edit::Batch(edits), group)?;
         let size = (placed.corners[2] - placed.corners[0]).abs();
         self.message = format!("Overlay {entity} is {}w {}h", size.x, size.y);
         Ok(())
+    }
+
+    /// An overlay's `sides` once its quad is reshaped to `placed`: as listed, with the
+    /// faces added that the quad has grown onto in the plane of the first face it lists.
+    /// Faces it no longer reaches stay listed, as they may have been picked by hand.
+    /// `None` for an overlay that lists no face to grow from.
+    ///
+    /// Every step of a corner drag writes this value, changed or not: the steps of one
+    /// undo group have to change the same keys for the first step's inverse to restore
+    /// them all, the list included.
+    fn grown_sides(&self, entity: u32, placed: &Overlay) -> Option<String> {
+        let listed = self.entity(entity)?.get("sides")?;
+        let mut sides: Vec<u32> = listed.split_whitespace().filter_map(|word| word.parse().ok()).collect();
+        let (normal, anchor) = self.scene.face_plane(*sides.first()?)?;
+        let known = sides.len();
+        let (reached, _) = self.scene.picture_on_plane(placed, normal, anchor);
+        for side in reached {
+            if !sides.contains(&side) {
+                sides.push(side);
+            }
+        }
+        Some(if sides.len() > known {
+            sides.iter().map(u32::to_string).collect::<Vec<_>>().join(" ")
+        } else {
+            listed.to_owned()
+        })
     }
 
     /// Adds a brush face to an overlay's `sides`, or takes it off when it is listed.
