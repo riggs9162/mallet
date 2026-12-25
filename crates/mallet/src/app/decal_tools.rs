@@ -1,5 +1,6 @@
-//! The Overlay tool in the 3D view: the handles on the corners of the selected overlay
-//! and dragging them across the overlay's plane.
+//! The Overlay tool in the 3D view: the picture shown faded under the cursor before it is
+//! placed, and the handles on the corners of the selected overlay, dragged across the
+//! overlay's plane.
 
 use eframe::egui::{self, Color32, PointerButton, Pos2, Rect, Response};
 use glam::DVec3;
@@ -7,7 +8,7 @@ use mallet_vmf::overlay::Overlay;
 
 use super::{MalletApp, PointerState};
 use crate::canvas::{Canvas, PainterCanvas};
-use crate::decals::CornerDrag;
+use crate::decals::{CornerDrag, OverlayAim};
 use crate::editor::{Editor, Tool};
 use crate::scene::next_generation;
 use crate::view3d::Camera3D;
@@ -54,8 +55,9 @@ fn on_plane(placed: &Overlay, origin: DVec3, direction: DVec3) -> Option<DVec3> 
 }
 
 impl MalletApp {
-    /// Runs the Overlay tool's corner handles in a 3D view. Returns whether the mouse is
-    /// on a handle or dragging one, so the click does not also place an overlay.
+    /// Runs the Overlay tool in a 3D view: the corner handles of the selected overlay
+    /// and the picture shown under the cursor. Returns whether the mouse is on a handle
+    /// or dragging one, so the click does not also place an overlay.
     pub(super) fn overlay_tool_3d(
         &mut self,
         slot: usize,
@@ -64,58 +66,121 @@ impl MalletApp {
         editor: &mut Editor,
         pointer: &PointerState,
     ) -> bool {
-        if editor.tool != Tool::Overlay || editor.camera.mouse_look() {
+        if editor.tool != Tool::Overlay {
             self.overlay_drag = None;
             return false;
         }
-        let Some((entity, placed)) = editor.handled_overlay() else {
+        if editor.camera.mouse_look() {
             self.overlay_drag = None;
+            self.preview_overlay(rect, rect.center(), response, editor, pointer);
+            return false;
+        }
+        let handled = editor.handled_overlay();
+        if response.drag_started_by(PointerButton::Primary) {
+            self.begin_overlay_drag(slot, rect, editor, pointer, handled.as_ref());
+        }
+        match (self.overlay_drag, handled) {
+            (Some(drag), Some((entity, placed))) if drag.slot == slot && drag.entity == entity => {
+                self.drag_overlay_corner(drag, &placed, rect, response, editor, pointer);
+                return true;
+            }
+            (Some(_), None) => self.overlay_drag = None,
+            _ => {}
+        }
+        let Some(position) = response.hover_pos() else {
             return false;
         };
-        if response.drag_started_by(PointerButton::Primary) {
-            let grabbed = pointer
-                .press_origin
-                .and_then(|origin| corner_at(&editor.camera, rect, &placed, origin));
-            if let Some(corner) = grabbed {
-                self.overlay_drag = Some(CornerPointer {
-                    slot,
-                    entity,
-                    corner,
-                    group: next_generation(),
-                    free: pointer.modifiers.shift,
-                });
-            }
-        }
-        if let Some(drag) = self
-            .overlay_drag
-            .filter(|drag| drag.slot == slot && drag.entity == entity)
-        {
-            response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-            if let Some(position) = pointer.position {
-                let (origin, direction) = editor.camera.build_ray(rect, position);
-                if let Some(point) = on_plane(&placed, origin, direction) {
-                    let how = if drag.free {
-                        CornerDrag::Free
-                    } else {
-                        CornerDrag::Rectangle
-                    };
-                    if let Err(error) = editor.move_overlay_corner(entity, drag.corner, point, how, drag.group) {
-                        editor.message = error;
-                    }
-                }
-            }
-            if response.drag_stopped() {
-                self.overlay_drag = None;
-            }
+        let on_corner = handled.is_some_and(|(_, placed)| corner_at(&editor.camera, rect, &placed, position).is_some());
+        if on_corner {
+            response.ctx.set_cursor_icon(egui::CursorIcon::Grab);
             return true;
         }
-        let hovered = response
-            .hover_pos()
-            .and_then(|position| corner_at(&editor.camera, rect, &placed, position));
-        if hovered.is_some() {
-            response.ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        self.preview_overlay(rect, position, response, editor, pointer);
+        false
+    }
+
+    /// Begins the drag a press of the Overlay tool starts on the corner handle under it.
+    fn begin_overlay_drag(
+        &mut self,
+        slot: usize,
+        rect: Rect,
+        editor: &Editor,
+        pointer: &PointerState,
+        handled: Option<&(u32, Overlay)>,
+    ) {
+        let Some(origin) = pointer.press_origin else {
+            return;
+        };
+        let grabbed = handled
+            .and_then(|(entity, placed)| Some((*entity, corner_at(&editor.camera, rect, placed, origin)?)));
+        if let Some((entity, corner)) = grabbed {
+            self.overlay_drag = Some(CornerPointer {
+                slot,
+                entity,
+                corner,
+                group: next_generation(),
+                free: pointer.modifiers.shift,
+            });
         }
-        hovered.is_some()
+    }
+
+    /// Moves the dragged corner of the selected overlay to where the mouse points on the
+    /// overlay's plane.
+    fn drag_overlay_corner(
+        &mut self,
+        drag: CornerPointer,
+        placed: &Overlay,
+        rect: Rect,
+        response: &Response,
+        editor: &mut Editor,
+        pointer: &PointerState,
+    ) {
+        response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        if let Some(position) = pointer.position {
+            let (origin, direction) = editor.camera.build_ray(rect, position);
+            if let Some(point) = on_plane(placed, origin, direction) {
+                let how = if drag.free {
+                    CornerDrag::Free
+                } else {
+                    CornerDrag::Rectangle
+                };
+                if let Err(error) = editor.move_overlay_corner(drag.entity, drag.corner, point, how, drag.group) {
+                    editor.message = error;
+                }
+            }
+        }
+        if response.drag_stopped() {
+            self.overlay_drag = None;
+        }
+    }
+
+    /// Shows the overlay a click would place on the brush face at `position`, faded: under
+    /// the mouse, or under the crosshair during mouselook. Nothing is shown where a click
+    /// does something else: with Ctrl or Shift held, and on an overlay's node, which a
+    /// click selects.
+    fn preview_overlay(
+        &mut self,
+        rect: Rect,
+        position: Pos2,
+        response: &Response,
+        editor: &mut Editor,
+        pointer: &PointerState,
+    ) {
+        if pointer.modifiers.ctrl || pointer.modifiers.shift || pointer.primary_down {
+            return;
+        }
+        let (origin, direction) = editor.camera.build_ray(rect, position);
+        let spot = match editor.overlay_aim(origin, direction) {
+            OverlayAim::Node(_) => {
+                response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                return;
+            }
+            OverlayAim::Face(spot) if !editor.material.trim().is_empty() => spot,
+            OverlayAim::Face(_) | OverlayAim::Nothing => return,
+        };
+        let placed = editor.clicked_overlay(&spot);
+        editor.overlay.picture = Some(editor.overlay_ghost(&spot, &placed, false));
+        self.picture_shown = true;
     }
 }
 

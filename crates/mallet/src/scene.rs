@@ -334,6 +334,29 @@ pub struct Overlay {
     /// The 3D view's camera, drawn in the 2D views when Mallet Options > Viewports shows
     /// it there. `None` when it is hidden.
     pub view_camera: Option<CameraPreview>,
+    /// The picture the Overlay tool would place under the cursor or is being dragged to
+    /// size, shown in the 3D views before the mouse button makes it real.
+    pub picture: Option<PictureGhost>,
+}
+
+/// A picture a tool is about to place on brush faces, drawn faded where it would go.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureGhost {
+    pub material: String,
+    /// The picture's pieces on the brush faces it would lie on.
+    pub pieces: Vec<Piece>,
+    /// The corners of the picture's quad.
+    pub quad: [DVec3; 4],
+    /// Whether the quad's outline is drawn too, as while the picture is dragged to size.
+    /// A view without textures always draws it, having nothing else to show.
+    pub outlined: bool,
+}
+
+impl PictureGhost {
+    /// The edges of the picture's quad.
+    pub fn edges(&self) -> [[DVec3; 2]; 4] {
+        std::array::from_fn(|index| [self.quad[index], self.quad[(index + 1) % 4]])
+    }
 }
 
 /// Where the 3D view's camera stands and what it sees, for drawing it in the 2D views.

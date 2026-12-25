@@ -592,6 +592,24 @@ fn alpha_uniform(alpha: AlphaMode) -> [f32; 2] {
     }
 }
 
+/// How opaque the picture a tool shows under the cursor is, next to the placed overlay.
+const GHOST_OPACITY: f32 = 0.5;
+
+/// How the shaders read a material's alpha mode for the picture a tool shows under the
+/// cursor: as [`alpha_uniform`] gives it, faded to [`GHOST_OPACITY`]. A material that is
+/// not see-through is blended too, without its texture's alpha.
+fn ghost_alpha(alpha: AlphaMode) -> [f32; 2] {
+    match alpha {
+        AlphaMode::Opaque => [-1.0, GHOST_OPACITY],
+        AlphaMode::Test(reference) => [reference, GHOST_OPACITY],
+        AlphaMode::Blend(opacity) => [0.0, (opacity * GHOST_OPACITY).max(f32::EPSILON)],
+        AlphaMode::Add { opacity, texture_alpha } => [
+            if texture_alpha { 0.0 } else { -1.0 },
+            -(opacity * GHOST_OPACITY).max(f32::EPSILON),
+        ],
+    }
+}
+
 /// A translucent face, kept on the CPU so it can be sorted back to front every frame.
 #[derive(Clone)]
 struct TranslucentFace {
@@ -1958,6 +1976,7 @@ impl Renderer3D {
         let loader = materials.as_deref().map(Materials::loader);
         self.update_mesh_lists(scene);
         if textured {
+            self.load_ghost_texture(overlay, loader.as_ref());
             if self.textures_checked != scene.geometry_generation {
                 let changed = changed_meshes(scene, self.textures_checked).map(|(meshes, _)| meshes);
                 self.upload_models(scene, models);
@@ -2029,6 +2048,9 @@ impl Renderer3D {
         if let Some(point) = overlay.origin_mark {
             push_edges(&mut outline, &entity_marker_edges(point), None, ORIGIN_MARK_COLOR);
         }
+        if let Some(ghost) = overlay.picture.as_ref().filter(|ghost| ghost.outlined || !textured) {
+            push_edges(&mut outline, &ghost.edges(), None, look.tool);
+        }
         push_edges(&mut outline, &overlay.agent_camera, None, AGENT_CAMERA_COLOR);
         let mut border = Vec::new();
         if look.border_3d {
@@ -2067,11 +2089,20 @@ impl Renderer3D {
             (style, size, filter, scene.geometry_generation, scene.selection_generation, self.textures_version)
                 .hash(hasher);
             matrix.to_cols_array().map(f32::to_bits).hash(hasher);
-            format!("{overlay:?}").hash(hasher);
+            let hiding = Overlay {
+                picture: None,
+                ..overlay.clone()
+            };
+            format!("{hiding:?}").hash(hasher);
         });
         let helpers = filter.helpers;
         let icons = if textured && helpers {
             self.sprite_faces(scene, overlay, camera, &planes)
+        } else {
+            Vec::new()
+        };
+        let ghost = if textured {
+            self.ghost_faces(overlay, camera.position.as_vec3())
         } else {
             Vec::new()
         };
@@ -2151,7 +2182,11 @@ impl Renderer3D {
                 });
                 let tinted_translucent = selection.map_or(&[][..], |selection| &selection.translucent);
                 self.sorted_translucent(
-                    unselected.chain(tinted_translucent).chain(&icons).chain(texts.iter()),
+                    unselected
+                        .chain(tinted_translucent)
+                        .chain(&icons)
+                        .chain(texts.iter())
+                        .chain(&ghost),
                     &see_through_props,
                     camera.position.as_vec3(),
                     &planes,
@@ -3085,6 +3120,7 @@ impl Renderer3D {
             // image does not depend on it: flying the camera must not redraw every 2D view.
             let drawn = Overlay {
                 view_camera: None,
+                picture: None,
                 ..overlay.clone()
             };
             format!("{drawn:?}").hash(hasher);
@@ -3602,6 +3638,65 @@ impl Renderer3D {
                 let center = mesh.mapped_bounds(remap.as_ref()).center().as_vec3();
                 (!vertices.is_empty())
                     .then(|| TranslucentFace::new(center, world_text::TEXTURE_KEY.to_owned(), vertices, mesh.owner))
+            })
+            .collect()
+    }
+
+    /// Starts loading the texture of the picture a tool shows under the cursor, which
+    /// the map may not use anywhere yet. Without a game to load it from, the picture
+    /// shows the stand-in for a missing texture.
+    fn load_ghost_texture(&mut self, overlay: &Overlay, loader: Option<&MaterialLoader>) {
+        let Some(ghost) = &overlay.picture else {
+            return;
+        };
+        let key = material_key(&ghost.material);
+        if self.textures.contains_key(&key) || self.loading.contains(&key) {
+            return;
+        }
+        match loader {
+            Some(loader) => self.spawn_loads(vec![key], loader.clone()),
+            None => {
+                self.textures.insert(key, None);
+            }
+        }
+    }
+
+    /// The picture a tool shows under the cursor, as faces drawn like an overlay's but
+    /// faded, and after everything else see-through, so it lies on top of the overlays
+    /// already there. `eye` is where the camera is.
+    fn ghost_faces(&self, overlay: &Overlay, eye: Vec3) -> Vec<TranslucentFace> {
+        let Some(ghost) = &overlay.picture else {
+            return Vec::new();
+        };
+        let key = material_key(&ghost.material);
+        let texture = self.texture_for(&key);
+        let alpha = ghost_alpha(texture.alpha);
+        ghost
+            .pieces
+            .iter()
+            .map(|piece| {
+                let face = SceneFace {
+                    material: Some(ghost.material.clone()),
+                    vertices: piece.vertices.clone(),
+                    normal: piece.normal,
+                    uaxis: piece.uaxis,
+                    vaxis: piece.vaxis,
+                    side: None,
+                    solid: None,
+                    selected: false,
+                    lightmap_scale: 16.0,
+                    decal: true,
+                    displacement: None,
+                };
+                let mut vertices = Vec::new();
+                triangulate(&face, (NO_FACE, texture), [1.0; 3], 0.0, None, &mut vertices);
+                for vertex in &mut vertices {
+                    vertex.alpha = alpha;
+                }
+                let middle = piece.vertices.iter().sum::<DVec3>() / piece.vertices.len().max(1) as f64;
+                let mut face = TranslucentFace::new(middle.as_vec3(), key.clone(), vertices, None);
+                face.center = eye;
+                face
             })
             .collect()
     }

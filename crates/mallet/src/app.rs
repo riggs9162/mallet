@@ -382,6 +382,9 @@ pub struct MalletApp {
     block_drag: Option<block_tool::BlockDrag>,
     /// The overlay corner being dragged with the Overlay tool.
     overlay_drag: Option<decal_tools::CornerPointer>,
+    /// Whether a 3D view showed the Overlay tool's picture under the cursor this frame.
+    /// When none did, the picture left from the frame before is taken away.
+    picture_shown: bool,
     /// The displacement paint stroke in progress, if any.
     paint_stroke: Option<displacement_tool::PaintStroke>,
     /// The Selection tool's Shift paint select stroke in progress, if any.
@@ -504,6 +507,7 @@ impl MalletApp {
             vertex_drag: None,
             block_drag: None,
             overlay_drag: None,
+            picture_shown: false,
             paint_stroke: None,
             paint_select: None,
             texture_paint: None,
@@ -1299,6 +1303,7 @@ impl MalletApp {
         let (mut camera_ms, mut views_ms) = (0.0, 0.0);
         self.cursor = None;
         editor.paste_cursor = None;
+        self.picture_shown = false;
         self.end_paint_select_with_tool(editor);
         for (slot, rect) in rects.into_iter().enumerate() {
             if editor.maximized.is_some_and(|maximized| maximized != slot) {
@@ -1335,6 +1340,9 @@ impl MalletApp {
         }
         if editor.maximized.is_none() {
             splitters::viewport_splitters(ui, area, editor);
+        }
+        if !self.picture_shown && editor.overlay.picture.take().is_some() {
+            ui.ctx().request_repaint();
         }
         editor.timings.camera_ms = camera_ms;
         editor.timings.views_2d_ms = views_ms;

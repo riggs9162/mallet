@@ -1,10 +1,10 @@
 //! Placing and shaping overlays and decals: Hammer's Overlay and Decal tools.
 //!
-//! The Overlay tool puts an `info_overlay` with the current material on the brush face
-//! under the cursor, lists the faces of that wall the picture reaches, and gives the
-//! selected overlay a handle on each corner. The Decal tool puts an `infodecal` on the
-//! face under the cursor. Overlays also ride along with the brushes they lie on when
-//! those are moved with texture lock.
+//! The Overlay tool shows the current material faded on the brush face under the cursor,
+//! puts an `info_overlay` there on a click, lists the faces of that wall the picture
+//! reaches, and gives the selected overlay a handle on each corner. The Decal tool puts
+//! an `infodecal` on the face under the cursor. Overlays also ride along with the brushes
+//! they lie on when those are moved with texture lock.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +17,7 @@ use mallet_vmf::transform::TextureLock;
 
 use crate::editor::{picture_size, Editor, SelectMode};
 use crate::face_pick::PickMode;
-use crate::scene::{FaceHit, Owner};
+use crate::scene::{FaceHit, Owner, PictureGhost};
 
 /// The size of a new overlay whose material has no texture to measure, in world units.
 const DEFAULT_OVERLAY_SIZE: f64 = 64.0;
@@ -236,6 +236,18 @@ impl Editor {
         let material = self.material.clone();
         let size = self.overlay_size(&material);
         Overlay::on_surface(spot.on_plane(spot.point.round()) + DVec3::ZERO, spot.normal, size)
+    }
+
+    /// The quad `placed` on the wall of `spot` with the current material, for the 3D
+    /// views to show before it is placed. `outlined` draws the quad's outline too.
+    pub fn overlay_ghost(&self, spot: &OverlaySpot, placed: &Overlay, outlined: bool) -> PictureGhost {
+        let (_, pieces) = self.scene.picture_on_plane(placed, spot.normal, spot.anchor);
+        PictureGhost {
+            material: self.material.clone(),
+            pieces,
+            quad: placed.world_corners(),
+            outlined,
+        }
     }
 
     /// What the Overlay tool points at along a ray: the node of an overlay when the ray
