@@ -326,7 +326,7 @@ These follow Hammer++'s default keybindings.
 | Entity tool: click in 3D | Create an entity of the class chosen under New entity on the brush face under the cursor |
 | Entity tool: click in 2D views, then Enter | Place the new entity's marker (each view sets its two axes, snapped to the grid), then create it |
 | Drag with the Block tool, then Enter | Create a box brush; while you draw, each 2D view labels the box's width above and below it and its height on both sides, and the 3D view labels its edges that face the camera with their lengths. Drag inside it to move it, drag handles in any view to resize it. As in Hammer, its depth along the view you draw in comes from the selected brush, or, with nothing selected, from the last brush selected or block created. Beside Block tool in the side panel, pick Hammer's other shapes: a wedge, or a cylinder, spike or sphere with as many sides as Faces says, or an arch, which Enter sets up in the Arch Properties dialog (wall width, number of sides, arc, start angle and added height, with a preview) |
-| Shift+V | Vertex tool for the selected brushes: drag a white corner or yellow edge midpoint in any view to move it on the grid (in 3D across the floor, or up and down when Shift is held as the drag starts). Click or drag a rectangle to select corners, Ctrl to add; every selected corner moves together. The arrow keys over a 2D view nudge the selected corners one grid step (Ctrl: one unit). The brush changes as you drag and each drag or nudge is one undo step |
+| Shift+V | Vertex tool for the selected brushes: drag a white corner or yellow edge midpoint in any view to move it on the grid (in 3D across the floor, or up and down when Shift is held as the drag starts). Click or drag a rectangle to select corners, Ctrl to add; every selected corner moves together. The arrow keys over a 2D view nudge the selected corners one grid step (Ctrl: one unit). The brush changes as you drag and each drag or nudge is one undo step. Brushes with displacements are edited too: the displacement keeps its shape and stretches with the corners of its face, which has to stay flat and keep its four corners |
 | Ctrl+F | With the Vertex tool, split a face between two selected corners; the halves bend apart once a corner on the split moves |
 | Shift+O | Overlay tool: click a brush face in the 3D view to place an overlay with the current texture there, at the texture's own shape. Click an overlay to select it, then drag one of its four corner handles to resize it on the grid (hold Shift as the drag starts to move just that corner). Ctrl+click a face to add it to the selected overlay, or take it off |
 | Shift+D | Decal tool: click a brush face in the 3D view to place a decal with the current texture there; click a decal to select it |
@@ -919,8 +919,13 @@ it had there, and the two halves meet without a seam. A displacement keeps four 
 only when the cut runs straight across it from one edge to the opposite one; a cut that
 would leave it with three or five is refused, and the status bar says so. Where a cut
 displacement meets a neighbour that was not cut, the vertices along their shared edge no
-longer line up, so Sew them again. Carve, Make Hollow, Merge Brushes and the vertex tool refuse
-displacement brushes.
+longer line up, so Sew them again. The vertex tool moves the corners of displacement brushes
+as it does those of any brush: the displacement keeps its painted shape and alpha and
+stretches with its face, so two displacements can be lined up corner to corner. Its face
+has to stay flat and keep four corners, so a move that would bend it, a corner dragged onto
+another and Split Face on it are refused, and the status bar says why. Move both corners of
+an edge together to tilt the face. Carve, Make Hollow and Merge Brushes refuse displacement
+brushes.
 
 A displacement's lightmap has at most 125 luxels a side. VBSP squeezes a bigger one down to
 fit, which stretches its luxels and blurs its shadows. As in Hammer, Create and a luxel

@@ -56,6 +56,7 @@ The tools a mapper reaches for every few minutes.
 - [x] Merging vertices that are dragged onto each other, with a prompt. Hammer
 - [x] Live update of the brush and undo inside the tool. H++
 - [x] Red highlight on faces of invalid shapes. H++
+- [x] Vertex editing of brushes with displacements, which follow the corners of their faces. Hammer
 
 ### Brush operations
 

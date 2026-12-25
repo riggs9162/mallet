@@ -895,13 +895,24 @@ stay exact. The result is refused unless every corner is behind every face and V
 clipping of the new planes gives back the same corners. Hammer++'s `vertices_plus` is
 dropped from changed sides.
 
+A face with a displacement also remembers, as `MeshFace::start`, the corner nearest the
+displacement's `startposition`, the one `Surface::new` lays the rows out from. `build`
+writes that corner's new position back with `Side::set_displacement_start` and leaves the
+rows alone, so the surface stretches with its face and keeps its orientation however far
+the corner moves. A displacement needs a flat face with four corners, so `build` returns
+`VertexError::Displacement` unless the new brush has as many displaced sides as before and
+`solid_faces` gives each of them four corners, which catches a bent face cut into
+triangles, a corner merged away and a face lost altogether. `split_face` refuses a
+displaced face for the same reason.
+
 `crates/mallet/src/vertex_tool.rs` keeps a mesh per selected brush, read again whenever the
 brush changes outside the tool, so split faces live only in the tool until a corner on the
 split moves. Selected corners and edges are remembered by position, which survives
 rebuilds. A drag rebuilds from the meshes it started with on every grid step and applies
 `Edit::ReplaceSolids` through `History::apply_grouped`, so the brush updates live and the
 whole drag undoes at once; a refused shape is drawn red and leaves the last good one in
-place. `app/vertex_tool.rs` does the picking, the 3D drag planes and the merge question.
+place, and the status bar gives the reason `build` returned. `app/vertex_tool.rs` does the
+picking, the 3D drag planes and the merge question.
 
 ## Displacements
 
