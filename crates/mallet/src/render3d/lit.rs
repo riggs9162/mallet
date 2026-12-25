@@ -1296,6 +1296,8 @@ impl LitState {
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("lit.wgsl"),
+                    include_str!("self_illum.wgsl"),
+                    include_str!("tonemap.wgsl"),
                     include_str!("four_way.wgsl"),
                     include_str!("face_grid.wgsl")
                 )

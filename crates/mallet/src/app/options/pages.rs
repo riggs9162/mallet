@@ -683,7 +683,7 @@ pub(super) fn lighting(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) 
         form.toggle(
             ui,
             "Self-illumination",
-            "$selfillum materials glow where their texture's alpha says.",
+            "$selfillum materials glow where their texture's alpha or mask says, and models add the light of $EmissiveBlendEnabled.",
             &mut lighting.self_illum,
         );
         form.toggle(

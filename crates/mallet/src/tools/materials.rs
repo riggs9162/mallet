@@ -425,6 +425,7 @@ fn description(
     let traits: Vec<&str> = [
         (material.unlit, "unlit"),
         (material.self_illum.is_some(), "self-illuminated"),
+        (material.emissive.is_some(), "emissive blend"),
         (details.envmap, "reflective"),
         (material.water.is_some(), "water"),
     ]

@@ -570,7 +570,7 @@ impl TextureBrowserState {
                 Some(counts.translucent),
             );
             toggle_chip(ui, &mut self.view.show_self_illum, "Self-lit", Some(counts.self_illum))
-                .on_hover_text("Materials with $selfillum");
+                .on_hover_text("Materials with $selfillum or $EmissiveBlendEnabled");
             toggle_chip(ui, &mut self.view.show_envmap, "Reflective", Some(counts.envmap))
                 .on_hover_text("Materials with an $envmap");
             toggle_chip(ui, &mut self.view.show_errors, "Broken", Some(counts.errors))

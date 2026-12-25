@@ -7,7 +7,7 @@ use mallet_kv::{Block, Item, Pair};
 
 use crate::filesystem::GameFile;
 use crate::four_way::{FourWayKeys, FourWayMix};
-use crate::motion::Motion;
+use crate::motion::{Motion, Moved};
 use crate::vpk::normalize;
 use crate::vtf::{self, Image, Mips};
 use crate::GameFs;
@@ -351,14 +351,93 @@ pub struct GlowFresnel {
     pub brightness: f32,
 }
 
+/// What says where a `$selfillum` material glows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GlowMask {
+    /// The base texture's alpha.
+    #[default]
+    BaseAlpha,
+    /// Each colour of `$selfillummask`.
+    Texture,
+    /// The alpha of `$envmapmask`, with `$selfillum_envmapmask_alpha`: an eighth is
+    /// the full glow, and more is brighter still.
+    EnvmapMaskAlpha,
+}
+
+/// The light `VertexLitGeneric` adds on top of a finished model with
+/// `$EmissiveBlendEnabled`: `$EmissiveBlendBaseTexture`, placed as the model's own
+/// texture, times `$EmissiveBlendTexture`, which is read where the red and green of
+/// `$EmissiveBlendFlowTexture` say. Neither the light on the model nor `$color2` changes it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EmissiveBlend {
+    /// `$EmissiveBlendTint`, as an amount of light.
+    pub tint: [f32; 3],
+    /// `$EmissiveBlendStrength`, from 0, which switches it off, to 1.
+    pub strength: f32,
+    /// `$EmissiveBlendScrollVector`: how far `$EmissiveBlendTexture` moves in a second,
+    /// in parts of its size.
+    pub scroll: [f32; 2],
+}
+
+/// What `$EmissiveBlendScrollVector` is when a material leaves it out.
+pub(crate) const DEFAULT_EMISSIVE_SCROLL: [f32; 2] = [0.11, 0.124];
+
+impl EmissiveBlend {
+    /// What the two textures are multiplied by.
+    pub fn light(&self) -> [f32; 3] {
+        self.tint.map(|channel| channel * self.strength)
+    }
+
+    /// The same with the values the material's proxies have given it.
+    pub fn driven_by(mut self, moved: &Moved) -> Self {
+        self.tint = moved.emissive_tint.unwrap_or(self.tint);
+        self.strength = moved.emissive_strength.unwrap_or(self.strength);
+        self.scroll = moved.emissive_scroll.unwrap_or(self.scroll);
+        self
+    }
+
+    /// How far `$EmissiveBlendTexture` has moved after `seconds`. It repeats, so only the
+    /// fraction is kept.
+    pub fn offset(&self, seconds: f64) -> [f32; 2] {
+        self.scroll
+            .map(|rate| (f64::from(rate) * (seconds % EMISSIVE_CLOCK)).rem_euclid(1.0) as f32)
+    }
+}
+
+/// The shader's clock for the scroll starts over after this many seconds.
+const EMISSIVE_CLOCK: f64 = 1000.0;
+
+/// The textures of an [`EmissiveBlend`], as pictures or ready for a graphics card.
+#[derive(Debug, Clone)]
+pub struct EmissiveMaps<T> {
+    /// `$EmissiveBlendBaseTexture`.
+    pub base: T,
+    /// `$EmissiveBlendFlowTexture`, which holds texture coordinates, not a colour.
+    pub flow: T,
+    /// `$EmissiveBlendTexture`.
+    pub second: T,
+}
+
+/// What a model's glow is read from, besides its base texture, as small pictures.
+#[derive(Debug, Clone, Default)]
+pub struct GlowPictures {
+    /// What says where a `$selfillum` material glows, unless it is the base texture's
+    /// alpha.
+    pub mask: Option<Texture>,
+    pub emissive: Option<EmissiveMaps<Texture>>,
+}
+
 /// The textures a material shows besides the first picture of its base texture, ready
 /// for a graphics card: those its [`Gloss`] reads, and its animation's later frames.
 #[derive(Debug, Clone, Default)]
 pub struct GlossMaps {
     /// `$detail`.
     pub detail: Option<Mips>,
-    /// `$selfillummask`, whose brightness says where the material glows.
+    /// What says where the material glows, unless its base texture does: the texture
+    /// its [`GlowMask`] names.
     pub glow_mask: Option<Mips>,
+    /// What an [`EmissiveBlend`] reads, when all three textures load.
+    pub emissive: Option<EmissiveMaps<Mips>>,
     /// The base texture's frames after the first, for a material an `AnimatedTexture`
     /// proxy plays.
     pub frames: Vec<Mips>,
@@ -384,6 +463,10 @@ impl GlossMaps {
             + self.detail.as_ref().map_or(0, Mips::bytes)
             + self.glow_mask.as_ref().map_or(0, Mips::bytes)
             + self.second_bump.as_ref().map_or(0, Mips::bytes)
+            + self
+                .emissive
+                .as_ref()
+                .map_or(0, |maps| maps.base.bytes() + maps.flow.bytes() + maps.second.bytes())
             + self.layers.iter().flatten().map(Mips::bytes).sum::<usize>()
             + self.frames.iter().map(Mips::bytes).sum::<usize>()
     }
@@ -537,14 +620,15 @@ pub struct Material {
     pub size: Option<[u32; 2]>,
     pub alpha: AlphaMode,
     pub surface: Surface,
-    /// For `$selfillum` materials, the glow's tint (`$selfillumtint`); the texture's
-    /// alpha says where it glows, or the `$selfillummask` texture when
-    /// `self_illum_mask` is set.
+    /// For `$selfillum` materials, the glow's tint (`$selfillumtint`); `glow_mask` says
+    /// where it glows. `None` for one that names no mask and whose base texture has no
+    /// alpha, as the game drops the glow then.
     pub self_illum: Option<[f32; 3]>,
-    /// The glow shows where `$selfillummask` is bright rather than by the texture's
-    /// alpha. Materials with a `$bumpmap` and no `$phong` keep to the alpha, as the
-    /// engine's shader for them never reads the mask.
-    pub self_illum_mask: bool,
+    /// Materials with a `$bumpmap` and no `$phong` keep to the texture's alpha, as the
+    /// engine's shader for them never reads a mask.
+    pub glow_mask: GlowMask,
+    /// The light a model adds on top of itself (`$EmissiveBlendEnabled`).
+    pub emissive: Option<EmissiveBlend>,
     /// `$selfillumfresnel` on models: the glow changes with the angle it is seen at.
     pub self_illum_fresnel: Option<GlowFresnel>,
     /// The material's `$detail` texture, when the editor draws its blend mode.
@@ -607,7 +691,8 @@ impl Material {
             alpha: AlphaMode::Opaque,
             surface: Surface::Normal,
             self_illum: None,
-            self_illum_mask: false,
+            glow_mask: GlowMask::BaseAlpha,
+            emissive: None,
             self_illum_fresnel: None,
             detail: None,
             unlit: false,
@@ -677,9 +762,12 @@ struct Properties {
     self_illum: Option<bool>,
     self_illum_tint: Option<[f32; 3]>,
     self_illum_mask: Option<String>,
+    /// `$selfillum_envmapmask_alpha`.
+    self_illum_envmap_mask: Option<bool>,
     self_illum_fresnel: Option<bool>,
     /// `$selfillumfresnelminmaxexp`: the least and most glow and the exponent between.
     self_illum_fresnel_range: Option<[f32; 3]>,
+    emissive: EmissiveKeys,
     detail: Option<String>,
     detail_scale: Option<[f32; 2]>,
     detail_factor: Option<f32>,
@@ -750,6 +838,62 @@ fn animation_frame_rate(block: &Block) -> Option<f32> {
                 .and_then(|value| value.trim().parse::<f32>().ok())
                 .unwrap_or(DEFAULT_FRAME_RATE)
         })
+}
+
+/// The VMT keys of an [`EmissiveBlend`]. `None` means the key was not set.
+#[derive(Debug, Default, Clone)]
+struct EmissiveKeys {
+    enabled: Option<bool>,
+    strength: Option<f32>,
+    tint: Option<[f32; 3]>,
+    scroll: Option<[f32; 2]>,
+    base: Option<String>,
+    flow: Option<String>,
+    second: Option<String>,
+}
+
+impl EmissiveKeys {
+    fn read(block: &Block) -> Self {
+        let number = |key: &str| block.get(key).and_then(|value| value.trim().parse::<f32>().ok());
+        Self {
+            enabled: number("$emissiveblendenabled").map(|value| value != 0.0),
+            strength: number("$emissiveblendstrength"),
+            tint: block.get("$emissiveblendtint").and_then(material_color),
+            scroll: block.get("$emissiveblendscrollvector").and_then(material_pair),
+            base: texture_key(block, "$emissiveblendbasetexture"),
+            flow: texture_key(block, "$emissiveblendflowtexture"),
+            second: texture_key(block, "$emissiveblendtexture"),
+        }
+    }
+
+    /// Takes every key `other` sets, keeping the rest.
+    fn overridden_by(self, other: Self) -> Self {
+        Self {
+            enabled: other.enabled.or(self.enabled),
+            strength: other.strength.or(self.strength),
+            tint: other.tint.or(self.tint),
+            scroll: other.scroll.or(self.scroll),
+            base: other.base.or(self.base),
+            flow: other.flow.or(self.flow),
+            second: other.second.or(self.second),
+        }
+    }
+
+    /// What the keys ask for, with the shader's values for those left out: no strength
+    /// means none. `None` when it is not switched on or a texture is missing.
+    fn blend(&self) -> Option<EmissiveBlend> {
+        let textures = self.base.is_some() && self.flow.is_some() && self.second.is_some();
+        (self.enabled == Some(true) && textures).then(|| EmissiveBlend {
+            tint: self.tint.unwrap_or([1.0; 3]),
+            strength: self.strength.unwrap_or(0.0).clamp(0.0, 1.0),
+            scroll: self.scroll.unwrap_or(DEFAULT_EMISSIVE_SCROLL),
+        })
+    }
+
+    /// The textures it reads.
+    fn textures(&self) -> [&Option<String>; 3] {
+        [&self.base, &self.flow, &self.second]
+    }
 }
 
 /// The VMT keys that say how a material shines. `None` means the key was not set.
@@ -1141,6 +1285,8 @@ impl Properties {
             self_illum: flag("$selfillum"),
             self_illum_tint: block.get("$selfillumtint").and_then(material_color),
             self_illum_mask: texture_key(block, "$selfillummask"),
+            self_illum_envmap_mask: flag("$selfillum_envmapmask_alpha"),
+            emissive: EmissiveKeys::read(block),
             self_illum_fresnel: flag("$selfillumfresnel"),
             self_illum_fresnel_range: block.get("$selfillumfresnelminmaxexp").and_then(material_color),
             detail: texture_key(block, "$detail"),
@@ -1228,6 +1374,8 @@ impl Properties {
             self_illum: other.self_illum.or(self.self_illum),
             self_illum_tint: other.self_illum_tint.or(self.self_illum_tint),
             self_illum_mask: other.self_illum_mask.or(self.self_illum_mask),
+            self_illum_envmap_mask: other.self_illum_envmap_mask.or(self.self_illum_envmap_mask),
+            emissive: self.emissive.overridden_by(other.emissive),
             self_illum_fresnel: other.self_illum_fresnel.or(self.self_illum_fresnel),
             self_illum_fresnel_range: other.self_illum_fresnel_range.or(self.self_illum_fresnel_range),
             detail: other.detail.or(self.detail),
@@ -1389,6 +1537,68 @@ impl Properties {
         })
     }
 
+    /// Whether a model glows where the alpha of its `$envmapmask` says. Only the shader
+    /// for models without a `$bumpmap` reads it, and it leaves `$selfillum` out then.
+    fn glows_by_envmap_mask(&self) -> bool {
+        self.shader.as_deref() == Some("vertexlitgeneric")
+            && self.self_illum_envmap_mask == Some(true)
+            && self.gloss.envmap_mask.is_some()
+            && self.gloss.bump_map.is_none()
+    }
+
+    /// Where the material glows, when it does.
+    fn glow_mask(&self) -> GlowMask {
+        let reads_mask = self.gloss.bump_map.is_none() || self.gloss.phong().is_some();
+        if self.glows_by_envmap_mask() {
+            GlowMask::EnvmapMaskAlpha
+        } else if self.self_illum_mask.is_some() && reads_mask && self.glow_fresnel().is_none() {
+            GlowMask::Texture
+        } else {
+            GlowMask::BaseAlpha
+        }
+    }
+
+    /// The texture that says where the material glows, unless its base texture does.
+    fn glow_mask_texture(&self) -> Option<&String> {
+        match self.glow_mask() {
+            GlowMask::BaseAlpha => None,
+            GlowMask::Texture => self.self_illum_mask.as_ref().filter(|_| self.self_illum == Some(true)),
+            GlowMask::EnvmapMaskAlpha => self.gloss.envmap_mask.as_ref(),
+        }
+    }
+
+    /// Whether the game drops the material's `$selfillum` when its base texture has no
+    /// alpha: it names neither of the other things that say where it glows.
+    fn glow_needs_alpha(&self) -> bool {
+        self.self_illum == Some(true)
+            && !self.glows_by_envmap_mask()
+            && self.self_illum_mask.is_none()
+            && self.self_illum_fresnel != Some(true)
+    }
+
+    /// The light the material adds on top of a model, unless nothing can ever raise its
+    /// strength above 0.
+    fn emissive_blend(&self) -> Option<EmissiveBlend> {
+        let shader = self.shader.as_deref();
+        let driven = self.motion.as_ref().is_some_and(|motion| motion.drives_emissive_strength());
+        self.emissive
+            .blend()
+            .filter(|blend| driven || blend.strength > 0.0)
+            .filter(|_| matches!(shader, Some("vertexlitgeneric" | "eyerefract")))
+    }
+
+    /// The textures of the material's [`EmissiveBlend`], each read by `load`. `None` when
+    /// it has none or one of them cannot be read.
+    fn emissive_maps<T>(&self, load: impl Fn(&String) -> Option<T>) -> Option<EmissiveMaps<T>> {
+        self.emissive_blend()?;
+        let [base, flow, second] = self.emissive.textures().map(|name| name.as_ref().and_then(&load));
+        Some(EmissiveMaps {
+            base: base?,
+            flow: flow?,
+            second: second?,
+        })
+    }
+
     /// Whether the material darkens and lightens what is under it instead of covering
     /// it, as the `DecalModulate` shader of stains, cracks and scorch marks and the
     /// `Modulate` shader do.
@@ -1450,14 +1660,10 @@ impl Properties {
             size: None,
             alpha: self.alpha_mode(),
             surface: self.surface.unwrap_or_default(),
-            self_illum: self
-                .self_illum
-                .unwrap_or(false)
+            self_illum: (self.self_illum == Some(true) || self.glows_by_envmap_mask())
                 .then(|| self.self_illum_tint.unwrap_or([1.0; 3])),
-            self_illum_mask: self.self_illum == Some(true)
-                && self.self_illum_mask.is_some()
-                && (self.gloss.bump_map.is_none() || self.gloss.phong().is_some())
-                && self.glow_fresnel().is_none(),
+            glow_mask: self.glow_mask(),
+            emissive: self.emissive_blend(),
             self_illum_fresnel: self.glow_fresnel(),
             detail: self.detail(),
             unlit,
@@ -1802,7 +2008,7 @@ impl MaterialLoader {
         Material {
             size: image.as_ref().map(|image| [image.width, image.height]),
             texture: image.map(Arc::new),
-            ..properties.material()
+            ..self.look(&properties)
         }
     }
 
@@ -1816,7 +2022,7 @@ impl MaterialLoader {
         Material {
             size: image.as_ref().map(|image| [image.width, image.height]),
             texture: image.map(Arc::new),
-            ..properties.material()
+            ..self.look(&properties)
         }
     }
 
@@ -1833,7 +2039,7 @@ impl MaterialLoader {
             .and_then(|file| vtf::size(|start, length| file.read(start, length)).ok());
         Material {
             size,
-            ..properties.material()
+            ..self.look(&properties)
         }
     }
 
@@ -1864,9 +2070,39 @@ impl MaterialLoader {
         let material = Material {
             size: mips.as_ref().map(|mips| [mips.width, mips.height]),
             reflectivity,
-            ..properties.material()
+            ..self.look(&properties)
         };
         (material, mips)
+    }
+
+    /// What a material is, without its texture. Whether `$selfillum` counts can depend on
+    /// the base texture, whose header is read then.
+    fn look(&self, properties: &Properties) -> Material {
+        let mut material = properties.material();
+        if properties.glow_needs_alpha() {
+            let texture = properties.base_texture.as_ref().and_then(|name| self.texture_file(name));
+            let alpha = texture.and_then(|file| vtf::has_alpha(|start, length| file.read(start, length)).ok());
+            if alpha != Some(true) {
+                material.self_illum = None;
+            }
+        }
+        material
+    }
+
+    /// What a model's glow is read from besides its base texture, each at most `max_side`
+    /// pixels across, for small pictures such as model thumbnails.
+    pub fn load_glow(&self, material: &str, max_side: u32) -> GlowPictures {
+        let Some(properties) = self.properties(&material_key(material), 0) else {
+            return GlowPictures::default();
+        };
+        let load = |name: &String| {
+            let file = self.texture_file(name)?;
+            vtf::load(|start, length| file.read(start, length), max_side).ok().map(Arc::new)
+        };
+        GlowPictures {
+            mask: properties.glow_mask_texture().and_then(load),
+            emissive: properties.emissive_maps(load),
+        }
     }
 
     /// The textures a material's [`Gloss`] reads besides its base texture, as
@@ -1887,7 +2123,8 @@ impl MaterialLoader {
         let bumps = material.four_way_bump;
         GlossMaps {
             detail: self.detail_mips(&properties, blocks),
-            glow_mask: load(properties.self_illum_mask.as_ref().filter(|_| material.self_illum_mask)),
+            glow_mask: load(properties.glow_mask_texture()),
+            emissive: properties.emissive_maps(|name| load(Some(name))),
             frames: self.animation_frames(&properties, blocks),
             second: load(properties.texture2.as_ref().filter(|_| properties.material().two_textures)),
             bump: load(properties.gloss.bump_map.as_ref().filter(|_| shines || bumps)),
@@ -2006,8 +2243,10 @@ impl MaterialLoader {
                 &properties.fourth_texture,
                 &properties.normal_map,
                 &properties.four_way.second_bump_map,
+                &properties.self_illum_mask,
             ];
-            files.extend(textures.into_iter().flatten().map(|name| format!("materials/{name}.vtf")));
+            let textures = textures.into_iter().chain(properties.emissive.textures());
+            files.extend(textures.flatten().map(|name| format!("materials/{name}.vtf")));
             if let Some(name) = &properties.rectangle_map {
                 files.push(format!("materials/{name}.rect"));
             }
@@ -2224,7 +2463,7 @@ impl MaterialLoader {
             .is_some_and(|name| self.filesystem.exists(&format!("materials/{name}.vtf")));
         MaterialInfo {
             translucent: !matches!(properties.alpha_mode(), AlphaMode::Opaque),
-            self_illum: properties.self_illum.unwrap_or(false),
+            self_illum: properties.self_illum == Some(true) || properties.emissive_blend().is_some(),
             envmap: properties.envmap.unwrap_or(false),
             water: properties.water,
             keywords: properties.keywords.unwrap_or_default(),
@@ -2571,6 +2810,133 @@ mod tests {
 
         let above = properties_of("LightmappedGeneric { \"$abovewater\" \"1\" }").material();
         assert_eq!(above.water.map(|water| water.tint), Some(DEFAULT_WATER_TINT));
+    }
+
+    #[test]
+    fn an_emissive_blend_takes_the_shaders_own_values() {
+        let blend = |text: &str| properties_of(text).material().emissive;
+        let textures = "$EmissiveBlendBaseTexture a $EmissiveBlendFlowTexture b $EmissiveBlendTexture c";
+        let full = blend(&format!(
+            "VertexLitGeneric {{ $EmissiveBlendEnabled 1 $EmissiveBlendStrength 0.5 $EmissiveBlendTint \"[8 8 4]\" \
+             $EmissiveBlendScrollVector \"[0 0.5]\" {textures} }}"
+        ))
+        .expect("an emissive blend");
+        assert_eq!(full.light(), [4.0, 4.0, 2.0]);
+        assert_eq!(full.offset(2.5), [0.0, 0.25]);
+        assert_eq!(full.offset(1002.5), [0.0, 0.25], "the clock starts over after 1000 seconds");
+        let bare = blend(&format!(
+            "VertexLitGeneric {{ $EmissiveBlendEnabled 1 $EmissiveBlendStrength 3 {textures} }}"
+        ))
+        .expect("an emissive blend");
+        assert_eq!((bare.light(), bare.scroll), ([1.0; 3], [0.11, 0.124]));
+        for (text, why) in [
+            ("VertexLitGeneric { $EmissiveBlendStrength 1", "not switched on"),
+            ("VertexLitGeneric { $EmissiveBlendEnabled 0 $EmissiveBlendStrength 1", "switched off"),
+            ("VertexLitGeneric { $EmissiveBlendEnabled 1", "no strength means none"),
+            ("UnlitGeneric { $EmissiveBlendEnabled 1 $EmissiveBlendStrength 1", "a shader without the pass"),
+        ] {
+            assert_eq!(blend(&format!("{text} {textures} }}")), None, "{why}");
+        }
+        let half = "VertexLitGeneric { $EmissiveBlendEnabled 1 $EmissiveBlendStrength 1 $EmissiveBlendBaseTexture a }";
+        assert_eq!(blend(half), None, "textures left out");
+    }
+
+    #[test]
+    fn proxies_drive_an_emissive_blend() {
+        let material = properties_of(
+            "VertexLitGeneric { $EmissiveBlendEnabled 1 $EmissiveBlendStrength 0 $EmissiveBlendBaseTexture a \
+             $EmissiveBlendFlowTexture b $EmissiveBlendTexture c Proxies { \
+             Sine { resultVar $EmissiveBlendStrength sinePeriod 4 sineMin 0 sineMax 1 } \
+             LinearRamp { rate 0.5 resultVar $EmissiveBlendScrollVector[1] } } }",
+        )
+        .material();
+        let (still, motion) = (material.emissive.expect("a strength proxies raise"), material.motion.expect("proxies"));
+        assert_eq!(still.strength, 0.0);
+        let at = |seconds: f64| still.driven_by(&motion.at(seconds));
+        assert!((at(1.0).strength - 1.0).abs() < 1e-6 && at(3.0).strength.abs() < 1e-6);
+        assert_eq!(at(2.0).scroll, [0.11, 1.0]);
+        let unknown = properties_of(
+            "VertexLitGeneric { $EmissiveBlendEnabled 1 $EmissiveBlendStrength 0 $EmissiveBlendBaseTexture a \
+             $EmissiveBlendFlowTexture b $EmissiveBlendTexture c Proxies { \
+             Health { resultVar $EmissiveBlendStrength } } }",
+        );
+        assert_eq!(unknown.material().emissive, None, "a proxy only the game can run");
+    }
+
+    #[test]
+    fn a_glow_is_read_where_the_shader_reads_it() {
+        let glow = |text: &str| {
+            let material = properties_of(text).material();
+            material.self_illum.map(|_| material.glow_mask)
+        };
+        assert_eq!(glow("VertexLitGeneric { $basetexture a }"), None);
+        assert_eq!(glow("VertexLitGeneric { $selfillum 1 }"), Some(GlowMask::BaseAlpha));
+        assert_eq!(glow("VertexLitGeneric { $selfillum 1 $selfillummask m }"), Some(GlowMask::Texture));
+        let bumped = "$selfillum 1 $selfillummask m $bumpmap n";
+        assert_eq!(glow(&format!("VertexLitGeneric {{ {bumped} }}")), Some(GlowMask::BaseAlpha));
+        assert_eq!(glow(&format!("VertexLitGeneric {{ {bumped} $phong 1 }}")), Some(GlowMask::Texture));
+        let citadel = "$selfillum_envmapmask_alpha 1 $envmapmask m";
+        assert_eq!(glow(&format!("VertexLitGeneric {{ {citadel} }}")), Some(GlowMask::EnvmapMaskAlpha));
+        assert_eq!(glow(&format!("VertexLitGeneric {{ {citadel} $bumpmap n }}")), None);
+    }
+
+    #[test]
+    fn a_glow_by_alpha_needs_a_texture_with_alpha() {
+        let root = std::env::temp_dir().join(format!("mallet-glow-alpha-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("materials")).unwrap();
+        let gameinfo = "GameInfo { FileSystem { SearchPaths { game \"|gameinfo_path|.\" } } }";
+        std::fs::write(root.join("gameinfo.txt"), gameinfo).unwrap();
+        let picture = [200, 180, 160, 128].repeat(16);
+        for (name, format) in [("clear", vtf::WriteFormat::Rgba8888), ("solid", vtf::WriteFormat::Rgb888)] {
+            std::fs::write(root.join(format!("materials/{name}.vtf")), vtf::encode(4, 4, &picture, format)).unwrap();
+            let glow = format!("VertexLitGeneric {{ $basetexture {name} $selfillum 1 }}");
+            std::fs::write(root.join(format!("materials/{name}.vmt")), glow).unwrap();
+            let masked = format!("VertexLitGeneric {{ $basetexture {name} $selfillum 1 $selfillummask clear }}");
+            std::fs::write(root.join(format!("materials/{name}_masked.vmt")), masked).unwrap();
+        }
+        let emissive = "patch { include materials/solid.vmt insert { $EmissiveBlendEnabled 1 $EmissiveBlendStrength 1 \
+                        $EmissiveBlendBaseTexture solid $EmissiveBlendFlowTexture clear $EmissiveBlendTexture clear } }";
+        std::fs::write(root.join("materials/patched.vmt"), emissive).unwrap();
+        let loader = Materials::new(GameFs::from_gameinfo(&root).unwrap()).loader();
+        let glows = ["clear", "solid", "clear_masked", "solid_masked"].map(|name| {
+            let (material, mips) = loader.load_mips(name, false);
+            assert!(mips.is_some(), "{name}");
+            assert_eq!(material.self_illum, loader.load(name).self_illum);
+            material.self_illum.is_some()
+        });
+        let patched = loader.load("patched").emissive;
+        let maps = loader.load_gloss_maps("patched", false).emissive;
+        let pictures = loader.load_glow("patched", 4).emissive;
+        let files = loader.files("patched");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(glows, [true, false, true, true]);
+        assert_eq!(patched.map(|blend| blend.light()), Some([1.0; 3]), "a patch adds the pass");
+        assert!(maps.is_some_and(|maps| maps.second.is_plain()) && pictures.is_some());
+        assert!(files.contains(&"materials/clear.vtf".to_owned()), "its textures are watched");
+    }
+
+    #[test]
+    fn stock_materials_glow_as_their_shaders_read_them() {
+        let Some(dir) = std::env::var_os("MALLET_GAME_DIR") else {
+            return;
+        };
+        let filesystem = GameFs::with_mounts(std::path::Path::new(&dir), &|_| false).unwrap();
+        let loader = Materials::new(filesystem).loader();
+        let glow = |name: &str| {
+            let material = loader.measure(name);
+            material.self_illum.map(|_| material.glow_mask)
+        };
+        assert_eq!(glow("models/props_combine/combine_intwallunit_sheet"), Some(GlowMask::BaseAlpha));
+        assert_eq!(glow("models/combine_soldier/combinesoldiersheet"), Some(GlowMask::Texture));
+        let wreck = "models/props_combine/combine_citadelwall_destroyed01a";
+        assert_eq!(glow(wreck), Some(GlowMask::EnvmapMaskAlpha));
+        assert!(loader.load_gloss_maps(wreck, true).glow_mask.is_some());
+        assert_eq!(glow("models/props_c17/oil_drum001a"), None);
+        let vortigaunt = loader.measure("models/vortigaunt/vortigaunt_blue");
+        assert_eq!(vortigaunt.emissive, None, "only the creature's own proxy lights it");
+        let white = loader.texture_file("vgui/white").expect("vgui/white");
+        let white = vtf::load_mips(|start, length| white.read(start, length), MAX_TEXTURE_SIDE, true).unwrap();
+        assert!(white.is_plain(), "a glow that scrolls over it stands still");
     }
 
     #[test]

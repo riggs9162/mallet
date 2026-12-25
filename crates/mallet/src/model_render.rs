@@ -3,7 +3,11 @@
 //! and a thumbnail needs nothing the 3D views own.
 
 use glam::{Vec2, Vec3};
-use mallet_content::{AlphaMode, MaterialLoader, Model, ModelDetails, ModelVariant, Texture};
+use mallet_content::{
+    AlphaMode, EmissiveMaps, GlowFresnel, GlowMask, Material, MaterialLoader, Model, ModelDetails, ModelVariant, Texture,
+};
+
+use crate::srgb::{from_linear, value_to_linear};
 
 /// The camera's vertical field of view, in degrees.
 const FIELD_OF_VIEW: f32 = 36.0;
@@ -67,6 +71,99 @@ pub struct MeshPaint {
     pub missing: bool,
     /// The mesh shows from behind too, as the material's `$nocull` says.
     pub two_sided: bool,
+    /// How the mesh glows by itself; `None` for one that does not.
+    pub glow: Option<Box<MeshGlow>>,
+}
+
+/// The light a mesh gives off, which the picture's light does not touch.
+#[derive(Debug, Clone, Default)]
+pub struct MeshGlow {
+    self_illum: Option<SelfIllum>,
+    emissive: Option<Emissive>,
+}
+
+/// Where and how a `$selfillum` mesh shows its own colour instead of the light on it.
+#[derive(Debug, Clone)]
+struct SelfIllum {
+    tint: [f32; 3],
+    mask: GlowMask,
+    /// The texture `mask` names.
+    picture: Option<Texture>,
+    fresnel: Option<GlowFresnel>,
+}
+
+/// The light an emissive blend adds, as it is when the game starts.
+#[derive(Debug, Clone)]
+struct Emissive {
+    maps: EmissiveMaps<Texture>,
+    light: [f32; 3],
+    offset: Vec2,
+}
+
+impl MeshGlow {
+    /// How a mesh with `material` glows, with the textures that takes loaded at most
+    /// `texture_side` pixels across.
+    fn load(loader: &MaterialLoader, name: &str, material: &Material, texture_side: u32) -> Option<Box<Self>> {
+        let glows = material.self_illum.filter(|_| !material.unlit);
+        if glows.is_none() && material.emissive.is_none() {
+            return None;
+        }
+        let pictures = loader.load_glow(name, texture_side);
+        let moved = material.motion.as_ref().map(|motion| motion.at(0.0)).unwrap_or_default();
+        let self_illum = glows
+            .filter(|_| material.glow_mask != GlowMask::EnvmapMaskAlpha || pictures.mask.is_some())
+            .map(|tint| SelfIllum {
+                tint: moved.glow.unwrap_or(tint),
+                mask: material.glow_mask,
+                picture: pictures.mask,
+                fresnel: material.self_illum_fresnel,
+            });
+        let emissive = material.emissive.zip(pictures.emissive).map(|(blend, maps)| {
+            let blend = blend.driven_by(&moved);
+            Emissive {
+                maps,
+                light: blend.light(),
+                offset: Vec2::from_array(blend.offset(moved.time.unwrap_or(0.0))),
+            }
+        });
+        Some(Box::new(Self { self_illum, emissive }))
+    }
+}
+
+impl SelfIllum {
+    /// A pixel that shows `own` in the picture's light as `lit`, once it glows, where
+    /// `alpha` is the base texture's and `facing` how squarely the camera sees it.
+    fn shown(&self, lit: [f32; 3], own: [f32; 3], alpha: f32, uv: Vec2, facing: f32) -> [f32; 3] {
+        let mask = || self.picture.as_ref().map_or([1.0; 4], |picture| sample(picture, uv));
+        let (amount, brightness) = match (self.fresnel, self.mask) {
+            (Some(fresnel), _) => {
+                let term = facing.clamp(0.0, 1.0).powf(fresnel.exponent) * fresnel.scale + fresnel.bias;
+                ([alpha * term.clamp(0.0, 1.0); 3], fresnel.brightness)
+            }
+            (None, GlowMask::BaseAlpha) => ([alpha; 3], 1.0),
+            (None, GlowMask::Texture) => {
+                let [red, green, blue, _] = mask();
+                ([red, green, blue], 1.0)
+            }
+            (None, GlowMask::EnvmapMaskAlpha) => ([8.0 * mask()[3]; 3], 1.0),
+        };
+        [0, 1, 2].map(|channel| {
+            let share = amount[channel];
+            let glow = value_to_linear(own[channel]) * self.tint[channel] * brightness;
+            let shown = value_to_linear(lit[channel]) * (1.0 - share).max(0.0) + glow * share;
+            from_linear(shown).min(1.0)
+        })
+    }
+}
+
+impl Emissive {
+    /// The light added at a texture coordinate, as an amount of light.
+    fn at(&self, uv: Vec2) -> [f32; 3] {
+        let base = sample(&self.maps.base, uv);
+        let flow = sample(&self.maps.flow, uv);
+        let second = sample(&self.maps.second, Vec2::new(flow[0], flow[1]) + self.offset);
+        [0, 1, 2].map(|channel| value_to_linear(base[channel]) * value_to_linear(second[channel]) * self.light[channel])
+    }
 }
 
 /// A model with everything drawing it needs.
@@ -115,6 +212,7 @@ impl LoadedModel {
             .map(|mesh| {
                 let material = loader.load_small(&mesh.material, texture_side);
                 MeshPaint {
+                    glow: MeshGlow::load(loader, &mesh.material, &material, texture_side),
                     material: mesh.material.clone(),
                     missing: material.texture.is_none(),
                     texture: material.texture,
@@ -317,17 +415,17 @@ impl Canvas {
                 // Texture coordinates run evenly over the surface, not over the picture.
                 let shares = [0, 1, 2].map(|index| weights[index] * nearness[index] / near);
                 let uv = corners[0].uv * shares[0] + corners[1].uv * shares[1] + corners[2].uv * shares[2];
-                let [red, green, blue, alpha] = match &paint.texture {
+                let [red, green, blue, texture_alpha] = match &paint.texture {
                     Some(texture) => sample(texture, uv),
                     None => [UNTEXTURED[0], UNTEXTURED[1], UNTEXTURED[2], 1.0],
                 };
                 let alpha = match paint.alpha {
                     AlphaMode::Opaque => 1.0,
-                    AlphaMode::Test(_) => alpha,
+                    AlphaMode::Test(_) => texture_alpha,
                     AlphaMode::Add {
                         texture_alpha: false, ..
                     } => opacity,
-                    AlphaMode::Blend(_) | AlphaMode::Add { .. } => alpha * opacity,
+                    AlphaMode::Blend(_) | AlphaMode::Add { .. } => texture_alpha * opacity,
                 };
                 if cutoff.is_some_and(|cutoff| alpha < cutoff) {
                     continue;
@@ -337,7 +435,13 @@ impl Canvas {
                         .normalize_or_zero();
                 let facing = normal.dot(-self.light) * 0.5 + 0.5;
                 let light = 0.28 + 0.86 * facing * facing;
-                let lit = [red * light, green * light, blue * light].map(|channel| channel.min(1.0));
+                let mut lit = [red * light, green * light, blue * light].map(|channel| channel.min(1.0));
+                let glow = paint.glow.as_deref();
+                if let Some(self_illum) = glow.and_then(|glow| glow.self_illum.as_ref()) {
+                    let seen = corners[0].view * shares[0] + corners[1].view * shares[1] + corners[2].view * shares[2];
+                    let facing = normal.dot(-seen.normalize_or_zero());
+                    lit = self_illum.shown(lit, [red, green, blue], texture_alpha, uv, facing);
+                }
                 if writes_depth {
                     self.color[slot] = [lit[0], lit[1], lit[2], 1.0];
                     self.depth[slot] = near;
@@ -354,6 +458,13 @@ impl Canvas {
                         lit[2] * alpha + under[2] * keep,
                         (cover + under[3] * (1.0 - cover)).min(1.0),
                     ];
+                }
+                if let Some(emissive) = glow.and_then(|glow| glow.emissive.as_ref()) {
+                    let [red, green, blue, cover] = &mut self.color[slot];
+                    for (channel, light) in [red, green, blue].into_iter().zip(emissive.at(uv)) {
+                        *channel = from_linear(value_to_linear(*channel) + light).min(1.0);
+                        *cover = cover.max(*channel);
+                    }
                 }
             }
         }
@@ -460,6 +571,7 @@ mod tests {
                 alpha: AlphaMode::Opaque,
                 missing: false,
                 two_sided,
+                glow: None,
             }],
             center: Vec3::ZERO,
             radius: 28.0,
@@ -490,6 +602,76 @@ mod tests {
             assert!(as_game == both, "from yaw {yaw} and pitch {pitch}");
             assert!(covered(&whole, yaw, pitch, true) > 500);
         }
+    }
+
+    /// A picture of one colour, for a texture.
+    fn plain(color: [u8; 4]) -> Texture {
+        std::sync::Arc::new(mallet_content::vtf::Image {
+            width: 1,
+            height: 1,
+            pixel_width: 1,
+            pixel_height: 1,
+            rgba: color.to_vec(),
+        })
+    }
+
+    /// The colour in the middle of a picture of a box's side facing +X, painted in one
+    /// colour with `glow`.
+    fn painted(color: [u8; 4], glow: MeshGlow) -> [u8; 4] {
+        let mut model = boxed(1..2, false);
+        model.paints[0].texture = Some(plain(color));
+        model.paints[0].glow = Some(Box::new(glow));
+        let front = Orbit {
+            yaw: 0.0,
+            pitch: 0.0,
+            distance: 1.0,
+        };
+        let picture = render(&model, front, 33, 33, 1, true);
+        picture.rgba.as_chunks::<4>().0[33 * 16 + 16]
+    }
+
+    #[test]
+    fn a_glowing_mesh_shows_its_own_colour_whatever_the_light() {
+        let glow = |mask: GlowMask, picture: Option<Texture>| MeshGlow {
+            self_illum: Some(SelfIllum {
+                tint: [1.0; 3],
+                mask,
+                picture,
+                fresnel: None,
+            }),
+            emissive: None,
+        };
+        let dark = painted([200, 100, 50, 255], MeshGlow::default());
+        assert!(dark[0] < 190, "the light leaves {dark:?} of it");
+        assert_eq!(painted([200, 100, 50, 255], glow(GlowMask::BaseAlpha, None)), [200, 100, 50, 255]);
+        assert_eq!(painted([200, 100, 50, 0], glow(GlowMask::BaseAlpha, None)), dark);
+        let by_red = painted([200, 100, 50, 0], glow(GlowMask::Texture, Some(plain([255, 0, 0, 255]))));
+        assert_eq!((by_red[0], by_red[1], by_red[2]), (200, dark[1], dark[2]), "each colour has its own share");
+        let by_alpha = |alpha: u8| painted([90, 60, 30, 0], glow(GlowMask::EnvmapMaskAlpha, Some(plain([0, 0, 0, alpha]))));
+        assert!(by_alpha(32)[0].abs_diff(90) <= 1, "an eighth is the full glow");
+        assert!(by_alpha(128)[0] > 150, "and half is brighter still");
+    }
+
+    #[test]
+    fn an_emissive_blend_adds_its_light() {
+        let glow = |second: [u8; 4], light: f32| MeshGlow {
+            self_illum: None,
+            emissive: Some(Emissive {
+                maps: EmissiveMaps {
+                    base: plain([0, 128, 255, 255]),
+                    flow: plain([255; 4]),
+                    second: plain(second),
+                },
+                light: [light; 3],
+                offset: Vec2::ZERO,
+            }),
+        };
+        let black = [0, 0, 0, 255];
+        assert_eq!(painted(black, glow([255; 4], 1.0)), [0, 128, 255, 255]);
+        assert_eq!(painted(black, glow([255, 0, 255, 255], 1.0)), [0, 0, 255, 255], "one texture times the other");
+        assert_eq!(painted(black, glow([255; 4], 0.0)), black);
+        let bright = painted(black, glow([255; 4], 8.0));
+        assert_eq!((bright[0], bright[1], bright[2]), (0, 255, 255), "a strong tint leaves black alone");
     }
 
     #[test]

@@ -12,6 +12,7 @@
 //! on the CPU.
 
 mod bounce;
+mod emissive;
 mod glow;
 mod lit;
 mod occlusion;
@@ -39,8 +40,8 @@ use eframe::wgpu::{self, util::DeviceExt};
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use mallet_content::vtf::{Encoding, Level, Mips};
 use mallet_content::{
-    AlphaMode, Detail, FourWayMix, GlowFresnel, Gloss, GlossMaps, Material, MaterialLoader, Materials, Motion,
-    ReflectionMask, SpriteLook, Surface, TextureTransform, Water,
+    AlphaMode, Detail, EmissiveBlend, FourWayMix, GlowFresnel, GlowMask, Gloss, GlossMaps, Material, MaterialLoader,
+    Materials, Motion, ReflectionMask, SpriteLook, Surface, TextureTransform, Water,
 };
 use mallet_vmf::displacement::Surface as DisplacementSurface;
 
@@ -377,6 +378,8 @@ struct GpuTexture {
     facts: MaterialFacts,
     /// The material's uniform buffer, rewritten when its texture light changes.
     material: wgpu::Buffer,
+    /// The light models with the material add on top of themselves.
+    emissive: Option<emissive::EmissiveGpu>,
 }
 
 /// The share of light a material bounces when neither it nor its texture says.
@@ -419,8 +422,10 @@ struct MaterialFacts {
     two_textures: bool,
     /// The pattern repeated over the texture.
     detail: Option<Detail>,
-    /// The glow shows where a mask texture is bright, not by the texture's alpha.
-    self_illum_mask: bool,
+    /// What says where the material glows.
+    glow_mask: GlowMask,
+    /// What models with the material add on top of themselves.
+    emissive: Option<EmissiveBlend>,
     /// Light wraps around the model the material is on.
     half_lambert: bool,
     /// Models show the faces with this material from behind too.
@@ -484,7 +489,8 @@ impl MaterialFacts {
             frame_rate: 0.0,
             two_textures: false,
             detail: None,
-            self_illum_mask: false,
+            glow_mask: GlowMask::BaseAlpha,
+            emissive: None,
             self_illum_fresnel: None,
             reflectivity: DEFAULT_REFLECTIVITY,
             half_lambert: false,
@@ -563,7 +569,11 @@ impl MaterialFacts {
             uniform[28..31].copy_from_slice(&detail.tint);
         }
         uniform[32..35].copy_from_slice(&self.self_illum.unwrap_or([1.0; 3]));
-        uniform[35] = f32::from(u8::from(self.self_illum_mask));
+        uniform[35] = match self.glow_mask {
+            GlowMask::BaseAlpha => 0.0,
+            GlowMask::Texture => 1.0,
+            GlowMask::EnvmapMaskAlpha => 2.0,
+        };
         uniform[36..39].copy_from_slice(&glow);
         uniform[40..44].copy_from_slice(&[
             phong.and_then(|phong| phong.exponent).unwrap_or(-1.0),
@@ -639,6 +649,7 @@ fn shown_layers(mut mix: FourWayMix, layers: &[Option<Mips>; 3]) -> FourWayMix {
 /// What every material's bind group is made with: its layout, the sampler, and the
 /// textures materials without a bump map or a gloss mask read instead.
 struct MaterialBinding<'a> {
+    emissive_layout: &'a wgpu::BindGroupLayout,
     layout: &'a wgpu::BindGroupLayout,
     four_way_layout: &'a wgpu::BindGroupLayout,
     sampler: &'a wgpu::Sampler,
@@ -772,6 +783,8 @@ enum Depth {
     /// Their shaders give colour already multiplied by opacity, and an alpha of 0 for
     /// added materials, so one blend serves both and the image stays opaque.
     Translucent,
+    /// Light added onto geometry already drawn at the same depth.
+    Added,
 }
 
 /// Faces in one vertex buffer, split into spatial chunks for culling, each drawn in runs
@@ -1290,6 +1303,11 @@ pub struct Renderer3D {
     translucent_pipeline: FacePipelines,
     model_pipeline: ModelPipelines,
     translucent_model_pipeline: ModelPipelines,
+    /// The pass that adds the light of [`EmissiveBlend`] materials to props.
+    emissive: emissive::EmissivePass,
+    /// Whether the view being drawn shows that light: all do but a lighting preview with
+    /// self-illumination turned off.
+    shows_emissive: bool,
     /// [`ViewFilter::one_sided_props`] of the view being drawn.
     one_sided_props: bool,
     sprite_pipelines: sprites::SpritePipelines,
@@ -1462,6 +1480,7 @@ impl Renderer3D {
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("render3d.wgsl"),
+                    include_str!("render3d/self_illum.wgsl"),
                     include_str!("render3d/four_way.wgsl"),
                     include_str!("render3d/face_grid.wgsl")
                 )
@@ -1618,7 +1637,9 @@ impl Renderer3D {
 
         let flat_bump = texture_view(device, queue, &flat(FLAT_BUMP, 1), false);
         let plain_mask = texture_view(device, queue, &flat(Color32::WHITE, 1), false);
+        let emissive = emissive::EmissivePass::new(device, &uniform_layout);
         let binding = MaterialBinding {
+            emissive_layout: &emissive.layout,
             layout: &texture_layout,
             four_way_layout: &four_way_layout,
             sampler: &sampler,
@@ -1647,6 +1668,8 @@ impl Renderer3D {
             translucent_pipeline,
             model_pipeline,
             translucent_model_pipeline,
+            emissive,
+            shows_emissive: true,
             one_sided_props: true,
             sprite_pipelines,
             sky,
@@ -1885,8 +1908,11 @@ impl Renderer3D {
         let now = self.started.elapsed().as_secs_f64();
         let mut animating = false;
         for texture in self.textures.values_mut().flatten() {
-            if let Some(motion) = &texture.facts.motion {
-                let moved = motion.at(now);
+            let moved = texture.facts.motion.as_ref().map(|motion| motion.at(now));
+            if let Some(emissive) = &mut texture.emissive {
+                animating |= emissive.run(&self.queue, moved.as_ref(), now);
+            }
+            if let Some(moved) = moved {
                 let mut driven = STILL;
                 if let Some(base) = moved.base {
                     driven[..4].copy_from_slice(&[base.matrix[0][0], base.matrix[0][1], base.matrix[1][0], base.matrix[1][1]]);
@@ -1998,6 +2024,7 @@ impl Renderer3D {
         self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let binding = MaterialBinding {
+            emissive_layout: &self.emissive.layout,
             layout: &self.texture_layout,
             four_way_layout: &self.four_way_layout,
             sampler: &self.sampler,
@@ -2078,6 +2105,13 @@ impl Renderer3D {
             self.sky.update(&self.device, &self.queue, scene, loader.as_ref());
         }
         let lit = style == CameraStyle::Lit;
+        self.shows_emissive = !lit || lighting.options.self_illum;
+        let tone = if lit {
+            let filmic = lighting.options.tonemap == crate::lighting::Tonemap::Filmic;
+            [lighting.options.exposure_scale() as f32, f32::from(u8::from(filmic))]
+        } else {
+            PLAIN_TONE
+        };
         let textured = style != CameraStyle::Wireframe;
         let shade = if style == CameraStyle::Shaded {
             f32::from(filter.shade.min(100)) / 100.0
@@ -2415,7 +2449,7 @@ impl Renderer3D {
         self.queue.write_buffer(
             &target.uniform_buffer,
             0,
-            bytemuck::cast_slice(&view_uniform(matrix, Some(camera.position.as_vec3()), shade, filter.grid)),
+            bytemuck::cast_slice(&view_uniform(matrix, Some(camera.position.as_vec3()), shade, filter.grid, tone)),
         );
         if textured {
             self.sky.prepare(&self.queue, scene, lit && lighting.options.glows);
@@ -2424,7 +2458,7 @@ impl Renderer3D {
             self.queue.write_buffer(
                 &target.skybox_uniform_buffer,
                 0,
-                bytemuck::cast_slice(&view_uniform(view.matrix, Some(view.eye), shade, FaceGrid::default())),
+                bytemuck::cast_slice(&view_uniform(view.matrix, Some(view.eye), shade, FaceGrid::default(), tone)),
             );
             let mut pass = begin_pass(&mut encoder, target, &look);
             pass.set_bind_group(0, &target.skybox_uniform_group, &[]);
@@ -2948,6 +2982,13 @@ impl Renderer3D {
                         set = None;
                         pass.set_bind_group(1, &texture.bind_group, &[]);
                         pass.draw_indexed(range.clone(), 0, *instance..instance + 1);
+                        if let Some(emissive) = self.emissive_of(texture) {
+                            let both_sides = self.shows_both_sides(texture);
+                            self.emissive.pipelines.set_for(pass, both_sides, &mut None);
+                            prop_set = None;
+                            pass.set_bind_group(1, &emissive.group, &[]);
+                            pass.draw_indexed(range.clone(), 0, *instance..instance + 1);
+                        }
                     }
                 }
             }
@@ -3233,6 +3274,12 @@ impl Renderer3D {
         !self.one_sided_props || texture.facts.two_sided
     }
 
+    /// The light props with `texture` add on top of themselves in the view being drawn,
+    /// when they give off any now.
+    fn emissive_of<'a>(&self, texture: &'a GpuTexture) -> Option<&'a emissive::EmissiveGpu> {
+        texture.emissive.as_ref().filter(|emissive| self.shows_emissive && emissive.shines)
+    }
+
     /// Whether faces of material `key` are left out of the 3D views: entity boxes while
     /// helpers are hidden, and tool, nodraw and sky faces while each of those is hidden.
     fn hides(&self, key: &str, filter: ViewFilter) -> bool {
@@ -3248,8 +3295,9 @@ impl Renderer3D {
     }
 
     /// Draws every visible prop's opaque meshes with `pipelines`: those of every model that
-    /// show one side, then those that show both. Their see-through ones are drawn later,
-    /// sorted with the see-through faces.
+    /// show one side, then those that show both, and then the light the few with an
+    /// emissive blend add on top. Their see-through ones are drawn later, sorted with the
+    /// see-through faces.
     fn draw_models<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -3260,6 +3308,7 @@ impl Renderer3D {
     ) {
         let mut set = None;
         let mut two_sided = Vec::new();
+        let mut glowing = Vec::new();
         pass.set_vertex_buffer(1, instances.slice(..));
         for (key, instance_range) in ranges {
             let Some(Some(model)) = self.gpu_models.get(key) else {
@@ -3271,6 +3320,9 @@ impl Renderer3D {
                 let texture = self.texture_for(material);
                 if texture.alpha.see_through() || hidden(material) {
                     continue;
+                }
+                if let Some(emissive) = self.emissive_of(texture) {
+                    glowing.push((model, emissive, self.shows_both_sides(texture), range, instance_range));
                 }
                 if self.shows_both_sides(texture) {
                     two_sided.push((model, texture, range, instance_range));
@@ -3287,6 +3339,14 @@ impl Renderer3D {
             pass.set_vertex_buffer(0, model.vertices.slice(..));
             pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.set_bind_group(1, &texture.bind_group, &[]);
+            pass.draw_indexed(range.clone(), 0, instance_range.clone());
+        }
+        let mut set = None;
+        for (model, emissive, both_sides, range, instance_range) in glowing {
+            self.emissive.pipelines.set_for(pass, both_sides, &mut set);
+            pass.set_vertex_buffer(0, model.vertices.slice(..));
+            pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_bind_group(1, &emissive.group, &[]);
             pass.draw_indexed(range.clone(), 0, instance_range.clone());
         }
     }
@@ -3441,7 +3501,7 @@ impl Renderer3D {
         self.queue.write_buffer(
             &target.uniform_buffer,
             0,
-            bytemuck::cast_slice(&view_uniform(matrix, None, 0.0, FaceGrid::default())),
+            bytemuck::cast_slice(&view_uniform(matrix, None, 0.0, FaceGrid::default(), PLAIN_TONE)),
         );
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("mallet 2d"),
@@ -3689,14 +3749,17 @@ impl Renderer3D {
                                     || material.two_textures
                                     || material.detail.is_some()
                                     || material.four_way_mix.is_some()
-                                    || material.self_illum_mask;
+                                    || material.emissive.is_some()
+                                    || material.glow_mask != GlowMask::BaseAlpha;
                                 if extra && mips.is_some() {
                                     gloss = loader.load_gloss_maps(key, blocks);
                                 }
                                 let facts = MaterialFacts {
                                     alpha: material.alpha,
                                     surface: material.surface,
-                                    self_illum: material.self_illum,
+                                    self_illum: material.self_illum.filter(|_| {
+                                        material.glow_mask != GlowMask::EnvmapMaskAlpha || gloss.glow_mask.is_some()
+                                    }),
                                     unlit: material.unlit,
                                     sprite: material.sprite,
                                     frames: mips.as_ref().map_or(1, |mips| mips.frames.max(1)),
@@ -3715,7 +3778,8 @@ impl Renderer3D {
                                     frame_rate: material.frame_rate,
                                     two_textures: material.two_textures,
                                     detail: material.detail,
-                                    self_illum_mask: material.self_illum_mask,
+                                    glow_mask: material.glow_mask,
+                                    emissive: material.emissive,
                                     half_lambert: material.half_lambert,
                                     two_sided: material.two_sided,
                                     blend_modulate: false,
@@ -5046,7 +5110,11 @@ fn upload(
             }))
             .collect()
     };
+    let emissive = facts.emissive.zip(gloss.emissive.as_ref()).map(|(blend, maps)| {
+        emissive::EmissiveGpu::new(device, queue, binding.emissive_layout, binding.sampler, blend, maps)
+    });
     GpuTexture {
+        emissive,
         bind_group,
         four_way,
         frames,
@@ -5263,13 +5331,23 @@ const BOX_SHADE: f32 = 0.8;
 
 /// Floats in the view uniform the textured shaders read: the matrix, the eye, then the
 /// shading and the grid on faces.
-const VIEW_UNIFORM_LEN: usize = 24;
+const VIEW_UNIFORM_LEN: usize = 28;
+/// The exposure and curve of a view that shows textures as they are: neither.
+const PLAIN_TONE: [f32; 2] = [1.0, 0.0];
 
 /// The view uniform: the matrix, then the camera's position with 1 in w when there is a
 /// camera, so water can work out how it is seen. Without one (the 2D views), w is 0.
 /// `shade` is how strongly faces darken as they point away from the light, from 0 for
 /// full brightness to 1, and `grid` is the grid drawn on brush faces.
-fn view_uniform(matrix: Mat4, eye: Option<Vec3>, shade: f32, grid: FaceGrid) -> [f32; VIEW_UNIFORM_LEN] {
+/// `tone` is the exposure and 1 for the filmic curve, which the light props add on top of
+/// themselves goes through as the lighting preview's own does.
+fn view_uniform(
+    matrix: Mat4,
+    eye: Option<Vec3>,
+    shade: f32,
+    grid: FaceGrid,
+    tone: [f32; 2],
+) -> [f32; VIEW_UNIFORM_LEN] {
     let mut data = [0.0; VIEW_UNIFORM_LEN];
     data[..16].copy_from_slice(&matrix.to_cols_array());
     if let Some(eye) = eye {
@@ -5278,6 +5356,7 @@ fn view_uniform(matrix: Mat4, eye: Option<Vec3>, shade: f32, grid: FaceGrid) -> 
     }
     data[20] = shade;
     data[21..24].copy_from_slice(&grid.spacings());
+    data[24..26].copy_from_slice(&tone);
     data
 }
 
@@ -5405,6 +5484,16 @@ const TRANSLUCENT_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
     clamp: 0.0,
 };
 
+/// Adds a colour to what is there, as `SHADER_BLEND_ONE` twice does.
+const ADDED_LIGHT: wgpu::BlendState = {
+    let sum = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    };
+    wgpu::BlendState { color: sum, alpha: sum }
+};
+
 /// The pipelines that draw map faces at one depth setting. Mixing four textures has its own,
 /// so that the shader of every other face carries none of it.
 struct FacePipelines {
@@ -5475,12 +5564,12 @@ fn pipeline(
 ) -> wgpu::RenderPipeline {
     let depth_stencil = match depth {
         Depth::None => None,
-        Depth::Test | Depth::Overdraw | Depth::Ignore | Depth::Translucent | Depth::Mask => Some(wgpu::DepthStencilState {
+        Depth::Test | Depth::Overdraw | Depth::Ignore | Depth::Translucent | Depth::Mask | Depth::Added => Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: matches!(depth, Depth::Test | Depth::Overdraw | Depth::Mask),
             depth_compare: match depth {
                 Depth::Test | Depth::Translucent | Depth::Mask => wgpu::CompareFunction::Less,
-                Depth::Overdraw => wgpu::CompareFunction::LessEqual,
+                Depth::Overdraw | Depth::Added => wgpu::CompareFunction::LessEqual,
                 _ => wgpu::CompareFunction::Always,
             },
             stencil: wgpu::StencilState::default(),
@@ -5513,11 +5602,15 @@ fn pipeline(
             entry_point: Some(fragment_entry),
             targets: &[Some(wgpu::ColorTargetState {
                 format: COLOR_FORMAT,
-                blend: (depth == Depth::Translucent).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: if depth == Depth::Mask {
-                    wgpu::ColorWrites::empty()
-                } else {
-                    wgpu::ColorWrites::ALL
+                blend: match depth {
+                    Depth::Translucent => Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    Depth::Added => Some(ADDED_LIGHT),
+                    _ => None,
+                },
+                write_mask: match depth {
+                    Depth::Mask => wgpu::ColorWrites::empty(),
+                    Depth::Added => wgpu::ColorWrites::COLOR,
+                    _ => wgpu::ColorWrites::ALL,
                 },
             })],
             compilation_options: Default::default(),
@@ -5552,8 +5645,8 @@ mod tests {
 
     #[test]
     fn the_view_uniform_carries_the_face_grid_after_the_shading() {
-        let data = view_uniform(Mat4::IDENTITY, None, 0.5, FaceGrid::new(8.0, 64, 1024));
-        assert_eq!(data[20..24], [0.5, 8.0, 64.0, 1024.0]);
+        let data = view_uniform(Mat4::IDENTITY, None, 0.5, FaceGrid::new(8.0, 64, 1024), [2.0, 1.0]);
+        assert_eq!(data[20..26], [0.5, 8.0, 64.0, 1024.0, 2.0, 1.0]);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::f64::consts::TAU;
 
 use mallet_kv::Block;
 
-use crate::material::{material_color, material_pair, TextureTransform};
+use crate::material::{material_color, material_pair, TextureTransform, DEFAULT_EMISSIVE_SCROLL};
 
 /// The most proxies of one material the editor runs.
 const MAX_STEPS: usize = 256;
@@ -190,6 +190,10 @@ pub struct Motion {
     alpha: Option<usize>,
     color: Option<usize>,
     glow: Option<usize>,
+    emissive_tint: Option<usize>,
+    emissive_strength: Option<usize>,
+    emissive_scroll: Option<usize>,
+    time: Option<usize>,
 }
 
 /// What a material's proxies have made of it at one moment. `None` for what no proxy
@@ -206,6 +210,21 @@ pub struct Moved {
     pub color: Option<[f32; 3]>,
     /// `$selfillumtint`.
     pub glow: Option<[f32; 3]>,
+    /// `$emissiveblendtint`, as an amount of light.
+    pub emissive_tint: Option<[f32; 3]>,
+    /// `$emissiveblendstrength`, from 0 to 1.
+    pub emissive_strength: Option<f32>,
+    /// `$emissiveblendscrollvector`.
+    pub emissive_scroll: Option<[f32; 2]>,
+    /// `$time`, which the shader's scroll goes by in place of the clock when it is above 0.
+    pub time: Option<f64>,
+}
+
+impl Moved {
+    /// Whether a proxy drives a value of the material's emissive blend.
+    pub fn drives_emissive(&self) -> bool {
+        self.emissive_tint.is_some() || self.emissive_strength.is_some() || self.emissive_scroll.is_some()
+    }
 }
 
 /// Collects the variables proxies name, giving each a slot and the value the VMT starts
@@ -228,7 +247,11 @@ impl Variables<'_> {
             return *slot;
         }
         let value = self.block.get(&key).and_then(initial_value).unwrap_or(match key.as_str() {
-            "$color" | "$color2" | "$selfillumtint" => Value::Vector([1.0; 3]),
+            "$color" | "$color2" | "$selfillumtint" | "$emissiveblendtint" => Value::Vector([1.0; 3]),
+            "$emissiveblendscrollvector" => {
+                let [x, y] = DEFAULT_EMISSIVE_SCROLL.map(f64::from);
+                Value::Vector([x, y, 0.0])
+            }
             "$alpha" => Value::Number(1.0),
             name if name.ends_with("transform") => Value::Matrix(Placement::IDENTITY),
             _ => Value::Number(0.0),
@@ -355,10 +378,23 @@ impl Motion {
             alpha: variables.driven("$alpha"),
             color: variables.driven("$color"),
             glow: variables.driven("$selfillumtint"),
+            emissive_tint: variables.driven("$emissiveblendtint"),
+            emissive_strength: variables.driven("$emissiveblendstrength"),
+            emissive_scroll: variables.driven("$emissiveblendscrollvector"),
+            time: variables.driven("$time"),
             steps,
             variables: variables.values,
         };
-        let shows = [motion.base, motion.second, motion.alpha, motion.color, motion.glow];
+        let shows = [
+            motion.base,
+            motion.second,
+            motion.alpha,
+            motion.color,
+            motion.glow,
+            motion.emissive_tint,
+            motion.emissive_strength,
+            motion.emissive_scroll,
+        ];
         shows.iter().any(Option::is_some).then_some(motion)
     }
 
@@ -370,6 +406,12 @@ impl Motion {
     /// Whether a proxy drives `$color`.
     pub fn colors(&self) -> bool {
         self.color.is_some()
+    }
+
+    /// Whether a proxy drives `$emissiveblendstrength`, so a glow that starts dark can
+    /// light up.
+    pub fn drives_emissive_strength(&self) -> bool {
+        self.emissive_strength.is_some()
     }
 
     /// Runs the proxies as they stand `seconds` after the game started.
@@ -389,6 +431,14 @@ impl Motion {
             alpha: self.alpha.map(|slot| number_of(values[slot], None).clamp(0.0, 1.0) as f32),
             color: vector(self.color).map(|color| color.map(|channel| channel.powf(SCREEN_GAMMA) as f32)),
             glow: vector(self.glow).map(|glow| glow.map(|channel| channel as f32)),
+            emissive_tint: vector(self.emissive_tint).map(|tint| tint.map(|channel| channel as f32)),
+            emissive_strength: self
+                .emissive_strength
+                .map(|slot| number_of(values[slot], None).clamp(0.0, 1.0) as f32),
+            emissive_scroll: self
+                .emissive_scroll
+                .map(|slot| pair_of(values[slot]).map(|rate| rate as f32)),
+            time: self.time.map(|slot| number_of(values[slot], None)),
         }
     }
 }

@@ -31,7 +31,7 @@ struct Material {
     detail: vec4<f32>,
     // rgb: $detailtint.
     detail_tint: vec4<f32>,
-    // rgb: $selfillumtint; w: 1 when $selfillummask says where the material glows.
+    // How the material glows, as self_illum.wgsl reads it.
     self_illum: vec4<f32>,
     emissive: vec4<f32>,
     // x: $phongexponent, below 0 to read it from the gloss mask's red; y: $phongboost;
@@ -47,8 +47,7 @@ struct Material {
     // x: $envmapcontrast; y: $envmapsaturation; z: $fresnelreflection, the share of a
     // brush's reflection that shows straight on.
     reflection_look: vec4<f32>,
-    // $selfillumfresnelminmaxexp as the engine packs it: x scale, y bias, z exponent,
-    // w brightness.
+    // $selfillumfresnelminmaxexp, as self_illum.wgsl reads it.
     glow: vec4<f32>,
     // $basetexturetransform on models, whose texture coordinates come without it, laid out
     // as base_matrix and offsets.xy are. Those of faces have it worked in.
@@ -142,7 +141,6 @@ const NO_FACE: u32 = 0xffffffffu;
 // props while nobody has looked.
 const NO_SIGHT: u32 = 0xffffffffu;
 
-const FLAG_SELF_ILLUM: u32 = 1u;
 const FLAG_UNLIT: u32 = 4u;
 const FLAG_EMISSIVE: u32 = 8u;
 const FLAG_PHONG: u32 = 16u;
@@ -153,7 +151,6 @@ const FLAG_BASE_ALPHA_MASK: u32 = 256u;
 const FLAG_INVERT_MASK: u32 = 512u;
 const FLAG_BUMPED: u32 = 1024u;
 const FLAG_TWO_TEXTURES: u32 = 2048u;
-const FLAG_GLOW_FRESNEL: u32 = 4096u;
 const FLAG_BLEND_MODULATE: u32 = 8192u;
 const FLAG_HALF_LAMBERT: u32 = 16384u;
 const FLAG_FOUR_WAY_BUMPED: u32 = 32768u;
@@ -184,7 +181,8 @@ const SURROUNDINGS: f32 = 0.4;
 fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dot(matrix.xy, uv), dot(matrix.zw, uv)) + offset;
 }
-// $selfillummask, $blendmodulatetexture, or the third texture of a four-texture mix.
+// What says where a $selfillum material glows, $blendmodulatetexture, or the third texture
+// of a four-texture mix.
 @group(1) @binding(6) var glow_mask_texture: texture_2d<f32>;
 @group(2) @binding(0) var<uniform> frame: Frame;
 @group(2) @binding(1) var<storage, read> lights: array<Light>;
@@ -791,18 +789,6 @@ fn blend_edge(share: f32, modulate: vec4<f32>) -> f32 {
     return max(smoothstep(low, high, share), 0.00001);
 }
 
-// How much of a $selfillum material's own colour shows instead of the light on it, for
-// each colour: by the texture's alpha, by $selfillummask, or on models with
-// $selfillumfresnel by the alpha and the angle `facing` the surface is seen at. With
-// the Fresnel term w is the brightness the glow is multiplied by.
-fn glow_amount(base_alpha: f32, mask: vec3<f32>, facing: f32) -> vec4<f32> {
-    if ((u32(material.alpha.z) & FLAG_GLOW_FRESNEL) != 0u) {
-        let term = pow(clamp(facing, 0.0, 1.0), material.glow.z) * material.glow.x + material.glow.y;
-        return vec4<f32>(vec3<f32>(base_alpha * clamp(term, 0.0, 1.0)), material.glow.w);
-    }
-    return vec4<f32>(select(vec3<f32>(base_alpha), mask, material.self_illum.w > 0.5), 1.0);
-}
-
 // The light baked into a face's luxels at a point on it, filtered between the four
 // nearest luxels as the engine filters lightmaps; w is 0 when the face shows none.
 fn baked(face: u32, world: vec3<f32>) -> vec4<f32> {
@@ -868,12 +854,7 @@ fn fogged(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 }
 
 fn tonemap(color: vec3<f32>) -> vec3<f32> {
-    let exposed = max(color * frame.eye.w, vec3<f32>(0.0));
-    if ((frame.options.x & 1u) != 0u) {
-        let curve = (exposed * (2.51 * exposed + 0.03)) / (exposed * (2.43 * exposed + 0.59) + 0.14);
-        return clamp(curve, vec3<f32>(0.0), vec3<f32>(1.0));
-    }
-    return clamp(exposed, vec3<f32>(0.0), vec3<f32>(1.0));
+    return toned(max(color * frame.eye.w, vec3<f32>(0.0)), (frame.options.x & 1u) != 0u);
 }
 
 @fragment
@@ -904,7 +885,7 @@ fn fs_lit_four_way(input: LitOut, @builtin(front_facing) front: bool) -> @locati
 // The colour of a face or a prop that shows `picture`, with the light on it.
 fn lit_color(input: LitOut, front: bool, picture: Picture) -> vec4<f32> {
     let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
-    let glow_mask = textureSample(glow_mask_texture, face_sampler, input.uv).rgb;
+    let glow_mask = textureSample(glow_mask_texture, face_sampler, input.uv);
     let texel = detailed(picture.color, pattern, picture.detail);
     let bump_texel = textureSample(bump_texture, face_sampler, input.uv);
     let gloss_texel = textureSample(gloss_texture, face_sampler, input.uv);
@@ -953,7 +934,7 @@ fn lit_color(input: LitOut, front: bool, picture: Picture) -> vec4<f32> {
         color = base * (lit.diffuse + lightmap.rgb + bounced);
         if ((flags & FLAG_SELF_ILLUM) != 0u && (frame.options.x & 2u) != 0u) {
             let glow = glow_amount(texel.a, glow_mask, glow_facing);
-            color = mix(color, base * material.self_illum.rgb * glow.w, glow.rgb);
+            color = glowing(color, base * material.self_illum.rgb * glow.w, glow.rgb);
         }
         color = color + detail_glow(pattern, picture.detail);
         if ((flags & FLAG_EMISSIVE) != 0u && (frame.options.x & 4u) != 0u) {
@@ -975,7 +956,7 @@ fn lit_color(input: LitOut, front: bool, picture: Picture) -> vec4<f32> {
     }
     var alpha = input.alpha;
     if ((flags & FLAG_BLEND_MODULATE) != 0u) {
-        alpha.y = blend_edge(alpha.y, vec4<f32>(glow_mask, 1.0));
+        alpha.y = blend_edge(alpha.y, glow_mask);
     }
     let shown = premultiplied(color, texel.a, alpha);
     return select(shown, shown * material.pulse.w, alpha.y != 0.0);

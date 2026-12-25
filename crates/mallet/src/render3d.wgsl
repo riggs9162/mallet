@@ -9,6 +9,8 @@ struct Uniforms {
     // units between its lines (0 for no grid), between highlighted lines and between major
     // lines.
     shade: vec4<f32>,
+    // Only the emissive pass reads what follows, as emissive.wgsl lists it.
+    tone: vec4<f32>,
 };
 
 // How bright a surface facing `normal` is drawn: those facing up are brightest, as in
@@ -42,8 +44,11 @@ struct Material {
     detail: vec4<f32>,
     // rgb: $detailtint.
     detail_tint: vec4<f32>,
+    // How the material glows, as self_illum.wgsl reads it.
+    self_illum: vec4<f32>,
     // What only the lighting preview reads, as lit.wgsl lists it.
-    lit: array<vec4<f32>, 8>,
+    lit: array<vec4<f32>, 6>,
+    glow: vec4<f32>,
     // $basetexturetransform on models, whose texture coordinates come without it, laid out
     // as base_matrix and offsets.xy are. Those of faces have it worked in.
     model_matrix: vec4<f32>,
@@ -55,6 +60,8 @@ struct Material {
 // alpha.z of a material holds its flags; this one says its texture is multiplied by a
 // second one ($texture2 of UnlitTwoTexture).
 const FLAG_TWO_TEXTURES: u32 = 2048u;
+// The material ignores light, so it has no glow of its own either.
+const FLAG_UNLIT: u32 = 4u;
 // The material is a blend's second texture with a $blendmodulatetexture.
 const FLAG_BLEND_MODULATE: u32 = 8192u;
 
@@ -62,7 +69,8 @@ const FLAG_BLEND_MODULATE: u32 = 8192u;
 // $texture2 of UnlitTwoTexture, or the second texture of a four-texture mix.
 @group(1) @binding(4) var second_texture: texture_2d<f32>;
 @group(1) @binding(5) var detail_texture: texture_2d<f32>;
-// $blendmodulatetexture, or the third texture of a four-texture mix.
+// $blendmodulatetexture, the third texture of a four-texture mix, or what says where a
+// $selfillum material glows.
 @group(1) @binding(6) var modulate_texture: texture_2d<f32>;
 
 // How much of a blend's second texture shows where a displacement's blend is `share`,
@@ -129,7 +137,7 @@ struct FaceIn {
 };
 
 struct FaceOut {
-    @builtin(position) clip: vec4<f32>,
+    @invariant @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) highlight: f32,
@@ -247,6 +255,14 @@ fn face_color(input: FaceOut, picture: Picture) -> vec4<f32> {
     var rgb = base.rgb;
     if (input.water.w > 0.0) {
         rgb = water_shade(input.color.rgb, input.world, input.normal, input.water);
+    }
+    // Where a model glows, the shading leaves its colour alone.
+    let flags = u32(material.alpha.z);
+    if (input.water.w < 0.0 && (flags & (FLAG_SELF_ILLUM | FLAG_UNLIT)) == FLAG_SELF_ILLUM) {
+        let facing = dot(normalize(input.normal), normalize(uniforms.eye.xyz - input.world));
+        let glow = glow_amount(texel.a, modulate, facing);
+        let own = rgb / facing_shade(input.normal, 0.0) * material.self_illum.rgb * glow.w;
+        rgb = glowing(rgb, own, glow.rgb);
     }
     rgb = mix(rgb, vec3<f32>(1.0, 0.0, 0.0), input.highlight);
     // Brush faces get the grid. Models have a negative w here, and the boxes of point

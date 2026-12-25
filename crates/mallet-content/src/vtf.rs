@@ -111,9 +111,32 @@ impl Mips {
     pub fn bytes(&self) -> usize {
         self.levels.iter().map(|level| level.data.len()).sum()
     }
+
+    /// Whether the whole picture is one colour, as `vgui/white` is.
+    pub fn is_plain(&self) -> bool {
+        let unit = match self.encoding {
+            Encoding::Rgba => 4,
+            Encoding::Bc1 => 8,
+            Encoding::Bc2 | Encoding::Bc3 => 16,
+        };
+        let one_color = |block: &[u8]| {
+            let [a, b, c, d, row, rest @ ..] = &block[unit - 8..] else {
+                return false;
+            };
+            [a, b] == [c, d] || (matches!(row, 0x00 | 0x55 | 0xAA | 0xFF) && rest.iter().all(|other| other == row))
+        };
+        self.levels.first().is_some_and(|level| {
+            let mut units = level.data.chunks_exact(unit);
+            units.next().is_some_and(|first| {
+                (self.encoding == Encoding::Rgba || one_color(first)) && units.all(|other| other == first)
+            })
+        })
+    }
 }
 
 const FLAG_ENVMAP: u32 = 0x4000;
+/// The flags that say a picture's alpha means something, one bit deep or eight.
+const FLAGS_ALPHA: u32 = 0x1000 | 0x2000;
 const RESOURCE_HIGH_RES_IMAGE: [u8; 3] = [0x30, 0, 0];
 /// Bytes read from the start of a VTF to find out where its picture lies. The longest
 /// header, with every resource a 7.5 file may list, is shorter.
@@ -219,6 +242,8 @@ struct Header {
     /// The share of light the picture reflects in each colour, its pixels' average, as
     /// VRAD reads it to bounce light.
     reflectivity: [f32; 3],
+    /// The file says that its alpha means something.
+    alpha: bool,
 }
 
 impl Header {
@@ -292,6 +317,7 @@ impl Header {
             frames,
             start,
             reflectivity,
+            alpha: flags & FLAGS_ALPHA != 0,
         })
     }
 
@@ -384,6 +410,13 @@ pub fn size(read: impl Fn(u64, u64) -> Option<Vec<u8>>) -> Result<[u32; 2], Stri
 /// `read` gives part of the file, as for [`load`].
 pub fn reflectivity(read: impl Fn(u64, u64) -> Option<Vec<u8>>) -> Result<[f32; 3], String> {
     Ok(Header::read(&read)?.reflectivity)
+}
+
+/// Whether a VTF says that it has an alpha channel, which is what the engine goes by
+/// before it reads anything out of a texture's alpha. `read` gives part of the file, as
+/// for [`load`].
+pub fn has_alpha(read: impl Fn(u64, u64) -> Option<Vec<u8>>) -> Result<bool, String> {
+    Ok(Header::read(&read)?.alpha)
 }
 
 /// Decodes the largest size of a VTF's picture whose sides are at most `max_side` pixels.
