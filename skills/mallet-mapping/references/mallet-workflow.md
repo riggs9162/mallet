@@ -181,10 +181,18 @@ final bounce, which the preview approximates.
 
 ## Compiling and reading the result
 
-- `compile_map` with a `preset` and `wait_seconds`; `compile_status` for progress, warnings
-  and errors with the brush or position each names.
+- `compile_map` with a `preset` and `wait_seconds`. It returns an `id`. While another compile
+  runs, the map is queued instead of failing: `state` is "waiting" and `place` gives its
+  position. `wait_seconds` waits for that compile.
+- `compile_status` for progress, warnings and errors with the brush or position each names.
+  Pass the `id` to read that compile; without one it reads the running or latest compile. It
+  also lists `queue` and `finished`.
+- `cancel_compile` stops the running compile. With an `id` it takes that compile out of the
+  queue or stops it; with `all` true it stops the running compile and empties the queue. The
+  queue is shared with the user, so pass your own `id` and do not cancel compiles you did
+  not start.
 - `check_for_leaks` runs VBSP alone on the map as it is, saved or not, in seconds; read
-  `compile_status` until it ends. Use it after every sealing change instead of a full compile.
+  `compile_status` with the id it names until it ends. Use it after every sealing change instead of a full compile.
 - On a leak: `load_pointfile` draws the leak line, points the camera at the hole and reports
   the entity that leaks, the hole's position (an estimate), the world brushes around it and
   anything in it that does not seal (detail, brush entities, displacements, tool brushes).
@@ -193,8 +201,9 @@ final bounce, which the preview approximates.
   an entities-only preset (`vbsp -onlyents`) for I/O changes, a full preset, and a final
   preset with content packing (a `pack` step, after `vrad`), cubemaps and repacking.
   Create missing ones with `set_compile_preset`.
-- Presets that end in a `run_game` step launch the game. Ask before running one, or use a
-  preset without that step.
+- Presets that end in a `run_game` step launch the game when that compile ends, so leave it
+  off for all but the last compile in a queue. Ask before running one, or use a preset
+  without that step.
 
 ## Working beside the user
 
