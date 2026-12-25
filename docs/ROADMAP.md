@@ -66,6 +66,7 @@ The tools a mapper reaches for every few minutes.
 - [x] Merge brushes that form a convex shape (Ctrl+Shift+M), with a convex hull fallback when they do not. H++
 - [ ] Polygon tool: draw a convex brush point by point in a 2D view. H++
 - [x] Primitives for the Block tool: block, wedge, cylinder, spike, sphere and arch, with the Arch Properties dialog. Hammer
+- [x] Block tool in the 3D view: drag on a brush face, or on the ground where there is none, to draw the box there, and drag the handles on it to resize it. Mallet
 - [ ] Torus primitive with its properties dialog. Hammer
 - [ ] Center Origins. Hammer
 - [ ] Move objects to the nearest floor or ceiling, optionally aligned to the surface normal. H++

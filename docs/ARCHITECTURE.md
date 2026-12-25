@@ -151,6 +151,19 @@ angle around the gizmo's centre on screen, and stretching along an axis holds th
 opposite face of the selection still. The result goes through the same commands as the
 2D handles. In move and scale modes the gizmo also carries `BoxHandle`s: one on the middle of each of the six faces of the selection's bounds and one on each of the eight corners. A face handle follows the mouse ray along its axis, and a corner follows it on the plane across the two axes that face the view, which is the plane perpendicular to the world axis the camera looks along most. `BoxHandle::resize` snaps the way the 2D `Handle::resize` does, the drag previews through `Remap::boxes`, and it ends in `Editor::resize_selection`, the same command the 2D handles use.
 
+`app/block_tool.rs` runs the Block tool in the 3D views. A press picks a `WorkPlane`: the
+plane across the world axis that the normal of the brush face under it points most along
+(`Scene::surface_where`, so faces placed by instances count), at the face's own height when
+the face is square to that axis and at the nearest grid line when it slopes, or the level
+plane through the origin when the ray hits no face. The plane stays fixed for the drag.
+Each frame the mouse ray meets it, the two in-plane coordinates snap to `Editor::snap_step`,
+and the pending box (`Overlay::block`) spans the two corners and reaches
+`Editor::block_reach` out of the plane on the side the face points: the size of the
+selection, or of the last block, along that axis. The pending box carries the same
+`BoxHandle`s as the selection's box, whatever the gizmo setting, dragged through `BoxDrag`.
+A drag ends itself once the editor's pending box is no longer the one it showed last,
+which is how Escape and a change of tool cancel it.
+
 Moves are not previewed but applied as they are dragged. Every move drag, from the gizmo or
 from the selection's body in a 2D view, goes through one `TranslationPlane`
 (`translation_plane.rs`): a plane fixed when the drag
