@@ -886,7 +886,10 @@ toggles, as do editor helpers. Lights that start dark are
 left off, and flickering or pulsing appearances can play. Shadows come from the sun,
 from sky light and from the lights nearest and brightest around the camera, and many
 more lights past those get small shadow maps, drawn a few each frame; only lights past
-those shine through walls. Props add up only the lights that reach them: rays find, in
+those shine through walls. An edit draws only the shadow maps again that look at what
+changed, a few each frame, and of the sun's and the sky's only the part that looks at
+it; the others stay as they are, and a map that waits its turn keeps its old shadows
+until then, so editing in the preview stays smooth. Props add up only the lights that reach them: rays find, in
 the background, which lights walls hide from the props in each part of the map, and those
 are left out. That keeps the preview quick on a street with dozens of lamps and stops
 lights without shadow maps shining through walls onto props; Mallet Options > Lighting
@@ -904,8 +907,9 @@ patches it sees; every surface reflects the share of light its material's
 `$reflectivity` or its texture's reflectivity gives, so a lit orange floor throws warm
 light onto the walls and ceiling around it. The bounces are worked out on worker
 threads, a few seconds on a big map and ten or more on a city full of detailed buildings,
-and again whenever the map or its lights change; the bounced light shown stays until the
-new one is ready, and the editor keeps running meanwhile. On maps with a very large number
+and again whenever the map or its lights change, once edits pause; the bounced light shown
+stays until the new one is ready, with only the edited faces taking theirs the way props
+do meanwhile, and the editor keeps running. On maps with a very large number
 of faces the smallest ones take their bounced light the way props do. Props and displacements take
 bounced light from a grid of ambient cubes, as the game lights props from VRAD's
 ambient cubes. With Bounced light off, a "fake bounce" adds a little light around each
@@ -915,8 +919,13 @@ Brush faces are lit per luxel by default, the way the game's lightmaps light the
 for every luxel of the face's lightmap scale, so a face at scale 16 gets one light value
 every 16 units, blended between neighbours as the engine blends them. Every light casts
 shadows into the luxels, which are baked in the background a batch of lights at a time
-and kept while the camera moves; after an edit, faces are lit per pixel until the new
-bake is ready, which takes a few seconds on a big map. Projected textures, lights being
+and kept while the camera moves. After an edit the last bake stays on show while the new
+one is baked a few lights each frame, which takes a few seconds on a big map: only the
+faces that were edited are lit per pixel until it is ready, and shadows on the faces
+around them follow when it is. To see new shadows at once instead, turn off Mallet
+Options > Lighting preview > Keep baked light while editing: every face is then lit per
+pixel from the edit until the bake is done, which looks different for those seconds and
+makes the frames after an edit slower. Projected textures, lights being
 dragged and, while appearances play, flickering lights stay live, and props are always
 lit per pixel. Set Detail to Every pixel to light faces live and sharper instead. Turn
 Filter luxels off to see every luxel as a square, as `mat_filterlightmaps 0` shows them
@@ -1509,8 +1518,8 @@ by action or by key.
   faces are lit per luxel or every pixel, and whether luxels are filtered; exposure, tone mapping, fill light, bounced
   light, fake bounce,
   fog, glows and light helpers; and how far lights
-  reach, how many may light one spot and whether props skip the lights that walls hide
-  from them.
+  reach, how many may light one spot, whether props skip the lights that walls hide
+  from them and whether faces keep their baked light while you edit.
 - **Sound preview**: the preview's volume, whether soundscapes and ambient generics play,
   whether walls make sounds quieter, whether it falls silent while another window is
   active, and whether the 3D view names the soundscape.

@@ -2172,7 +2172,7 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   keeps that to the lights that reach it. When the lights, the props or what blocks
   light have changed and then stayed as they are for `SIGHT_DELAY`, a worker thread
   (`Sight::find`) puts the opaque and sky faces of the shadow casters
-  (`Casters::blockers`) in a bounding volume tree, cuts each cell that holds props and
+  (`CasterCell::blockers`, a list for each cell of them) in a bounding volume tree, cuts each cell that holds props and
   lights into parts no longer than `PART` units (`SightGrid`), puts points in and
   around each prop's box in each part, and sends a ray from every light the cell lists
   to those points (`Tracer::blocked`). `cells_with_sight` gives each such cell a table
@@ -2196,12 +2196,40 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   the sky, weighted by how much the surface faces them), and cube maps or single spot maps
   for the lights nearest and brightest around the camera, kept while they stay chosen.
   Many more lights past those get small shadow maps, tiles of a 16-bit depth atlas drawn
-  at most 96 a frame; a light uses them once all its tiles are drawn. Every layer and tile remembers what it was drawn from,
-  so only changed ones are drawn again.
-- Shadow maps draw from their own caster buffers, rebuilt from the cached faces when the
-  geometry or textures change: opaque faces as bare positions in 512-unit chunks, one
-  draw a chunk, alpha-tested faces with their textures, and props sorted by model so
-  neighbours draw instanced. Tool faces, translucent faces and editor models let light
+  at most 96 a frame; a light uses them once all its tiles are drawn. Every layer and tile remembers what it was drawn from
+  (its light, the textures' version, the props' models), so only changed ones are drawn again.
+- An edit draws again only the shadow maps that look at it. `CasterChanges` lists the
+  boxes of the meshes each edit changed, as they are and where they were
+  (`places_left`: a prop has no faces of its own, so the scene notes where every
+  changed mesh was in `Retexture::places`, apart from `previous`, which the face cache
+  rebuilds by), and every layer and tile remembers the count of edits it was drawn at.
+  A cube or spot map is drawn again when one of the newer boxes is in its view
+  (`seen_through`). The sun's and the sky light's maps look along one direction, so a
+  box covers the same pixels wherever it is along it: they redraw only the rectangle
+  the boxes cover (`region`), with a scissor, a clear of that rectangle and culling
+  planes cropped to it (`region_crop`), or the whole map when that is half of it or
+  more (`part_of_map`). A map that was drawn before stays in use while it waits its
+  turn: a frame redraws cube and spot layers for `REDRAW_TIME`, `REDRAW_TILES` atlas
+  tiles and `REDRAW_FLAT` sun and sky maps, so an edit never draws every shadow map at
+  once, as it used to, nor leaves lights without shadows while their maps are redrawn.
+  An edit of many meshes, such as moving an instance, is noted as the one box around
+  them all. When the list no longer reaches back to a map's count (`reaches`), or the
+  scene does not say what changed, as after another map tab came to the front, the map
+  counts as never drawn: it is drawn again whole and at once, and a small one's light
+  waits for it. With the casters and the bake below, the frame after moving a brush on
+  a city map went from 305 to 54 ms of processor time, after moving a prop from 323 to
+  47 and after moving an instance of 2000 meshes from 430 to 223, old against new in
+  turns on a busy computer. The frames that follow, while the light settles, took 53 ms
+  after a prop and 66 after a brush, and take about 13 and 25.
+- Shadow maps draw from their own caster buffers, kept for each cell of the cached faces
+  (`CasterCell`): an edit makes only the cells again that the face cache rebuilt
+  (`StaticFaces::rebuilt`, stamped by `Renderer3D::next_face_stamp`), and all of them
+  only when the textures or the 3D skybox change or the face cache was built anew.
+  Opaque faces are bare positions in 512-unit chunks, one draw a chunk, alpha-tested
+  faces keep their textures, and props are sorted by model so neighbours draw
+  instanced; the props' buffer is made again only when a prop changed. A cell also
+  holds what bounced light and the sight search read from its faces, so neither walks
+  every face of the map after an edit. Tool faces, translucent faces and editor models let light
   through. Sky faces stop every light but the sun and sky light, as in VRAD. The sun and
   sky light come in through the side of a sky face the map sees, whatever lies behind it.
   Sky faces are wound the way they face, and their maps take three depth passes of sky
@@ -2256,16 +2284,34 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   thread lays every lightmapped face's grid out in one atlas (coarser everywhere past four
   million luxels) with each luxel's point, and the shader finds a face's luxels from its
   face number, which every face vertex carries. Bakes render into a second light texture
-  while the first is shown: sky light and sunlight over the whole atlas first, then each
-  frame a batch of up to 48 lights, each with small shadow maps of its own in tiles kept
-  free in the atlas, added over the faces they reach. Faces show the bake once it is
-  done for what it was baked from; until then they are lit per pixel. Baked lights are
+  while the first is shown: sky light and sunlight over the whole atlas first, then the
+  lights in groups of up to 48 (`group_end`: as many as have their small shadow maps
+  fit in the tiles kept free in the atlas), each group added over the faces any of its
+  lights reaches. Every light of a group lights all those faces, so what a bake comes
+  to depends on which lights share a group: the groups are always those a bake at full
+  speed makes, one a frame. Faces show the bake once it is done for what it was baked
+  from. After an edit the bake on show stays on show: the faces of the changed meshes
+  are struck from it (`Luxels::strike_changed`) and lit per pixel, and the new bake
+  goes into the other texture a few lights of a group each frame (`bake_pace`, steered
+  by how long the frame's shadow tiles took, so the frames stay short) before faces
+  show it. `LuxelFaces` keeps the lightmapped faces mesh by mesh; only when some of
+  them changed is a new layout made, once they have stayed as they are for
+  `LAYOUT_DELAY`, and baked as `luxels_next` before it takes the old one's place, so
+  moving a prop lays nothing out. A bake starts once the sun's and the sky light's
+  shadow maps are up to date (`flat_seen`), as its first step reads them. What a bake
+  is baked from (`bake_keys`) holds every baked light as the shader reads it, so
+  changing a light's focus or falloff bakes again, as does the sky's light. Only when
+  the scene cannot say what changed, or the textures did, are all faces lit per pixel
+  until the new bake is done; `LightingOptions::keep_baked_light` (Mallet Options >
+  Lighting preview > Keep baked light while editing, on at first) turned off does that
+  after every edit, as it used to be, and bakes at full speed. Baked lights are
   marked so faces showing luxels skip them, while props and faces without luxels light
   them as before. Luxels are filtered between neighbours as the engine filters
   lightmaps; with Filter luxels off, faces read the nearest luxel, as
   `mat_filterlightmaps 0` shows them.
 - Bounced light follows VRAD's radiosity (`render3d::bounce`). When the geometry or its
-  textures change, a worker thread lays every lightmapped face out again in a patch atlas
+  textures have changed and then stayed as they are for `BOUNCE_DELAY`, a worker thread
+  lays every lightmapped face out again in a patch atlas
   four luxels to a patch (VRAD's default chop, coarser past 65536 patches; as a face never
   takes less than its smallest grid, maps with more than about 7000 lightmapped faces get
   up to 262144, and the smallest faces past that are left out of the atlas), cuts
@@ -2282,6 +2328,10 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   Other patches, and every patch with per-pixel detail, are lit per pixel. Another worker
   passes each patch's reflected light along its rays until it settles (at most 64
   bounces), and uploads the light arriving at the atlas patches and the ambient cubes.
+  The bounced light on show stays until then: new patches wait as `BounceState::next`
+  while their light is worked out, and the faces of the meshes that changed are struck
+  from the patches on show (`BounceGpu::strike_changed`), taking the ambient cubes
+  meanwhile.
   Faces sample the patch atlas as they sample luxels, filtered; models and displacements
   take the ambient cubes by their normal. The fake bounce share is zero while bounced
   light is on. The rays leave two cores free for the window and the game.
