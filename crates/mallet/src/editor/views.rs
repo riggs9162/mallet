@@ -253,4 +253,38 @@ mod tests {
         editor.preset_zoom(0, 5);
         assert_eq!(editor.views[0].scale, 1.0);
     }
+
+    #[test]
+    fn each_tab_keeps_its_own_3d_view_types() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.set_slot_mode(0, ViewMode::Lighting);
+        editor.new_tab();
+        assert_eq!(editor.layout.mode(0), ViewMode::Lighting, "a new tab starts as the one it came from");
+        editor.set_slot_mode(0, ViewMode::Textured);
+        editor.switch_tab(0).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Lighting);
+        assert_eq!(editor.config.interface.viewports, editor.layout, "the types on show are the ones kept");
+        editor.switch_tab(1).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Textured);
+
+        editor.set_slot_mode(1, ViewMode::Side);
+        editor.set_slot_mode(2, ViewMode::Wireframe);
+        editor.switch_tab(0).unwrap();
+        assert_eq!(editor.layout.mode(1), ViewMode::Side, "2D view types are the same in every tab");
+        assert_eq!(editor.layout.mode(2), ViewMode::Wireframe, "and so is which viewports show the camera");
+        editor.set_slot_mode(0, ViewMode::Top);
+        editor.switch_tab(1).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Top, "a viewport turned into a 2D view stays one");
+        editor.set_slot_mode(0, ViewMode::Shaded);
+        editor.set_slot_mode(2, ViewMode::Lighting);
+        editor.switch_tab(0).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Shaded, "the first tab had no 3D type for it");
+        assert_eq!(editor.layout.mode(2), ViewMode::Wireframe);
+
+        editor.close_tab(0).unwrap();
+        assert_eq!(editor.layout.mode(2), ViewMode::Lighting, "closing a tab shows the next one's types");
+        editor.close_tab(0).unwrap();
+        assert_eq!(editor.layout.mode(2), ViewMode::Lighting, "the last tab keeps its types for its new map");
+    }
 }

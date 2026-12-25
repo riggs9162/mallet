@@ -720,6 +720,11 @@ pub struct Editor {
     tab_ids: Vec<u64>,
     next_tab_id: u64,
     active_tab: usize,
+    /// What each viewport slot showed in every tab the window has left, by the tab's id.
+    /// Only the 3D types in it are used: see [`Self::show_tab_camera_modes`].
+    tab_modes: HashMap<u64, [ViewMode; SLOTS]>,
+    /// The tab the 3D view types in [`Self::layout`] belong to, by its id.
+    modes_tab: u64,
     /// The tab, camera, selection and tools of an MCP agent working in its own view.
     agent: Option<AgentView>,
     /// The tab the window shows, while a tool call runs in the agent's view.
@@ -844,6 +849,8 @@ impl Default for Editor {
             tab_ids: vec![0],
             next_tab_id: 1,
             active_tab: 0,
+            tab_modes: HashMap::new(),
+            modes_tab: 0,
             agent: None,
             window_tab: None,
         }
@@ -937,10 +944,50 @@ impl Editor {
         let next = self.tabs[index].take().expect("background tabs hold their state");
         self.put_map(next);
         self.active_tab = index;
+        self.show_tab_camera_modes();
+    }
+
+    /// Gives the tab that came to the front the 3D view types it was left with, so each
+    /// map keeps its own choice of textured, shaded textured, wireframe and lighting
+    /// preview for every viewport that shows the camera. A tab that is new starts with
+    /// those of the tab it was opened from.
+    ///
+    /// Which viewports show the camera and which a 2D view, and where they lie, stays
+    /// the same for every tab, so a viewport that shows a 2D view now keeps it. The
+    /// types now on show are kept for the next time Mallet starts. An agent's own layout
+    /// is the same in every tab and is left alone.
+    fn show_tab_camera_modes(&mut self) {
+        let tab = self.tab_ids[self.active_tab];
+        if self.in_agent_view() || tab == self.modes_tab {
+            return;
+        }
+        let open = &self.tab_ids;
+        self.tab_modes.retain(|id, _| open.contains(id));
+        if self.tab_ids.contains(&self.modes_tab) {
+            self.tab_modes.insert(self.modes_tab, self.layout.modes);
+        }
+        self.modes_tab = tab;
+        let Some(kept) = self.tab_modes.get(&tab).copied() else {
+            return;
+        };
+        for (slot, mode) in kept.into_iter().enumerate() {
+            if mode.camera_style().is_some() && self.layout.mode(slot).camera_style().is_some() {
+                self.layout.set_mode(slot, mode);
+            }
+        }
+        self.save_layout();
     }
 
     /// Opens a new tab with an empty map, after the current one.
     pub fn new_tab(&mut self) {
+        self.add_tab();
+        self.show_tab_camera_modes();
+    }
+
+    /// Adds a tab with an empty map after the current one and makes it the one being
+    /// edited, without giving it 3D view types of its own: an agent adds its tabs this
+    /// way while its own layout is in place of the window's.
+    fn add_tab(&mut self) {
         let current = self.take_map();
         self.tabs[self.active_tab] = Some(current);
         self.active_tab += 1;
@@ -975,6 +1022,7 @@ impl Editor {
             .take()
             .expect("background tabs hold their state");
         self.put_map(next);
+        self.show_tab_camera_modes();
         Ok(())
     }
 

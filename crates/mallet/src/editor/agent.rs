@@ -248,7 +248,7 @@ impl Editor {
         let message = self.message.clone();
         let window_tab = self.active_tab;
         self.swap_agent_tools(&mut agent.tools);
-        self.new_tab();
+        self.add_tab();
         let result = fill(self);
         let added = self.active_tab;
         if result.is_ok() {
@@ -341,7 +341,7 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::SelectMode;
+    use crate::editor::{SelectMode, ViewMode};
 
     fn editor_with_block() -> (Editor, u32) {
         let mut editor = Editor::default();
@@ -395,6 +395,28 @@ mod tests {
         editor.config.agents.own_view = false;
         editor.agent_switch_tab(0).unwrap();
         assert!(editor.display_overlay().agent_camera.is_empty());
+    }
+
+    #[test]
+    fn the_agent_leaves_each_tabs_3d_view_types_alone() {
+        let (mut editor, _) = editor_with_block();
+        editor.set_slot_mode(0, ViewMode::Lighting);
+        editor.new_tab();
+        editor.set_slot_mode(0, ViewMode::Textured);
+        editor.agent_switch_tab(0).unwrap();
+        editor.with_agent_view(|editor| {
+            assert_eq!(editor.layout.mode(0), ViewMode::Shaded, "the agent has its own layout");
+            editor.layout.set_mode(0, ViewMode::Wireframe);
+        });
+        editor.agent_new_tab();
+        editor.with_agent_view(|editor| assert_eq!(editor.layout.mode(0), ViewMode::Wireframe));
+        assert_eq!(editor.layout.mode(0), ViewMode::Textured);
+        editor.switch_tab(0).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Lighting);
+        editor.switch_tab(1).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Textured);
+        editor.switch_tab(2).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Textured, "the agent's tab starts as the tab the window came from");
     }
 
     #[test]
