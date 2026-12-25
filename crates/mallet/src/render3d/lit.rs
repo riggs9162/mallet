@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32};
 use eframe::wgpu::{self, util::DeviceExt};
-use glam::{DVec3, Mat4, Vec3, Vec4};
+use glam::{DVec3, Mat4, Vec2, Vec3, Vec4};
 use mallet_content::{AlphaMode, MaterialLoader, Surface};
 use mallet_vmf::geometry::Bounds;
 use mallet_vmf::light::{
@@ -50,7 +50,7 @@ use super::{
 };
 use crate::config::LightingOptions;
 use crate::lighting::{HelperMode, LightingDetail, TextureLights, Tonemap};
-use crate::scene::{Overlay, Owner, Scene, SceneFace};
+use crate::scene::{Overlay, Owner, Scene, SceneFace, WireMesh};
 use crate::view3d::Camera3D;
 
 /// Depth format of shadow maps.
@@ -270,6 +270,26 @@ const NO_SIGHT: u32 = u32::MAX;
 /// search for the lights that reach props starts.
 const SIGHT_DELAY: Duration = Duration::from_millis(400);
 
+/// How many of the sun's and the sky light's shadow maps have their changed part drawn
+/// again in one frame; the others follow in the next frames.
+const REDRAW_FLAT: usize = 4;
+
+/// How long the faces and their textures must stay as they are before the luxels are
+/// laid out again, so that a run of edits lays them out once.
+const LAYOUT_DELAY: Duration = Duration::from_millis(300);
+
+/// How long a frame goes on drawing again the shadow maps of single lights that an edit
+/// made stale, and how many of their small ones it draws again at most. The rest keep
+/// their old picture for a few frames more, so an edit beside many lights does not hold
+/// up the frame after it.
+const REDRAW_TIME: Duration = Duration::from_millis(4);
+const REDRAW_TILES: usize = 8;
+
+/// How long, at most and at least, a frame is meant to spend drawing small shadow maps,
+/// those of a bake among them, while the last bake is still on show: the lights baked
+/// each frame are made fewer above the first and more below the second.
+const BAKE_PACE: [Duration; 2] = [Duration::from_millis(6), Duration::from_millis(3)];
+
 /// Lights sorted into world-space cells, each listing the lights that reach it.
 #[derive(Default)]
 struct Grid {
@@ -338,8 +358,10 @@ struct ShadowLayer {
     target: wgpu::TextureView,
     buffer: wgpu::Buffer,
     group: wgpu::BindGroup,
-    /// What the layer was last drawn for.
+    /// What the layer was last drawn for, and the count of [`CasterChanges`] it was
+    /// drawn at.
     content: Option<u64>,
+    drawn: u64,
 }
 
 /// Shadow maps of one size in one texture array.
@@ -398,6 +420,7 @@ impl ShadowSet {
                     buffer,
                     group,
                     content: None,
+                    drawn: 0,
                 }
             })
             .collect();
@@ -493,7 +516,10 @@ struct ShadowAtlas {
 struct AtlasTile {
     buffer: wgpu::Buffer,
     group: wgpu::BindGroup,
+    /// What the tile was last drawn for, and the count of [`CasterChanges`] it was drawn
+    /// at.
     content: Option<u64>,
+    drawn: u64,
 }
 
 impl ShadowAtlas {
@@ -555,6 +581,7 @@ impl ShadowAtlas {
                     buffer,
                     group,
                     content: None,
+                    drawn: 0,
                 }
             })
             .collect();
@@ -598,17 +625,188 @@ struct Zones {
     map: Bounds,
 }
 
-/// The faces that block light, in their own buffers for drawing shadow maps: opaque faces
-/// as bare positions drawn a chunk at a time, and alpha-tested faces with their textures.
-/// Faces of the 3D skybox are kept apart from the map's.
+/// Where shadow casters changed lately, so that only the shadow maps that look at those
+/// places are drawn again after an edit, where every one of them used to be.
+struct CasterChanges {
+    /// The scene's geometry generation the list has followed the changes to.
+    generation: u64,
+    /// Counts the edits followed. A shadow map remembers the count it was drawn at.
+    revision: u64,
+    /// A shadow map drawn before this count may have missed a change the list no longer
+    /// holds, and is drawn again whatever it looks at.
+    floor: u64,
+    /// The boxes that changed, each with the count it changed at, oldest first.
+    boxes: Vec<(u64, Vec3, Vec3)>,
+}
+
+impl CasterChanges {
+    /// The most boxes kept; past that the older half is forgotten.
+    const MOST: usize = 512;
+    /// An edit that changes more boxes than this is noted as the one box around them
+    /// all, so that moving a whole instance does not push every older edit off the list.
+    const MERGED: usize = 64;
+    /// How far a changed box is widened, in units, to make up for rounding.
+    const SLACK: f32 = 1.0;
+    /// How far the changed part of a shadow map is widened, in its pixels.
+    const MARGIN: f32 = 2.0;
+
+    /// A list that knows of no scene yet, so the first one counts as changed all over.
+    fn unknown() -> Self {
+        Self {
+            generation: u64::MAX,
+            revision: 0,
+            floor: 0,
+            boxes: Vec::new(),
+        }
+    }
+
+    /// Takes in what changed in `scene` since the last call: the boxes of the changed
+    /// meshes as they are now and where they were, props included, or everything when
+    /// the scene does not say which meshes changed.
+    fn follow(&mut self, scene: &Scene) {
+        if self.generation == scene.geometry_generation {
+            return;
+        }
+        self.revision += 1;
+        let changed = super::changed_meshes(scene, self.generation);
+        match changed.zip(super::places_left(scene, self.generation)) {
+            Some(((changed, _), left)) => {
+                let now = changed
+                    .iter()
+                    .filter_map(|at| scene.meshes.get(*at))
+                    .flat_map(|mesh| [mesh.bounds, mesh.geometry_bounds]);
+                let held = self.boxes.len();
+                for bounds in now.chain(left).filter(|bounds| !bounds.is_empty()) {
+                    let slack = Vec3::splat(Self::SLACK);
+                    self.boxes
+                        .push((self.revision, bounds.min.as_vec3() - slack, bounds.max.as_vec3() + slack));
+                }
+                if self.boxes.len() - held > Self::MERGED {
+                    let around = self.boxes[held..]
+                        .iter()
+                        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), (_, min, max)| {
+                            (low.min(*min), high.max(*max))
+                        });
+                    self.boxes.truncate(held);
+                    self.boxes.push((self.revision, around.0, around.1));
+                }
+                if self.boxes.len() > Self::MOST {
+                    let gone = self.boxes.len() - Self::MOST / 2;
+                    self.floor = self.boxes[gone - 1].0;
+                    self.boxes.drain(..gone);
+                }
+            }
+            None => {
+                self.floor = self.revision;
+                self.boxes.clear();
+            }
+        }
+        self.generation = scene.geometry_generation;
+    }
+
+    /// Whether the list reaches back to a shadow map drawn at count `drawn`. One it does
+    /// not reach back to may show anything, and is drawn again as if it never had been:
+    /// at once, with its light waiting for it, where a map that only looks at a known
+    /// change stays in use until its turn comes.
+    fn reaches(&self, drawn: u64) -> bool {
+        drawn >= self.floor
+    }
+
+    /// The boxes that changed after a shadow map was drawn at count `drawn`; `None` when
+    /// the list does not reach back that far, and anything may have changed.
+    fn since(&self, drawn: u64) -> Option<&[(u64, Vec3, Vec3)]> {
+        if drawn < self.floor {
+            return None;
+        }
+        let first = self.boxes.partition_point(|(at, ..)| *at <= drawn);
+        Some(&self.boxes[first..])
+    }
+
+    /// Whether a shadow map drawn at count `drawn`, looking out through `planes`, looks
+    /// at a place that changed since.
+    fn seen_through(&self, drawn: u64, planes: &[Vec4; 6]) -> bool {
+        self.since(drawn)
+            .is_none_or(|boxes| boxes.iter().any(|(_, min, max)| box_visible(planes, *min, *max)))
+    }
+
+    /// The part of a shadow map that looks at places changed since it was drawn at count
+    /// `drawn`, as a rectangle of its pixels (left, top, width, height); `None` when it
+    /// looks at none. The map is `size` pixels across and looks along a fixed direction
+    /// through `matrix`, as the sun's and the sky light's do, so a box in the world
+    /// covers the same pixels wherever it is along that direction.
+    fn region(&self, drawn: u64, matrix: Mat4, size: u32) -> Option<[u32; 4]> {
+        let Some(boxes) = self.since(drawn) else {
+            return Some([0, 0, size, size]);
+        };
+        let planes = frustum_planes(matrix);
+        let side = size as f32;
+        let (mut low, mut high) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        for (_, min, max) in boxes.iter().filter(|(_, min, max)| box_visible(&planes, *min, *max)) {
+            for corner in 0..8u32 {
+                let pick = |axis: usize| if corner >> axis & 1 == 0 { min[axis] } else { max[axis] };
+                let clip = matrix * Vec4::new(pick(0), pick(1), pick(2), 1.0);
+                let at = Vec2::new(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5) * side;
+                low = low.min(at);
+                high = high.max(at);
+            }
+        }
+        let low = (low - Vec2::splat(Self::MARGIN)).max(Vec2::ZERO).floor();
+        let high = (high + Vec2::splat(Self::MARGIN)).min(Vec2::splat(side)).ceil();
+        let extent = high - low;
+        (extent.x >= 1.0 && extent.y >= 1.0).then(|| [low.x as u32, low.y as u32, extent.x as u32, extent.y as u32])
+    }
+}
+
+/// The part of a shadow map `size` pixels across that is worth drawing on its own: a
+/// `region` that covers less than half of it. A larger one is drawn as the whole map.
+fn part_of_map(region: [u32; 4], size: u32) -> Option<[u32; 4]> {
+    let [_, _, width, height] = region;
+    (u64::from(width) * u64::from(height) * 2 < u64::from(size) * u64::from(size)).then_some(region)
+}
+
+/// The matrix that stretches the rectangle `region` of a shadow map `size` pixels across
+/// over the whole of clip space, for finding what is drawn into that rectangle.
+fn region_crop([left, top, width, height]: [u32; 4], size: u32) -> Mat4 {
+    let side = size as f32;
+    let (x0, x1) = (2.0 * left as f32 / side - 1.0, 2.0 * (left + width) as f32 / side - 1.0);
+    let (y0, y1) = (1.0 - 2.0 * (top + height) as f32 / side, 1.0 - 2.0 * top as f32 / side);
+    let scale = Vec3::new(2.0 / (x1 - x0), 2.0 / (y1 - y0), 1.0);
+    let shift = Vec3::new(-(x1 + x0) / (x1 - x0), -(y1 + y0) / (y1 - y0), 0.0);
+    Mat4::from_translation(shift) * Mat4::from_scale(scale)
+}
+
+/// The faces that block light, in buffers of their own for drawing shadow maps: opaque
+/// faces as bare positions drawn a chunk at a time, and alpha-tested faces with their
+/// textures. They are kept apart for each chunk of the cached map faces, so an edit makes
+/// only the casters of its chunks anew. Faces of the 3D skybox are told apart from the
+/// map's.
 struct Casters {
+    /// What every chunk's casters depend on besides its faces: the textures' version and
+    /// where the 3D skybox is.
     key: u64,
+    /// The count of [`Renderer3D::face_stamp`] the chunks were last brought up to.
+    stamp: u64,
+    /// Counts the times any chunk's casters were made, for the bakes and the bounced
+    /// light that are worked out from them.
+    revision: u64,
+    cells: HashMap<[i32; 3], CasterCell>,
+}
+
+/// The casters among one chunk of the cached map faces.
+struct CasterCell {
+    min: Vec3,
+    max: Vec3,
     positions: wgpu::Buffer,
     tested: wgpu::Buffer,
     chunks: Vec<CasterChunk>,
     /// The corners of the opaque and sky faces, three to a triangle, for the rays that
     /// find which lights reach the props.
     blockers: Arc<Vec<[f32; 3]>>,
+    /// The chunk's triangles as bounced light's rays meet them, and the share of light
+    /// each of its lit faces reflects. Bounced light takes them from here when it starts
+    /// over after an edit, where it used to look at every triangle of the map again.
+    bounce: Arc<Vec<Triangle>>,
+    reflects: Arc<Vec<(u32, Vec3)>>,
 }
 
 /// The casters of one zone in one cube of the world. Its sky faces follow its opaque
@@ -717,61 +915,83 @@ impl SkyCut {
     }
 }
 
-impl Casters {
-    /// Sorts the map's opaque, sky and alpha-tested faces into chunks, by zone and by which
-    /// cube the middle of each triangle falls in. Tool, translucent and entity box faces
-    /// never block light, and are left out, as are the `shadowless` faces of brush
-    /// entities that do not cast shadows.
-    fn build(renderer: &Renderer3D, skybox: Option<&Bounds>, shadowless: &HashSet<u32>, key: u64) -> Self {
+impl CasterCell {
+    /// Sorts the opaque, sky and alpha-tested faces of one chunk of the cached map faces
+    /// into caster chunks, by zone and by which cube the middle of each triangle falls in.
+    /// Tool, translucent and entity box faces never block light, and are left out, as are
+    /// the `shadowless` faces of brush entities that do not cast shadows. `None` when
+    /// nothing in the chunk blocks light.
+    fn build(
+        renderer: &Renderer3D,
+        faces: &super::CellFaces,
+        skybox: Option<&Bounds>,
+        shadowless: &HashSet<u32>,
+    ) -> Option<Self> {
         let mut buckets: HashMap<(Zone, [i32; 3]), CasterBucket> = HashMap::new();
-        for cell in renderer.faces.iter().flat_map(|faces| faces.cells.values()) {
-            for (texture_key, vertices) in &cell.by_texture {
-                let texture = renderer.texture_for(texture_key);
-                let passes = texture.surface == Surface::Tool || texture.alpha.see_through();
-                if texture_key == WHITE_KEY || passes {
+        let mut bounce = Vec::new();
+        let mut reflects: HashMap<u32, Vec3> = HashMap::new();
+        for (texture_key, vertices) in &faces.by_texture {
+            let texture = renderer.texture_for(texture_key);
+            let passes = texture.surface == Surface::Tool || texture.alpha.see_through();
+            if texture_key == WHITE_KEY || passes {
+                continue;
+            }
+            let sky = texture.surface == Surface::Sky;
+            let tested = !sky && matches!(texture.alpha, AlphaMode::Test(_));
+            let kind = match texture.surface {
+                Surface::Sky => Kind::Sky,
+                Surface::Normal if !texture.facts.unlit => Kind::Lit,
+                _ => Kind::Blocker,
+            };
+            let reflected = Vec3::from(texture.facts.reflectivity).clamp(Vec3::ZERO, Vec3::splat(MOST_REFLECTIVITY));
+            for triangle in vertices.as_chunks::<3>().0 {
+                if shadowless.contains(&triangle[0].face) {
                     continue;
                 }
-                let sky = texture.surface == Surface::Sky;
-                let tested = !sky && matches!(texture.alpha, AlphaMode::Test(_));
-                for triangle in vertices.as_chunks::<3>().0 {
-                    if shadowless.contains(&triangle[0].face) {
-                        continue;
+                let corners = triangle.iter().map(|vertex| Vec3::from(vertex.position));
+                let middle = corners.clone().sum::<Vec3>() / 3.0;
+                let zone = zone_of(skybox, middle.as_dvec3());
+                if let Some(met) = bounce_triangle(triangle, kind).filter(|_| zone == Zone::Map) {
+                    if kind == Kind::Lit {
+                        reflects.insert(met.face, reflected);
                     }
-                    let corners = triangle.iter().map(|vertex| Vec3::from(vertex.position));
-                    let middle = corners.clone().sum::<Vec3>() / 3.0;
-                    let zone = zone_of(skybox, middle.as_dvec3());
-                    let cube = (middle / CASTER_CHUNK).floor().as_ivec3().to_array();
-                    let bucket = buckets.entry((zone, cube)).or_insert_with(|| CasterBucket {
-                        min: Vec3::splat(f32::INFINITY),
-                        max: Vec3::splat(f32::NEG_INFINITY),
-                        solid: Vec::new(),
-                        sky: Vec::new(),
-                        tested: HashMap::new(),
-                    });
-                    for corner in corners {
-                        bucket.min = bucket.min.min(corner);
-                        bucket.max = bucket.max.max(corner);
-                    }
-                    if tested {
-                        bucket
-                            .tested
-                            .entry(texture_key.clone())
-                            .or_default()
-                            .extend_from_slice(triangle);
-                    } else if sky {
-                        let [a, b, c] = triangle.each_ref().map(|vertex| Vec3::from(vertex.position));
-                        let facing = (b - a).cross(c - a).dot(Vec3::from(triangle[0].normal));
-                        let order = if facing < 0.0 { [a, c, b] } else { [a, b, c] };
-                        bucket.sky.extend(order.map(|corner| corner.to_array()));
-                    } else {
-                        bucket.solid.extend(triangle.iter().map(|vertex| vertex.position));
-                    }
+                    bounce.push(met);
+                }
+                let cube = (middle / CASTER_CHUNK).floor().as_ivec3().to_array();
+                let bucket = buckets.entry((zone, cube)).or_insert_with(|| CasterBucket {
+                    min: Vec3::splat(f32::INFINITY),
+                    max: Vec3::splat(f32::NEG_INFINITY),
+                    solid: Vec::new(),
+                    sky: Vec::new(),
+                    tested: HashMap::new(),
+                });
+                for corner in corners {
+                    bucket.min = bucket.min.min(corner);
+                    bucket.max = bucket.max.max(corner);
+                }
+                if tested {
+                    bucket
+                        .tested
+                        .entry(texture_key.clone())
+                        .or_default()
+                        .extend_from_slice(triangle);
+                } else if sky {
+                    let [a, b, c] = triangle.each_ref().map(|vertex| Vec3::from(vertex.position));
+                    let facing = (b - a).cross(c - a).dot(Vec3::from(triangle[0].normal));
+                    let order = if facing < 0.0 { [a, c, b] } else { [a, b, c] };
+                    bucket.sky.extend(order.map(|corner| corner.to_array()));
+                } else {
+                    bucket.solid.extend(triangle.iter().map(|vertex| vertex.position));
                 }
             }
+        }
+        if buckets.is_empty() {
+            return None;
         }
         let mut positions: Vec<[f32; 3]> = Vec::new();
         let mut tested_vertices: Vec<FaceVertex> = Vec::new();
         let mut chunks = Vec::with_capacity(buckets.len());
+        let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
         for ((zone, _), bucket) in buckets {
             let start = positions.len() as u32;
             positions.extend_from_slice(&bucket.solid);
@@ -784,6 +1004,8 @@ impl Casters {
                 tested_vertices.extend_from_slice(&vertices);
                 tested.push((texture_key, start..tested_vertices.len() as u32));
             }
+            min = min.min(bucket.min);
+            max = max.max(bucket.max);
             chunks.push(CasterChunk {
                 min: bucket.min,
                 max: bucket.max,
@@ -800,8 +1022,9 @@ impl Casters {
                 usage: wgpu::BufferUsages::VERTEX,
             })
         };
-        Self {
-            key,
+        Some(Self {
+            min,
+            max,
             positions: upload("mallet shadow casters", bytemuck::cast_slice(&positions)),
             tested: upload(
                 "mallet alpha-tested shadow casters",
@@ -809,8 +1032,32 @@ impl Casters {
             ),
             chunks,
             blockers: Arc::new(positions),
-        }
+            bounce: Arc::new(bounce),
+            reflects: Arc::new(reflects.into_iter().collect()),
+        })
     }
+}
+
+/// A triangle of the cached map faces as bounced light's rays meet it, which is `kind`
+/// to the light: its corners and the way its face looks out. `None` for the triangle of
+/// a face without a number and for one without area.
+fn bounce_triangle(triangle: &[FaceVertex; 3], kind: Kind) -> Option<Triangle> {
+    let face = triangle[0].face;
+    let corners = triangle.each_ref().map(|vertex| Vec3::from(vertex.position));
+    let geometric = (corners[1] - corners[0])
+        .cross(corners[2] - corners[0])
+        .normalize_or_zero();
+    let normal = if geometric.dot(Vec3::from(triangle[0].normal)) < 0.0 {
+        -geometric
+    } else {
+        geometric
+    };
+    (face != super::NO_FACE && normal != Vec3::ZERO).then_some(Triangle {
+        corners,
+        normal,
+        face,
+        kind,
+    })
 }
 
 /// The pipelines that draw shadow casters into one depth format: opaque faces as bare
@@ -863,7 +1110,7 @@ struct LuxelLayout {
 
 /// A face to lay luxels out for, copied from the scene for the worker thread that lays
 /// them out: its number, corners, normal, texture axes and units per luxel.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct LuxelFace {
     id: u32,
     corners: Vec<DVec3>,
@@ -873,35 +1120,26 @@ struct LuxelFace {
 }
 
 impl LuxelFace {
-    /// Every face of the scene the game lightmaps: faces with a lit material that is not
-    /// sky, nodraw or a tool texture. Displacements are left out: their luxels would lie
-    /// on the flat face, so they are lit per pixel where their surface is. Returns them
-    /// and one more than the highest face number the scene uses.
-    fn gather(scene: &Scene, renderer: &Renderer3D) -> (Vec<Self>, usize) {
-        let total = scene
-            .meshes
-            .iter()
-            .filter_map(|mesh| Some(mesh.first_face? as usize + mesh.faces.len()))
-            .max()
-            .unwrap_or(0);
+    /// The faces of a mesh the game lightmaps: faces with a lit material that is not sky,
+    /// nodraw or a tool texture. Displacements are left out: their luxels would lie on
+    /// the flat face, so they are lit per pixel where their surface is.
+    fn of_mesh(mesh: &WireMesh, renderer: &Renderer3D) -> Vec<Self> {
+        let Some(first) = mesh.first_face else {
+            return Vec::new();
+        };
         let mut faces = Vec::new();
-        for mesh in &scene.meshes {
-            let Some(first) = mesh.first_face else {
+        for (index, face) in mesh.faces.iter().enumerate() {
+            let lightmapped = !face.decal && face.displacement.is_none();
+            let Some(material) = face.material.as_ref().filter(|_| lightmapped) else {
                 continue;
             };
-            for (index, face) in mesh.faces.iter().enumerate() {
-                let lightmapped = !face.decal && face.displacement.is_none();
-                let Some(material) = face.material.as_ref().filter(|_| lightmapped) else {
-                    continue;
-                };
-                let texture = renderer.texture_for(&material_key(material));
-                if texture.surface != Surface::Normal || texture.facts.unlit {
-                    continue;
-                }
-                faces.push(Self::copy(first.saturating_add(index as u32), face));
+            let texture = renderer.texture_for(&material_key(material));
+            if texture.surface != Surface::Normal || texture.facts.unlit {
+                continue;
             }
+            faces.push(Self::copy(first.saturating_add(index as u32), face));
         }
-        (faces, total)
+        faces
     }
 
     fn copy(id: u32, face: &SceneFace) -> Self {
@@ -913,6 +1151,81 @@ impl LuxelFace {
             scale: face.lightmap_scale,
         }
     }
+}
+
+/// Every face of the scene the game lightmaps, kept mesh by mesh, so that an edit looks
+/// only at the meshes it changed again. Looking at every face of a city after each edit
+/// took tens of milliseconds, twice over: for the luxels and for bounced light.
+struct LuxelFaces {
+    /// The geometry generation and the textures' version the lists were gathered at.
+    generation: u64,
+    settled: u64,
+    /// Counts the times a mesh's lightmapped faces came out different, so that an edit
+    /// that leaves them all as they were, such as moving a prop, lays out no new luxels.
+    revision: u64,
+    /// Each mesh's lightmapped faces, by the mesh's number among the scene's meshes.
+    meshes: Vec<Arc<[LuxelFace]>>,
+    /// One more than the highest face number the scene uses.
+    total: usize,
+}
+
+impl LuxelFaces {
+    /// Brings `kept` up to `scene` and returns it: the meshes that changed are looked at
+    /// again, or all of them when the scene does not say which did or the textures
+    /// changed.
+    fn follow<'a>(kept: &'a mut Option<Self>, scene: &Scene, renderer: &Renderer3D, settled: u64) -> &'a Self {
+        let of = |mesh: &WireMesh| Arc::<[LuxelFace]>::from(LuxelFace::of_mesh(mesh, renderer));
+        let changed = kept
+            .as_ref()
+            .filter(|faces| faces.settled == settled)
+            .and_then(|faces| match faces.generation == scene.geometry_generation {
+                true => Some(Vec::new()),
+                false => super::changed_meshes(scene, faces.generation).map(|(changed, _)| changed),
+            });
+        let revision = kept.as_ref().map_or(0, |faces| faces.revision);
+        let faces = match (kept.take(), changed) {
+            (Some(mut faces), Some(changed)) => {
+                let none: Arc<[LuxelFace]> = Arc::from(Vec::new());
+                faces.meshes.resize(scene.meshes.len(), none);
+                let mut differs = false;
+                for at in changed {
+                    if let Some(mesh) = scene.meshes.get(at) {
+                        let now = of(mesh);
+                        differs |= now != faces.meshes[at];
+                        faces.meshes[at] = now;
+                    }
+                }
+                faces.revision += u64::from(differs);
+                faces.generation = scene.geometry_generation;
+                faces
+            }
+            _ => Self {
+                generation: scene.geometry_generation,
+                settled,
+                revision: revision + 1,
+                meshes: scene.meshes.iter().map(of).collect(),
+                total: 0,
+            },
+        };
+        let total = scene
+            .meshes
+            .iter()
+            .filter_map(|mesh| Some(mesh.first_face? as usize + mesh.faces.len()))
+            .max()
+            .unwrap_or(0);
+        kept.insert(Self { total, ..faces })
+    }
+}
+
+/// Every face of `meshes` in one list, each with its luxels `coarser` times as far apart.
+fn all_faces(meshes: &[Arc<[LuxelFace]>], coarser: f64) -> Vec<LuxelFace> {
+    let faces = meshes.iter().flat_map(|faces| faces.iter());
+    faces
+        .map(|face| LuxelFace {
+            scale: face.scale * coarser,
+            ..face.clone()
+        })
+        .collect()
 }
 
 impl LuxelLayout {
@@ -1095,19 +1408,47 @@ struct Luxels {
     points: wgpu::TextureView,
     lights: [(wgpu::Texture, wgpu::TextureView); 2],
     faces: Storage,
-    /// Which of `lights` faces show, and what it was baked from.
+    /// The textures' version the luxels were laid out at, and the scene's geometry
+    /// generation up to which the faces of meshes that changed since have been struck
+    /// from `faces`.
+    settled: u64,
+    followed: u64,
+    /// Which of `lights` faces show, what it was baked from, and the part of that which
+    /// is the lights and the settings: a bake stays on show through an edit that changed
+    /// neither.
     front: usize,
     shown: Option<u64>,
+    shown_lights: Option<u64>,
     /// The bake under way into the other texture: what it is baked from, and how many
     /// of its lights are in.
     bake: Option<(u64, usize)>,
-    /// Marks which rectangles a batch of lights already takes.
+    /// The group of lights the bake is working through.
+    group: Option<BakeGroup>,
+    /// Marks which rectangles a group of lights already takes.
     seen: Vec<u32>,
     stamp: u32,
 }
 
+/// A group of lights that are baked together: every light of the group lights the faces
+/// that any of them reaches, so what a bake comes to depends on which lights share a
+/// group. The groups are therefore always those a bake at full speed makes, one a frame;
+/// a bake that must not hold up the frames spreads a group's lights over several frames
+/// instead of making smaller groups, which would come out darker.
+struct BakeGroup {
+    /// The place in the baked lights where the group ends.
+    end: usize,
+    /// The luxel rectangles of the faces the group reaches, in clip space, and how many.
+    clips: Option<wgpu::Buffer>,
+    count: u32,
+}
+
 impl Luxels {
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue, mut layout: LuxelLayout) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mut layout: LuxelLayout,
+        (generation, settled): (u64, u64),
+    ) -> Self {
         let size = wgpu::Extent3d {
             width: layout.width,
             height: layout.height,
@@ -1162,21 +1503,113 @@ impl Luxels {
             points,
             lights,
             faces,
+            settled,
+            followed: generation,
             front: 0,
             shown: None,
+            shown_lights: None,
             bake: None,
+            group: None,
             seen,
             stamp: 0,
         }
     }
+
+    /// Finds the group of baked lights that starts at `first` of `list`, as
+    /// [`group_end`] ends it, and the faces its lights reach.
+    fn group_from(
+        &mut self,
+        device: &wgpu::Device,
+        prepared: &[PreviewLight],
+        list: &[usize],
+        first: usize,
+        scratch: u32,
+    ) -> BakeGroup {
+        let end = group_end(prepared, list, first, scratch);
+        self.stamp = self.stamp.wrapping_add(1).max(1);
+        let mut rects = Vec::new();
+        for &index in &list[first..end] {
+            let light = &prepared[index];
+            self.layout.reached(
+                light.light.origin.as_vec3(),
+                light.reach as f32,
+                (&mut self.seen, self.stamp),
+                &mut rects,
+            );
+        }
+        let clips: Vec<[f32; 4]> = rects.iter().map(|&index| self.layout.rects[index as usize].clip).collect();
+        BakeGroup {
+            end,
+            clips: (!clips.is_empty()).then(|| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mallet luxel rectangles"),
+                    contents: bytemuck::cast_slice(&clips),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+            }),
+            count: clips.len() as u32,
+        }
+    }
+
+    /// Strikes the faces of the meshes that changed since the luxels were laid out from
+    /// the faces that show them, so those are lit per pixel while the others keep their
+    /// baked light. `false` when the scene does not say which meshes changed.
+    fn strike_changed(&mut self, scene: &Scene, queue: &wgpu::Queue) -> bool {
+        if self.followed == scene.geometry_generation {
+            return true;
+        }
+        let Some((changed, _)) = super::changed_meshes(scene, self.followed) else {
+            return false;
+        };
+        let held = self.layout.faces.len();
+        let size = std::mem::size_of::<GpuLuxelFace>();
+        for mesh in changed.iter().filter_map(|at| scene.meshes.get(*at)) {
+            let first = mesh.first_face.map_or(held, |first| first as usize);
+            let end = (first + mesh.faces.len()).min(held);
+            if first < end {
+                let none = vec![GpuLuxelFace::default(); end - first];
+                queue.write_buffer(&self.faces.buffer, (first * size) as u64, bytemuck::cast_slice(&none));
+            }
+        }
+        self.followed = scene.geometry_generation;
+        true
+    }
+}
+
+/// Where the group of baked lights that starts at `first` of `list` ends, as a bake at
+/// full speed takes them in one frame: up to [`BAKE_LIGHTS`] lights, as many as have
+/// their shadow maps fit in the `scratch` tiles kept for bakes. A light whose maps fit
+/// nowhere still starts a group, and is baked without shadows.
+fn group_end(prepared: &[PreviewLight], list: &[usize], first: usize, scratch: u32) -> usize {
+    let (mut end, mut tiles) = (first, 0);
+    while end < list.len() && end - first < BAKE_LIGHTS {
+        let light = &prepared[list[end]];
+        let count = if light.casts { layers_for(light) } else { 0 };
+        let fits = tiles + count <= scratch;
+        if count > 0 && !fits && end > first {
+            break;
+        }
+        if count > 0 && fits {
+            tiles += count;
+        }
+        end += 1;
+    }
+    end
 }
 
 /// Props that cast shadows: one instance buffer of every prop, sorted by model and then by
 /// place so neighbouring props of a model draw together, with each prop's model, bounds
-/// and zone. Rebuilt when the geometry changes or more models have loaded.
+/// and zone. Rebuilt when a prop changes, more models have loaded or the 3D skybox moves.
 struct PropCasters {
+    /// The geometry generation the props were made at, and the one they are known to
+    /// match still: an edit that touches no prop moves only the second.
     generation: u64,
+    followed: u64,
     models: usize,
+    /// Where the 3D skybox was, which decides each prop's zone.
+    skybox: Option<Bounds>,
+    /// The numbers, among the scene's meshes, of the props, in rising order.
+    meshes: Vec<u32>,
     buffer: Option<wgpu::Buffer>,
     props: Vec<PropCaster>,
 }
@@ -1211,6 +1644,8 @@ pub(super) struct LitState {
     sky_cut: SkyCut,
     /// Clears one tile of the atlas.
     tile_clear: wgpu::RenderPipeline,
+    /// Clears part of a full shadow map, for drawing just that part again.
+    layer_clear: wgpu::RenderPipeline,
     /// Start a bake of luxel lighting with sky light and sunlight, and add a batch of
     /// lights to one.
     bake_sky: wgpu::RenderPipeline,
@@ -1254,12 +1689,34 @@ pub(super) struct LitState {
     /// key.
     atlas_slots: HashMap<u64, (u32, u32)>,
     casters: Option<Casters>,
+    /// Where shadow casters changed lately, for the shadow maps to follow.
+    changes: CasterChanges,
+    /// The count the casters' latest change took; it goes on counting when the casters
+    /// are made anew.
+    caster_revision: u64,
     props: Option<PropCasters>,
     /// The zones, with the geometry generation they were found in.
     zones: Option<(u64, Zones)>,
     luxels: Option<Luxels>,
     /// A luxel layout being made on a worker thread, and what it is for.
     luxel_loading: Loading<u64, LuxelLayout>,
+    /// The luxels of a newer layout than [`Self::luxels`], baked in the background while
+    /// those stay on show; they take over once their bake is done. With them, the bind
+    /// group their bake reads them through.
+    luxels_next: Option<Luxels>,
+    bake_group: Option<wgpu::BindGroup>,
+    /// The count of [`CasterChanges::revision`] at which the sun's and the sky light's
+    /// shadow maps were last all up to date. A bake waits for them before it starts, as
+    /// its first step reads them.
+    flat_seen: u64,
+    /// The layout that is to be made next and since when it has been wanted: it starts
+    /// once that is [`LAYOUT_DELAY`] ago.
+    luxel_due: Option<(u64, Instant)>,
+    /// How many lights a frame bakes while the last bake is still on show, found by
+    /// trying: see [`BAKE_PACE`].
+    bake_pace: usize,
+    /// The lightmapped faces of every mesh, as last gathered.
+    luxel_faces: Option<LuxelFaces>,
     /// Which lights reach the props of each cell, with what it was worked out from, and
     /// a newer answer on its way from a worker thread, with what stops that early.
     sight: Option<(u64, Sight)>,
@@ -1671,7 +2128,8 @@ impl LitState {
             layer_casters: casters(SHADOW_FORMAT),
             tile_casters: casters(ATLAS_FORMAT),
             sky_cut,
-            tile_clear: clear_pipeline(device, &solid_layout, &shader),
+            tile_clear: clear_pipeline(device, &solid_layout, &shader, ATLAS_FORMAT),
+            layer_clear: clear_pipeline(device, &solid_layout, &shader, SHADOW_FORMAT),
             bake_sky,
             bake_lights,
             patch_direct,
@@ -1722,10 +2180,18 @@ impl LitState {
             atlas: ShadowAtlas::new(device, uniform_layout, 0, 0),
             atlas_slots: HashMap::new(),
             casters: None,
+            changes: CasterChanges::unknown(),
+            caster_revision: 0,
             props: None,
             zones: None,
             luxels: None,
             luxel_loading: None,
+            luxels_next: None,
+            bake_group: None,
+            flat_seen: 0,
+            luxel_due: None,
+            bake_pace: 4,
+            luxel_faces: None,
             sight: None,
             sight_loading: None,
             sight_cancel: Arc::new(AtomicBool::new(false)),
@@ -1754,6 +2220,7 @@ impl LitState {
         self.stats.waiting > 0
             || self.stats.baking.is_some()
             || self.luxel_loading.is_some()
+            || self.luxel_due.is_some()
             || self.sight_loading.is_some()
             || self.sight_due.is_some()
             || self.bounce.pending()
@@ -1762,7 +2229,10 @@ impl LitState {
     /// Whether all that is left to do is bounced light being worked out on worker threads,
     /// so drawing more frames changes nothing until they are done.
     pub(super) fn on_workers(&self) -> bool {
-        let drawing = self.stats.waiting > 0 || self.stats.baking.is_some() || self.luxel_loading.is_some();
+        let drawing = self.stats.waiting > 0
+            || self.stats.baking.is_some()
+            || self.luxel_loading.is_some()
+            || self.luxel_due.is_some();
         !drawing && (self.bounce.on_workers() || self.sight_loading.is_some() || self.sight_due.is_some())
     }
 
@@ -1852,7 +2322,13 @@ impl LitState {
     /// else is stopped, and none is asked for while something is dragged. The answer of
     /// the last search stays in use until a new one arrives. With the option off, the
     /// answer and any search are let go, and props add up every light.
-    fn update_sight(&mut self, renderer: &Renderer3D, options: &LightingOptions, grid_key: u64, dragging: bool) {
+    fn update_sight(
+        &mut self,
+        renderer: &Renderer3D,
+        options: &LightingOptions,
+        (grid_key, generation): (u64, u64),
+        dragging: bool,
+    ) {
         if !options.light_sight {
             self.sight_cancel.store(true, Ordering::Relaxed);
             self.sight_loading = None;
@@ -1863,7 +2339,7 @@ impl LitState {
         let Some(casters) = &self.casters else {
             return;
         };
-        let key = signature(|hasher| (grid_key, casters.key, renderer.mesh_lists.props.len()).hash(hasher));
+        let key = signature(|hasher| (grid_key, casters.key, generation).hash(hasher));
         let current = self.sight.as_ref().is_some_and(|(found, _)| *found == key);
         let loading = self.sight_loading.as_ref().map(|(loading, _)| *loading);
         if current {
@@ -1884,7 +2360,7 @@ impl LitState {
         self.sight_loading = None;
         let input = SightInput {
             grid: self.grid.sight_grid(),
-            blockers: Arc::clone(&casters.blockers),
+            blockers: casters.cells.values().map(|cell| Arc::clone(&cell.blockers)).collect(),
             props: renderer.mesh_lists.props.iter().map(|row| (row.min, row.max)).collect(),
             lights: self
                 .prepared
@@ -1925,21 +2401,21 @@ impl LitState {
         self.bounce.cancel.store(true, Ordering::Relaxed);
         self.bounce.cancel = Arc::new(AtomicBool::new(false));
         self.bounce.key = Some(key);
-        let (faces, total) = LuxelFace::gather(scene, renderer);
-        let faces: Vec<LuxelFace> = faces
-            .into_iter()
-            .map(|face| LuxelFace {
-                scale: face.scale * BOUNCE_PATCH,
-                ..face
-            })
+        let faces = LuxelFaces::follow(&mut self.luxel_faces, scene, renderer, settled);
+        let (meshes, total) = (faces.meshes.clone(), faces.total);
+        let cells = self.casters.iter().flat_map(|casters| casters.cells.values());
+        let met: Vec<(Arc<Vec<Triangle>>, Arc<Vec<(u32, Vec3)>>)> = cells
+            .map(|cell| (Arc::clone(&cell.bounce), Arc::clone(&cell.reflects)))
             .collect();
-        let triangles = bounce_triangles(renderer, zones.skybox.as_ref(), &scene.shadowless_faces());
         let cancel = Arc::clone(&self.bounce.cancel);
         let (sender, receiver) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("mallet bounced light".to_owned())
             .spawn(move || {
-                let _ = sender.send(build_bounce(faces, total, triangles, zones.map, &cancel));
+                let faces = all_faces(&meshes, BOUNCE_PATCH);
+                let triangles = met.iter().flat_map(|(triangles, _)| triangles.iter().copied()).collect();
+                let reflectivity = met.iter().flat_map(|(_, reflects)| reflects.iter().copied()).collect();
+                let _ = sender.send(build_bounce(faces, total, (triangles, reflectivity), zones.map, &cancel));
             });
         self.bounce.loading = spawned.ok().map(|_| (key, receiver));
         self.version += 1;
@@ -1956,7 +2432,10 @@ impl LitState {
     ) -> u64 {
         signature(|hasher| {
             self.bounce.key.hash(hasher);
-            self.casters.as_ref().map(|casters| casters.key).hash(hasher);
+            self.casters
+                .as_ref()
+                .map(|casters| (casters.key, casters.revision))
+                .hash(hasher);
             self.props
                 .as_ref()
                 .filter(|_| options.prop_shadows)
@@ -1974,6 +2453,8 @@ impl LitState {
                 options.sun_shadows,
                 options.light_shadows,
                 options.prop_shadows,
+                options.lights_per_spot(),
+                options.small_map_size(),
                 options.hdr,
                 settled,
             )
@@ -2245,9 +2726,10 @@ impl LitState {
             self.grid_key = Some(grid_key);
         }
         self.update_zones(scene);
-        self.update_bounce(scene, renderer, options, settled);
         self.update_casters(renderer, scene, settled);
-        self.update_sight(renderer, options, grid_key, !moving.is_empty() || overlay.transform.is_some());
+        self.update_bounce(scene, renderer, options, settled);
+        let dragging = !moving.is_empty() || overlay.transform.is_some();
+        self.update_sight(renderer, options, (grid_key, scene.geometry_generation), dragging);
         let cells_key = (grid_key, self.sight.as_ref().map(|(key, _)| *key));
         if self.cells_key != Some(cells_key) {
             let keys: Vec<u64> = self.prepared.iter().map(|light| light.key).collect();
@@ -2287,7 +2769,8 @@ impl LitState {
         } else {
             Vec::new()
         };
-        let bake_key = self.bake_key(&bake_list, options, settled);
+        let ambient = scene.lighting.ambient.map(|ambient| ambient.color(options.hdr));
+        let (bake_lights, bake_key) = self.bake_keys(&bake_list, options, (settled, ambient));
         if luxel_mode {
             for &index in &bake_list {
                 gpu[index].routing[2] = 1.0;
@@ -2298,12 +2781,24 @@ impl LitState {
                 }
             }
         }
-        let luxels_shown = self
-            .luxels
-            .as_ref()
-            .is_some_and(|luxels| luxels.shown == Some(bake_key));
+        let luxels_current = self.luxels_next.is_none()
+            && self
+                .luxels
+                .as_ref()
+                .is_some_and(|luxels| luxels.shown == Some(bake_key));
+        if let Some(luxels) = self.luxels.as_mut().filter(|_| luxels_current) {
+            luxels.bake = None;
+            luxels.group = None;
+        }
+        let luxels_shown = luxel_mode
+            && self
+                .luxels
+                .as_ref()
+                .is_some_and(|luxels| luxels.shown.is_some() && luxels.shown_lights == Some(bake_lights));
+        self.changes.follow(scene);
         let casters = self.casters.as_ref();
         let props = self.props.as_ref().filter(|_| options.prop_shadows);
+        let prop_models = props.map(|props| props.models);
 
         let (chosen, small) = if options.light_shadows && has_bounds {
             self.choose_shadowed(
@@ -2349,6 +2844,8 @@ impl LitState {
         let wanted = self.runs(&chosen);
         allocate_runs(&mut self.slots, self.local.layers.len(), &wanted);
         matrices.resize(self.local.layers.len(), Mat4::IDENTITY);
+        let hurry = Instant::now() + REDRAW_TIME;
+        let (mut redrawn, mut behind) = (0, 0);
         for &index in &chosen {
             let light = &self.prepared[index];
             let Some(&(first, count)) = self.slots.get(&light.key) else {
@@ -2359,17 +2856,16 @@ impl LitState {
                 let layer = first as usize + face;
                 matrices[layer] = *matrix;
                 let content = signature(|hasher| {
-                    (
-                        light.key,
-                        face,
-                        scene.geometry_generation,
-                        options.prop_shadows,
-                        settled,
-                    )
-                        .hash(hasher);
+                    (light.key, face, options.prop_shadows, prop_models, settled).hash(hasher);
                     self.local.size.hash(hasher);
                 });
-                if self.local.layers[layer].content != Some(content) {
+                let held = &self.local.layers[layer];
+                let known = held.content == Some(content) && self.changes.reaches(held.drawn);
+                let stale = !known || self.changes.seen_through(held.drawn, &frustum_planes(*matrix));
+                if stale && known && redrawn > 0 && Instant::now() >= hurry {
+                    behind += 1;
+                } else if stale {
+                    redrawn += usize::from(known);
                     draw_layer(
                         renderer,
                         encoder,
@@ -2379,8 +2875,10 @@ impl LitState {
                         (casters, props),
                         Blockers { zone: None, sky: true },
                         None,
+                        None,
                     );
                     self.local.layers[layer].content = Some(content);
+                    self.local.layers[layer].drawn = self.changes.revision;
                     drawn += 1;
                 }
             }
@@ -2434,41 +2932,39 @@ impl LitState {
         let mut budget = ATLAS_TILES_PER_FRAME;
         let mut pending: Vec<(u32, Mat4, u64)> = Vec::new();
         let (mut small_ready, mut waiting) = (0, 0);
+        let mut again = REDRAW_TILES;
         for &index in &small {
             let light = &self.prepared[index];
             let Some(&(first, count)) = self.atlas_slots.get(&light.key) else {
                 continue;
             };
             let (views, offset) = local_views(light, count, self.atlas.tile);
-            let mut ready = true;
+            let (mut ready, mut late) = (true, false);
             for (face, matrix) in views.iter().enumerate() {
                 let tile = first + face as u32;
                 matrices[(atlas_base + tile) as usize] = *matrix;
                 let content = signature(|hasher| {
-                    (
-                        light.key,
-                        face,
-                        scene.geometry_generation,
-                        options.prop_shadows,
-                        settled,
-                        self.atlas.tile,
-                    )
-                        .hash(hasher);
+                    (light.key, face, options.prop_shadows, prop_models, settled, self.atlas.tile).hash(hasher);
                 });
-                if self.atlas.tiles[tile as usize].content == Some(content) {
+                let held = &self.atlas.tiles[tile as usize];
+                let drawn_before = held.content == Some(content) && self.changes.reaches(held.drawn);
+                if drawn_before && !self.changes.seen_through(held.drawn, &frustum_planes(*matrix)) {
                     continue;
                 }
-                if budget == 0 {
-                    ready = false;
+                if budget == 0 || (drawn_before && again == 0) {
+                    ready &= drawn_before;
+                    late |= drawn_before;
                     continue;
                 }
                 budget -= 1;
+                again -= usize::from(drawn_before);
                 pending.push((tile, *matrix, content));
             }
             if !ready {
                 waiting += 1;
                 continue;
             }
+            behind += usize::from(late);
             small_ready += 1;
             gpu[index].shadow[0] = first as f32;
             gpu[index].shadow[1] = count as f32;
@@ -2480,21 +2976,33 @@ impl LitState {
         }
         let first_bake = gpu.len() as u32;
         let mut bake_tiles: Vec<(u32, Mat4, u64)> = Vec::new();
-        let mut bake_work: Option<(bool, Vec<u32>, u32)> = None;
-        if let Some(luxels) = self.luxels.as_mut().filter(|_| luxel_mode && !luxels_shown) {
+        let mut bake_work: Option<(bool, u32)> = None;
+        let most = if luxels_shown { self.bake_pace } else { BAKE_LIGHTS };
+        let laid_out = self.luxel_loading.is_none() && self.luxel_due.is_none();
+        let flat_ready = self.flat_seen == self.changes.revision;
+        let baked_into = match &mut self.luxels_next {
+            Some(next) => Some(next),
+            None => self.luxels.as_mut().filter(|_| laid_out),
+        };
+        let mut bake_held = false;
+        if let Some(luxels) = baked_into.filter(|_| luxel_mode && !luxels_current) {
             let start = luxels.bake.is_none_or(|(key, _)| key != bake_key);
-            if start {
+            bake_held = start && !flat_ready;
+            if start && flat_ready {
                 luxels.bake = Some((bake_key, 0));
+                luxels.group = None;
             }
             let mut next = luxels.bake.map_or(0, |(_, next)| next);
+            let scratch = self.atlas.tiles.len() as u32 - room as u32;
+            if !bake_held && luxels.group.as_ref().is_none_or(|group| next >= group.end) {
+                luxels.group = Some(luxels.group_from(device, &self.prepared, &bake_list, next, scratch));
+            }
+            let end = luxels.group.as_ref().filter(|_| !bake_held).map_or(next, |group| group.end);
             let mut tile = room as u32;
-            let mut batch = Vec::new();
-            while next < bake_list.len() && batch.len() < BAKE_LIGHTS {
+            let mut batch = 0;
+            while next < end && batch < most {
                 let light = &self.prepared[bake_list[next]];
                 let count = if light.casts { layers_for(light) } else { 0 };
-                if count > 0 && tile + count > self.atlas.tiles.len() as u32 && !batch.is_empty() {
-                    break;
-                }
                 let mut packed = pack(light, 1.0);
                 if count > 0 && tile + count <= self.atlas.tiles.len() as u32 {
                     let (views, offset) = local_views(light, count, self.atlas.tile);
@@ -2510,26 +3018,18 @@ impl LitState {
                     tile += count;
                 }
                 gpu.push(packed);
-                batch.push(bake_list[next]);
+                batch += 1;
                 next += 1;
             }
-            luxels.bake = Some((bake_key, next));
-            luxels.stamp = luxels.stamp.wrapping_add(1).max(1);
-            let mut rects = Vec::new();
-            for &index in &batch {
-                let light = &self.prepared[index];
-                luxels.layout.reached(
-                    light.light.origin.as_vec3(),
-                    light.reach as f32,
-                    (&mut luxels.seen, luxels.stamp),
-                    &mut rects,
-                );
+            if !bake_held {
+                luxels.bake = Some((bake_key, next));
+                bake_work = Some((start, batch as u32));
             }
-            bake_work = Some((start, rects, batch.len() as u32));
         }
         if !pending.is_empty() || !bake_tiles.is_empty() {
             let mut tiles = pending.clone();
             tiles.extend_from_slice(&bake_tiles);
+            let began = Instant::now();
             draw_tiles(
                 renderer,
                 encoder,
@@ -2538,14 +3038,24 @@ impl LitState {
                 &tiles,
                 (casters, props),
             );
+            if luxels_shown && !bake_tiles.is_empty() {
+                let [slow, quick] = BAKE_PACE;
+                self.bake_pace = match began.elapsed() {
+                    spent if spent > slow => (self.bake_pace / 2).max(1),
+                    spent if spent < quick => (self.bake_pace + self.bake_pace / 2 + 1).min(BAKE_LIGHTS),
+                    _ => self.bake_pace,
+                };
+            }
             for (tile, _, content) in &pending {
                 self.atlas.tiles[*tile as usize].content = Some(*content);
+                self.atlas.tiles[*tile as usize].drawn = self.changes.revision;
             }
             for (tile, ..) in &bake_tiles {
                 self.atlas.tiles[*tile as usize].content = None;
             }
             drawn += tiles.len();
         }
+        let waiting = waiting + behind;
         if waiting > 0 {
             self.version += 1;
         }
@@ -2580,6 +3090,10 @@ impl LitState {
         }
         let sun_base = matrices.len() as u32;
         matrices.resize(matrices.len() + self.suns.layers.len(), Mat4::IDENTITY);
+        let (mut flat, mut behind_flat) = (REDRAW_FLAT, 0);
+        let skybox_at = zones
+            .skybox
+            .map(|skybox| [skybox.min, skybox.max].map(|corner| corner.to_array().map(f64::to_bits)));
         let mut sun_offsets = [0.0f32; 2];
         for (number, &index) in suns.iter().enumerate() {
             let light = &self.prepared[index];
@@ -2589,20 +3103,23 @@ impl LitState {
                 matrices[sun_base as usize + layer] = matrix;
                 sun_offsets[place] = texel * 1.5;
                 let content = signature(|hasher| {
-                    (
-                        light.key,
-                        scene.geometry_generation,
-                        options.prop_shadows,
-                        settled,
-                        sun_size,
-                        *zone,
-                    )
-                        .hash(hasher);
+                    (light.key, options.prop_shadows, prop_models, settled, sun_size, *zone).hash(hasher);
                     for value in [bounds.min, bounds.max] {
                         value.to_array().map(f64::to_bits).hash(hasher);
                     }
+                    skybox_at.hash(hasher);
                 });
-                if self.suns.layers[layer].content != Some(content) {
+                let held = &self.suns.layers[layer];
+                let known = held.content == Some(content) && self.changes.reaches(held.drawn);
+                let region = if known {
+                    self.changes.region(held.drawn, matrix, sun_size)
+                } else {
+                    Some([0, 0, sun_size, sun_size])
+                };
+                let late = known && region.is_some() && flat == 0;
+                flat = flat.saturating_sub(usize::from(known && region.is_some()));
+                behind_flat += usize::from(late);
+                if let Some(region) = region.filter(|_| !late) {
                     draw_layer(
                         renderer,
                         encoder,
@@ -2618,15 +3135,16 @@ impl LitState {
                             .targets
                             .get(&sun_size)
                             .map(|target| (&self.sky_cut, target)),
+                        part_of_map(region, sun_size).map(|part| (part, sun_size, &self.layer_clear)),
                     );
                     self.suns.layers[layer].content = Some(content);
+                    self.suns.layers[layer].drawn = self.changes.revision;
                     drawn += 1;
                 }
             }
             gpu[index].shadow[0] = number as f32;
         }
 
-        let ambient = scene.lighting.ambient.map(|ambient| ambient.color(options.hdr));
         let sky_count = if options.sky_light && ambient.is_some() && has_bounds {
             options.sky_sample_count()
         } else {
@@ -2655,19 +3173,23 @@ impl LitState {
             matrices[sky_base as usize + layer] = matrix;
             sky_offset = texel * 1.5;
             let content = signature(|hasher| {
-                (
-                    layer,
-                    sky_count,
-                    scene.geometry_generation,
-                    options.prop_shadows,
-                    settled,
-                )
-                    .hash(hasher);
+                (layer, sky_count, options.prop_shadows, prop_models, settled).hash(hasher);
                 for value in [zones.map.min, zones.map.max] {
                     value.to_array().map(f64::to_bits).hash(hasher);
                 }
+                skybox_at.hash(hasher);
             });
-            if self.sky.layers[layer].content != Some(content) {
+            let held = &self.sky.layers[layer];
+            let known = held.content == Some(content) && self.changes.reaches(held.drawn);
+            let region = if known {
+                self.changes.region(held.drawn, matrix, sky_size)
+            } else {
+                Some([0, 0, sky_size, sky_size])
+            };
+            let late = known && region.is_some() && flat == 0;
+            flat = flat.saturating_sub(usize::from(known && region.is_some()));
+            behind_flat += usize::from(late);
+            if let Some(region) = region.filter(|_| !late) {
                 draw_layer(
                     renderer,
                     encoder,
@@ -2683,10 +3205,20 @@ impl LitState {
                         .targets
                         .get(&sky_size)
                         .map(|target| (&self.sky_cut, target)),
+                    part_of_map(region, sky_size).map(|part| (part, sky_size, &self.layer_clear)),
                 );
                 self.sky.layers[layer].content = Some(content);
+                self.sky.layers[layer].drawn = self.changes.revision;
                 drawn += 1;
             }
+        }
+
+        if behind_flat == 0 {
+            self.flat_seen = self.changes.revision;
+        }
+        let waiting = waiting + behind_flat + usize::from(bake_held);
+        if behind_flat > 0 || bake_held {
+            self.version += 1;
         }
 
         for (index, light) in self.prepared.iter().enumerate() {
@@ -2732,7 +3264,7 @@ impl LitState {
             frame.skybox_min = (skybox.min - DVec3::ONE).as_vec3().extend(1.0).to_array();
             frame.skybox_max = (skybox.max + DVec3::ONE).as_vec3().extend(sun_offsets[1]).to_array();
         }
-        let batch = bake_work.as_ref().map_or(0, |(_, _, count)| *count);
+        let batch = bake_work.map_or(0, |(_, count)| count);
         frame.luxels = [first_bake, batch, u32::from(luxels_shown), 0];
         if let Some(gpu) = self.bounce.gpu.as_ref().filter(|_| self.bounce.showing()) {
             let grid = gpu.setup.cubes;
@@ -2741,14 +3273,19 @@ impl LitState {
         }
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         if self.group.is_none() {
-            self.group = Some(self.bind_group(device));
+            self.group = Some(self.bind_group(device, self.luxels.as_ref()));
+            self.bake_group = None;
         }
-        if let Some((start, rects, _)) = bake_work {
-            self.bake(renderer, encoder, start, &rects, bake_list.len());
+        if self.bake_group.is_none() && self.luxels_next.is_some() {
+            self.bake_group = Some(self.bind_group(device, self.luxels_next.as_ref()));
+        }
+        if let Some((start, _)) = bake_work {
+            self.bake(renderer, encoder, start, (bake_list.len(), bake_lights));
         }
         if options.bounced_light {
-            let baked = luxels_shown.then_some(bake_key);
-            let luxels_settled = !luxel_mode || luxels_shown || (self.luxels.is_none() && self.luxel_loading.is_none());
+            let baked = luxels_current.then_some(bake_key);
+            let none_coming = self.luxels.is_none() && self.luxel_loading.is_none() && self.luxel_due.is_none();
+            let luxels_settled = !luxel_mode || luxels_current || none_coming;
             let wanted = self.bounce_key(options, ambient, (settled, baked));
             self.draw_bounce(renderer, encoder, wanted, waiting == 0 && luxels_settled);
         }
@@ -2775,8 +3312,9 @@ impl LitState {
             luxels: self.luxels.as_ref().map_or(0, |luxels| luxels.layout.luxels),
             luxel_scale: self.luxels.as_ref().map_or(1.0, |luxels| luxels.layout.coarser),
             baking: self
-                .luxels
+                .luxels_next
                 .as_ref()
+                .or(self.luxels.as_ref())
                 .and_then(|luxels| luxels.bake)
                 .map(|(_, next)| next as f32 / bake_list.len().max(1) as f32),
             luxels_shown,
@@ -2801,18 +3339,26 @@ impl LitState {
     }
 
     /// Records this frame's part of a bake into the luxel texture faces do not show: sky
-    /// light and sunlight first when the bake starts, then the batch of lights over the
-    /// faces they reach. Once every light of the bake is in, faces show it from the next
-    /// frame on; the bind group is made again at once, so this frame still draws.
+    /// light and sunlight first when the bake starts, then this frame's lights over the
+    /// faces their group reaches. The bake goes into the luxels of the newer layout when
+    /// there is one, else into those on show. Once every light of the bake is in, of
+    /// `total` and with the lights and settings `lights`, faces show it from the next
+    /// frame on, the newer luxels taking the place of the older; the bind group is made
+    /// again at once, so this frame still draws.
     fn bake(
         &mut self,
         renderer: &Renderer3D,
         encoder: &mut wgpu::CommandEncoder,
         start: bool,
-        rects: &[u32],
-        total: usize,
+        (total, lights): (usize, u64),
     ) {
-        let (Some(luxels), Some(group)) = (self.luxels.as_mut(), self.group.as_ref()) else {
+        let newer = self.luxels_next.is_some();
+        let group = if newer { &self.bake_group } else { &self.group };
+        let baked_into = match &mut self.luxels_next {
+            Some(next) => Some(next),
+            None => self.luxels.as_mut(),
+        };
+        let (Some(luxels), Some(group)) = (baked_into, group.as_ref()) else {
             return;
         };
         let target = &luxels.lights[1 - luxels.front].1;
@@ -2826,59 +3372,96 @@ impl LitState {
             sky.set_bind_group(2, group, &[]);
             sky.draw(0..3, 0..1);
         }
-        if !rects.is_empty() {
-            let clips: Vec<[f32; 4]> = rects
-                .iter()
-                .map(|&index| luxels.layout.rects[index as usize].clip)
-                .collect();
-            let buffer = renderer.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mallet luxel rectangles"),
-                contents: bytemuck::cast_slice(&clips),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            let mut lights = luxel_pass(encoder, target, wgpu::LoadOp::Load);
-            lights.set_pipeline(&self.bake_lights);
-            lights.set_bind_group(0, view_group, &[]);
-            lights.set_bind_group(1, texture_group, &[]);
-            lights.set_bind_group(2, group, &[]);
-            lights.set_vertex_buffer(0, buffer.slice(..));
-            lights.draw(0..4, 0..clips.len() as u32);
+        let reached = luxels.group.as_ref().and_then(|lit| Some((lit.clips.as_ref()?, lit.count)));
+        if let Some((clips, count)) = reached {
+            let mut pass = luxel_pass(encoder, target, wgpu::LoadOp::Load);
+            pass.set_pipeline(&self.bake_lights);
+            pass.set_bind_group(0, view_group, &[]);
+            pass.set_bind_group(1, texture_group, &[]);
+            pass.set_bind_group(2, group, &[]);
+            pass.set_vertex_buffer(0, clips.slice(..));
+            pass.draw(0..4, 0..count);
         }
-        if let Some((key, next)) = luxels.bake {
-            if next >= total {
-                luxels.front = 1 - luxels.front;
-                luxels.shown = Some(key);
-                luxels.bake = None;
-                self.group = Some(self.bind_group(&renderer.device));
-                self.version += 1;
-            }
+        let Some((key, next)) = luxels.bake else {
+            return;
+        };
+        if next < total {
+            return;
         }
+        luxels.front = 1 - luxels.front;
+        luxels.shown = Some(key);
+        luxels.shown_lights = Some(lights);
+        luxels.bake = None;
+        luxels.group = None;
+        if newer {
+            self.luxels = self.luxels_next.take();
+            self.bake_group = None;
+        }
+        self.group = Some(self.bind_group(&renderer.device, self.luxels.as_ref()));
+        self.version += 1;
     }
 
-    /// Lays the luxels out again on a worker thread when the faces or their textures
-    /// changed, faces being lit per pixel until it is done, and takes in a finished layout.
-    /// Lets the luxels go when faces are lit per pixel.
+    /// Lays the luxels out again on a worker thread when the lightmapped faces or their
+    /// textures changed, once they have stayed as they are for [`LAYOUT_DELAY`]; an edit
+    /// that changes none of those faces, such as moving a prop, keeps the layout and only
+    /// has the light baked again. The bake on show stays on show meanwhile: the faces of
+    /// the meshes that changed since it was laid out are struck from it and lit per
+    /// pixel, and the new layout is baked in the background as [`Self::luxels_next`].
+    /// Only when the scene does not say what changed, or the textures did, are all faces
+    /// lit per pixel until the new bake is done. Lets the luxels go when faces are not
+    /// `wanted` lit from them.
     fn update_luxels(&mut self, scene: &Scene, renderer: &Renderer3D, settled: u64, wanted: bool) {
         if !wanted {
             self.luxel_loading = None;
+            self.luxel_due = None;
+            self.luxels_next = None;
+            self.bake_group = None;
             if self.luxels.take().is_some() {
                 self.group = None;
             }
             return;
         }
-        let key = signature(|hasher| (scene.geometry_generation, settled).hash(hasher));
-        if self.luxels.as_ref().is_some_and(|luxels| luxels.layout.key == key) {
+        let faces = LuxelFaces::follow(&mut self.luxel_faces, scene, renderer, settled);
+        let key = signature(|hasher| (faces.revision, settled).hash(hasher));
+        if let Some(luxels) = self.luxels.as_mut().filter(|luxels| luxels.layout.key == key) {
+            luxels.followed = scene.geometry_generation;
+            self.luxel_loading = None;
+            self.luxel_due = None;
+            if self.luxels_next.take().is_some() {
+                self.bake_group = None;
+            }
             return;
         }
-        if self.luxels.take().is_some() {
+        let kept = self.luxels.as_mut().is_some_and(|luxels| {
+            luxels.shown.is_some() && luxels.settled == settled && luxels.strike_changed(scene, &renderer.queue)
+        });
+        if !kept && self.luxels.take().is_some() {
             self.group = None;
         }
+        if self.luxels_next.as_ref().is_some_and(|next| next.layout.key == key) {
+            return;
+        }
+        if self.luxels_next.take().is_some() {
+            self.bake_group = None;
+        }
         if self.luxel_loading.as_ref().is_none_or(|(loading, _)| *loading != key) {
-            let (faces, total) = LuxelFace::gather(scene, renderer);
+            self.luxel_loading = None;
+            let since = match self.luxel_due {
+                Some((due, since)) if due == key => since,
+                _ => Instant::now(),
+            };
+            self.luxel_due = Some((key, since));
+            self.version += 1;
+            if since.elapsed() < LAYOUT_DELAY {
+                return;
+            }
+            self.luxel_due = None;
+            let (meshes, total) = (faces.meshes.clone(), faces.total);
             let (sender, receiver) = mpsc::channel();
             let spawned = std::thread::Builder::new()
                 .name("mallet luxel layout".to_owned())
                 .spawn(move || {
+                    let faces = all_faces(&meshes, 1.0);
                     let _ = sender.send(LuxelLayout::build(&faces, total, key, (MAX_LUXELS, MAX_LUXELS)));
                 });
             self.luxel_loading = spawned.ok().map(|_| (key, receiver));
@@ -2888,8 +3471,15 @@ impl LitState {
         };
         match receiver.try_recv() {
             Ok(layout) => {
-                self.luxels = Some(Luxels::new(&renderer.device, &renderer.queue, layout));
-                self.group = None;
+                let made = (scene.geometry_generation, settled);
+                let luxels = Luxels::new(&renderer.device, &renderer.queue, layout, made);
+                if self.luxels.is_some() {
+                    self.luxels_next = Some(luxels);
+                    self.bake_group = None;
+                } else {
+                    self.luxels = Some(luxels);
+                    self.group = None;
+                }
                 self.version += 1;
             }
             Err(mpsc::TryRecvError::Empty) => {
@@ -2912,17 +3502,17 @@ impl LitState {
             .collect()
     }
 
-    /// What a bake of luxel lighting comes from: the layout, what casts shadows, the
-    /// baked lights and suns, and the settings that change how they light.
-    fn bake_key(&self, list: &[usize], options: &LightingOptions, settled: u64) -> u64 {
-        signature(|hasher| {
-            self.luxels.as_ref().map(|luxels| luxels.layout.key).hash(hasher);
-            self.casters.as_ref().map(|casters| casters.key).hash(hasher);
-            self.props
-                .as_ref()
-                .filter(|_| options.prop_shadows)
-                .map(|props| (props.generation, props.models))
-                .hash(hasher);
+    /// What a bake of luxel lighting comes from. The first is the baked lights and suns,
+    /// each with all the shader lights by, the sky's light `ambient` and the settings
+    /// that change how they light; the second is all of it: those, the layout that is
+    /// baked into, what casts shadows and the textures' version.
+    fn bake_keys(
+        &self,
+        list: &[usize],
+        options: &LightingOptions,
+        (settled, ambient): (u64, Option<DVec3>),
+    ) -> (u64, u64) {
+        let lights = signature(|hasher| {
             let suns = self
                 .prepared
                 .iter()
@@ -2930,8 +3520,9 @@ impl LitState {
                 .filter(|light| light.light.kind == LightKind::Directional);
             for light in list.iter().map(|&index| &self.prepared[index]).chain(suns) {
                 (light.key, light.casts).hash(hasher);
-                light.color.to_array().map(f64::to_bits).hash(hasher);
+                bytemuck::bytes_of(&pack(light, 1.0)).hash(hasher);
             }
+            ambient.map(|color| color.to_array().map(f64::to_bits)).hash(hasher);
             (
                 options.sky_light,
                 options.sky_sample_count(),
@@ -2940,11 +3531,27 @@ impl LitState {
                 options.prop_shadows,
                 options.bounce_share().to_bits(),
                 options.small_map_size(),
+                options.sun_map_size(),
+                options.softness().to_bits(),
                 options.hdr,
-                settled,
             )
                 .hash(hasher);
-        })
+        });
+        let whole = signature(|hasher| {
+            let baked_into = self.luxels_next.as_ref().or(self.luxels.as_ref());
+            baked_into.map(|luxels| luxels.layout.key).hash(hasher);
+            self.casters
+                .as_ref()
+                .map(|casters| (casters.key, casters.revision))
+                .hash(hasher);
+            self.props
+                .as_ref()
+                .filter(|_| options.prop_shadows)
+                .map(|props| (props.generation, props.models))
+                .hash(hasher);
+            (lights, settled).hash(hasher);
+        });
+        (lights, whole)
     }
 
     /// Picks the lights that get shadow maps, the brightest around the camera and those in
@@ -3040,45 +3647,101 @@ impl LitState {
         self.zones = Some((scene.geometry_generation, Zones { skybox, map }));
     }
 
-    /// Rebuilds the shadow caster buffers when the faces, their textures or the zones
-    /// changed.
+    /// Brings the shadow casters up to the cached map faces: all of them when the
+    /// textures or the 3D skybox changed or every chunk of faces was made anew, otherwise
+    /// only those of the chunks an edit made again.
     fn update_casters(&mut self, renderer: &Renderer3D, scene: &Scene, settled: u64) {
         let skybox = self.zones.and_then(|(_, zones)| zones.skybox);
         let key = signature(|hasher| {
-            (scene.geometry_generation, settled).hash(hasher);
+            settled.hash(hasher);
             if let Some(skybox) = skybox {
                 for value in [skybox.min, skybox.max] {
                     value.to_array().map(f64::to_bits).hash(hasher);
                 }
             }
         });
-        if self.casters.as_ref().is_some_and(|casters| casters.key == key) {
+        let stamp = renderer.face_stamp.get();
+        let built = renderer.faces.as_ref().map_or(stamp, |faces| faces.built);
+        let whole = self
+            .casters
+            .as_ref()
+            .is_none_or(|casters| casters.key != key || casters.stamp < built);
+        if whole {
+            self.casters = Some(Casters {
+                key,
+                stamp: 0,
+                revision: 0,
+                cells: HashMap::new(),
+            });
+        }
+        let Some(casters) = &mut self.casters else {
+            return;
+        };
+        let since = casters.stamp;
+        casters.stamp = stamp;
+        let Some(faces) = &renderer.faces else {
+            return;
+        };
+        let dirty: Vec<[i32; 3]> = if whole {
+            faces.cells.keys().copied().collect()
+        } else {
+            let again = faces.rebuilt.iter().filter(|(_, at)| **at > since);
+            again.map(|(cell, _)| *cell).collect()
+        };
+        if dirty.is_empty() && !whole {
             return;
         }
-        self.casters = Some(Casters::build(renderer, skybox.as_ref(), &scene.shadowless_faces(), key));
+        let shadowless = scene.shadowless_faces();
+        for cell in dirty {
+            let made = faces
+                .cells
+                .get(&cell)
+                .and_then(|faces| CasterCell::build(renderer, faces, skybox.as_ref(), &shadowless));
+            match made {
+                Some(made) => casters.cells.insert(cell, made),
+                None => casters.cells.remove(&cell),
+            };
+        }
+        self.caster_revision += 1;
+        casters.revision = self.caster_revision;
     }
 
-    /// Rebuilds the instance buffer of every prop that blocks light when the geometry
-    /// changed or more models have loaded.
+    /// Rebuilds the instance buffer of every prop that blocks light when an edit changed
+    /// a prop, more models have loaded or the 3D skybox moved, and when the scene does
+    /// not say what an edit changed. Every other edit leaves the props as they are.
     fn update_props(&mut self, scene: &Scene, renderer: &Renderer3D, options: &LightingOptions) {
         let models = renderer.gpu_models.values().filter(|model| model.is_some()).count();
-        if !options.prop_shadows
-            || self
-                .props
-                .as_ref()
-                .is_some_and(|props| props.generation == scene.geometry_generation && props.models == models)
-        {
+        if !options.prop_shadows {
             return;
         }
         let skybox = self.zones.and_then(|(_, zones)| zones.skybox);
+        let kept = self
+            .props
+            .as_mut()
+            .filter(|props| props.models == models && props.skybox == skybox);
+        if let Some(props) = kept {
+            let is_prop = |at: &usize| {
+                props.meshes.binary_search(&(*at as u32)).is_ok()
+                    || scene.meshes.get(*at).is_some_and(|mesh| mesh.model.is_some())
+            };
+            let changed = || super::changed_meshes(scene, props.followed);
+            let untouched = props.followed == scene.geometry_generation
+                || changed().is_some_and(|(changed, _)| !changed.iter().any(is_prop));
+            if untouched {
+                props.followed = scene.geometry_generation;
+                return;
+            }
+        }
         let mut found: Vec<(PropCaster, ModelInstanceData, [i32; 3])> = Vec::new();
-        for mesh in &scene.meshes {
+        let mut meshes = Vec::new();
+        for (number, mesh) in scene.meshes.iter().enumerate() {
             let Some(instance) = mesh.model.as_ref().filter(|instance| instance.casts_shadows) else {
                 continue;
             };
             if renderer.gpu_models.get(&instance.key).is_none_or(Option::is_none) {
                 continue;
             }
+            meshes.push(number as u32);
             let center = mesh.bounds.center();
             found.push((
                 PropCaster {
@@ -3105,7 +3768,10 @@ impl LitState {
         });
         self.props = Some(PropCasters {
             generation: scene.geometry_generation,
+            followed: scene.geometry_generation,
             models,
+            skybox,
+            meshes,
             buffer,
             props: found.into_iter().map(|(prop, ..)| prop).collect(),
         });
@@ -3171,10 +3837,10 @@ impl LitState {
         frame
     }
 
-    fn bind_group(&self, device: &wgpu::Device) -> wgpu::BindGroup {
+    fn bind_group(&self, device: &wgpu::Device, luxels: Option<&Luxels>) -> wgpu::BindGroup {
         let buffer = buffer_entry;
         let view = view_entry;
-        let (luxel_light, luxel_faces, luxel_points) = match &self.luxels {
+        let (luxel_light, luxel_faces, luxel_points) = match luxels {
             Some(luxels) => (&luxels.lights[luxels.front].1, &luxels.faces.buffer, &luxels.points),
             None => (&self.blank_light.1, &self.blank_faces.buffer, &self.blank_points.1),
         };
@@ -3569,68 +4235,6 @@ impl BounceState {
     }
 }
 
-/// The triangles bounced light's rays test against, what each is to the light, and the
-/// share of light each lit face reflects. Faces that let light through, faces of brush
-/// entities that cast no shadows, and the 3D skybox are left out.
-fn bounce_triangles(
-    renderer: &Renderer3D,
-    skybox: Option<&Bounds>,
-    shadowless: &HashSet<u32>,
-) -> (Vec<Triangle>, HashMap<u32, Vec3>) {
-    let mut triangles = Vec::new();
-    let mut reflectivity = HashMap::new();
-    for cell in renderer.faces.iter().flat_map(|faces| faces.cells.values()) {
-        for (texture_key, vertices) in &cell.by_texture {
-            if texture_key == WHITE_KEY {
-                continue;
-            }
-            let texture = renderer.texture_for(texture_key);
-            if texture.surface == Surface::Tool || texture.alpha.see_through() {
-                continue;
-            }
-            let kind = match texture.surface {
-                Surface::Sky => Kind::Sky,
-                Surface::Normal if !texture.facts.unlit => Kind::Lit,
-                _ => Kind::Blocker,
-            };
-            let reflects = Vec3::from(texture.facts.reflectivity).clamp(Vec3::ZERO, Vec3::splat(MOST_REFLECTIVITY));
-            for triangle in vertices.as_chunks::<3>().0 {
-                let face = triangle[0].face;
-                if face == super::NO_FACE || shadowless.contains(&face) {
-                    continue;
-                }
-                let corners = triangle.map(|vertex| Vec3::from(vertex.position));
-                let middle = (corners[0] + corners[1] + corners[2]) / 3.0;
-                if matches!(zone_of(skybox, middle.as_dvec3()), Zone::Skybox) {
-                    continue;
-                }
-                let facing = Vec3::from(triangle[0].normal);
-                let geometric = (corners[1] - corners[0])
-                    .cross(corners[2] - corners[0])
-                    .normalize_or_zero();
-                let normal = if geometric.dot(facing) < 0.0 {
-                    -geometric
-                } else {
-                    geometric
-                };
-                if normal == Vec3::ZERO {
-                    continue;
-                }
-                if kind == Kind::Lit {
-                    reflectivity.insert(face, reflects);
-                }
-                triangles.push(Triangle {
-                    corners,
-                    normal,
-                    face,
-                    kind,
-                });
-            }
-        }
-    }
-    (triangles, reflectivity)
-}
-
 /// Makes bounced light's patches and traces the rays between them, on a worker thread.
 fn build_bounce(
     faces: Vec<LuxelFace>,
@@ -4021,9 +4625,11 @@ fn light_key(light: &Light, reach: f64) -> u64 {
 
 /// VRAD's texture lights for every face whose material `lights.rad` lists: the face's
 /// light, times the times its texture repeats across it, split over patches about 128
-/// units apart that shine out of the face.
+/// units apart that shine out of the face. The faces are looked at only when one of
+/// those materials is among the loaded textures, as most maps use none of them.
 fn surface_lights(scene: &Scene, renderer: &Renderer3D, table: &TextureLights) -> Vec<Light> {
-    if table.is_empty() {
+    let in_use = |key: &String| matches!(renderer.textures.get(key), Some(Some(_)));
+    if !table.keys().any(in_use) {
         return Vec::new();
     }
     let mut lights = Vec::new();
@@ -4445,23 +5051,38 @@ fn draw_casters(
 ) {
     let wanted = |of: Zone| blockers.zone.is_none_or(|zone| zone == of);
     if let Some(casters) = casters {
-        let visible: Vec<&CasterChunk> = casters
-            .chunks
-            .iter()
-            .filter(|chunk| wanted(chunk.zone) && box_visible(planes, chunk.min, chunk.max))
+        let seen = |chunk: &&CasterChunk| wanted(chunk.zone) && box_visible(planes, chunk.min, chunk.max);
+        let cells: Vec<&CasterCell> = casters
+            .cells
+            .values()
+            .filter(|cell| box_visible(planes, cell.min, cell.max))
             .collect();
         pass.set_pipeline(&pipelines.solid);
-        pass.set_vertex_buffer(0, casters.positions.slice(..));
-        for chunk in &visible {
-            let end = if blockers.sky { chunk.sky.end } else { chunk.solid.end };
-            if end > chunk.solid.start {
-                pass.draw(chunk.solid.start..end, 0..1);
+        for cell in &cells {
+            let mut bound = false;
+            for chunk in cell.chunks.iter().filter(seen) {
+                let end = if blockers.sky { chunk.sky.end } else { chunk.solid.end };
+                if end > chunk.solid.start {
+                    if !bound {
+                        pass.set_vertex_buffer(0, cell.positions.slice(..));
+                        bound = true;
+                    }
+                    pass.draw(chunk.solid.start..end, 0..1);
+                }
             }
         }
-        if visible.iter().any(|chunk| !chunk.tested.is_empty()) {
-            pass.set_pipeline(&pipelines.tested);
-            pass.set_vertex_buffer(0, casters.tested.slice(..));
-            for (key, range) in visible.iter().flat_map(|chunk| &chunk.tested) {
+        let mut tested = false;
+        for cell in &cells {
+            let mut bound = false;
+            for (key, range) in cell.chunks.iter().filter(seen).flat_map(|chunk| &chunk.tested) {
+                if !tested {
+                    pass.set_pipeline(&pipelines.tested);
+                    tested = true;
+                }
+                if !bound {
+                    pass.set_vertex_buffer(0, cell.tested.slice(..));
+                    bound = true;
+                }
                 pass.set_bind_group(1, &renderer.texture_for(key).bind_group, &[]);
                 pass.draw(range.clone(), 0..1);
             }
@@ -4587,9 +5208,11 @@ fn joined<'a>(ranges: impl Iterator<Item = &'a Range<u32>>) -> Vec<Range<u32>> {
     joined
 }
 
-/// Draws one whole shadow map layer from `matrix`. With a `cut`, a light that does not
-/// stop at the sky comes in through sky faces whatever lies behind them, as the
-/// [`SkyCut`] tells.
+/// Draws one shadow map layer from `matrix`: the whole of it, or with a `part` (a
+/// rectangle of its pixels, how many pixels it is across and the pipeline that clears)
+/// only that rectangle, from the casters that fall into it, leaving the rest as it is.
+/// With a `cut`, a light that does not stop at the sky comes in through sky faces
+/// whatever lies behind them, as the [`SkyCut`] tells.
 #[allow(clippy::too_many_arguments)]
 fn draw_layer(
     renderer: &Renderer3D,
@@ -4600,22 +5223,30 @@ fn draw_layer(
     casters: (Option<&Casters>, Option<&PropCasters>),
     blockers: Blockers,
     cut: Option<(&SkyCut, &CutTarget)>,
+    part: Option<([u32; 4], u32, &wgpu::RenderPipeline)>,
 ) {
     renderer
         .queue
         .write_buffer(&layer.buffer, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
-    let planes = frustum_planes(matrix);
+    let planes = match part {
+        Some((region, size, _)) => frustum_planes(region_crop(region, size) * matrix),
+        None => frustum_planes(matrix),
+    };
     let wanted = |of: Zone| blockers.zone.is_none_or(|zone| zone == of);
-    let sky_chunks: Vec<&CasterChunk> = match (cut, casters.0) {
+    let has_sky = |chunk: &&CasterChunk| {
+        !chunk.sky.is_empty() && wanted(chunk.zone) && box_visible(&planes, chunk.min, chunk.max)
+    };
+    let sky_chunks: Vec<(&CasterCell, &CasterChunk)> = match (cut, casters.0) {
         (Some(_), Some(all)) if !blockers.sky => all
-            .chunks
-            .iter()
-            .filter(|chunk| !chunk.sky.is_empty() && wanted(chunk.zone) && box_visible(&planes, chunk.min, chunk.max))
+            .cells
+            .values()
+            .filter(|cell| box_visible(&planes, cell.min, cell.max))
+            .flat_map(|cell| cell.chunks.iter().filter(has_sky).map(move |chunk| (cell, chunk)))
             .collect(),
         _ => Vec::new(),
     };
     let cut = cut.filter(|_| !sky_chunks.is_empty());
-    if let (Some((sky_cut, target)), Some(all)) = (cut, casters.0) {
+    if let Some((sky_cut, target)) = cut {
         let passes = [
             (&target.entry, &sky_cut.entry, None, 1.0),
             (&target.exit, &sky_cut.exit, Some(&target.entry), 1.0),
@@ -4637,13 +5268,16 @@ fn draw_layer(
                 occlusion_query_set: None,
             });
             pass.set_bind_group(0, &layer.group, &[]);
+            if let Some(([left, top, width, height], ..)) = part {
+                pass.set_scissor_rect(left, top, width, height);
+            }
             if let Some(reads) = reads {
                 pass.set_bind_group(1, &renderer.texture_for(WHITE_KEY).bind_group, &[]);
                 pass.set_bind_group(2, &reads.group, &[]);
             }
             pass.set_pipeline(pipeline);
-            pass.set_vertex_buffer(0, all.positions.slice(..));
-            for chunk in &sky_chunks {
+            for (cell, chunk) in &sky_chunks {
+                pass.set_vertex_buffer(0, cell.positions.slice(..));
                 pass.draw(chunk.sky.clone(), 0..1);
             }
         }
@@ -4654,7 +5288,11 @@ fn draw_layer(
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: &layer.target,
             depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(1.0),
+                load: if part.is_some() {
+                    wgpu::LoadOp::Load
+                } else {
+                    wgpu::LoadOp::Clear(1.0)
+                },
                 store: wgpu::StoreOp::Store,
             }),
             stencil_ops: None,
@@ -4663,6 +5301,11 @@ fn draw_layer(
         occlusion_query_set: None,
     });
     pass.set_bind_group(0, &layer.group, &[]);
+    if let Some(([left, top, width, height], _, clear)) = part {
+        pass.set_scissor_rect(left, top, width, height);
+        pass.set_pipeline(clear);
+        pass.draw(0..3, 0..1);
+    }
     let pipelines = match cut {
         Some((sky_cut, target)) => {
             pass.set_bind_group(1, &renderer.texture_for(WHITE_KEY).bind_group, &[]);
@@ -4731,10 +5374,13 @@ fn draw_tiles(
 }
 
 /// Gives every wanted light its run of `count` layers or tiles out of `capacity`, keeping
-/// the runs of lights that already have them, and packing them all again when the free
-/// ones are too scattered.
+/// the runs of lights that already have them inside it, and packing them all again when
+/// the free ones are too scattered.
 fn allocate_runs(slots: &mut HashMap<u64, (u32, u32)>, capacity: usize, wanted: &[(u64, u32)]) {
-    slots.retain(|key, (_, count)| wanted.iter().any(|(wanted, layers)| wanted == key && layers == count));
+    slots.retain(|key, (first, count)| {
+        (*first + *count) as usize <= capacity
+            && wanted.iter().any(|(wanted, layers)| wanted == key && layers == count)
+    });
     let mut used = vec![false; capacity];
     for (first, count) in slots.values() {
         for layer in *first..*first + *count {
@@ -4988,11 +5634,14 @@ fn bake_pipeline(
     })
 }
 
-/// The pipeline that clears one tile of the small shadow map atlas to the far plane.
+/// The pipeline that clears the part of a shadow map in `format` that a pass's scissor
+/// rectangle lets through to the far plane: one tile of the small shadow map atlas, or
+/// the part of a full shadow map that is drawn again.
 fn clear_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("mallet small shadow clear"),
@@ -5005,7 +5654,7 @@ fn clear_pipeline(
         },
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
-            format: ATLAS_FORMAT,
+            format,
             depth_write_enabled: true,
             depth_compare: wgpu::CompareFunction::Always,
             stencil: wgpu::StencilState::default(),
@@ -5202,6 +5851,139 @@ mod tests {
             parts: sight.parts.clone(),
         };
         assert_eq!(cells_with_sight(&grid, &keys, Some(&other)), plain, "a search of another grid is left out");
+    }
+
+    /// Changes that hold `boxes`, each with the count it changed at, oldest first.
+    fn changes(boxes: &[(u64, Vec3, Vec3)]) -> CasterChanges {
+        CasterChanges {
+            generation: 0,
+            revision: boxes.last().map_or(0, |(at, ..)| *at),
+            floor: 0,
+            boxes: boxes.to_vec(),
+        }
+    }
+
+    /// A shadow map of 1024 pixels that looks straight down on a map 2000 units across.
+    fn map_from_above() -> Mat4 {
+        let bounds = Bounds {
+            min: DVec3::splat(-1000.0),
+            max: DVec3::splat(1000.0),
+        };
+        directional_view(Vec3::NEG_Z, &bounds, 1024).0
+    }
+
+    #[test]
+    fn a_shadow_map_is_drawn_again_only_where_it_looks_at_a_change() {
+        let matrix = map_from_above();
+        let (min, max) = (Vec3::new(100.0, 200.0, 0.0), Vec3::new(164.0, 264.0, 64.0));
+        let changes = changes(&[(3, min, max)]);
+        let [left, top, width, height] = changes.region(2, matrix, 1024).expect("the map looks at the box");
+        assert!(width < 64 && height < 64, "{width} by {height} pixels for a box of 64 units");
+        for corner in [min, max] {
+            let clip = matrix * corner.extend(1.0);
+            let at = Vec2::new(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5) * 1024.0;
+            assert!(at.x >= left as f32 && at.x <= (left + width) as f32, "{at} outside the columns");
+            assert!(at.y >= top as f32 && at.y <= (top + height) as f32, "{at} outside the rows");
+        }
+        assert_eq!(changes.region(3, matrix, 1024), None, "the map was drawn after the change");
+        let planes = frustum_planes(matrix);
+        assert!(changes.seen_through(2, &planes) && !changes.seen_through(3, &planes));
+        let beside = Mat4::orthographic_rh(2000.0, 3000.0, 2000.0, 3000.0, -4000.0, 4000.0);
+        assert_eq!(changes.region(2, beside, 1024), None, "a map that looks elsewhere stays");
+        assert!(!changes.seen_through(2, &frustum_planes(beside)));
+    }
+
+    #[test]
+    fn a_shadow_map_drawn_before_the_list_begins_is_drawn_again_whole() {
+        let mut forgetful = changes(&[(9, Vec3::ZERO, Vec3::ONE)]);
+        forgetful.floor = 5;
+        assert!(forgetful.since(4).is_none());
+        assert!(!forgetful.reaches(4) && forgetful.reaches(5));
+        assert_eq!(forgetful.region(4, map_from_above(), 1024), Some([0, 0, 1024, 1024]));
+        let beside = Mat4::orthographic_rh(2000.0, 3000.0, 2000.0, 3000.0, -1.0, 1.0);
+        assert!(forgetful.seen_through(4, &frustum_planes(beside)));
+        assert_eq!(forgetful.since(5).map(<[_]>::len), Some(1));
+    }
+
+    #[test]
+    fn an_edit_of_many_meshes_is_noted_as_one_box() {
+        let place = |at: f64| Bounds {
+            min: DVec3::splat(at),
+            max: DVec3::splat(at + 8.0),
+        };
+        let step = |scene: &mut Scene, places: Vec<Bounds>| {
+            let from = scene.geometry_generation;
+            scene.geometry_generation = from + 1;
+            scene.retextures.push(crate::scene::Retexture {
+                from,
+                to: from + 1,
+                meshes: Vec::new(),
+                previous: Vec::new(),
+                places,
+            });
+        };
+        let mut scene = Scene::default();
+        let mut changes = changes(&[]);
+        changes.generation = scene.geometry_generation;
+        step(&mut scene, vec![place(0.0), place(100.0)]);
+        changes.follow(&scene);
+        assert_eq!(changes.boxes.len(), 2);
+        step(&mut scene, (0..200).map(|at| place(f64::from(at) * 10.0)).collect());
+        changes.follow(&scene);
+        assert_eq!(changes.boxes.len(), 3, "the two of the first edit and one around the second");
+        let (count, min, max) = changes.boxes[2];
+        assert_eq!(count, changes.revision);
+        assert!(min.abs_diff_eq(Vec3::splat(-1.0), 1e-3), "{min}");
+        assert!(max.abs_diff_eq(Vec3::splat(1999.0), 1e-3), "{max}");
+        assert!(changes.reaches(0), "nothing was forgotten");
+    }
+
+    #[test]
+    fn runs_past_the_room_that_is_left_are_placed_again() {
+        let mut slots = HashMap::from([(1, (0, 6)), (2, (90, 6))]);
+        allocate_runs(&mut slots, 32, &[(1, 6), (2, 6)]);
+        assert_eq!(slots[&1], (0, 6));
+        assert_eq!(slots[&2], (6, 6));
+    }
+
+    #[test]
+    fn only_a_small_part_of_a_shadow_map_is_drawn_on_its_own() {
+        assert_eq!(part_of_map([10, 20, 300, 300], 1024), Some([10, 20, 300, 300]));
+        assert_eq!(part_of_map([0, 0, 1024, 600], 1024), None);
+        assert_eq!(part_of_map([0, 0, 1024, 1024], 1024), None);
+    }
+
+    #[test]
+    fn a_part_of_a_shadow_map_is_stretched_over_the_whole_view() {
+        let crop = region_crop([256, 128, 512, 256], 1024);
+        let corner = |x: f32, y: f32| (crop * Vec4::new(x, y, 0.3, 1.0)).truncate();
+        let (left_top, right_bottom) = (corner(-0.5, 0.75), corner(0.5, 0.25));
+        assert!(left_top.abs_diff_eq(Vec3::new(-1.0, 1.0, 0.3), 1e-5), "{left_top}");
+        assert!(right_bottom.abs_diff_eq(Vec3::new(1.0, -1.0, 0.3), 1e-5), "{right_bottom}");
+    }
+
+    #[test]
+    fn a_bake_group_ends_where_the_shadow_tiles_run_out() {
+        let lights: Vec<PreviewLight> = (0..40).map(|key| lamp(DVec3::ZERO, 1.0, key)).collect();
+        let list: Vec<usize> = (0..lights.len()).collect();
+        assert_eq!(group_end(&lights, &list, 0, 96), 16, "six tiles a lamp");
+        assert_eq!(group_end(&lights, &list, 16, 96), 32);
+        assert_eq!(group_end(&lights, &list, 32, 96), 40, "the last group is what is left");
+        assert_eq!(group_end(&lights, &list, 0, 5), 1, "a lamp that fits nowhere is baked alone");
+        assert_eq!(group_end(&lights, &list, 0, 0), 1);
+    }
+
+    #[test]
+    fn a_bake_group_holds_no_more_lights_than_a_frame_bakes() {
+        let mut lights: Vec<PreviewLight> = (0..BAKE_LIGHTS as u64 + 10)
+            .map(|key| lamp(DVec3::ZERO, 1.0, key))
+            .collect();
+        for light in &mut lights {
+            light.casts = false;
+        }
+        let list: Vec<usize> = (0..lights.len()).collect();
+        assert_eq!(group_end(&lights, &list, 0, 96), BAKE_LIGHTS);
+        assert_eq!(group_end(&lights, &list, BAKE_LIGHTS, 96), lights.len());
     }
 
     #[test]

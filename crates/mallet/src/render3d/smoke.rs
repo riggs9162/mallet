@@ -808,6 +808,7 @@ mod tests {
                 to: from + 1,
                 meshes: vec![wall],
                 previous: vec![previous],
+                places: vec![previous],
             });
         };
         let now = |scene: &Scene| (scene.geometry_generation, 0);

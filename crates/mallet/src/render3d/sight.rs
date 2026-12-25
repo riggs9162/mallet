@@ -106,8 +106,9 @@ impl SightGrid {
 /// What the worker is given.
 pub(super) struct SightInput {
     pub grid: SightGrid,
-    /// The corners of the triangles that block light, three to a triangle.
-    pub blockers: Arc<Vec<[f32; 3]>>,
+    /// The corners of the triangles that block light, three to a triangle, in as many
+    /// lists as the shadow casters keep them in.
+    pub blockers: Vec<Arc<Vec<[f32; 3]>>>,
     /// The box around each prop.
     pub props: Vec<(Vec3, Vec3)>,
     /// Each light's key and where it is, by its number among the preview's lights.
@@ -137,9 +138,8 @@ impl Sight {
     pub(super) fn find(input: SightInput, cancel: &AtomicBool) -> Option<Self> {
         let triangles = input
             .blockers
-            .as_chunks::<3>()
-            .0
             .iter()
+            .flat_map(|list| list.as_chunks::<3>().0)
             .map(|corners| {
                 let corners = corners.map(Vec3::from);
                 Triangle {
@@ -294,7 +294,7 @@ mod tests {
         };
         let input = SightInput {
             grid,
-            blockers: Arc::new(wall()),
+            blockers: vec![Arc::new(wall())],
             props: vec![(Vec3::new(40.0, -16.0, -16.0), Vec3::new(72.0, 16.0, 16.0))],
             lights: vec![
                 (1, Vec3::new(-100.0, 0.0, 0.0)),
@@ -316,7 +316,7 @@ mod tests {
         let prop = |x: f32| (Vec3::new(x - 8.0, -8.0, -8.0), Vec3::new(x + 8.0, 8.0, 8.0));
         let input = SightInput {
             grid,
-            blockers: Arc::new(wall()),
+            blockers: vec![Arc::new(wall())],
             props: vec![prop(-100.0), prop(100.0)],
             lights: vec![(1, Vec3::new(-200.0, 0.0, 0.0)), (2, Vec3::new(200.0, 0.0, 0.0))],
             cells: vec![[0, 2]],

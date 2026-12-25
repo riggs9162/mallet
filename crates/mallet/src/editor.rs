@@ -3840,6 +3840,22 @@ mod scene_update_tests {
     }
 
     #[test]
+    fn a_step_remembers_where_each_changed_mesh_was() {
+        let (mut editor, brushes, lights) = editor_with_grid();
+        for owner in [Owner::Entity(lights[0]), Owner::Solid(brushes[9])] {
+            let mesh = editor.scene.meshes.iter().find(|mesh| mesh.selects(owner));
+            let before = mesh.unwrap().bounds;
+            editor.select([owner], SelectMode::Replace);
+            editor.move_selection(DVec3::new(0.0, 0.0, 512.0)).unwrap();
+            let step = editor.scene.retextures.last().unwrap();
+            assert!(step.places.contains(&before), "{owner:?} left no trace of where it was");
+            assert_eq!(step.places.len(), step.meshes.len());
+            let agree = step.previous.iter().zip(&step.places);
+            assert!(agree.clone().all(|(previous, place)| previous.is_empty() || previous == place));
+        }
+    }
+
+    #[test]
     fn moves_clones_and_deletes_update_the_scene_in_place() {
         let (mut editor, brushes, _) = editor_with_grid();
         editor.select([Owner::Solid(brushes[0])], SelectMode::Replace);

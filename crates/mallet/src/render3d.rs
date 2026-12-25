@@ -729,6 +729,12 @@ impl TranslucentFace {
 /// translucent faces for sorting.
 struct StaticFaces {
     generation: u64,
+    /// When every chunk was last made, by the count [`Renderer3D::face_stamp`] keeps.
+    built: u64,
+    /// The chunks made again since then, each with the count at its latest making; a
+    /// chunk that lost its last face is among them. What is built from the chunks, such
+    /// as the lighting preview's shadow casters, follows an edit through these.
+    rebuilt: HashMap<[i32; 3], u64>,
     opaque: FaceMesh,
     translucent: Vec<TranslucentFace>,
     /// Which of [`Self::translucent`] each chunk holds, so a frame leaves out the faces
@@ -1403,6 +1409,9 @@ pub struct Renderer3D {
     pub reused: [bool; 4],
     /// Every face, cached until the geometry changes.
     faces: Option<StaticFaces>,
+    /// How many times cached face chunks have been made, all of them or some: each
+    /// making takes the next count, which [`StaticFaces`] keeps with what it made.
+    face_stamp: Cell<u64>,
     /// Every edge, cached until the geometry changes; shared by the 2D views.
     edges: Option<EdgeCache>,
     /// Every edge but the selection's, for while a drag shows the selection elsewhere;
@@ -1716,6 +1725,7 @@ impl Renderer3D {
             signatures: [None; 4],
             reused: [false; 4],
             faces: None,
+            face_stamp: Cell::new(0),
             edges: None,
             drag_edges: None,
             drag_faces: None,
@@ -4064,6 +4074,8 @@ impl Renderer3D {
         let translucent_buffer = self.upload_translucent(&mut translucent);
         self.faces = Some(StaticFaces {
             generation: scene.geometry_generation,
+            built: self.next_face_stamp(),
+            rebuilt: HashMap::new(),
             opaque,
             translucent,
             translucent_cells,
@@ -4072,8 +4084,16 @@ impl Renderer3D {
         });
     }
 
+    /// Counts one more making of cached face chunks and returns the count.
+    fn next_face_stamp(&self) -> u64 {
+        self.face_stamp.set(self.face_stamp.get() + 1);
+        self.face_stamp.get()
+    }
+
     /// Triangulates the chunks in `dirty` again and uploads the cached map faces anew.
     fn rebuild_cells(&self, faces: &mut StaticFaces, scene: &Scene, dirty: &HashSet<[i32; 3]>) {
+        let stamp = self.next_face_stamp();
+        faces.rebuilt.extend(dirty.iter().map(|cell| (*cell, stamp)));
         let rebuilt = self.cell_faces(
             scene
                 .meshes
@@ -4615,17 +4635,33 @@ const OWN_BUFFER_SHARE: usize = 3;
 /// one, with the bounds each had before, when the scene remembers every step between
 /// them ([`Scene::retextures`]); `None` when it does not and everything may have changed.
 fn changed_meshes(scene: &Scene, from: u64) -> Option<(Vec<usize>, Vec<mallet_vmf::geometry::Bounds>)> {
+    let steps = steps_since(scene, from)?;
+    let changed = steps.iter().flat_map(|step| step.meshes.iter().copied()).collect();
+    let previous = steps.iter().flat_map(|step| step.previous.iter().copied()).collect();
+    Some((changed, previous))
+}
+
+/// Where the meshes that changed between geometry generation `from` and the scene's
+/// current one were before, those without faces of their own included, as props are;
+/// `None` when the scene does not remember every step between them.
+fn places_left(scene: &Scene, from: u64) -> Option<Vec<mallet_vmf::geometry::Bounds>> {
+    let steps = steps_since(scene, from)?;
+    Some(steps.iter().flat_map(|step| step.places.iter().copied()).collect())
+}
+
+/// The steps of [`Scene::retextures`] that lead from geometry generation `from` to the
+/// scene's current one; `None` when the scene does not remember them all, or is still
+/// at `from`.
+fn steps_since(scene: &Scene, from: u64) -> Option<Vec<&crate::scene::Retexture>> {
     let mut generation = from;
-    let mut changed = Vec::new();
-    let mut previous = Vec::new();
+    let mut steps = Vec::new();
     for step in &scene.retextures {
         if step.from == generation {
-            changed.extend_from_slice(&step.meshes);
-            previous.extend_from_slice(&step.previous);
+            steps.push(step);
             generation = step.to;
         }
     }
-    (generation == scene.geometry_generation && generation != from).then_some((changed, previous))
+    (generation == scene.geometry_generation && generation != from).then_some(steps)
 }
 
 /// The size of one [`LineVertex`] in a buffer.
@@ -5623,6 +5659,33 @@ fn pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_are_followed_only_while_the_scene_remembers_them_all() {
+        use mallet_vmf::geometry::Bounds;
+        let place = |at: f64| Bounds {
+            min: glam::DVec3::splat(at),
+            max: glam::DVec3::splat(at + 8.0),
+        };
+        let mut scene = Scene::default();
+        let start = scene.geometry_generation;
+        for (mesh, at) in [(3, 0.0), (5, 100.0)] {
+            let from = scene.geometry_generation;
+            scene.geometry_generation = from + 1;
+            scene.retextures.push(crate::scene::Retexture {
+                from,
+                to: from + 1,
+                meshes: vec![mesh],
+                previous: vec![Bounds::EMPTY],
+                places: vec![place(at)],
+            });
+        }
+        assert_eq!(changed_meshes(&scene, start).map(|(meshes, _)| meshes), Some(vec![3, 5]));
+        assert_eq!(places_left(&scene, start), Some(vec![place(0.0), place(100.0)]));
+        assert_eq!(places_left(&scene, start + 1), Some(vec![place(100.0)]));
+        assert_eq!(places_left(&scene, scene.geometry_generation), None, "nothing changed since");
+        assert_eq!(places_left(&scene, start + 7), None, "a generation the scene never had");
+    }
 
     #[test]
     fn a_face_grid_keeps_its_spacings_in_units() {

@@ -1193,6 +1193,10 @@ pub struct Retexture {
     /// also rebuilds where a reshaped mesh was; empty for a mesh that is new or had no
     /// faces to draw there.
     pub previous: Vec<Bounds>,
+    /// Where each mesh was before the change, in the order of `meshes`, whether it had
+    /// faces to draw or not: a prop has none of its own, yet its shadow has to leave
+    /// the place it stood at. Empty for a mesh that is new.
+    pub places: Vec<Bounds>,
 }
 
 /// How many retexture steps a scene remembers; a renderer further behind rebuilds all.
@@ -1750,7 +1754,7 @@ impl Scene {
             self.merge_instance_lighting();
             self.sounds.merge(&self.instance_sounds);
         }
-        self.note_changed(step.changed, step.previous);
+        self.note_changed(step.changed, step.previous, step.places);
         true
     }
 
@@ -1780,7 +1784,7 @@ impl Scene {
         for mesh in self.meshes.iter().filter(|mesh| mesh.first_face.is_some()) {
             self.bounds.add_bounds(&mesh.bounds);
         }
-        self.note_changed(step.changed, step.previous);
+        self.note_changed(step.changed, step.previous, step.places);
         true
     }
 
@@ -1824,6 +1828,7 @@ impl Scene {
             step.note(&mesh);
             step.changed.push(self.meshes.len());
             step.previous.push(Bounds::EMPTY);
+            step.places.push(Bounds::EMPTY);
             self.bounds.add_bounds(&mesh.bounds);
             self.meshes.push(mesh);
             return;
@@ -1832,6 +1837,7 @@ impl Scene {
         step.changed.push(at);
         let old = &self.meshes[at];
         step.previous.push(if old.faces.is_empty() { Bounds::EMPTY } else { old.bounds });
+        step.places.push(old.bounds);
         let Some(mut mesh) = mesh else {
             self.meshes[at] = WireMesh::hole();
             return;
@@ -1911,9 +1917,9 @@ impl Scene {
     }
 
     /// Moves the scene on to a new geometry generation in which only the meshes at
-    /// `changed` differ, and remembers the step for renderers; `previous` holds their
-    /// bounds before the change.
-    fn note_changed(&mut self, changed: Vec<usize>, previous: Vec<Bounds>) {
+    /// `changed` differ, and remembers the step for renderers; `previous` holds the
+    /// bounds of those that had faces before the change, and `places` of them all.
+    fn note_changed(&mut self, changed: Vec<usize>, previous: Vec<Bounds>, places: Vec<Bounds>) {
         let from = self.geometry_generation;
         self.geometry_generation = next_generation();
         self.retextures.push(Retexture {
@@ -1921,6 +1927,7 @@ impl Scene {
             to: self.geometry_generation,
             meshes: changed,
             previous,
+            places,
         });
         if self.retextures.len() > MAX_RETEXTURES {
             self.retextures.remove(0);
@@ -2362,7 +2369,8 @@ impl Scene {
             self.meshes[at] = mesh;
             changed.push(at);
         }
-        self.note_changed(changed, previous);
+        let places = previous.clone();
+        self.note_changed(changed, previous, places);
         true
     }
 
@@ -3259,8 +3267,11 @@ enum Part<'a> {
 struct PatchStep {
     /// The meshes replaced, taken out or added.
     changed: Vec<usize>,
-    /// Their bounds before, in the same order; empty for an added mesh.
+    /// Their bounds before, in the same order; empty for an added mesh, and for one
+    /// that had no faces.
     previous: Vec<Bounds>,
+    /// Where they were before, in the same order, faces or not; empty for an added mesh.
+    places: Vec<Bounds>,
     /// The side ids of changed brushes' faces, old and new, which overlays may list.
     sides: HashSet<u32>,
     /// The bounds of changed brushes and entities, old and new, which decals may lie on.
