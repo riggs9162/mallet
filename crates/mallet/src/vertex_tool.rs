@@ -2,7 +2,9 @@
 //! brushes, split faces between two corners, and merge corners dragged onto each other.
 //!
 //! The brushes change as they are dragged, like Hammer++, and each drag undoes as one step.
-//! Shapes that would not be convex are drawn in red and never written to the map.
+//! Shapes that would not be convex are drawn in red and never written to the map. Brushes
+//! with displacements are edited too: a displacement follows the corners of its face, and
+//! a move that would bend that face or take one of its four corners away is refused.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -85,6 +87,8 @@ pub struct VertexState {
     synced: Option<(u64, u64)>,
     /// Faces of a dragged shape that was refused, drawn in red.
     pub invalid: Vec<Vec<DVec3>>,
+    /// Why the shape under the mouse is refused, while it is.
+    refusal: Option<VertexError>,
     /// Whether to ask if vertices dragged onto each other should merge.
     pub merge_prompt: bool,
 }
@@ -335,8 +339,8 @@ impl Editor {
     }
 
     /// Moves the dragged handles `offset` away from where the drag began, rebuilding the
-    /// brushes as they go. A shape that is not convex is shown in red instead, and the
-    /// brushes keep their last good shape.
+    /// brushes as they go. A shape that is not convex, or that a displacement no longer
+    /// fits, is shown in red instead, and the brushes keep their last good shape.
     pub fn drag_vertices(&mut self, offset: DVec3) {
         let Some(drag) = &self.vertex.drag else {
             return;
@@ -378,6 +382,7 @@ impl Editor {
         let picked: Vec<Picked> = drag.picked.iter().map(|picked| picked.shifted(offset)).collect();
         if let Some(error) = error {
             self.vertex.invalid = refused;
+            self.vertex.refusal = Some(error);
             self.message = format!("Invalid shape: {error}");
             return;
         }
@@ -387,6 +392,7 @@ impl Editor {
             return;
         }
         self.vertex.invalid.clear();
+        self.vertex.refusal = None;
         for brush in built {
             if let Some(slot) = self.vertex.brushes.iter_mut().find(|existing| existing.id == brush.id) {
                 *slot = brush;
@@ -418,9 +424,9 @@ impl Editor {
         let Some(drag) = self.vertex.drag.take() else {
             return;
         };
-        if !self.vertex.invalid.is_empty() {
-            self.vertex.invalid.clear();
-            self.message = "That shape would not be convex, so the brush keeps its last valid shape".to_owned();
+        self.vertex.invalid.clear();
+        if let Some(error) = self.vertex.refusal.take() {
+            self.message = format!("The brush keeps its last valid shape: {error}");
         }
         if !drag.applied {
             return;
@@ -552,5 +558,68 @@ mod nudge_tests {
         editor.nudge_vertices(DVec3::new(0.0, 0.0, -128.0));
         assert_eq!(highest(&editor), 64.0);
         assert!(editor.vertex.invalid.is_empty());
+    }
+
+    /// A strip 256 long, 32 wide and 16 high with a displaced top and the vertex tool on it.
+    fn editor_with_displaced_strip() -> (Editor, u32) {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let block = editor
+            .create_block(DVec3::ZERO, DVec3::new(256.0, 32.0, 16.0))
+            .unwrap();
+        let top = editor
+            .scene
+            .meshes
+            .iter()
+            .flat_map(|mesh| &mesh.faces)
+            .find(|face| face.solid == Some(block) && face.normal.z > 0.5)
+            .and_then(|face| face.side)
+            .unwrap();
+        editor.create_displacements(&BTreeSet::from([top]), 2).unwrap();
+        editor.select([Owner::Solid(block)], SelectMode::Replace);
+        editor.set_tool(Tool::Vertex);
+        editor.sync_vertex_tool();
+        (editor, block)
+    }
+
+    fn solid(editor: &Editor, id: u32) -> Solid {
+        find_solid(&editor.document.as_ref().unwrap().vmf, id).unwrap().clone()
+    }
+
+    fn displacement_start(solid: &Solid) -> DVec3 {
+        solid.sides().find_map(|side| side.displacement_start()).unwrap()
+    }
+
+    #[test]
+    fn a_displacement_brush_has_handles_and_its_displacement_follows_them() {
+        let (mut editor, block) = editor_with_displaced_strip();
+        assert_eq!(
+            editor.vertex.handles().iter().filter(|handle| !handle.picked.is_edge()).count(),
+            8
+        );
+        let before = solid(&editor, block);
+        assert_eq!(displacement_start(&before), DVec3::new(0.0, 0.0, 16.0));
+
+        editor.vertex_select_where(|point| point.x < 1.0 && point.y < 1.0, false);
+        editor.nudge_vertices(DVec3::new(0.0, -48.0, 0.0));
+        let moved = solid(&editor, block);
+        assert_eq!(displacement_start(&moved), DVec3::new(0.0, -48.0, 16.0));
+        assert_eq!(moved.sides().filter(|side| side.dispinfo().is_some()).count(), 1);
+        assert_eq!(editor.vertex.selected.len(), 2, "the moved corners stay selected");
+
+        assert!(editor.step_history(false).unwrap());
+        assert_eq!(solid(&editor, block), before);
+    }
+
+    #[test]
+    fn a_nudge_that_bends_a_displaced_face_is_refused_and_says_why() {
+        let (mut editor, block) = editor_with_displaced_strip();
+        let before = solid(&editor, block);
+        editor.vertex_select_where(|point| point.x < 1.0 && point.y < 1.0 && point.z > 8.0, false);
+        assert_eq!(editor.vertex.selected.len(), 1);
+        editor.nudge_vertices(DVec3::new(0.0, 0.0, 16.0));
+        assert_eq!(solid(&editor, block), before);
+        assert!(editor.vertex.invalid.is_empty());
+        assert!(editor.message.contains("displacement"), "{}", editor.message);
     }
 }
