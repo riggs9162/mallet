@@ -38,9 +38,8 @@ use eframe::wgpu::{self, util::DeviceExt};
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use mallet_content::vtf::{Encoding, Level, Mips};
 use mallet_content::{
-    AlphaMode, Detail, FourWayMix, GlowFresnel, Gloss, GlossMaps, MaterialLoader, Motion, Materials, ReflectionMask,
-    SpriteLook, Surface, TextureTransform,
-    Water,
+    AlphaMode, Detail, FourWayMix, GlowFresnel, Gloss, GlossMaps, Material, MaterialLoader, Materials, Motion,
+    ReflectionMask, SpriteLook, Surface, TextureTransform, Water,
 };
 use mallet_vmf::displacement::Surface as DisplacementSurface;
 
@@ -423,6 +422,19 @@ impl MaterialFacts {
             reflectivity: DEFAULT_REFLECTIVITY,
             half_lambert: false,
             blend_modulate: false,
+        }
+    }
+
+    /// How the second texture of a blend is drawn: opaque where its vertices are, at the
+    /// place, moved by the proxies and under the detail pattern of the first, which `look`
+    /// tells of, and up to the edge a modulate texture among its `maps` draws.
+    fn blend_layer(look: &Material, maps: &GlossMaps) -> Self {
+        Self {
+            base_transform: look.base_transform,
+            motion: look.motion.clone(),
+            detail: look.detail,
+            blend_modulate: maps.glow_mask.is_some(),
+            ..Self::opaque()
         }
     }
 
@@ -3363,16 +3375,14 @@ impl Renderer3D {
                 .spawn(move || {
                     while let Some(key) = keys.get(next.fetch_add(1, Ordering::Relaxed)) {
                         if let Some((material, layer)) = split_layer_key(key) {
-                            let modulate = (layer == 2).then(|| loader.load_blend_modulate(material, blocks)).flatten();
-                            let facts = MaterialFacts {
-                                blend_modulate: modulate.is_some(),
-                                ..MaterialFacts::opaque()
-                            };
+                            let (facts, maps) = (layer == 2)
+                                .then(|| loader.load_blend_maps(material, blocks))
+                                .flatten()
+                                .map_or_else(
+                                    || (MaterialFacts::opaque(), GlossMaps::default()),
+                                    |(look, maps)| (MaterialFacts::blend_layer(&look, &maps), maps),
+                                );
                             let loaded = loader.load_layer_mips(material, layer, blocks).map(|mips| (mips, facts));
-                            let maps = GlossMaps {
-                                glow_mask: modulate,
-                                ..GlossMaps::default()
-                            };
                             if sender.send((key.clone(), loaded, maps)).is_err() {
                                 return;
                             }
@@ -5193,6 +5203,29 @@ mod tests {
         assert_eq!(rows[3..6], [[1.5, 1.6, 2.5, 2.6], [2.1, 2.2, 2.3, 2.4], [3.1, 3.2, 3.3, 0.0]]);
         assert_eq!(rows[6..], [[4.1, 4.2, 4.3, 0.0], [5.1, 5.2, 5.3, 1.0]]);
         assert_eq!(four_way_uniform(&mix, true)[23..25], [1.0, 1.0], "a second normal map keeps its full shape");
+    }
+
+    #[test]
+    fn a_blends_second_texture_is_placed_and_patterned_as_its_first() {
+        let look = Material {
+            base_transform: TextureTransform::from_parts([0.5; 2], [2.0; 2], 0.0, [0.0; 2]),
+            detail: Some(Detail {
+                scale: [4.0; 2],
+                factor: 0.5,
+                blend: mallet_content::DetailBlend::Over,
+                tint: [1.0; 3],
+            }),
+            ..Material::missing()
+        };
+        let plain = MaterialFacts::blend_layer(&look, &GlossMaps::default());
+        assert_eq!(plain.base_transform, look.base_transform);
+        assert_eq!(plain.detail, look.detail);
+        assert!(!plain.blend_modulate);
+        let maps = GlossMaps {
+            glow_mask: Some(flat(Color32::WHITE, 1)),
+            ..GlossMaps::default()
+        };
+        assert!(MaterialFacts::blend_layer(&look, &maps).blend_modulate);
     }
 
     #[test]

@@ -1865,13 +1865,8 @@ impl MaterialLoader {
         let material = properties.material();
         let mixes = material.four_way_mix.is_some();
         let bumps = material.four_way_bump;
-        let detail = material.detail.and_then(|detail| {
-            let file = self.texture_file(properties.detail.as_ref()?)?;
-            let read = |start, length| file.read(start, length);
-            vtf::load_mips(read, MAX_TEXTURE_SIDE, blocks && detail.blend != DetailBlend::TwoPatterns).ok()
-        });
         GlossMaps {
-            detail,
+            detail: self.detail_mips(&properties, blocks),
             glow_mask: load(properties.self_illum_mask.as_ref().filter(|_| material.self_illum_mask)),
             frames: self.animation_frames(&properties, blocks),
             second: load(properties.texture2.as_ref().filter(|_| properties.material().two_textures)),
@@ -1885,6 +1880,15 @@ impl MaterialLoader {
             .map(|name| load(name.as_ref().filter(|_| mixes))),
             second_bump: load(properties.four_way.second_bump_map.as_ref().filter(|_| bumps)),
         }
+    }
+
+    /// The `$detail` texture of a material that draws one, as [`MaterialLoader::load_mips`]
+    /// loads the material's own.
+    fn detail_mips(&self, properties: &Properties, blocks: bool) -> Option<Mips> {
+        let detail = properties.detail()?;
+        let file = self.texture_file(properties.detail.as_ref()?)?;
+        let read = |start, length| file.read(start, length);
+        vtf::load_mips(read, MAX_TEXTURE_SIDE, blocks && detail.blend != DetailBlend::TwoPatterns).ok()
     }
 
     /// The frames after the first of a material an `AnimatedTexture` proxy plays, up to
@@ -1922,14 +1926,29 @@ impl MaterialLoader {
         vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
     }
 
-    /// `$blendmodulatetexture` of a material that blends two textures, as
-    /// [`MaterialLoader::load_mips`] loads the first: its green is where along the blend
-    /// the second texture takes over, its red how soft that edge is.
-    pub fn load_blend_modulate(&self, material: &str, blocks: bool) -> Option<Mips> {
+    /// What the second texture of a material that blends two is drawn with. The game reads
+    /// it where it reads the first and lays the `$detail` pattern over the finished mix,
+    /// so the material's base transform and detail go for both textures. The maps are that
+    /// pattern and, as the glow mask, `$blendmodulatetexture`: its green is where along
+    /// the blend the second texture takes over, its red how soft that edge is. `None` for
+    /// a material that has no second texture or mixes four.
+    pub fn load_blend_maps(&self, material: &str, blocks: bool) -> Option<(Material, GlossMaps)> {
         let properties = self.properties(&material_key(material), 0)?;
         properties.second_texture.as_ref()?;
-        let file = self.texture_file(properties.blend_modulate.as_ref()?)?;
-        vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
+        let material = properties.material();
+        if material.four_way {
+            return None;
+        }
+        let modulate = properties.blend_modulate.as_ref().and_then(|name| {
+            let file = self.texture_file(name)?;
+            vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
+        });
+        let maps = GlossMaps {
+            detail: self.detail_mips(&properties, blocks),
+            glow_mask: modulate,
+            ..GlossMaps::default()
+        };
+        Some((material, maps))
     }
 
     /// Animation frame `frame` of a sprite material's texture, as [`MaterialLoader::load_mips`]
