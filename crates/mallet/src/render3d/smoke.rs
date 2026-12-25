@@ -111,16 +111,61 @@ struct VolumeBox {
 }
 
 /// Where the smoke volumes are and what stands near them, as read from the map, kept
-/// while the map, the selection, the textures and the volumes stay as they are and no
-/// drag moves the selection. Reading it looks at every mesh of the map for each volume,
-/// which took over a millisecond of every frame on a city map.
+/// while the volumes, the brushes within their reach, the textures and which volumes are
+/// selected stay as they are and no drag moves the selection. Reading it looks at every
+/// mesh of the map for each volume, which took over a millisecond of every frame on a
+/// city map.
 pub(super) struct SmokeSetup {
-    /// The geometry and selection generations and the textures' version it was read at.
-    made_from: (u64, u64, u64),
+    /// The geometry generation and the textures' version it was read at.
+    made_from: (u64, u64),
+    /// The volumes' own meshes, by number, each with whether it was selected.
+    own: Vec<(u32, bool)>,
     volumes: Vec<SmokeVolume>,
     boxes: HashMap<u32, VolumeBox>,
     /// Each volume's [`smoke_signature`], by its entity.
     signatures: HashMap<u32, u64>,
+    /// The box around each volume as far as a brush can matter to its particles.
+    reach: Vec<Bounds>,
+}
+
+impl SmokeSetup {
+    /// Whether the setup still holds for `scene` at `made_from`: the volumes, the
+    /// textures and which of the volumes' meshes are selected are as they were, and an
+    /// edit since changed only meshes that belong to no volume and are and were out of
+    /// every volume's reach. A brush tied to a volume from far away joins its box.
+    fn holds(&self, scene: &Scene, made_from: (u64, u64)) -> bool {
+        let selected = |(index, selected): &(u32, bool)| {
+            scene.meshes.get(*index as usize).is_some_and(|mesh| mesh.selected == *selected)
+        };
+        if self.made_from.1 != made_from.1 || self.volumes != scene.smoke || !self.own.iter().all(selected) {
+            return false;
+        }
+        if self.made_from.0 == made_from.0 {
+            return true;
+        }
+        let Some((changed, previous)) = super::changed_meshes(scene, self.made_from.0) else {
+            return false;
+        };
+        let near = |bounds: &Bounds| !bounds.is_empty() && self.reach.iter().any(|around| overlaps(bounds, around));
+        let joins = |mesh: &WireMesh| {
+            matches!(mesh.owner, Some(Owner::Entity(id)) if self.volumes.iter().any(|volume| volume.entity == id))
+        };
+        !previous.iter().any(near)
+            && !changed
+                .iter()
+                .filter_map(|index| scene.meshes.get(*index))
+                .any(|mesh| joins(mesh) || near(&mesh.bounds) || near(&mesh.geometry_bounds))
+    }
+}
+
+/// The box around a smoke volume in the box `bounds` as far as a brush can matter to
+/// its particles: as far as a particle's fade trace reaches.
+fn smoke_reach(volume: &SmokeVolume, bounds: &Bounds) -> Bounds {
+    let reach = volume.draw_width.abs() * 0.5 + FADE_TRACE;
+    Bounds {
+        min: bounds.min - DVec3::splat(reach),
+        max: bounds.max + DVec3::splat(reach),
+    }
 }
 
 /// The boxes of the brushes of each smoke volume in the scene.
@@ -451,12 +496,12 @@ impl Renderer3D {
             self.smoke_setup = None;
             return;
         }
-        let made_from = (scene.geometry_generation, scene.selection_generation, self.textures_version);
+        let made_from = (scene.geometry_generation, self.textures_version);
         let still = overlay.transform.is_none();
-        let setup = self
+        let mut setup = self
             .smoke_setup
             .take()
-            .filter(|setup| still && setup.made_from == made_from && setup.volumes == scene.smoke)
+            .filter(|setup| still && setup.holds(scene, made_from))
             .unwrap_or_else(|| {
                 let boxes = volume_boxes(scene, overlay);
                 let signatures = scene
@@ -468,13 +513,28 @@ impl Renderer3D {
                         Some((volume.entity, smoke_signature(volume, bounds, &blockers)))
                     })
                     .collect();
+                let reach = scene
+                    .smoke
+                    .iter()
+                    .filter_map(|volume| Some(smoke_reach(volume, &boxes.get(&volume.entity)?.placed)))
+                    .collect();
+                let own = scene
+                    .meshes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, mesh)| matches!(mesh.owner, Some(Owner::Entity(id)) if boxes.contains_key(&id)))
+                    .map(|(index, mesh)| (index as u32, mesh.selected))
+                    .collect();
                 SmokeSetup {
                     made_from,
+                    own,
                     volumes: scene.smoke.clone(),
                     boxes,
                     signatures,
+                    reach,
                 }
             });
+        setup.made_from = made_from;
         let mut kept = HashMap::new();
         for volume in &scene.smoke {
             let (Some(VolumeBox { placed: bounds, .. }), Some(signature)) = (
@@ -508,11 +568,7 @@ impl Renderer3D {
     /// The brushes near a smoke volume in the box `bounds` that are solid to its
     /// particles: those within reach of a particle's fade trace.
     fn smoke_blockers<'a>(&self, scene: &'a Scene, volume: &SmokeVolume, bounds: &Bounds) -> Vec<&'a WireMesh> {
-        let reach = volume.draw_width.abs() * 0.5 + FADE_TRACE;
-        let around = Bounds {
-            min: bounds.min - DVec3::splat(reach),
-            max: bounds.max + DVec3::splat(reach),
-        };
+        let around = smoke_reach(volume, bounds);
         scene
             .meshes
             .iter()
@@ -689,4 +745,104 @@ fn smoke_signature(volume: &SmokeVolume, bounds: &Bounds, blockers: &[&WireMesh]
         }
     }
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Retexture;
+
+    /// A map with a smoke volume at the origin and a wall far from it, with the numbers
+    /// of the volume's mesh and the wall's.
+    fn volume_and_far_wall() -> (Scene, usize, usize) {
+        let mut vmf = mallet_vmf::Vmf::new_map();
+        let world = vmf
+            .world()
+            .and_then(mallet_vmf::Entity::id)
+            .expect("a new map has a world");
+        let mut volume = mallet_vmf::Entity::default();
+        volume.set("id", "5");
+        volume.set("classname", "func_smokevolume");
+        vmf.items.push(mallet_vmf::TopLevel::Entity(volume));
+        let mut ids = mallet_vmf::IdAllocator::for_map(&vmf);
+        for (entity, min) in [(5, DVec3::ZERO), (world, DVec3::new(4000.0, 0.0, 0.0))] {
+            let solid = mallet_vmf::build::box_solid(min, min + DVec3::splat(64.0), "brick/brickwall001a", &mut ids)
+                .expect("the box has volume");
+            let add = mallet_vmf::edit::Edit::AddSolid {
+                entity,
+                index: None,
+                solid,
+            };
+            add.apply(&mut vmf).expect("the box joins its entity");
+        }
+        let scene = Scene::build(&vmf, &crate::model_loading::ModelCache::default(), None, &Default::default());
+        let own = scene.meshes.iter().position(|mesh| mesh.owner == Some(Owner::Entity(5)));
+        let wall = scene.meshes.iter().position(|mesh| mesh.bounds.min.x >= 4000.0);
+        (scene, own.expect("the volume has a mesh"), wall.expect("the wall has a mesh"))
+    }
+
+    #[test]
+    fn a_smoke_setup_holds_until_an_edit_reaches_a_volume() {
+        let (mut scene, own, wall) = volume_and_far_wall();
+        let volume = scene.smoke.first().expect("the map has a smoke volume").clone();
+        let read = |scene: &Scene| SmokeSetup {
+            made_from: (scene.geometry_generation, 0),
+            own: vec![(own as u32, scene.meshes[own].selected)],
+            volumes: scene.smoke.clone(),
+            boxes: HashMap::new(),
+            signatures: HashMap::new(),
+            reach: vec![smoke_reach(&volume, &scene.meshes[own].bounds)],
+        };
+        let put = |scene: &mut Scene, min: DVec3| {
+            let previous = scene.meshes[wall].bounds;
+            let bounds = Bounds {
+                min,
+                max: min + DVec3::splat(64.0),
+            };
+            scene.meshes[wall].bounds = bounds;
+            scene.meshes[wall].geometry_bounds = bounds;
+            let from = scene.geometry_generation;
+            scene.geometry_generation += 1;
+            scene.retextures.push(Retexture {
+                from,
+                to: from + 1,
+                meshes: vec![wall],
+                previous: vec![previous],
+            });
+        };
+        let now = |scene: &Scene| (scene.geometry_generation, 0);
+
+        let setup = read(&scene);
+        assert!(setup.holds(&scene, now(&scene)));
+        assert!(!setup.holds(&scene, (scene.geometry_generation, 1)));
+        put(&mut scene, DVec3::new(4000.0, 512.0, 0.0));
+        assert!(setup.holds(&scene, now(&scene)), "a wall that stays far away changes nothing");
+
+        let setup = read(&scene);
+        let owner = scene.meshes[wall].owner;
+        scene.meshes[wall].owner = Some(Owner::Entity(5));
+        put(&mut scene, DVec3::new(4000.0, 0.0, 0.0));
+        assert!(!setup.holds(&scene, now(&scene)), "a far wall tied to the volume joins its box");
+        scene.meshes[wall].owner = owner;
+
+        let setup = read(&scene);
+        put(&mut scene, DVec3::new(64.0, 0.0, 0.0));
+        assert!(!setup.holds(&scene, now(&scene)), "a wall that arrives next to the volume matters");
+
+        let setup = read(&scene);
+        put(&mut scene, DVec3::new(4000.0, 0.0, 0.0));
+        assert!(!setup.holds(&scene, now(&scene)), "a wall that leaves the volume matters");
+
+        let setup = read(&scene);
+        scene.geometry_generation += 1;
+        assert!(!setup.holds(&scene, now(&scene)), "an edit the scene has no record of may have changed anything");
+
+        let setup = read(&scene);
+        scene.meshes[own].selected = true;
+        assert!(!setup.holds(&scene, now(&scene)), "a selected volume is tinted");
+
+        let setup = read(&scene);
+        scene.smoke.clear();
+        assert!(!setup.holds(&scene, now(&scene)), "a volume that is gone has no smoke");
+    }
 }
