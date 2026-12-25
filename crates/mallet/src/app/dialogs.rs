@@ -176,12 +176,13 @@ pub(super) fn take_news(ctx: &egui::Context) -> (Vec<DockPane>, Option<DraggedWi
 /// group, the contents are drawn into the room the docks kept and the result's rectangle
 /// is that room; `None` comes back, and the contents are not drawn, while the dialog's
 /// tab is not on show. `open` is also cleared when the cross of the dialog's tab was
-/// clicked.
+/// clicked. A docked question whose room lies under a window is shown in its own window
+/// for as long, so that it is never asked out of sight.
 pub(super) fn show<'open, R>(
     ctx: &egui::Context,
     pane: DockPane,
     title: impl Into<egui::WidgetText>,
-    open: Option<&'open mut bool>,
+    mut open: Option<&'open mut bool>,
     configure: impl FnOnce(egui::Window<'open>) -> egui::Window<'open>,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<InnerResponse<Option<R>>> {
@@ -205,7 +206,7 @@ pub(super) fn show<'open, R>(
         )
     });
     if grouped {
-        if let (true, Some(open)) = (closing, open) {
+        if let (true, Some(open)) = (closing, open.as_deref_mut()) {
             *open = false;
         }
         let Some(slot) = slot else {
@@ -214,7 +215,9 @@ pub(super) fn show<'open, R>(
             }
             return None;
         };
-        return Some(show_docked(ctx, pane, title, slot, add_contents));
+        if !(pane.is_question() && is_covered(ctx, &slot)) {
+            return Some(show_docked(ctx, pane, title, slot, add_contents));
+        }
     }
     let window = configure(egui::Window::new(title));
     let window = match open {
@@ -247,6 +250,14 @@ pub(super) fn show<'open, R>(
         }
     }
     shown
+}
+
+/// Whether a window lies over the middle of the room a dock kept, so what is drawn there
+/// would not be seen. Menus and other pop-ups do not count: they close by themselves.
+fn is_covered(ctx: &egui::Context, slot: &Slot) -> bool {
+    let middle = slot.rect.intersect(slot.clip).center();
+    ctx.layer_id_at(middle)
+        .is_some_and(|top| top != slot.layer && top.order == egui::Order::Middle)
 }
 
 /// Draws a dialog's contents into the room a dock kept for it. A browser's title, which
