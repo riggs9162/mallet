@@ -46,6 +46,8 @@ struct Material {
     // as base_matrix and offsets.xy are. Those of faces have it worked in.
     model_matrix: vec4<f32>,
     model_offset: vec4<f32>,
+    // How the material mixes four textures, as four_way.wgsl lists it.
+    four_way: array<vec4<f32>, 8>,
 };
 
 // alpha.z of a material holds its flags; this one says its texture is multiplied by a
@@ -55,8 +57,10 @@ const FLAG_TWO_TEXTURES: u32 = 2048u;
 const FLAG_BLEND_MODULATE: u32 = 8192u;
 
 @group(1) @binding(2) var<uniform> material: Material;
+// $texture2 of UnlitTwoTexture, or the second texture of a four-texture mix.
 @group(1) @binding(4) var second_texture: texture_2d<f32>;
 @group(1) @binding(5) var detail_texture: texture_2d<f32>;
+// $blendmodulatetexture, or the third texture of a four-texture mix.
 @group(1) @binding(6) var modulate_texture: texture_2d<f32>;
 
 // How much of a blend's second texture shows where a displacement's blend is `share`,
@@ -74,11 +78,10 @@ fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
 }
 
 // Puts a material's detail pattern onto its base texture, as the engine's TextureCombine
-// does for each $detailblendmode. Mode 5 leaves the base alone: its pattern is added
-// after lighting.
-fn detailed(base: vec4<f32>, pattern: vec4<f32>) -> vec4<f32> {
+// does for each $detailblendmode. `amount` is how much of the pattern shows. Mode 5 leaves
+// the base alone: its pattern is added after lighting.
+fn detailed(base: vec4<f32>, pattern: vec4<f32>, amount: f32) -> vec4<f32> {
     let mode = i32(material.detail.w);
-    let amount = material.detail.z;
     let detail = vec4<f32>(pattern.rgb * material.detail_tint.rgb, pattern.a);
     var out = base;
     if (mode == 0) {
@@ -103,9 +106,9 @@ fn detailed(base: vec4<f32>, pattern: vec4<f32>) -> vec4<f32> {
 }
 
 // What a detail pattern of mode 5 adds after lighting.
-fn detail_glow(pattern: vec4<f32>) -> vec3<f32> {
+fn detail_glow(pattern: vec4<f32>, amount: f32) -> vec3<f32> {
     let glows = i32(material.detail.w) == 5;
-    return select(vec3<f32>(0.0), material.detail.z * pattern.rgb * material.detail_tint.rgb, glows);
+    return select(vec3<f32>(0.0), amount * pattern.rgb * material.detail_tint.rgb, glows);
 }
 
 struct FaceIn {
@@ -119,6 +122,8 @@ struct FaceIn {
     // is the least the face is shaded by its direction, which the untextured boxes of
     // point entities set so they never draw as flat shapes.
     @location(7) water: vec4<f32>,
+    // How much of each of four textures is painted here.
+    @location(8) weights: vec4<f32>,
 };
 
 struct FaceOut {
@@ -135,6 +140,7 @@ struct FaceOut {
     @location(6) water: vec4<f32>,
     // Where the second texture of a material with two is read.
     @location(7) second_uv: vec2<f32>,
+    @location(8) weights: vec4<f32>,
 };
 
 // Faces are shaded by direction when the view asks for it.
@@ -151,6 +157,7 @@ fn vs_face(input: FaceIn) -> FaceOut {
     out.world = input.position;
     out.normal = input.normal;
     out.water = input.water;
+    out.weights = input.weights;
     return out;
 }
 
@@ -203,14 +210,29 @@ fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
     let first_texel = textureSample(face_texture, face_sampler, input.uv);
     let second_texel = textureSample(second_texture, face_sampler, input.second_uv);
     let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
+    return face_color(input, plain_picture(select(first_texel, first_texel * second_texel, two_textures)));
+}
+
+// Faces whose material mixes four textures by the weights painted on a displacement.
+@fragment
+fn fs_face_four_way(input: FaceOut) -> @location(0) vec4<f32> {
+    let first = textureSample(face_texture, face_sampler, input.uv);
+    let second = textureSample(second_texture, face_sampler, input.uv * material.four_way[4].xy);
+    let third = textureSample(modulate_texture, face_sampler, input.uv * material.four_way[4].zw);
+    let fourth = textureSample(fourth_layer, face_sampler, input.uv * material.four_way[3].zw);
+    return face_color(input, four_way(first, second, third, fourth, input.weights));
+}
+
+// The colour of a face or a prop that shows `picture`.
+fn face_color(input: FaceOut, picture: Picture) -> vec4<f32> {
     let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
     let modulate = textureSample(modulate_texture, face_sampler, input.uv);
     var alpha = input.alpha;
     if ((u32(material.alpha.z) & FLAG_BLEND_MODULATE) != 0u) {
         alpha.y = blend_edge(alpha.y, modulate);
     }
-    let combined = detailed(select(first_texel, first_texel * second_texel, two_textures), pattern);
-    let texel = vec4<f32>((combined.rgb + detail_glow(pattern)) * material.pulse.rgb, combined.a);
+    let combined = detailed(picture.color, pattern, picture.detail);
+    let texel = vec4<f32>((combined.rgb + detail_glow(pattern, picture.detail)) * material.pulse.rgb, combined.a);
     var tint = vec3<f32>(1.0);
     if (input.water.w < 0.0) {
         tint = mix(tint, input.water.rgb, select(1.0, texel.a, input.water.w < -1.5));
@@ -257,6 +279,7 @@ fn vs_model(input: ModelIn) -> FaceOut {
     out.world = world.xyz;
     out.normal = normal;
     out.water = vec4<f32>(material.color.rgb, -1.0 - material.color.w);
+    out.weights = vec4<f32>(0.0);
     return out;
 }
 

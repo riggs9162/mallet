@@ -44,8 +44,8 @@ use mallet_vmf::lightmap::{pack_rows, LuxelGrid};
 
 use super::bounce::{half, AtlasFace, BounceInput, BounceSetup, Bounced, Kind, Triangle};
 use super::{
-    box_visible, frustum_planes, material_key, pipeline, signature, Batches, Depth, FaceMesh, FaceVertex, GpuTexture,
-    ModelInstanceData, RenderStats, Renderer3D, Translucent, COLOR_FORMAT, WHITE_KEY,
+    box_visible, frustum_planes, material_key, pipeline, signature, Batches, Depth, FaceMesh, FacePipelines, FaceVertex,
+    GpuTexture, ModelInstanceData, RenderStats, Renderer3D, Translucent, COLOR_FORMAT, WHITE_KEY,
 };
 use crate::config::LightingOptions;
 use crate::lighting::{HelperMode, LightingDetail, TextureLights, Tonemap};
@@ -1164,9 +1164,9 @@ pub(super) type Loading<T, R = Vec<Option<Vec<u8>>>> = Option<(T, mpsc::Receiver
 /// Everything the lighting preview keeps between frames.
 pub(super) struct LitState {
     layout: wgpu::BindGroupLayout,
-    face: wgpu::RenderPipeline,
-    overdraw: wgpu::RenderPipeline,
-    translucent: wgpu::RenderPipeline,
+    face: FacePipelines,
+    overdraw: FacePipelines,
+    translucent: FacePipelines,
     model: wgpu::RenderPipeline,
     translucent_model: wgpu::RenderPipeline,
     /// Draw shadow casters into full shadow maps, and into the small ones of the atlas.
@@ -1237,11 +1237,11 @@ impl LitState {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         uniform_layout: &wgpu::BindGroupLayout,
-        texture_layout: &wgpu::BindGroupLayout,
+        [texture_layout, four_way_layout]: [&wgpu::BindGroupLayout; 2],
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mallet lighting preview shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("lit.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("lit.wgsl"), include_str!("four_way.wgsl")).into()),
         });
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let storage = |binding| wgpu::BindGroupLayoutEntry {
@@ -1358,6 +1358,11 @@ impl LitState {
             bind_group_layouts: &[uniform_layout, texture_layout, &layout],
             push_constant_ranges: &[],
         });
+        let four_way_lit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mallet lit faces with four textures"),
+            bind_group_layouts: &[uniform_layout, four_way_layout, &layout],
+            push_constant_ranges: &[],
+        });
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("mallet shadows"),
             bind_group_layouts: &[uniform_layout, texture_layout],
@@ -1370,17 +1375,21 @@ impl LitState {
         });
         let face_buffers = [super::face_buffer_layout()];
         let model_buffers = super::model_buffer_layouts();
-        let faces = |depth| {
+        let face = |depth, layout, fragment| {
             pipeline(
                 device,
-                &lit_layout,
+                layout,
                 &shader,
-                ("vs_lit_face", "fs_lit"),
+                ("vs_lit_face", fragment),
                 &face_buffers,
                 wgpu::PrimitiveTopology::TriangleList,
                 depth,
                 true,
             )
+        };
+        let faces = |depth| FacePipelines {
+            plain: face(depth, &lit_layout, "fs_lit"),
+            four_way: face(depth, &four_way_lit_layout, "fs_lit_four_way"),
         };
         let models = |depth| {
             pipeline(
@@ -3137,7 +3146,7 @@ impl LitState {
         };
         pass.set_bind_group(2, group, &[]);
         if let Some(faces) = &renderer.faces {
-            pass.set_pipeline(&self.face);
+            let mut set = None;
             stats.chunks = faces.opaque.chunks.len();
             for (mesh, skipped) in renderer.opaque_faces() {
                 for chunk in mesh.chunks.iter().filter(|chunk| {
@@ -3152,7 +3161,7 @@ impl LitState {
                         if hidden(key) {
                             continue;
                         }
-                        pass.set_bind_group(1, &renderer.texture_for(key).bind_group, &[]);
+                        self.face.set_for(pass, renderer.texture_for(key), &mut set);
                         pass.draw(range.clone(), 0..1);
                     }
                 }
@@ -3162,13 +3171,13 @@ impl LitState {
             self.draw_models(renderer, pass, buffer, ranges, hidden, stats);
         }
         for mesh in tinted {
-            pass.set_pipeline(&self.overdraw);
+            let mut set = None;
             pass.set_vertex_buffer(0, mesh.buffer.slice(..));
             for (key, range) in mesh.chunks.iter().flat_map(|chunk| &chunk.batches) {
                 if hidden(key) {
                     continue;
                 }
-                pass.set_bind_group(1, &renderer.texture_for(key).bind_group, &[]);
+                self.overdraw.set_for(pass, renderer.texture_for(key), &mut set);
                 pass.draw(range.clone(), 0..1);
             }
         }
@@ -3207,8 +3216,7 @@ impl LitState {
         };
         pass.set_bind_group(2, group, &[]);
         if let Some(mesh) = renderer.skybox.as_ref().and_then(|faces| faces.opaque.as_ref()) {
-            pass.set_pipeline(&self.face);
-            super::skybox3d::draw_chunks(renderer, pass, mesh, planes, stats);
+            super::skybox3d::draw_chunks(renderer, pass, &self.face, mesh, planes, stats);
         }
         if let Some((buffer, ranges)) = instances {
             self.draw_models(renderer, pass, buffer, ranges, hidden, stats);

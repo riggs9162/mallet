@@ -1895,10 +1895,13 @@ impl MaterialLoader {
 
     /// Texture `layer`, from 2 to 4, of a blended material (`$basetexture2` to
     /// `$basetexture4`), as [`MaterialLoader::load_mips`] loads the first; `None` when
-    /// the material has none. Displacements show the second where their vertex alpha
-    /// is high, and a four-texture blend's by the weights painted for them.
+    /// the material has none, and for one with a [`FourWayMix`], whose textures
+    /// [`MaterialLoader::load_gloss_maps`] loads. Displacements show the second where their
+    /// vertex alpha is high, and a `MultiBlend`'s by the weights painted for them.
     pub fn load_layer_mips(&self, material: &str, layer: usize, blocks: bool) -> Option<Mips> {
-        let properties = self.properties(&material_key(material), 0)?;
+        let properties = self
+            .properties(&material_key(material), 0)
+            .filter(|properties| properties.four_way_mix().is_none())?;
         let name = match layer {
             2 => properties.second_texture,
             3 => properties.third_texture,

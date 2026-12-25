@@ -7,7 +7,9 @@ use glam::{DMat4, DQuat, DVec3, Mat4, Vec3, Vec4};
 use mallet_content::Surface;
 use mallet_vmf::geometry::Bounds;
 
-use super::{box_visible, frustum_planes, lit, FaceMesh, Renderer3D, RenderStats, TranslucentFace, WHITE_KEY};
+use super::{
+    box_visible, frustum_planes, lit, FaceMesh, FacePipelines, Renderer3D, RenderStats, TranslucentFace, WHITE_KEY,
+};
 use crate::scene::Scene;
 use crate::view3d::Camera3D;
 
@@ -120,8 +122,7 @@ impl Renderer3D {
         let Some(mesh) = self.skybox.as_ref().and_then(|faces| faces.opaque.as_ref()) else {
             return;
         };
-        pass.set_pipeline(&self.face_pipeline);
-        draw_chunks(self, pass, mesh, planes, stats);
+        draw_chunks(self, pass, &self.face_pipeline, mesh, planes, stats);
     }
 
     /// Writes the depth of the map's sky faces without drawing them, so the 3D skybox
@@ -150,21 +151,23 @@ impl Renderer3D {
     }
 }
 
-/// Draws the chunks of `mesh` inside `planes` with the pipeline already set, leaving out
-/// what the 3D skybox does not show.
+/// Draws the chunks of `mesh` inside `planes` with `pipelines`, leaving out what the 3D
+/// skybox does not show.
 pub(super) fn draw_chunks<'a>(
     renderer: &'a Renderer3D,
     pass: &mut eframe::wgpu::RenderPass<'a>,
+    pipelines: &FacePipelines,
     mesh: &'a FaceMesh,
     planes: &[Vec4; 6],
     stats: &mut RenderStats,
 ) {
+    let mut set = None;
     for chunk in mesh.chunks.iter().filter(|chunk| box_visible(planes, chunk.min, chunk.max)) {
         pass.set_vertex_buffer(0, mesh.buffer_of(chunk).slice(..));
         stats.chunks_drawn += 1;
         stats.triangles_drawn += chunk.triangles;
         for (key, range) in chunk.batches.iter().filter(|(key, _)| !renderer.hidden_in_skybox(key)) {
-            pass.set_bind_group(1, &renderer.texture_for(key).bind_group, &[]);
+            pipelines.set_for(pass, renderer.texture_for(key), &mut set);
             pass.draw(range.clone(), 0..1);
         }
     }

@@ -38,7 +38,8 @@ use eframe::wgpu::{self, util::DeviceExt};
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use mallet_content::vtf::{Encoding, Level, Mips};
 use mallet_content::{
-    AlphaMode, Detail, GlowFresnel, Gloss, GlossMaps, MaterialLoader, Motion, Materials, ReflectionMask, SpriteLook, Surface, TextureTransform,
+    AlphaMode, Detail, FourWayMix, GlowFresnel, Gloss, GlossMaps, MaterialLoader, Motion, Materials, ReflectionMask,
+    SpriteLook, Surface, TextureTransform,
     Water,
 };
 use mallet_vmf::displacement::Surface as DisplacementSurface;
@@ -171,6 +172,9 @@ struct FaceVertex {
     /// The face's number among all the scene's faces, so the lighting preview can find
     /// its luxels; [`NO_FACE`] when it has none, as for a face being dragged.
     face: u32,
+    /// How much of each of a four-texture blend's textures is painted here, from 0 to 255;
+    /// zero anywhere but on displacements painted with them.
+    weights: [u8; 4],
 }
 
 /// The face number of a face the lighting preview keeps nothing for.
@@ -219,7 +223,7 @@ fn split_layer_key(key: &str) -> Option<(&str, usize)> {
 const DECAL_LIFT: f64 = 0.0625;
 
 /// Where each [`FaceVertex`] field goes in the shaders, in field order.
-const FACE_ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![0 => Float32x3, 5 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32, 4 => Float32x2, 7 => Float32x4, 6 => Uint32];
+const FACE_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![0 => Float32x3, 5 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32, 4 => Float32x2, 7 => Float32x4, 6 => Uint32, 8 => Unorm8x4];
 const MODEL_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
 const MODEL_LINE_ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
@@ -296,6 +300,9 @@ struct GpuTexture {
     /// What the shaders are given to draw the material: for an animated one, the bind
     /// group of the frame that shows now.
     bind_group: wgpu::BindGroup,
+    /// The same with the rest of the textures of a four-texture mix, for the pipelines that
+    /// draw one. Its base texture does not play an animation.
+    four_way: Option<wgpu::BindGroup>,
     /// Every frame of an animated material in order, the first included; empty for the
     /// others.
     frames: Vec<wgpu::BindGroup>,
@@ -323,8 +330,14 @@ struct MaterialFacts {
     /// How many animation frames its texture has.
     frames: u32,
     water: Option<Water>,
-    /// Blends four textures on displacements by their painted weights.
+    /// Blends four textures on displacements by their painted weights alone, as
+    /// `MultiBlend` materials do.
     four_way: bool,
+    /// Mixes four textures on displacements by their painted weights and their brightness,
+    /// all in one go in the shaders.
+    four_way_mix: Option<FourWayMix>,
+    /// The normal maps such a mix has: any at all, and one for its second texture.
+    four_way_bumps: [bool; 2],
     /// `$basetexturetransform`, applied to the texture coordinates of faces as they are
     /// worked out and to those of models by the shaders.
     base_transform: TextureTransform,
@@ -356,7 +369,9 @@ struct MaterialFacts {
 }
 
 /// Numbers in a material's uniform, as the shaders read it.
-const MATERIAL_UNIFORM_LEN: usize = 72;
+const MATERIAL_UNIFORM_LEN: usize = 104;
+/// Where a four-texture mix starts in a material's uniform.
+const FOUR_WAY_UNIFORM: usize = 72;
 /// Where what a material's proxies drive starts in its uniform, in bytes: the two
 /// textures' transforms and the pulse.
 const MOTION_UNIFORM_OFFSET: u64 = 32;
@@ -380,6 +395,7 @@ const FLAG_TWO_TEXTURES: u32 = 2048;
 const FLAG_GLOW_FRESNEL: u32 = 4096;
 const FLAG_BLEND_MODULATE: u32 = 8192;
 const FLAG_HALF_LAMBERT: u32 = 16384;
+const FLAG_FOUR_WAY_BUMPED: u32 = 32768;
 
 impl MaterialFacts {
     fn opaque() -> Self {
@@ -392,6 +408,8 @@ impl MaterialFacts {
             frames: 1,
             water: None,
             four_way: false,
+            four_way_mix: None,
+            four_way_bumps: [false; 2],
             base_transform: TextureTransform::IDENTITY,
             gloss: None,
             model_tint: [1.0; 3],
@@ -414,7 +432,8 @@ impl MaterialFacts {
     /// pulse, which [`Renderer3D::animate_materials`] writes each frame for materials
     /// with proxies; the detail pattern and its tint; the self-illum tint; the
     /// colour of the texture light it is, if any; how it shines and glows, as `lit.wgsl`
-    /// lists it; then the transform of the texture on models. Sky, nodraw and the other tool textures are unlit, so the
+    /// lists it; the transform of the texture on models; then how it mixes four textures,
+    /// as [`four_way_uniform`] puts it. Sky, nodraw and the other tool textures are unlit, so the
     /// lighting preview draws them full bright as Hammer++ does.
     fn uniform(&self, emissive: Option<DVec3>) -> [f32; MATERIAL_UNIFORM_LEN] {
         let [test, blend] = alpha_uniform(self.alpha);
@@ -437,7 +456,8 @@ impl MaterialFacts {
             | flag(self.two_textures, FLAG_TWO_TEXTURES)
             | flag(self.self_illum_fresnel.is_some(), FLAG_GLOW_FRESNEL)
             | flag(self.blend_modulate, FLAG_BLEND_MODULATE)
-            | flag(self.half_lambert, FLAG_HALF_LAMBERT);
+            | flag(self.half_lambert, FLAG_HALF_LAMBERT)
+            | flag(self.four_way_bumps[0], FLAG_FOUR_WAY_BUMPED);
         let mask = match reflection.map(|reflection| reflection.mask).unwrap_or_default() {
             ReflectionMask::None => 0.0,
             ReflectionMask::Texture => 1.0,
@@ -489,14 +509,58 @@ impl MaterialFacts {
         let [across, down] = self.base_transform.matrix;
         uniform[64..68].copy_from_slice(&[across[0], across[1], down[0], down[1]]);
         uniform[68..70].copy_from_slice(&self.base_transform.offset);
+        if let Some(mix) = &self.four_way_mix {
+            uniform[FOUR_WAY_UNIFORM..].copy_from_slice(&four_way_uniform(mix, self.four_way_bumps[1]));
+        }
         uniform
     }
+}
+
+/// How a four-texture mix is given to the shaders, in the order `four_way.wgsl` lists it.
+/// With a normal map of its own the second texture keeps the full shape of the bumps.
+fn four_way_uniform(mix: &FourWayMix, second_bump: bool) -> [f32; MATERIAL_UNIFORM_LEN - FOUR_WAY_UNIFORM] {
+    let [lum1, lum2, lum3, lum4] = mix.luminance;
+    let [share2, share3, share4] = mix.share;
+    let [scale2, scale3, scale4] = mix.scale;
+    let [lean2, lean3, lean4] = mix.lean;
+    let [bump2, bump3, bump4] = mix.bump;
+    let [detail2, detail3, detail4] = mix.detail;
+    let [multiply3, multiply4] = mix.multiplies.map(|multiplies| f32::from(u8::from(multiplies)));
+    let mut uniform = [0.0; MATERIAL_UNIFORM_LEN - FOUR_WAY_UNIFORM];
+    let rows = [
+        [lum1[0], lum1[1], lum2[0], lum2[1]],
+        [lum3[0], lum3[1], lum4[0], lum4[1]],
+        [share2[0], share2[1], share3[0], share3[1]],
+        [share4[0], share4[1], scale4[0], scale4[1]],
+        [scale2[0], scale2[1], scale3[0], scale3[1]],
+        [lean2, lean3, lean4, f32::from(u8::from(second_bump))],
+        [if second_bump { 1.0 } else { bump2 }, bump3, bump4, multiply3],
+        [detail2, detail3, detail4, multiply4],
+    ];
+    for (row, values) in uniform.chunks_exact_mut(4).zip(rows) {
+        row.copy_from_slice(&values);
+    }
+    uniform
+}
+
+/// A range of weights no painted weight reaches, as brightness at most doubles one.
+const NEVER_SHOWN: [f32; 2] = [3.0, 4.0];
+
+/// `mix` with the textures that did not load left out.
+fn shown_layers(mut mix: FourWayMix, layers: &[Option<Mips>; 3]) -> FourWayMix {
+    for (share, layer) in mix.share.iter_mut().zip(layers) {
+        if layer.is_none() {
+            *share = NEVER_SHOWN;
+        }
+    }
+    mix
 }
 
 /// What every material's bind group is made with: its layout, the sampler, and the
 /// textures materials without a bump map or a gloss mask read instead.
 struct MaterialBinding<'a> {
     layout: &'a wgpu::BindGroupLayout,
+    four_way_layout: &'a wgpu::BindGroupLayout,
     sampler: &'a wgpu::Sampler,
     flat_bump: &'a wgpu::TextureView,
     plain_mask: &'a wgpu::TextureView,
@@ -1021,11 +1085,11 @@ type Incoming = mpsc::Receiver<Loaded>;
 pub struct Renderer3D {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    face_pipeline: wgpu::RenderPipeline,
-    overdraw_pipeline: wgpu::RenderPipeline,
+    face_pipeline: FacePipelines,
+    overdraw_pipeline: FacePipelines,
     /// Draws the map's sky faces into the depth buffer only, over the 3D skybox.
     sky_mask_pipeline: wgpu::RenderPipeline,
-    translucent_pipeline: wgpu::RenderPipeline,
+    translucent_pipeline: FacePipelines,
     model_pipeline: wgpu::RenderPipeline,
     translucent_model_pipeline: wgpu::RenderPipeline,
     sprite_pipelines: sprites::SpritePipelines,
@@ -1079,6 +1143,9 @@ pub struct Renderer3D {
     flat_line_pipeline: wgpu::RenderPipeline,
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
+    /// [`Self::texture_layout`] with two more textures, for materials that mix four. Kept
+    /// apart as every texture of a bind group takes time each time the group is set.
+    four_way_layout: wgpu::BindGroupLayout,
     /// What materials without a bump map read as one: a normal straight out of the
     /// surface, with highlights everywhere.
     flat_bump: wgpu::TextureView,
@@ -1191,7 +1258,9 @@ impl Renderer3D {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, gamma_view: bool) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mallet viewport shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("render3d.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("render3d.wgsl"), include_str!("render3d/four_way.wgsl")).into(),
+            ),
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mallet uniforms"),
@@ -1206,40 +1275,47 @@ impl Renderer3D {
                 count: None,
             }],
         });
+        let texture_entries = [
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            gloss_texture_entry(3),
+            gloss_texture_entry(4),
+            gloss_texture_entry(5),
+            gloss_texture_entry(6),
+            gloss_texture_entry(7),
+            gloss_texture_entry(8),
+        ];
         let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mallet texture"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                gloss_texture_entry(3),
-                gloss_texture_entry(4),
-                gloss_texture_entry(5),
-                gloss_texture_entry(6),
-            ],
+            entries: &texture_entries[..MATERIAL_BINDINGS],
+        });
+        let four_way_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mallet four textures"),
+            entries: &texture_entries,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("mallet sampler"),
@@ -1256,6 +1332,11 @@ impl Renderer3D {
             bind_group_layouts: &[&uniform_layout, &texture_layout],
             push_constant_ranges: &[],
         });
+        let four_way_face_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mallet faces with four textures"),
+            bind_group_layouts: &[&uniform_layout, &four_way_layout],
+            push_constant_ranges: &[],
+        });
         let line_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("mallet lines"),
             bind_group_layouts: &[&uniform_layout],
@@ -1269,14 +1350,14 @@ impl Renderer3D {
             attributes: &line_attributes,
         };
         let model_buffers = model_buffer_layouts();
-        let faces = |depth| {
+        let faces = |depth, layout: &wgpu::PipelineLayout, fragment: &str| {
             let topology = wgpu::PrimitiveTopology::TriangleList;
             let buffers = [face_buffer.clone()];
             pipeline(
                 device,
-                &face_layout,
+                layout,
                 &shader,
-                ("vs_face", "fs_face"),
+                ("vs_face", fragment),
                 &buffers,
                 topology,
                 depth,
@@ -1312,10 +1393,16 @@ impl Renderer3D {
         };
         let model_pipeline = models(Depth::Test);
         let translucent_model_pipeline = models(Depth::Translucent);
-        let face_pipeline = faces(Depth::Test);
-        let overdraw_pipeline = faces(Depth::Overdraw);
-        let sky_mask_pipeline = faces(Depth::Mask);
-        let translucent_pipeline = faces(Depth::Translucent);
+        let both = |depth| {
+            FacePipelines {
+                plain: faces(depth, &face_layout, "fs_face"),
+                four_way: faces(depth, &four_way_face_layout, "fs_face_four_way"),
+            }
+        };
+        let face_pipeline = both(Depth::Test);
+        let overdraw_pipeline = both(Depth::Overdraw);
+        let sky_mask_pipeline = faces(Depth::Mask, &face_layout, "fs_face");
+        let translucent_pipeline = both(Depth::Translucent);
         let line_pipeline = lines(Depth::Ignore);
         let hidden_line_pipeline = lines(Depth::Translucent);
         let flat_line_pipeline = lines(Depth::None);
@@ -1337,6 +1424,7 @@ impl Renderer3D {
         let plain_mask = texture_view(device, queue, &flat(Color32::WHITE, 1), false);
         let binding = MaterialBinding {
             layout: &texture_layout,
+            four_way_layout: &four_way_layout,
             sampler: &sampler,
             flat_bump: &flat_bump,
             plain_mask: &plain_mask,
@@ -1389,6 +1477,7 @@ impl Renderer3D {
             model_wire_edges: HashMap::new(),
             uniform_layout,
             texture_layout,
+            four_way_layout,
             sampler,
             flat_bump,
             plain_mask,
@@ -1713,6 +1802,7 @@ impl Renderer3D {
         self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let binding = MaterialBinding {
             layout: &self.texture_layout,
+            four_way_layout: &self.four_way_layout,
             sampler: &self.sampler,
             flat_bump: &self.flat_bump,
             plain_mask: &self.plain_mask,
@@ -1799,7 +1889,12 @@ impl Renderer3D {
         if lit {
             self.sync_texture_lights(lighting.texture_lights);
             let state = self.lit.get_or_insert_with(|| {
-                lit::LitState::new(&self.device, &self.queue, &self.uniform_layout, &self.texture_layout)
+                lit::LitState::new(
+                    &self.device,
+                    &self.queue,
+                    &self.uniform_layout,
+                    [&self.texture_layout, &self.four_way_layout],
+                )
             });
             state.poll(&self.device, &self.queue, Duration::ZERO);
         }
@@ -2156,7 +2251,7 @@ impl Renderer3D {
             };
             match (style, &self.faces) {
                 (CameraStyle::Textured | CameraStyle::Shaded, Some(faces)) => {
-                    pass.set_pipeline(&self.face_pipeline);
+                    let mut set = None;
                     stats.chunks = faces.opaque.chunks.len();
                     for (mesh, skipped) in self.opaque_faces() {
                         for chunk in mesh.chunks.iter().filter(|chunk| {
@@ -2168,7 +2263,7 @@ impl Renderer3D {
                             stats.chunks_drawn += 1;
                             stats.triangles_drawn += chunk.triangles;
                             for (key, range) in chunk.batches.iter().filter(|(key, _)| !hidden(key)) {
-                                pass.set_bind_group(1, &self.texture_for(key).bind_group, &[]);
+                                self.face_pipeline.set_for(&mut pass, self.texture_for(key), &mut set);
                                 pass.draw(range.clone(), 0..1);
                             }
                         }
@@ -2177,11 +2272,11 @@ impl Renderer3D {
                         self.draw_models(&mut pass, buffer, ranges, &hidden, &mut stats);
                     }
                     for tinted in [tinted, face_tinted.as_ref()].into_iter().flatten() {
-                        pass.set_pipeline(&self.overdraw_pipeline);
+                        let mut set = None;
                         pass.set_vertex_buffer(0, tinted.buffer.slice(..));
                         let batches = tinted.chunks.iter().flat_map(|chunk| &chunk.batches);
                         for (key, range) in batches.filter(|(key, _)| !hidden(key)) {
-                            pass.set_bind_group(1, &self.texture_for(key).bind_group, &[]);
+                            self.overdraw_pipeline.set_for(&mut pass, self.texture_for(key), &mut set);
                             pass.draw(range.clone(), 0..1);
                         }
                     }
@@ -2554,7 +2649,7 @@ impl Renderer3D {
     }
 
     /// Draws everything see-through in view in the order [`Self::sorted_translucent`]
-    /// put it, faces with `face_pipeline` and props with `prop_pipeline`, leaving out the
+    /// put it, faces with `face_pipelines` and props with `prop_pipeline`, leaving out the
     /// materials `hidden` names.
     #[allow(clippy::too_many_arguments)]
     fn draw_translucent<'a>(
@@ -2562,7 +2657,7 @@ impl Renderer3D {
         pass: &mut wgpu::RenderPass<'a>,
         translucent: &'a Translucent,
         instances: Option<&'a wgpu::Buffer>,
-        (face_pipeline, prop_pipeline): (&'a wgpu::RenderPipeline, &'a wgpu::RenderPipeline),
+        (face_pipelines, prop_pipeline): (&'a FacePipelines, &'a wgpu::RenderPipeline),
         hidden: &dyn Fn(&str) -> bool,
         stats: &mut RenderStats,
     ) {
@@ -2576,6 +2671,7 @@ impl Renderer3D {
         }
         let uploaded = self.faces.as_ref().and_then(|faces| faces.translucent_buffer.as_ref());
         let mut drawing = None;
+        let mut set = None;
         let mut listing = false;
         for draw in &translucent.draws {
             match draw {
@@ -2596,15 +2692,12 @@ impl Renderer3D {
                     if hidden(key) || (list.is_none() && matches!(draw, TranslucentDraw::Listed(..))) {
                         continue;
                     }
+                    face_pipelines.set_for(pass, self.texture_for(key), &mut set);
                     if drawing != Some(source) {
-                        if drawing.is_none_or(|drawing| drawing == Source::Props) {
-                            pass.set_pipeline(face_pipeline);
-                        }
                         pass.set_vertex_buffer(0, buffer.slice(..));
                         drawing = Some(source);
                     }
                     stats.triangles_drawn += range.len() / 3;
-                    pass.set_bind_group(1, &self.texture_for(key).bind_group, &[]);
                     match list {
                         Some(list) => {
                             if !listing {
@@ -2622,6 +2715,7 @@ impl Renderer3D {
                     };
                     if drawing != Some(Source::Props) {
                         pass.set_pipeline(prop_pipeline);
+                        set = None;
                         pass.set_vertex_buffer(1, instances.slice(..));
                         drawing = Some(Source::Props);
                     }
@@ -3295,6 +3389,7 @@ impl Renderer3D {
                                     || animated
                                     || material.two_textures
                                     || material.detail.is_some()
+                                    || material.four_way_mix.is_some()
                                     || material.self_illum_mask;
                                 if extra && mips.is_some() {
                                     gloss = loader.load_gloss_maps(key, blocks);
@@ -3308,6 +3403,11 @@ impl Renderer3D {
                                     frames: mips.as_ref().map_or(1, |mips| mips.frames.max(1)),
                                     water: material.water,
                                     four_way: material.four_way,
+                                    four_way_mix: material.four_way_mix.map(|mix| shown_layers(mix, &gloss.layers)),
+                                    four_way_bumps: [
+                                        gloss.bump.is_some() && material.four_way_bump,
+                                        gloss.second_bump.is_some(),
+                                    ],
                                     base_transform: material.base_transform,
                                     gloss: material.gloss,
                                     model_tint: material.model_tint,
@@ -3395,6 +3495,7 @@ impl Renderer3D {
                     alpha: [0.0, 1.0],
                     water: [0.0; 4],
                     face: NO_FACE,
+                    weights: [0; 4],
                 };
                 let quad = [
                     corner(-1.0, -1.0),
@@ -3484,6 +3585,7 @@ impl Renderer3D {
                         alpha: [0.0, 1.0],
                         water: [0.0; 4],
                         face: NO_FACE,
+                        weights: [0; 4],
                     };
                     vertices.extend([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2].map(corner));
                 }
@@ -3904,10 +4006,11 @@ impl Renderer3D {
     /// The layers of a displacement whose material blends textures, drawn over its
     /// first texture like decals: its triangles again with each further texture, each
     /// vertex as opaque as that texture is there. A two-texture blend fades into its
-    /// second texture by the vertex alpha; a four-texture blend shows its textures by
+    /// second texture by the vertex alpha; a `MultiBlend` shows its textures by
     /// their painted weights, so that layer `n` covers its weight's share of the first
     /// `n` weights and together they give the weighted mix. Layers are left out where
     /// nothing shows them, and while their texture loads or when the material has none.
+    /// A material with a [`FourWayMix`] has no layers: its faces show the whole mix.
     #[allow(clippy::too_many_arguments)]
     fn blend_layers(
         &self,
@@ -3919,7 +4022,7 @@ impl Renderer3D {
         remap: Option<&Remap>,
         owner: Option<Owner>,
     ) -> Vec<TranslucentFace> {
-        let Some(surface) = face.displacement.as_ref() else {
+        let Some(surface) = face.displacement.as_ref().filter(|_| base.facts.four_way_mix.is_none()) else {
             return Vec::new();
         };
         let opacities: Vec<(usize, Vec<f32>)> = if base.facts.four_way {
@@ -4410,6 +4513,10 @@ fn flat(color: Color32, size: u32) -> Mips {
     )
 }
 
+/// How many bindings a material's bind group has, and that of one that mixes four textures.
+const MATERIAL_BINDINGS: usize = 7;
+const FOUR_WAY_BINDINGS: usize = 9;
+
 /// The colour of a bump map's pixel whose normal points straight out of the surface, with
 /// the alpha that shows highlights in full.
 const FLAT_BUMP: Color32 = Color32::from_rgb(128, 128, 255);
@@ -4503,15 +4610,20 @@ fn upload(
     let detail_colors = facts.detail.is_some_and(|detail| detail.blend.colors());
     let detail = gloss.detail.as_ref().map(|mips| texture_view(device, queue, mips, detail_colors));
     let glow_mask = gloss.glow_mask.as_ref().map(|mips| texture_view(device, queue, mips, false));
+    let [layer2, layer3, layer4] = gloss
+        .layers
+        .each_ref()
+        .map(|layer| layer.as_ref().map(|mips| texture_view(device, queue, mips, true)));
+    let second_bump = gloss.second_bump.as_ref().map(|mips| texture_view(device, queue, mips, false));
     let material = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("mallet material"),
         contents: bytemuck::cast_slice(&facts.uniform(emissive)),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
-    let group = |view: &wgpu::TextureView| {
+    let group = |view: &wgpu::TextureView, layout: &wgpu::BindGroupLayout, bindings: usize| {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("mallet material"),
-            layout: binding.layout,
+            layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -4531,7 +4643,9 @@ fn upload(
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: wgpu::BindingResource::TextureView(mask.as_ref().unwrap_or(binding.plain_mask)),
+                    resource: wgpu::BindingResource::TextureView(
+                        layer2.as_ref().or(mask.as_ref()).unwrap_or(binding.plain_mask),
+                    ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
@@ -4539,21 +4653,36 @@ fn upload(
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
-                    resource: wgpu::BindingResource::TextureView(glow_mask.as_ref().unwrap_or(binding.plain_mask)),
+                    resource: wgpu::BindingResource::TextureView(
+                        layer3.as_ref().or(glow_mask.as_ref()).unwrap_or(binding.plain_mask),
+                    ),
                 },
-            ],
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(layer4.as_ref().unwrap_or(binding.plain_mask)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(second_bump.as_ref().unwrap_or(binding.flat_bump)),
+                },
+            ][..bindings],
         })
     };
-    let bind_group = group(&view);
+    let bind_group = group(&view, binding.layout, MATERIAL_BINDINGS);
+    let four_way =
+        facts.four_way_mix.is_some().then(|| group(&view, binding.four_way_layout, FOUR_WAY_BINDINGS));
     let frames = if gloss.frames.is_empty() {
         Vec::new()
     } else {
         std::iter::once(bind_group.clone())
-            .chain(gloss.frames.iter().map(|mips| group(&texture_view(device, queue, mips, true))))
+            .chain(gloss.frames.iter().map(|mips| {
+                group(&texture_view(device, queue, mips, true), binding.layout, MATERIAL_BINDINGS)
+            }))
             .collect()
     };
     GpuTexture {
         bind_group,
+        four_way,
         frames,
         width,
         height,
@@ -4660,6 +4789,7 @@ fn triangulate(
         alpha: alpha_uniform(texture.alpha),
         water,
         face: if face.decal { NO_FACE } else { id },
+        weights: [0; 4],
     };
     if let Some(surface) = &face.displacement {
         let look = Layer {
@@ -4693,6 +4823,11 @@ struct Layer<'a> {
     texture: &'a GpuTexture,
     size: [f32; 2],
     opacity: Option<&'a [f32]>,
+}
+
+/// A vertex's four painted weights, a byte for each.
+fn painted_weights(weights: &[f64; 4]) -> [u8; 4] {
+    weights.map(|weight| (weight * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
 /// The triangles of a displacement, as [`triangulate`] makes those of a flat face: each
@@ -4740,6 +4875,7 @@ fn displacement_triangles(
             alpha,
             water,
             face: id,
+            weights: surface.weights.as_ref().map_or([0; 4], |weights| painted_weights(&weights[index])),
         }
     };
     for [a, b, c] in surface.triangles() {
@@ -4898,6 +5034,26 @@ const TRANSLUCENT_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
     clamp: 0.0,
 };
 
+/// The pipelines that draw map faces at one depth setting. Mixing four textures has its own,
+/// so that the shader of every other face carries none of it.
+struct FacePipelines {
+    plain: wgpu::RenderPipeline,
+    four_way: wgpu::RenderPipeline,
+}
+
+impl FacePipelines {
+    /// Sets the pipeline that draws faces with `texture`, and the texture. `set` says
+    /// whether the pass draws with the four-texture pipeline now, if with either.
+    fn set_for(&self, pass: &mut wgpu::RenderPass<'_>, texture: &GpuTexture, set: &mut Option<bool>) {
+        let four_way = texture.four_way.is_some();
+        if *set != Some(four_way) {
+            pass.set_pipeline(if four_way { &self.four_way } else { &self.plain });
+            *set = Some(four_way);
+        }
+        pass.set_bind_group(1, texture.four_way.as_ref().unwrap_or(&texture.bind_group), &[]);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pipeline(
     device: &wgpu::Device,
@@ -4965,7 +5121,7 @@ fn pipeline(
 
 #[cfg(test)]
 mod tests {
-    use super::{faded, line_spans, lod_key, lod_level};
+    use super::*;
 
     #[test]
     fn lod_level_keeps_full_detail_up_close() {
@@ -5014,5 +5170,40 @@ mod tests {
     #[test]
     fn line_spans_of_nothing_write_nothing() {
         assert!(line_spans(7, 0, 100).is_empty());
+    }
+
+    #[test]
+    fn a_four_texture_mix_takes_the_rows_its_shader_reads() {
+        let mix = FourWayMix {
+            luminance: [[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]],
+            share: [[1.1, 1.2], [1.3, 1.4], [1.5, 1.6]],
+            scale: [[2.1, 2.2], [2.3, 2.4], [2.5, 2.6]],
+            lean: [3.1, 3.2, 3.3],
+            bump: [4.1, 4.2, 4.3],
+            multiplies: [false, true],
+            detail: [5.1, 5.2, 5.3],
+        };
+        let facts = MaterialFacts {
+            four_way_mix: Some(mix),
+            ..MaterialFacts::opaque()
+        };
+        let uniform = facts.uniform(None);
+        let rows: Vec<&[f32]> = uniform[FOUR_WAY_UNIFORM..].chunks(4).collect();
+        assert_eq!(rows[..3], [[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8], [1.1, 1.2, 1.3, 1.4]]);
+        assert_eq!(rows[3..6], [[1.5, 1.6, 2.5, 2.6], [2.1, 2.2, 2.3, 2.4], [3.1, 3.2, 3.3, 0.0]]);
+        assert_eq!(rows[6..], [[4.1, 4.2, 4.3, 0.0], [5.1, 5.2, 5.3, 1.0]]);
+        assert_eq!(four_way_uniform(&mix, true)[23..25], [1.0, 1.0], "a second normal map keeps its full shape");
+    }
+
+    #[test]
+    fn a_four_texture_mix_leaves_out_textures_that_did_not_load() {
+        let loaded = || Some(flat(Color32::WHITE, 1));
+        let mix = shown_layers(FourWayMix::default(), &[loaded(), None, loaded()]);
+        assert_eq!(mix.share, [[0.0, 1.0], NEVER_SHOWN, [0.0, 1.0]]);
+    }
+
+    #[test]
+    fn painted_weights_are_kept_as_bytes() {
+        assert_eq!(painted_weights(&[0.0, 0.5, 1.0, 1.7]), [0, 128, 255, 255]);
     }
 }

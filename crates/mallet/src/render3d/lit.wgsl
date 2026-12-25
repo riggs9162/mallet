@@ -54,6 +54,8 @@ struct Material {
     // as base_matrix and offsets.xy are. Those of faces have it worked in.
     model_matrix: vec4<f32>,
     model_offset: vec4<f32>,
+    // How the material mixes four textures, as four_way.wgsl lists it.
+    four_way: array<vec4<f32>, 8>,
 };
 
 // What one frame of the lighting preview needs besides the lights.
@@ -166,7 +168,8 @@ const SURROUNDINGS: f32 = 0.4;
 // $bumpmap: normals, with the highlights' mask in alpha.
 @group(1) @binding(3) var bump_texture: texture_2d<f32>;
 // $phongexponenttexture for materials with $phong, $envmapmask for the others that
-// shine, and $texture2 for UnlitTwoTexture, which multiplies the base texture by it.
+// shine, $texture2 for UnlitTwoTexture, which multiplies the base texture by it, and the
+// second texture of a four-texture mix.
 @group(1) @binding(4) var gloss_texture: texture_2d<f32>;
 @group(1) @binding(5) var detail_texture: texture_2d<f32>;
 
@@ -174,6 +177,7 @@ const SURROUNDINGS: f32 = 0.4;
 fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dot(matrix.xy, uv), dot(matrix.zw, uv)) + offset;
 }
+// $selfillummask, $blendmodulatetexture, or the third texture of a four-texture mix.
 @group(1) @binding(6) var glow_mask_texture: texture_2d<f32>;
 @group(2) @binding(0) var<uniform> frame: Frame;
 @group(2) @binding(1) var<storage, read> lights: array<Light>;
@@ -208,6 +212,8 @@ struct FaceIn {
     @location(4) alpha: vec2<f32>,
     @location(5) normal: vec3<f32>,
     @location(6) face: u32,
+    // How much of each of four textures is painted here.
+    @location(8) weights: vec4<f32>,
 };
 
 struct ModelIn {
@@ -234,6 +240,7 @@ struct LitOut {
     @location(7) @interpolate(flat) face: u32,
     // Where the second texture of a material with two is read.
     @location(8) second_uv: vec2<f32>,
+    @location(9) weights: vec4<f32>,
 };
 
 @vertex
@@ -249,6 +256,7 @@ fn vs_lit_face(input: FaceIn) -> LitOut {
     out.normal = input.normal;
     out.model = 0.0;
     out.face = input.face;
+    out.weights = input.weights;
     return out;
 }
 
@@ -268,6 +276,7 @@ fn vs_lit_model(input: ModelIn) -> LitOut {
     out.normal = (model * vec4<f32>(input.normal, 0.0)).xyz;
     out.model = 1.0;
     out.face = NO_FACE;
+    out.weights = vec4<f32>(0.0);
     return out;
 }
 
@@ -679,11 +688,10 @@ fn glossed(lit: Lit, base: vec4<f32>, bump_alpha: f32, gloss_texel: vec4<f32>, n
 }
 
 // Puts a material's detail pattern onto its base texture, as the engine's TextureCombine
-// does for each $detailblendmode. Mode 5 leaves the base alone: its pattern is added
-// after lighting.
-fn detailed(base: vec4<f32>, pattern: vec4<f32>) -> vec4<f32> {
+// does for each $detailblendmode. `amount` is how much of the pattern shows. Mode 5 leaves
+// the base alone: its pattern is added after lighting.
+fn detailed(base: vec4<f32>, pattern: vec4<f32>, amount: f32) -> vec4<f32> {
     let mode = i32(material.detail.w);
-    let amount = material.detail.z;
     let detail = vec4<f32>(pattern.rgb * material.detail_tint.rgb, pattern.a);
     var out = base;
     if (mode == 0) {
@@ -708,9 +716,9 @@ fn detailed(base: vec4<f32>, pattern: vec4<f32>) -> vec4<f32> {
 }
 
 // What a detail pattern of mode 5 adds after lighting.
-fn detail_glow(pattern: vec4<f32>) -> vec3<f32> {
+fn detail_glow(pattern: vec4<f32>, amount: f32) -> vec3<f32> {
     let glows = i32(material.detail.w) == 5;
-    return select(vec3<f32>(0.0), material.detail.z * pattern.rgb * material.detail_tint.rgb, glows);
+    return select(vec3<f32>(0.0), amount * pattern.rgb * material.detail_tint.rgb, glows);
 }
 
 // How much of a blend's second texture shows where a displacement's blend is `share`,
@@ -812,9 +820,24 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let first_texel = textureSample(face_texture, face_sampler, input.uv);
     let second_texel = textureSample(gloss_texture, face_sampler, input.second_uv);
     let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
+    return lit_color(input, front, plain_picture(select(first_texel, first_texel * second_texel, two_textures)));
+}
+
+// Faces whose material mixes four textures by the weights painted on a displacement.
+@fragment
+fn fs_lit_four_way(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let first = textureSample(face_texture, face_sampler, input.uv);
+    let second = textureSample(gloss_texture, face_sampler, input.uv * material.four_way[4].xy);
+    let third = textureSample(glow_mask_texture, face_sampler, input.uv * material.four_way[4].zw);
+    let fourth = textureSample(fourth_layer, face_sampler, input.uv * material.four_way[3].zw);
+    return lit_color(input, front, four_way(first, second, third, fourth, input.weights));
+}
+
+// The colour of a face or a prop that shows `picture`, with the light on it.
+fn lit_color(input: LitOut, front: bool, picture: Picture) -> vec4<f32> {
     let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
     let glow_mask = textureSample(glow_mask_texture, face_sampler, input.uv).rgb;
-    let texel = detailed(select(first_texel, first_texel * second_texel, two_textures), pattern);
+    let texel = detailed(picture.color, pattern, picture.detail);
     let bump_texel = textureSample(bump_texture, face_sampler, input.uv);
     let gloss_texel = textureSample(gloss_texture, face_sampler, input.uv);
     let world_x = dpdx(input.world);
@@ -861,7 +884,7 @@ fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec
             let glow = glow_amount(texel.a, glow_mask, glow_facing);
             color = mix(color, base * material.self_illum.rgb * glow.w, glow.rgb);
         }
-        color = color + detail_glow(pattern);
+        color = color + detail_glow(pattern, picture.detail);
         if ((flags & FLAG_EMISSIVE) != 0u && (frame.options.x & 4u) != 0u) {
             color = max(color, base * material.emissive.rgb);
         }
