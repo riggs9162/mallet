@@ -35,4 +35,4 @@ pub mod visgroup;
 
 pub use mallet_kv as kv;
 pub use model::*;
-pub use view::SavedCamera;
+pub use view::{SavedCamera, NO_VIEW_TYPE};

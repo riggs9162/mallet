@@ -19,7 +19,7 @@ use mallet_vmf::kv::clean_text;
 use mallet_vmf::overlay::DECAL_CLASS;
 use mallet_vmf::sides::{CopiedSides, OtherFaces};
 use mallet_vmf::transform::TextureLock;
-use mallet_vmf::{format_vec3, Entity, IdAllocator, SavedCamera, Solid, Vmf};
+use mallet_vmf::{format_vec3, Entity, IdAllocator, SavedCamera, Solid, Vmf, NO_VIEW_TYPE};
 
 use std::sync::Arc;
 
@@ -397,6 +397,43 @@ impl ViewMode {
             Self::Side => "side",
         }
     }
+
+    /// The name a map file keeps for a 3D mode, and [`NO_VIEW_TYPE`] for a 2D mode, which
+    /// a map does not keep.
+    fn saved_name(self) -> &'static str {
+        match self.camera_style() {
+            Some(_) => self.key(),
+            None => NO_VIEW_TYPE,
+        }
+    }
+
+    /// The 3D mode a map file keeps under this name.
+    fn from_saved_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.camera_style().is_some() && mode.key().eq_ignore_ascii_case(name))
+    }
+
+    /// The modes a map file's 3D view types stand for, one for each viewport slot: its
+    /// own where the map names a 3D type, and otherwise the first one the map names, so
+    /// a map saved from another layout still shows its type. `None` when it names none.
+    fn from_saved_names(names: &[&str]) -> Option<[Self; SLOTS]> {
+        let first = names.iter().find_map(|name| Self::from_saved_name(name))?;
+        let mut modes = [first; SLOTS];
+        for (mode, name) in modes.iter_mut().zip(names) {
+            *mode = Self::from_saved_name(name).unwrap_or(first);
+        }
+        Some(modes)
+    }
+}
+
+/// The view types `shown` with the 3D types of `kept` in the slots that show the camera.
+/// A slot that shows a 2D view keeps it.
+fn with_camera_modes(shown: [ViewMode; SLOTS], kept: [ViewMode; SLOTS]) -> [ViewMode; SLOTS] {
+    std::array::from_fn(|slot| match (shown[slot].camera_style(), kept[slot].camera_style()) {
+        (Some(_), Some(_)) => kept[slot],
+        _ => shown[slot],
+    })
 }
 
 /// Part of the viewport area a screenshot covers.
@@ -999,15 +1036,53 @@ impl Editor {
             self.tab_modes.insert(self.modes_tab, self.layout.modes);
         }
         self.modes_tab = tab;
-        let Some(kept) = self.tab_modes.get(&tab).copied() else {
-            return;
-        };
-        for (slot, mode) in kept.into_iter().enumerate() {
-            if mode.camera_style().is_some() && self.layout.mode(slot).camera_style().is_some() {
-                self.layout.set_mode(slot, mode);
-            }
+        if let Some(kept) = self.tab_modes.get(&tab).copied() {
+            self.show_camera_modes(kept);
         }
+    }
+
+    /// Shows the 3D types among `modes` in the viewports that show the camera, and keeps
+    /// them for the next time Mallet starts. A viewport that shows a 2D view keeps it.
+    fn show_camera_modes(&mut self, modes: [ViewMode; SLOTS]) {
+        self.layout.modes = with_camera_modes(self.layout.modes, modes);
         self.save_layout();
+    }
+
+    /// Whether [`Self::layout`] is the window's and shows the 3D view types of the tab
+    /// being edited. It does not while an agent's layout is in its place, nor for a tab
+    /// an agent fills behind the one the window shows.
+    fn layout_shows_tab(&self) -> bool {
+        !self.in_agent_view() && self.tab_ids[self.active_tab] == self.modes_tab
+    }
+
+    /// Notes the view types on show for the tab they belong to. An agent's layout is
+    /// about to take the window's place, and this is where the tab's types are found
+    /// meanwhile.
+    fn keep_tab_camera_modes(&mut self) {
+        self.tab_modes.insert(self.modes_tab, self.layout.modes);
+    }
+
+    /// The view types the window has for the tab being edited: the ones on show, or the
+    /// ones it would show on bringing the tab to the front when the layout does not show
+    /// it. `None` for a tab the window has not shown yet whose map came without any.
+    fn tab_camera_modes(&self) -> Option<[ViewMode; SLOTS]> {
+        if self.layout_shows_tab() {
+            return Some(self.layout.modes);
+        }
+        let kept = self.tab_modes.get(&self.tab_ids[self.active_tab])?;
+        let shown = self.tab_modes.get(&self.modes_tab)?;
+        Some(with_camera_modes(*shown, *kept))
+    }
+
+    /// Gives the tab being edited the 3D view types its map was saved with: at once when
+    /// the layout shows the tab, and otherwise when the window next brings it to the
+    /// front.
+    fn set_tab_camera_modes(&mut self, modes: [ViewMode; SLOTS]) {
+        if self.layout_shows_tab() {
+            self.show_camera_modes(modes);
+        } else {
+            self.tab_modes.insert(self.tab_ids[self.active_tab], modes);
+        }
     }
 
     /// Opens a new tab with an empty map, after the current one.
@@ -1154,9 +1229,11 @@ impl Editor {
         }
     }
 
-    /// Makes a map that was just read the open one, with the grid it was saved with, and
-    /// frames it in every viewport.
+    /// Makes a map that was just read the open one, with the grid and the 3D view types
+    /// it was saved with, and frames it in every viewport. A map without 3D view types,
+    /// as Hammer saves it, leaves the ones on show.
     fn show_document(&mut self, document: Document) {
+        let view_types = ViewMode::from_saved_names(&document.vmf.camera_view_types());
         let grid = document.vmf.grid_spacing();
         let snap = document.vmf.view_flag("bSnapToGrid");
         let show = document.vmf.view_flag("bShowGrid");
@@ -1168,6 +1245,9 @@ impl Editor {
         self.snap_to_grid = snap.unwrap_or(true);
         self.show_grid = show.unwrap_or(true);
         self.show_grid_3d = show_3d.unwrap_or(false);
+        if let Some(modes) = view_types {
+            self.set_tab_camera_modes(modes);
+        }
         self.frame_map();
         self.refit_on_layout = true;
     }
@@ -1203,8 +1283,10 @@ impl Editor {
     }
 
     /// Like Hammer, keeps where the map was viewed from and its grid in the map, so it
-    /// reopens the same way. This is not an edit: it does not dirty the map or go into
-    /// the undo history.
+    /// reopens the same way, and with them the 3D view type of every viewport that shows
+    /// the camera. Those are the window's for this map, also when an agent saves it from
+    /// its own view. This is not an edit: it does not dirty the map or go into the undo
+    /// history.
     fn store_view(&mut self) -> Result<&mut Document, String> {
         let camera = SavedCamera {
             position: self.camera.position,
@@ -1212,12 +1294,19 @@ impl Editor {
         };
         let (grid, snap, show) = (self.grid, self.snap_to_grid, self.show_grid);
         let show_3d = self.show_grid_3d;
+        let view_types = self
+            .tab_camera_modes()
+            .map(|modes| modes.map(ViewMode::saved_name))
+            .filter(|names| names.iter().any(|name| *name != NO_VIEW_TYPE));
         let document = self.document.as_mut().ok_or("no map is open")?;
         document.vmf.set_active_camera(camera);
         document.vmf.set_grid_spacing(grid);
         document.vmf.set_view_flag("bSnapToGrid", snap);
         document.vmf.set_view_flag("bShowGrid", show);
         document.vmf.set_view_flag("bShow3DGrid", show_3d);
+        if let Some(names) = view_types {
+            document.vmf.set_camera_view_types(&names);
+        }
         Ok(document)
     }
 

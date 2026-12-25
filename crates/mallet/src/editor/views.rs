@@ -287,4 +287,55 @@ mod tests {
         editor.close_tab(0).unwrap();
         assert_eq!(editor.layout.mode(2), ViewMode::Lighting, "the last tab keeps its types for its new map");
     }
+
+    #[test]
+    fn a_map_file_keeps_its_3d_view_types() {
+        let folder = std::env::temp_dir().join(format!("mallet-view-types-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (lit, plain) = (folder.join("lit.vmf"), folder.join("plain.vmf"));
+
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.save(Some(plain.clone())).unwrap();
+        let text = std::fs::read_to_string(&plain).unwrap();
+        assert!(text.contains("\"mallet3DViewTypes\" \"shaded - - -\""), "{text}");
+        std::fs::write(&plain, text.replace("mallet3DViewTypes", "unknownSetting")).unwrap();
+
+        editor.new_tab();
+        editor.set_slot_mode(0, ViewMode::Lighting);
+        editor.save(Some(lit.clone())).unwrap();
+        let text = std::fs::read_to_string(&lit).unwrap();
+        assert!(text.contains("\"mallet3DViewTypes\" \"lighting - - -\""), "{text}");
+
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.set_slot_mode(0, ViewMode::Wireframe);
+        editor.open_in_tab(&lit).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Lighting, "the map opens with the type it was saved with");
+        assert_eq!(editor.config.interface.viewports, editor.layout, "the types on show are the ones kept");
+        editor.open_in_tab(&plain).unwrap();
+        assert_eq!(editor.tabs().len(), 2);
+        assert_eq!(editor.layout.mode(0), ViewMode::Lighting, "a map without types takes the ones on show");
+        editor.set_slot_mode(0, ViewMode::Textured);
+        editor.switch_tab(0).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Lighting);
+
+        editor.set_slot_mode(0, ViewMode::Top);
+        editor.set_slot_mode(2, ViewMode::Shaded);
+        editor.close_tab(1).unwrap();
+        editor.close_tab(0).unwrap();
+        editor.open_in_tab(&lit).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Top, "a viewport that shows a 2D view keeps it");
+        assert_eq!(editor.layout.mode(2), ViewMode::Lighting, "another camera viewport takes the map's type");
+        editor.save(None).unwrap();
+        let text = std::fs::read_to_string(&lit).unwrap();
+        assert!(text.contains("\"mallet3DViewTypes\" \"- - lighting -\""), "{text}");
+
+        editor.set_slot_mode(2, ViewMode::Front);
+        editor.save(None).unwrap();
+        let text = std::fs::read_to_string(&lit).unwrap();
+        assert!(text.contains("\"- - lighting -\""), "no camera viewport leaves the map's types alone: {text}");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

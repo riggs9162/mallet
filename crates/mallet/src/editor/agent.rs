@@ -173,6 +173,7 @@ impl Editor {
         let window_tab = self.tab_ids[self.active_tab];
         let message = self.message.clone();
         let system_clipboard = self.system_clipboard.take();
+        self.keep_tab_camera_modes();
         self.swap_agent_tools(&mut agent.tools);
         self.window_tab = Some(self.active_tab);
         let index = self.tab_index(agent.tab).unwrap_or(self.active_tab);
@@ -247,6 +248,7 @@ impl Editor {
         let mut agent = self.take_agent();
         let message = self.message.clone();
         let window_tab = self.active_tab;
+        self.keep_tab_camera_modes();
         self.swap_agent_tools(&mut agent.tools);
         self.add_tab();
         let result = fill(self);
@@ -417,6 +419,43 @@ mod tests {
         assert_eq!(editor.layout.mode(0), ViewMode::Textured);
         editor.switch_tab(2).unwrap();
         assert_eq!(editor.layout.mode(0), ViewMode::Textured, "the agent's tab starts as the tab the window came from");
+    }
+
+    #[test]
+    fn the_agent_saves_and_opens_maps_with_the_windows_3d_view_types() {
+        let folder = std::env::temp_dir().join(format!("mallet-agent-view-types-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let map = folder.join("map.vmf");
+        let saved = "\"mallet3DViewTypes\" \"lighting - - -\"";
+
+        let (mut editor, _) = editor_with_block();
+        editor.set_slot_mode(0, ViewMode::Lighting);
+        editor.with_agent_view(|editor| {
+            assert_eq!(editor.layout.mode(0), ViewMode::Shaded, "the agent has its own layout");
+            editor.save(Some(map.clone())).unwrap();
+        });
+        let text = std::fs::read_to_string(&map).unwrap();
+        assert!(text.contains(saved), "the map keeps the window's types, not the agent's: {text}");
+
+        let (mut editor, _) = editor_with_block();
+        editor.set_slot_mode(0, ViewMode::Wireframe);
+        let window = editor.layout.clone();
+        editor.agent_open(&map).unwrap();
+        assert_eq!(editor.layout, window, "a map the agent opens leaves the window's types alone");
+        assert_eq!(editor.config.interface.viewports, window);
+        editor.with_agent_view(|editor| {
+            assert_eq!(editor.layout.mode(0), ViewMode::Shaded, "and the agent's");
+            editor.create_block(DVec3::splat(128.0), DVec3::splat(192.0)).unwrap();
+            editor.save(None).unwrap();
+        });
+        let text = std::fs::read_to_string(&map).unwrap();
+        assert!(text.contains(saved), "a map the window has not shown keeps its types: {text}");
+        editor.switch_tab(1).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Lighting, "the window shows the map with its types");
+        editor.switch_tab(0).unwrap();
+        assert_eq!(editor.layout.mode(0), ViewMode::Wireframe);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

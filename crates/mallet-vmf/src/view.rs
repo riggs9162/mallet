@@ -1,6 +1,6 @@
 //! Editor state Hammer keeps in a map: the 3D cameras (`cameras`) and the grid
 //! (`viewsettings`). Saving them lets a map reopen where it was left, in Mallet and in
-//! Hammer.
+//! Hammer. Mallet adds what its viewports showed in 3D to `viewsettings`.
 
 use glam::DVec3;
 use mallet_kv::{Block, Item, Pair};
@@ -13,6 +13,12 @@ pub struct SavedCamera {
     pub position: DVec3,
     pub look: DVec3,
 }
+
+/// The key in `viewsettings` that holds [`Vmf::camera_view_types`].
+const CAMERA_VIEW_TYPES: &str = "mallet3DViewTypes";
+
+/// Stands in [`Vmf::camera_view_types`] for a viewport that showed a 2D view.
+pub const NO_VIEW_TYPE: &str = "-";
 
 impl Vmf {
     /// The camera `activecamera` points at, if it is valid.
@@ -122,6 +128,22 @@ impl Vmf {
     /// defaults when the map has none.
     pub fn set_view_flag(&mut self, key: &str, on: bool) {
         set_pair(self.view_settings_mut(), key, if on { "1" } else { "0" }.to_owned());
+    }
+
+    /// What every viewport showed in 3D when Mallet saved the map, by name and in the
+    /// order of the viewports, with [`NO_VIEW_TYPE`] for one that showed a 2D view.
+    /// Empty when the map has none. This is Mallet's own setting in `viewsettings`.
+    pub fn camera_view_types(&self) -> Vec<&str> {
+        self.block("viewsettings")
+            .and_then(|settings| settings.get(CAMERA_VIEW_TYPES))
+            .map(|types| types.split_whitespace().collect())
+            .unwrap_or_default()
+    }
+
+    /// Stores what every viewport shows in 3D (see [`Vmf::camera_view_types`]) in
+    /// `viewsettings`, adding the block with Hammer's defaults when the map has none.
+    pub fn set_camera_view_types(&mut self, types: &[&str]) {
+        set_pair(self.view_settings_mut(), CAMERA_VIEW_TYPES, types.join(" "));
     }
 
     /// The `viewsettings` block, added with Hammer's defaults when the map has none.
@@ -254,6 +276,21 @@ mod tests {
         });
         assert_eq!(again.block("cameras").unwrap().blocks_named("camera").count(), 1);
         assert_eq!(again.active_camera().unwrap().look, DVec3::X);
+    }
+
+    #[test]
+    fn camera_view_types_are_kept_beside_the_grid() {
+        let mut vmf = Vmf::new_map();
+        assert!(vmf.camera_view_types().is_empty());
+        vmf.set_camera_view_types(&["lighting", NO_VIEW_TYPE, NO_VIEW_TYPE, "shaded"]);
+        let text = vmf.to_text();
+        assert!(text.contains("\"mallet3DViewTypes\" \"lighting - - shaded\""), "{text}");
+        assert_eq!(vmf.grid_spacing(), Some(64.0), "the block came with Hammer's defaults");
+        let mut reloaded = Vmf::parse(&text).unwrap();
+        assert_eq!(reloaded.camera_view_types(), ["lighting", "-", "-", "shaded"]);
+        reloaded.set_camera_view_types(&["textured"]);
+        assert_eq!(reloaded.camera_view_types(), ["textured"]);
+        assert_eq!(reloaded.to_text().matches("mallet3DViewTypes").count(), 1);
     }
 
     #[test]
