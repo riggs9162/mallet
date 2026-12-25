@@ -300,7 +300,8 @@ fn srgb_encode(linear: vec3<f32>) -> vec3<f32> {
 // what is first dimmed by its opacity, 4 alpha-tested. mode.y is 1 when the texture is
 // read in gamma space, mode.z the selection tint, and mode.w the alpha-test reference, or
 // below 0 when the texture's alpha is ignored. The result is premultiplied, with alpha
-// the share of what is behind that is hidden.
+// the share of what is behind that is hidden. A sprite that adds light is tinted by as
+// much red as it gives light, so the dark of its texture stays unseen when selected.
 @fragment
 fn fs_sprite(input: SpriteOut) -> @location(0) vec4<f32> {
     var texel = textureSample(face_texture, face_sampler, input.uv);
@@ -315,7 +316,9 @@ fn fs_sprite(input: SpriteOut) -> @location(0) vec4<f32> {
         discard;
     }
     var rgb = mix(shaded.rgb, input.fog.rgb, input.fog.a);
-    rgb = mix(rgb, vec3<f32>(1.0, 0.0, 0.0), input.mode.z);
+    let adds_light = input.mode.x > 1.5 && input.mode.x < 3.5;
+    let red = select(1.0, max(rgb.r, max(rgb.g, rgb.b)), adds_light);
+    rgb = mix(rgb, vec3<f32>(red, 0.0, 0.0), input.mode.z);
     let opacity = clamp(shaded.a, 0.0, 1.0);
     if (input.mode.x < 0.5 || input.mode.x > 3.5) {
         return vec4<f32>(rgb, 1.0);
