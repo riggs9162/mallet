@@ -1,6 +1,7 @@
 //! Top-level editor window: menus, Hammer's four-viewport layout and the status bar. The
 //! toolbar, map tabs, tool palette and side panel are in `chrome`.
 
+mod block_tool;
 mod camera_tool;
 mod chrome;
 mod compile_window;
@@ -376,6 +377,8 @@ pub struct MalletApp {
     context_menu: context_menu::ContextMenuState,
     /// The vertex tool's drag in progress, if any.
     vertex_drag: Option<vertex_tool::VertexPointer>,
+    /// The Block tool's drag in a 3D view in progress, if any.
+    block_drag: Option<block_tool::BlockDrag>,
     /// The overlay corner being dragged with the Overlay tool.
     overlay_drag: Option<decal_tools::CornerPointer>,
     /// The displacement paint stroke in progress, if any.
@@ -498,6 +501,7 @@ impl MalletApp {
             gizmo_drag: None,
             context_menu: context_menu::ContextMenuState::default(),
             vertex_drag: None,
+            block_drag: None,
             overlay_drag: None,
             paint_stroke: None,
             paint_select: None,
@@ -1414,6 +1418,7 @@ impl MalletApp {
             && (live
                 || self.use_gizmo(slot, rect, response, editor, pointer)
                 || self.vertex_tool_3d(slot, rect, response, editor, pointer)
+                || self.block_tool_3d(slot, rect, response, editor, pointer)
                 || self.overlay_tool_3d(slot, rect, response, editor, pointer)
                 || painting);
         let selecting = !busy && self.paint_select_3d(slot, rect, response, editor, pointer, gizmo_hot);
@@ -1549,6 +1554,7 @@ impl MalletApp {
                 if !busy {
                     self.draw_gizmo(&painter, slot, rect, response, editor);
                     self.draw_select_3d(&painter, slot, rect, editor, pointer);
+                    self.draw_block_3d(&painter, slot, rect, response, editor);
                 }
                 vertex_tool::draw_vertex_3d(&painter, &editor.camera, rect, editor);
                 displacement_tool::draw_brush(

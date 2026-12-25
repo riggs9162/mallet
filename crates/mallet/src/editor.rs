@@ -2229,7 +2229,7 @@ impl Editor {
 
     /// Creates the block tool's current shape in its pending box.
     pub fn commit_block(&mut self) -> Result<u32, String> {
-        let block = self.overlay.block.ok_or("draw a block in a 2D view first")?;
+        let block = self.overlay.block.ok_or("draw a block in a view first")?;
         self.create_primitive(self.block_shape, block.min, block.max)
     }
 
@@ -2247,6 +2247,14 @@ impl Editor {
         max[vertical] = a.y.max(b.y);
         let bounds = Bounds { min, max };
         (bounds.size().min_element() > 0.0).then_some(bounds)
+    }
+
+    /// How far a block drawn on a surface in a 3D view reaches out of it along the world
+    /// axis `axis`: as far as the selection is long there, or with nothing selected, the
+    /// last brush selected or block created, which is where [`Editor::block_from_drag`]
+    /// takes its depth from.
+    pub fn block_reach(&self, axis: usize) -> f64 {
+        self.selection_block().unwrap_or(self.last_block).size()[axis]
     }
 
     /// The selection's bounds, when it has volume along every axis, for new blocks to
