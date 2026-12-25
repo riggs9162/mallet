@@ -337,6 +337,9 @@ pub struct Overlay {
     /// The picture the Overlay tool would place under the cursor or is being dragged to
     /// size, shown in the 3D views before the mouse button makes it real.
     pub picture: Option<PictureGhost>,
+    /// The outlines of the brush faces the selected overlay lists, with a line to each
+    /// from the overlay's origin, drawn in the 3D views.
+    pub listed_faces: Vec<[DVec3; 2]>,
 }
 
 /// A picture a tool is about to place on brush faces, drawn faded where it would go.
@@ -2417,6 +2420,27 @@ impl Scene {
             }
         }
         (sides, pieces)
+    }
+
+    /// The edges that show which brush faces an overlay lists: the outline of each face
+    /// in `sides`, and a line to its middle from `origin`.
+    pub fn listed_face_edges(&self, sides: &[u32], origin: DVec3) -> Vec<[DVec3; 2]> {
+        let mut edges = Vec::new();
+        for face in self
+            .meshes
+            .iter()
+            .filter(|mesh| !mesh.decal)
+            .flat_map(|mesh| &mesh.faces)
+            .filter(|face| face.side.is_some_and(|side| sides.contains(&side)))
+        {
+            let count = face.vertices.len();
+            if count == 0 {
+                continue;
+            }
+            edges.extend((0..count).map(|index| [face.vertices[index], face.vertices[(index + 1) % count]]));
+            edges.push([origin, face.vertices.iter().sum::<DVec3>() / count as f64]);
+        }
+        edges
     }
 
     /// Every owner whose centre cross lies inside the rectangle between two corners in a

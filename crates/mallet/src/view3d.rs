@@ -548,23 +548,30 @@ impl Camera3D {
     /// An edge faces the camera when either face it borders does. Edges behind the camera,
     /// outside the view or too short on screen to fit their label get none.
     pub fn draw_box_measurements(&self, canvas: &mut dyn Canvas, rect: Rect, bounds: &Bounds, color: Color32) {
+        for [a, b] in box_edges(bounds).into_iter().filter(|edge| self.edge_faces_camera(bounds, *edge)) {
+            self.draw_measurement(canvas, rect, a, b, color);
+        }
+    }
+
+    /// Labels the edge from `a` to `b` with its length, centred on the edge where it
+    /// shows. An edge behind the camera, outside the view or too short on screen to fit
+    /// its label gets none.
+    pub fn draw_measurement(&self, canvas: &mut dyn Canvas, rect: Rect, a: DVec3, b: DVec3, color: Color32) {
         /// Rough width of one label character, in pixels, for centring.
         const CHAR_PIXELS: f32 = 7.0;
         /// Height of a label line, in pixels.
         const LINE_PIXELS: f32 = 14.0;
-        for [a, b] in box_edges(bounds).into_iter().filter(|edge| self.edge_faces_camera(bounds, *edge)) {
-            let (Some(from), Some(to)) = (self.project(rect, a), self.project(rect, b)) else {
-                continue;
-            };
-            let text = format!("{:.1}", (b - a).length());
-            let text_pixels = text.len() as f32 * CHAR_PIXELS;
-            let middle = from.lerp(to, 0.5);
-            if from.distance(to) < text_pixels || !rect.contains(middle) {
-                continue;
-            }
-            let at = middle - egui::vec2(text_pixels / 2.0, LINE_PIXELS / 2.0);
-            canvas.label(at, &text, color);
+        let (Some(from), Some(to)) = (self.project(rect, a), self.project(rect, b)) else {
+            return;
+        };
+        let text = format!("{:.1}", (b - a).length());
+        let text_pixels = text.len() as f32 * CHAR_PIXELS;
+        let middle = from.lerp(to, 0.5);
+        if from.distance(to) < text_pixels || !rect.contains(middle) {
+            return;
         }
+        let at = middle - egui::vec2(text_pixels / 2.0, LINE_PIXELS / 2.0);
+        canvas.label(at, &text, color);
     }
 
     /// Whether either face of a box that borders one of its edges faces the camera.

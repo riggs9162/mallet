@@ -254,21 +254,28 @@ impl MalletApp {
     }
 }
 
-/// Draws a handle on each corner of the overlay the Overlay tool has selected.
+/// Draws a handle on each corner of the overlay the Overlay tool has selected, and the
+/// lengths of the sides of that overlay or of the one being dragged to size.
 pub(super) fn draw_overlay_handles(painter: &egui::Painter, camera: &Camera3D, rect: Rect, editor: &Editor) {
     if editor.tool != Tool::Overlay {
         return;
     }
+    let canvas = &mut PainterCanvas(painter);
+    let color = crate::style::current().tool;
+    if let Some(ghost) = editor.overlay.picture.as_ref().filter(|ghost| ghost.outlined) {
+        draw_side_lengths(canvas, camera, rect, &ghost.quad, color);
+    }
     let Some((_, placed)) = editor.handled_overlay() else {
         return;
     };
+    let corners = placed.world_corners();
+    draw_side_lengths(canvas, camera, rect, &corners, color);
     let hot = painter
         .ctx()
         .pointer_hover_pos()
         .filter(|position| rect.contains(*position))
         .and_then(|position| corner_at(camera, rect, &placed, position));
-    let canvas = &mut PainterCanvas(painter);
-    for (index, corner) in placed.world_corners().iter().enumerate() {
+    for (index, corner) in corners.iter().enumerate() {
         let Some(at) = camera.project(rect, *corner) else {
             continue;
         };
@@ -281,5 +288,16 @@ pub(super) fn draw_overlay_handles(painter: &egui::Painter, camera: &Camera3D, r
             Rect::from_center_size(at, egui::Vec2::splat(HANDLE_HALF_SIZE * 2.0)),
             color,
         );
+    }
+}
+
+/// Labels a quad's width and height on the one of each pair of opposite sides that is
+/// nearer to the camera.
+fn draw_side_lengths(canvas: &mut dyn Canvas, camera: &Camera3D, rect: Rect, quad: &[DVec3; 4], color: Color32) {
+    let side = |index: usize| [quad[index], quad[(index + 1) % 4]];
+    let depth = |[a, b]: [DVec3; 2]| camera.depth((a + b) * 0.5);
+    for pair in [[side(0), side(2)], [side(1), side(3)]] {
+        let [a, b] = if depth(pair[0]) <= depth(pair[1]) { pair[0] } else { pair[1] };
+        camera.draw_measurement(canvas, rect, a, b, color);
     }
 }

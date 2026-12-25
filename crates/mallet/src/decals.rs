@@ -301,6 +301,26 @@ impl Editor {
         }
     }
 
+    /// The edges that show which brush faces the selected overlay lists: each face's
+    /// outline and a line to it from the overlay's origin. Nothing unless one overlay is
+    /// all that is selected.
+    pub fn listed_overlay_edges(&self) -> Vec<[DVec3; 2]> {
+        let Some((id, placed)) = self.handled_overlay() else {
+            return Vec::new();
+        };
+        let sides: Vec<u32> = self
+            .entity(id)
+            .and_then(|entity| entity.get("sides"))
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|word| word.parse().ok())
+            .collect();
+        if sides.is_empty() {
+            return Vec::new();
+        }
+        self.scene.listed_face_edges(&sides, placed.origin)
+    }
+
     /// Places an `infodecal` with `material` at `point`, which should lie on a brush
     /// face, and selects it. Undoable. Returns the new entity's id.
     pub fn create_decal(&mut self, point: DVec3, material: &str) -> Result<u32, String> {

@@ -2048,6 +2048,7 @@ impl Renderer3D {
         if let Some(point) = overlay.origin_mark {
             push_edges(&mut outline, &entity_marker_edges(point), None, ORIGIN_MARK_COLOR);
         }
+        push_edges(&mut outline, &overlay.listed_faces, None, look.selected_faces);
         if let Some(ghost) = overlay.picture.as_ref().filter(|ghost| ghost.outlined || !textured) {
             push_edges(&mut outline, &ghost.edges(), None, look.tool);
         }
@@ -3121,6 +3122,7 @@ impl Renderer3D {
             let drawn = Overlay {
                 view_camera: None,
                 picture: None,
+                listed_faces: Vec::new(),
                 ..overlay.clone()
             };
             format!("{drawn:?}").hash(hasher);

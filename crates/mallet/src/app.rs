@@ -387,6 +387,9 @@ pub struct MalletApp {
     /// Whether a 3D view showed the Overlay tool's picture under the cursor this frame.
     /// When none did, the picture left from the frame before is taken away.
     picture_shown: bool,
+    /// The scene's geometry and selection generations the selected overlay's listed
+    /// faces were last looked up for.
+    listed_faces_key: Option<(u64, u64)>,
     /// The displacement paint stroke in progress, if any.
     paint_stroke: Option<displacement_tool::PaintStroke>,
     /// The Selection tool's Shift paint select stroke in progress, if any.
@@ -511,6 +514,7 @@ impl MalletApp {
             overlay_drag: None,
             overlay_sizing: None,
             picture_shown: false,
+            listed_faces_key: None,
             paint_stroke: None,
             paint_select: None,
             texture_paint: None,
@@ -1307,6 +1311,7 @@ impl MalletApp {
         self.cursor = None;
         editor.paste_cursor = None;
         self.picture_shown = false;
+        self.refresh_listed_faces(editor);
         self.end_paint_select_with_tool(editor);
         for (slot, rect) in rects.into_iter().enumerate() {
             if editor.maximized.is_some_and(|maximized| maximized != slot) {
@@ -1344,7 +1349,8 @@ impl MalletApp {
         if editor.maximized.is_none() {
             splitters::viewport_splitters(ui, area, editor);
         }
-        if !self.picture_shown && editor.overlay.picture.take().is_some() {
+        let unshown = !self.picture_shown && editor.overlay.picture.take().is_some();
+        if self.refresh_listed_faces(editor) || unshown {
             ui.ctx().request_repaint();
         }
         editor.timings.camera_ms = camera_ms;
@@ -1352,6 +1358,20 @@ impl MalletApp {
         if editor.seen_2d_outdated() {
             ui.ctx().request_repaint();
         }
+    }
+
+    /// Keeps the outlines of the brush faces the selected overlay lists up to date with
+    /// the map and the selection. Returns whether they changed.
+    fn refresh_listed_faces(&mut self, editor: &mut Editor) -> bool {
+        let key = (editor.scene.geometry_generation, editor.scene.selection_generation);
+        if self.listed_faces_key == Some(key) {
+            return false;
+        }
+        self.listed_faces_key = Some(key);
+        let edges = editor.listed_overlay_edges();
+        let changed = edges != editor.overlay.listed_faces;
+        editor.overlay.listed_faces = edges;
+        changed
     }
 
     /// Handles and draws a 3D viewport slot. The camera is shared, so it only takes
