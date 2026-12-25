@@ -670,7 +670,7 @@ fn main_axis(normal: DVec3) -> usize {
 /// objects set down on a slope keep to the grid. A prop or an entity's box has no grid
 /// of its own, so it gives the world axis it faces most, which rests the objects exactly
 /// on it instead of up to a grid step above.
-fn resting_normal(landing: &Landing) -> DVec3 {
+pub(super) fn resting_normal(landing: &Landing) -> DVec3 {
     if landing.brush {
         return landing.normal;
     }
@@ -680,7 +680,7 @@ fn resting_normal(landing: &Landing) -> DVec3 {
 
 /// How far pasting at `at` moves objects whose bounds are `bounds`. Pasted on a surface,
 /// the `seat` box rests on it while `bounds` keeps to the grid along the surface.
-fn paste_shift(at: PasteAt, bounds: &Bounds, seat: &Bounds, grid: f64) -> DVec3 {
+pub(super) fn paste_shift(at: PasteAt, bounds: &Bounds, seat: &Bounds, grid: f64) -> DVec3 {
     let center = bounds.center();
     match at {
         PasteAt::Original => DVec3::ZERO,

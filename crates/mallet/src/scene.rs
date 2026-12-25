@@ -337,9 +337,52 @@ pub struct Overlay {
     /// The picture the Overlay or Decal tool would place under the cursor, or the overlay
     /// being dragged to size, shown in the 3D views before the mouse button makes it real.
     pub picture: Option<PictureGhost>,
+    /// The entity the Entity tool would make under the cursor, shown in the 3D views
+    /// before a click makes it real.
+    pub entity_ghost: Option<EntityGhost>,
     /// The outlines of the brush faces the selected overlay lists, with a line to each
     /// from the overlay's origin, drawn in the 3D views.
     pub listed_faces: Vec<[DVec3; 2]>,
+}
+
+/// An entity a tool is about to make, drawn where it would stand: its box, a cross on its
+/// origin, and its model once that is loaded.
+#[derive(Clone, Debug)]
+pub struct EntityGhost {
+    /// Where the entity's origin would be.
+    pub origin: DVec3,
+    /// The box the entity would be drawn with: its model's once that is loaded, and its
+    /// class's until then and for a class that shows no model.
+    pub bounds: Bounds,
+    /// The entity's model where it would stand, once the model is loaded.
+    pub model: Option<ModelInstance>,
+}
+
+impl EntityGhost {
+    /// What `entity`, which need not be in the map, would be drawn as. `None` for an
+    /// entity without an origin.
+    pub fn of(entity: &Entity, game_data: Option<&GameData>, models: &ModelCache) -> Option<Self> {
+        let class = game_data.and_then(|data| data.class(entity.classname()));
+        let mesh = point_mesh(entity, class, models)?;
+        Some(Self {
+            origin: entity.origin()?,
+            bounds: mesh.bounds,
+            model: mesh.model,
+        })
+    }
+
+    /// Whether an entity is set down on a surface by its origin and not by its box: a
+    /// decal and an overlay lie in the face they are put on.
+    pub fn rests_on_origin(entity: &Entity) -> bool {
+        is_overlay(entity) || is_decal(entity)
+    }
+
+    /// The lines that outline the ghost: its box and the cross on its origin.
+    pub fn edges(&self) -> Vec<[DVec3; 2]> {
+        let mut edges = box_edges(&self.bounds);
+        edges.extend(entity_marker_edges(self.origin));
+        edges
+    }
 }
 
 /// A picture a tool is about to place on brush faces, drawn faded where it would go.

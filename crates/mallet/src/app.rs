@@ -13,6 +13,7 @@ mod decal_tools;
 mod displacement_tool;
 mod docks;
 mod entity_report;
+mod entity_ghost;
 mod entity_tools;
 mod face_push;
 pub(crate) use compile_window::count;
@@ -397,6 +398,15 @@ pub struct MalletApp {
     /// Whether a 3D view showed the Overlay or Decal tool's picture under the cursor this frame.
     /// When none did, the picture left from the frame before is taken away.
     picture_shown: bool,
+    /// Whether a 3D view showed the Entity tool's ghost this frame. When none did, the
+    /// ghost left from the frame before is taken away.
+    ghost_shown: bool,
+    /// What the Entity tool's ghost was worked out for, so it is only worked out anew
+    /// when that changes.
+    ghost_key: Option<entity_ghost::GhostKey>,
+    /// Where the Entity tool pointed when a click made an entity. The ghost stays away
+    /// until the tool points elsewhere.
+    ghost_hold: Option<(usize, Pos2, Rect, [u64; 6])>,
     /// The scene's geometry and selection generations the selected overlay's listed
     /// faces were last looked up for.
     listed_faces_key: Option<(u64, u64)>,
@@ -530,6 +540,9 @@ impl MalletApp {
             overlay_drag: None,
             overlay_sizing: None,
             picture_shown: false,
+            ghost_shown: false,
+            ghost_key: None,
+            ghost_hold: None,
             listed_faces_key: None,
             paint_stroke: None,
             paint_select: None,
@@ -1363,6 +1376,7 @@ impl MalletApp {
         self.cursor = None;
         editor.paste_cursor = None;
         self.picture_shown = false;
+        self.ghost_shown = false;
         self.refresh_listed_faces(editor);
         self.end_paint_select_with_tool(editor);
         for (slot, rect) in rects.into_iter().enumerate() {
@@ -1404,6 +1418,7 @@ impl MalletApp {
             ui.ctx().request_repaint();
         }
         let unshown = !self.picture_shown && editor.overlay.picture.take().is_some();
+        let unshown = self.clear_unshown_entity_ghost(editor) || unshown;
         if self.refresh_listed_faces(editor) || unshown {
             ui.ctx().request_repaint();
         }
@@ -1511,6 +1526,7 @@ impl MalletApp {
                 || painting);
         if !busy {
             self.decal_tool_3d(rect, response, editor, pointer);
+            self.entity_ghost_3d(slot, rect, aim.filter(|_| response.hovered()), editor);
         }
         let selecting = !busy && self.paint_select_3d(slot, rect, response, editor, pointer, gizmo_hot);
         let texture_painting = !busy && !painting && self.texture_paint_3d(slot, rect, response, editor, pointer);
@@ -1553,7 +1569,10 @@ impl MalletApp {
                     editor.remember_click(editor::SelectionClick::Ray(slot, origin, direction), hit);
                     pick(editor, hit, pointer.modifiers);
                 }
-                Tool::Entity => editor.entity_tool_click(slot, origin, direction),
+                Tool::Entity => {
+                    editor.entity_tool_click(slot, origin, direction);
+                    self.hold_entity_ghost(slot, rect, aim, editor);
+                }
                 Tool::Texture => {
                     let hit = editor.pick_face_in(slot, origin, direction);
                     editor.texture_click(hit, pointer.modifiers);

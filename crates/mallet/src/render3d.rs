@@ -68,6 +68,9 @@ const FACE_SELECTION_TINT: f32 = 0.3;
 /// The tint of what instances place, cooler and a little darker than the map's own
 /// faces and props, so it reads as instanced in the camera views.
 const INSTANCE_TINT: [f32; 3] = [0.84, 0.89, 1.0];
+/// The tint of the model of an entity a tool is about to make, cooler than a placed
+/// prop's, so it reads as not being in the map yet.
+const ENTITY_GHOST_TINT: [f32; 3] = [0.7, 0.88, 1.0];
 /// Key for the plain white texture used by point entity boxes.
 const WHITE_KEY: &str = "";
 /// Side length of the world cubes faces are grouped into for culling.
@@ -1977,6 +1980,7 @@ impl Renderer3D {
         self.update_mesh_lists(scene);
         if textured {
             self.load_ghost_texture(overlay, loader.as_ref());
+            self.load_ghost_model(overlay, models, loader.as_ref());
             if self.textures_checked != scene.geometry_generation {
                 let changed = changed_meshes(scene, self.textures_checked).map(|(meshes, _)| meshes);
                 self.upload_models(scene, models);
@@ -2048,6 +2052,9 @@ impl Renderer3D {
         if let Some(point) = overlay.origin_mark {
             push_edges(&mut outline, &entity_marker_edges(point), None, ORIGIN_MARK_COLOR);
         }
+        if let Some(ghost) = &overlay.entity_ghost {
+            push_edges(&mut outline, &ghost.edges(), None, look.tool);
+        }
         push_edges(&mut outline, &overlay.listed_faces, None, look.selected_faces);
         if let Some(ghost) = overlay.picture.as_ref().filter(|ghost| ghost.outlined || !textured) {
             push_edges(&mut outline, &ghost.edges(), None, look.tool);
@@ -2092,6 +2099,7 @@ impl Renderer3D {
             matrix.to_cols_array().map(f32::to_bits).hash(hasher);
             let hiding = Overlay {
                 picture: None,
+                entity_ghost: None,
                 ..overlay.clone()
             };
             format!("{hiding:?}").hash(hasher);
@@ -2795,30 +2803,69 @@ impl Renderer3D {
                 self.gpu_models.insert(instance.key.clone(), None);
                 continue;
             };
-            let vertices: Vec<ModelGpuVertex> = model
-                .vertices
-                .iter()
-                .map(|vertex| ModelGpuVertex {
-                    position: vertex.position,
-                    normal: vertex.normal,
-                    uv: vertex.uv,
-                })
-                .collect();
-            let vertices = init_buffer(
-                &self.device,
-                "mallet model vertices",
-                bytemuck::cast_slice(&vertices),
-                wgpu::BufferUsages::VERTEX,
-            );
-            let mut lods = Vec::with_capacity(model.lods.len());
-            for (level, lod) in model.lods.iter().enumerate() {
-                let key = lod_key(&instance.key, level + 1);
-                let uploaded = self.gpu_model(vertices.clone(), &lod.meshes, Vec::new());
-                self.gpu_models.insert(key.clone(), Some(uploaded));
-                lods.push((lod.switch_point, key));
+            self.upload_model(&instance.key, model);
+        }
+    }
+
+    /// Uploads one loaded model under `key`, with each of its lower levels of detail as a
+    /// model of its own under [`lod_key`], sharing the vertices.
+    fn upload_model(&mut self, key: &str, model: &mallet_content::model::Model) {
+        let vertices: Vec<ModelGpuVertex> = model
+            .vertices
+            .iter()
+            .map(|vertex| ModelGpuVertex {
+                position: vertex.position,
+                normal: vertex.normal,
+                uv: vertex.uv,
+            })
+            .collect();
+        let vertices = init_buffer(
+            &self.device,
+            "mallet model vertices",
+            bytemuck::cast_slice(&vertices),
+            wgpu::BufferUsages::VERTEX,
+        );
+        let mut lods = Vec::with_capacity(model.lods.len());
+        for (level, lod) in model.lods.iter().enumerate() {
+            let level_key = lod_key(key, level + 1);
+            let uploaded = self.gpu_model(vertices.clone(), &lod.meshes, Vec::new());
+            self.gpu_models.insert(level_key.clone(), Some(uploaded));
+            lods.push((lod.switch_point, level_key));
+        }
+        let uploaded = self.gpu_model(vertices, &model.meshes, lods);
+        self.gpu_models.insert(key.to_owned(), Some(uploaded));
+    }
+
+    /// Uploads the model of the entity a tool shows under the cursor and starts loading
+    /// its textures, as the map may not use the model anywhere yet. A model that is still
+    /// loading is left for a later frame, and nothing is noted for it meanwhile, so it
+    /// uploads once it is there.
+    fn load_ghost_model(&mut self, overlay: &Overlay, models: &ModelCache, loader: Option<&MaterialLoader>) {
+        let Some(instance) = overlay.entity_ghost.as_ref().and_then(|ghost| ghost.model.as_ref()) else {
+            return;
+        };
+        if self.gpu_models.get(&instance.key).is_some_and(Option::is_some) {
+            return;
+        }
+        let Some(model) = models.get(&instance.key).and_then(Option::as_ref).cloned() else {
+            return;
+        };
+        self.upload_model(&instance.key, &model);
+        let meshes = model.meshes.iter().chain(model.lods.iter().flat_map(|lod| &lod.meshes));
+        let mut wanted: Vec<String> = meshes
+            .map(|mesh| material_key(&mesh.material))
+            .filter(|key| !self.textures.contains_key(key) && !self.loading.contains(key))
+            .collect();
+        wanted.sort();
+        wanted.dedup();
+        match loader {
+            Some(loader) if !wanted.is_empty() => self.spawn_loads(wanted, loader.clone()),
+            Some(_) => {}
+            None => {
+                for key in wanted {
+                    self.textures.insert(key, None);
+                }
             }
-            let uploaded = self.gpu_model(vertices, &model.meshes, lods);
-            self.gpu_models.insert(instance.key.clone(), Some(uploaded));
         }
     }
 
@@ -2954,6 +3001,23 @@ impl Renderer3D {
                     tint: [red, green, blue, 0.0],
                 },
                 bounds.center().as_vec3(),
+            ));
+        }
+        let ghost = overlay
+            .entity_ghost
+            .as_ref()
+            .filter(|_| within.is_none())
+            .and_then(|ghost| Some((ghost, ghost.model.as_ref()?)))
+            .filter(|(_, instance)| helpers || !instance.helper)
+            .filter(|(_, instance)| self.gpu_models.get(&instance.key).is_some_and(Option::is_some));
+        if let Some((ghost, instance)) = ghost {
+            let [red, green, blue] = ENTITY_GHOST_TINT;
+            by_model.entry(instance.key.as_str()).or_default().push((
+                ModelInstanceData {
+                    transform: instance.transform.as_mat4().to_cols_array(),
+                    tint: [red, green, blue, 0.0],
+                },
+                ghost.bounds.center().as_vec3(),
             ));
         }
         if by_model.is_empty() {

@@ -54,6 +54,7 @@ mod carve;
 mod clipboard;
 mod cordon;
 mod displacements;
+mod entity_ghost;
 mod face_push;
 mod groups;
 mod hollow;
@@ -2198,20 +2199,25 @@ impl Editor {
         Ok(id)
     }
 
-    /// A click along a ray from the 3D view in `slot` with the Entity tool: makes an
-    /// entity of the chosen class where the ray lands, on whole units, on whatever that
-    /// view shows there, as [`Editor::landing_in`] finds it. Zero is added to the point
-    /// so that no coordinate is written as `-0`.
-    pub fn entity_tool_click(&mut self, slot: usize, origin: DVec3, direction: DVec3) {
-        let Some(landing) = self.landing_in(slot, origin, direction, |_| true) else {
-            self.message = "Click on a surface to place the entity".to_owned();
-            return;
-        };
-        let classname = self.entity_class.clone();
-        let keys = self.entity_tool_keys();
-        if let Err(error) = self.create_entity(&classname, landing.point.round() + DVec3::ZERO, &keys) {
-            self.message = error;
+    /// A point entity of the class `classname` at `origin`, not in the map: its id when one
+    /// is given, the class, its FGD defaults (or zero angles without game data) and any
+    /// extra keys. What [`Editor::create_entity`] adds to the map, and what the Entity
+    /// tool shows before a click.
+    fn point_entity(&self, id: Option<u32>, classname: &str, origin: DVec3, keys: &[(String, String)]) -> Entity {
+        let classname = &*clean_text(classname.trim());
+        let mut entity = Entity::default();
+        if let Some(id) = id {
+            entity.set("id", id.to_string());
         }
+        entity.set("classname", classname);
+        for (key, value) in self.class_defaults(classname) {
+            entity.set(&key, value);
+        }
+        entity.set("origin", format_vec3(origin));
+        for (key, value) in keys {
+            entity.set(&clean_text(key), clean_text(value));
+        }
+        entity
     }
 
     /// Creates a point entity at `origin` with an id, the class, its FGD defaults (or zero
@@ -2223,16 +2229,7 @@ impl Editor {
         }
         let vmf = &self.document.as_ref().ok_or("no map is open")?.vmf;
         let id = IdAllocator::for_map(vmf).object();
-        let mut entity = Entity::default();
-        entity.set("id", id.to_string());
-        entity.set("classname", classname);
-        for (key, value) in self.class_defaults(classname) {
-            entity.set(&key, value);
-        }
-        entity.set("origin", format_vec3(origin));
-        for (key, value) in keys {
-            entity.set(&clean_text(key), clean_text(value));
-        }
+        let entity = self.point_entity(Some(id), classname, origin, keys);
         self.apply_edit(&Edit::AddEntity { index: None, entity })?;
         self.overlay.entity = None;
         self.select([Owner::Entity(id)], SelectMode::Replace);
