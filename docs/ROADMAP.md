@@ -197,6 +197,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [ ] Move cards by hand in the logic graph and keep where they were put
 - [ ] Overlays on displacements following the displaced surface. Hammer
 - [ ] Overlay handles in the 2D views, and rotating an overlay from a handle. The Overlay tool already has corner handles in 3D. Hammer
+- [x] Overlay tool: the picture shown faded under the cursor before the click, a drag across a face to draw the overlay at any size, clicks that stack overlays, and the selected overlay's faces outlined
 - [ ] Path tool: place and chain path entities such as `path_track` and `path_corner`. Hammer
 - [ ] Sprinkle tool with presets. Hammer (CS:GO), H++
 - [ ] Physics tool: drag, explode and shoot props, ragdolls and brushes, keeping their poses. H++

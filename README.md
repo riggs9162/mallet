@@ -329,7 +329,7 @@ These follow Hammer++'s default keybindings.
 | Drag with the Block tool in the 3D view | Draw the box on the brush face under the press: on a floor, against a wall or under a ceiling, and on faces that instances place too. Over no face it is drawn on the ground, the level plane through the map's origin, so an empty map can be started in the 3D view. Its corners snap to the grid along the face and the box stands flush on the face, as deep as the selected brush is in that direction, or with nothing selected, the last brush selected or block created. Before you press, a cross under the mouse marks where a box would start. The pending box has white handles in the 3D view, one in the middle of each face and one on each corner, which resize it on the grid whether the gizmo is shown or not. Enter creates it, Escape drops it, also in the middle of a drag, and a right-click offers both |
 | Shift+V | Vertex tool for the selected brushes: drag a white corner or yellow edge midpoint in any view to move it on the grid (in 3D across the floor, or up and down when Shift is held as the drag starts). Click or drag a rectangle to select corners, Ctrl to add; every selected corner moves together. The arrow keys over a 2D view nudge the selected corners one grid step (Ctrl: one unit). The brush changes as you drag and each drag or nudge is one undo step. Brushes with displacements are edited too: the displacement keeps its shape and stretches with the corners of its face, which has to stay flat and keep its four corners |
 | Ctrl+F | With the Vertex tool, split a face between two selected corners; the halves bend apart once a corner on the split moves |
-| Shift+O | Overlay tool: click a brush face in the 3D view to place an overlay with the current texture there, at the texture's own shape. Click an overlay to select it, then drag one of its four corner handles to resize it on the grid (hold Shift as the drag starts to move just that corner). Ctrl+click a face to add it to the selected overlay, or take it off |
+| Shift+O | Overlay tool: the current texture shows faded on the brush face under the cursor in the 3D view. Click to place an overlay there at the texture's own shape, also on top of other overlays, or drag across the face to draw the overlay as large as you want it on the grid (hold Shift to keep the texture's proportions, press Escape to give up). Click an overlay's node to select it, or Shift+click its picture, then drag one of its four corner handles to resize it on the grid (hold Shift as the drag starts to move just that corner). Ctrl+click a face to add it to the selected overlay, or take it off |
 | Shift+D | Decal tool: click a brush face in the 3D view to place a decal with the current texture there; click a decal to select it |
 | Delete / Shift+Q or Escape / Ctrl+Shift+A | Delete selection / deselect or cancel the block / select all |
 | `[` / `]`, Alt+A / Alt+S, Numpad `-` / Numpad `+` | Smaller / larger grid; on keyboards that type brackets with AltGr, AltGr+`[` and AltGr+`]` work too |
@@ -523,13 +523,30 @@ through them to the face behind.
 The Overlay tool (Shift+O) places an overlay on the face you click, upright on walls and
 with its top to the north on floors, and lists that face and the faces beside it in the
 same wall that the picture reaches. Pick the picture first as the current texture, from
-the texture browser. Moving, rotating, flipping, resizing, cloning and pasting an overlay
-all carry its picture along. An overlay only shows on the faces it lists, as in Hammer, so
-after moving one onto another brush, Ctrl+click that face with the Overlay tool to add it.
+the texture browser. While the tool is on, the 3D view shows that picture faded on the
+face under the cursor, at the size and place a click would give it and cut to the faces
+it would lie on, so you see the overlay before you make it. A click places it at the
+texture's own size. A drag across the face draws it instead: a rectangle from where you
+pressed to the cursor, snapped to the grid, with the picture stretched into it and its
+width and height written on its sides, placed when you let go. Hold Shift while dragging
+to keep the texture's proportions; Escape or the right mouse button gives the drag up.
+
+A click places a new overlay on top of the ones already there too, so stains and posters
+can be stacked without leaving the tool. To select an overlay with the Overlay tool,
+click its node (the OVERLAY sign), or Shift+click anywhere on its picture. The selected
+overlay has a handle on each corner and its side lengths written on it. With any tool,
+the brush faces a single selected overlay lists are outlined, with a line to each from
+the overlay, so you can tell at a glance which faces carry the picture.
+
+Moving, rotating, flipping, resizing, cloning and pasting an overlay all carry its picture
+along. An overlay only shows on the faces it lists, as in Hammer, so after moving one onto
+another brush, Ctrl+click that face with the Overlay tool to add it. Dragging a corner so
+the overlay grows onto a neighbouring face of the same wall adds that face by itself;
+faces it no longer reaches stay listed until you take them off.
 Copying an overlay together with its wall keeps it on the copied wall.
 As in Hammer++, the Selection tool picks an overlay or decal only by its node (the
 OVERLAY sign or the decal's box), not by its picture, so clicking a wall selects the
-wall; the Overlay and Decal tools still select one by clicking its picture.
+wall; the Decal tool still selects a decal by clicking its picture.
 
 Any keyvalue that lists brush faces, such as an overlay's Brush faces, the faces an
 `env_cubemap` applies to, or both sides of an `info_overlay_transition`, has a Pick button

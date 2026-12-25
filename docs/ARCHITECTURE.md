@@ -890,12 +890,36 @@ lighting preview. Materials with the `DecalModulate` shader multiply what is und
 in the game; `modulate_to_blend` rewrites their pixels into a dark tint or white haze of
 matching alpha, which a plain blend can show.
 
-`crates/mallet/src/decals.rs` holds the tools. `create_overlay` builds the quad on the
-clicked face at the texture's size and lists the faces in that plane which a piece
-actually lands on. `move_overlay_corner` is the corner drag: the mouse ray's hit on the
-overlay's plane, snapped to the grid along the overlay's own axes, with the neighbouring
-corners following unless Shift asked for a free corner; each step goes through
-`History::apply_grouped`, so a drag is one undo step.
+`crates/mallet/src/decals.rs` holds the tools. `overlay_aim` says what the Overlay tool
+points at: an overlay's node, which a click selects, when `Scene::picture_node_hit` finds
+the ray entering one before it meets a brush, and otherwise an `OverlaySpot`, the brush
+face under the cursor with its plane. Only the boxes of entities that have a picture are
+tried, so the test stays cheap on a large map. `clicked_overlay` builds the quad a click
+gives on a spot, at the texture's size, and `dragged_overlay` the rectangle between the
+spot and the mouse, snapped to the grid along the axes `surface_axes` gives. `place_overlay` makes either
+real and lists the faces in that plane which a piece actually lands on, as
+`Scene::picture_on_plane` finds them; `create_overlay`, which the MCP tool calls, builds
+its quad from a point and a size and goes the same way. `move_overlay_corner` is the
+corner drag: the mouse ray's hit on the overlay's plane, snapped to the grid along the
+overlay's own axes, with the neighbouring corners following unless Shift asked for a free
+corner; `grown_sides` adds the faces in that plane the reshaped quad newly reaches, and
+each step goes through `History::apply_grouped`, so a drag is one undo step. Every step
+writes `sides`, changed or not, because the first step's inverse is the whole drag's and
+has to hold the list as it was.
+
+The picture under the cursor never enters the scene, which would rebuild chunks on every
+mouse move. `Editor::overlay_ghost` cuts the quad with the same `picture_on_plane` and
+puts the pieces in `scene::Overlay::picture`, the tool shapes every view is drawn with.
+`Renderer3D::ghost_faces` triangulates them like `decal` faces, at half opacity through
+the per-vertex alpha both face shaders read, and sorts them in front of everything else
+see-through; `load_ghost_texture` asks for the material's texture, which the map may not
+use yet. A view without textures draws the quad's outline instead. The image of a 2D
+view and the 3D views' occlusion questions leave the picture out of what they are keyed
+by, since it hides nothing, so moving it redraws only the 3D views. `MalletApp::overlay_tool_3d` sets the
+picture each frame it has one to show, and `viewports` takes it away when no view did.
+`scene::Overlay::listed_faces` holds the outlines of the faces the selected overlay
+lists, which `MalletApp::refresh_listed_faces` looks up again only when the map or the
+selection changes.
 
 ## Vertex editing
 
