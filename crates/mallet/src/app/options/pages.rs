@@ -801,6 +801,12 @@ pub(super) fn lighting(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) 
                     .changed()
             },
         );
+        form.toggle(
+            ui,
+            "Props skip hidden lights",
+            "Props are lit only by the lights that reach them past walls, found in the background. Many times faster where there are many lights, and lights no longer shine through walls onto props. Turned off, every pixel of a prop adds up every light in range.",
+            &mut lighting.light_sight,
+        );
     });
     if reload {
         editor.reload_texture_lights();

@@ -189,6 +189,11 @@ pub struct LightingOptions {
     pub cutoff: f64,
     /// The most lights that may light one spot; the brightest are kept.
     pub lights_per_area: u32,
+    /// Props add up only the lights that reach them past walls, found in the background
+    /// with rays. Off, every pixel of a prop adds up every light in range, which is many
+    /// times slower on a map with many lights and lets lights without shadow maps shine
+    /// through walls.
+    pub light_sight: bool,
 }
 
 impl Default for LightingOptions {
@@ -224,6 +229,7 @@ impl Default for LightingOptions {
             helpers: crate::lighting::HelperMode::Selected,
             cutoff: 0.004,
             lights_per_area: 64,
+            light_sight: true,
         }
     }
 }

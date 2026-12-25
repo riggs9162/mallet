@@ -15,6 +15,7 @@ mod bounce;
 mod glow;
 mod lit;
 mod occlusion;
+mod sight;
 mod sky;
 mod skybox3d;
 mod smoke;

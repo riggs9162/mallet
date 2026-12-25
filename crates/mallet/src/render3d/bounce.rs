@@ -279,6 +279,46 @@ impl Tracer {
             front: direction.dot(self.triangles[index as usize].normal) < 0.0,
         })
     }
+
+    /// Whether a triangle stands between `from` and `to`, leaving out what is within
+    /// `margin` of either end, such as the surface a point lies on.
+    pub(super) fn blocked(&self, from: Vec3, to: Vec3, margin: f32) -> bool {
+        let offset = to - from;
+        let length = offset.length();
+        if self.triangles.is_empty() || length <= margin * 2.0 {
+            return false;
+        }
+        let direction = offset / length;
+        let inverse = direction.recip();
+        let reach = length - margin;
+        let mut stack = [0u32; 64];
+        let mut depth = 1;
+        while depth > 0 {
+            depth -= 1;
+            let node = self.nodes[stack[depth] as usize];
+            if !box_hit(node.min, node.max, from, inverse, reach) {
+                continue;
+            }
+            if node.count == 0 {
+                if depth + 2 > stack.len() {
+                    continue;
+                }
+                stack[depth] = node.first;
+                stack[depth + 1] = node.first + 1;
+                depth += 2;
+                continue;
+            }
+            let triangles = &self.triangles[node.first as usize..(node.first + node.count) as usize];
+            let between = |distance: f32| distance > margin && distance < reach;
+            if triangles
+                .iter()
+                .any(|triangle| triangle_hit(triangle, from, direction).is_some_and(between))
+            {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// Whether a ray meets a box before `reach`.
@@ -422,7 +462,7 @@ fn loose_cell(point: Vec3) -> [i32; 3] {
 
 /// Runs `work` over `0..count` on all cores but [`SPARE_CORES`], each thread taking a run of
 /// indices, and returns the results in order. Stops early, with what it has, once `cancel` is set.
-fn parallel<T: Send>(count: usize, cancel: &AtomicBool, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(super) fn parallel<T: Send>(count: usize, cancel: &AtomicBool, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism()
         .map_or(4, |count| count.get())
         .saturating_sub(SPARE_CORES)
@@ -854,6 +894,29 @@ mod tests {
                 kind,
             },
         ]
+    }
+
+    #[test]
+    fn a_triangle_between_two_points_blocks_them() {
+        let wall = quad(
+            [
+                Vec3::new(-8.0, -8.0, 10.0),
+                Vec3::new(8.0, -8.0, 10.0),
+                Vec3::new(8.0, 8.0, 10.0),
+                Vec3::new(-8.0, 8.0, 10.0),
+            ],
+            Vec3::NEG_Z,
+            1,
+            Kind::Blocker,
+        );
+        let tracer = Tracer::new(wall.to_vec());
+        assert!(tracer.blocked(Vec3::ZERO, Vec3::new(0.0, 0.0, 20.0), 1.0));
+        assert!(tracer.blocked(Vec3::new(0.0, 0.0, 20.0), Vec3::ZERO, 1.0), "from either side");
+        assert!(!tracer.blocked(Vec3::ZERO, Vec3::new(0.0, 0.0, 8.0), 1.0), "the wall lies past the end");
+        assert!(!tracer.blocked(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.5), 1.0), "the end lies on the wall");
+        assert!(!tracer.blocked(Vec3::new(0.0, 0.0, 9.5), Vec3::new(0.0, 0.0, 30.0), 1.0), "the start lies on the wall");
+        assert!(!tracer.blocked(Vec3::ZERO, Vec3::new(100.0, 0.0, 20.0), 1.0), "the line passes beside the wall");
+        assert!(!Tracer::new(Vec::new()).blocked(Vec3::ZERO, Vec3::new(0.0, 0.0, 20.0), 1.0));
     }
 
     #[test]

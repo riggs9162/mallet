@@ -138,6 +138,9 @@ struct LuxelFace {
 };
 
 const NO_FACE: u32 = 0xffffffffu;
+// What a part of a cell of the light grid has for the number of lights that reach its
+// props while nobody has looked.
+const NO_SIGHT: u32 = 0xffffffffu;
 
 const FLAG_SELF_ILLUM: u32 = 1u;
 const FLAG_UNLIT: u32 = 4u;
@@ -187,8 +190,11 @@ fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
 @group(2) @binding(1) var<storage, read> lights: array<Light>;
 // The light grid's cells. x: where the cell's lights start in `indices`; y: how many
 // there are, and above the low 16 bits how many of them, the first ones, are not baked
-// into luxels.
-@group(2) @binding(2) var<storage, read> cells: array<vec2<u32>>;
+// into luxels; z: where the cell's table of parts starts in `indices`; w: the parts the
+// cell is cut into along each axis, 0 while nobody has looked which lights reach its
+// props. The table has two numbers for each part: where the lights that reach the props
+// there start, and how many there are or NO_SIGHT.
+@group(2) @binding(2) var<storage, read> cells: array<vec4<u32>>;
 @group(2) @binding(3) var<storage, read> indices: array<u32>;
 @group(2) @binding(4) var<storage, read> shadow_matrices: array<mat4x4<f32>>;
 @group(2) @binding(5) var local_shadows: texture_depth_2d_array;
@@ -622,7 +628,8 @@ fn add_light(total: Lit, more: Lit) -> Lit {
 }
 
 // Adds up the light reaching a point. A face that takes its light from its luxels only
-// adds the fill light and the lights that are not baked into them.
+// adds the fill light and the lights that are not baked into them. A prop adds up the
+// lights that reach the props in its part of the cell, once a search has found them.
 fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool, gloss: Gloss) -> Lit {
     var ambient = frame.fill.rgb;
     if (!lightmapped && any(frame.sky_light.rgb > vec3<f32>(0.0))) {
@@ -638,9 +645,22 @@ fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool, g
         total = add_light(total, shine_all(light, world, normal, model, gloss));
     }
     let cell = cells[cell_index(world)];
-    let count = select(cell.y & 0xffffu, cell.y >> 16u, lightmapped);
+    var first = cell.x;
+    var count = select(cell.y & 0xffffu, cell.y >> 16u, lightmapped);
+    if (model && cell.w != 0u) {
+        let parts = f32(cell.w);
+        let place = (world - frame.grid_origin.xyz) / frame.grid_origin.w;
+        let corner = clamp(floor(place), vec3<f32>(0.0), vec3<f32>(frame.grid_size.xyz) - vec3<f32>(1.0));
+        let part = vec3<u32>(clamp((place - corner) * parts, vec3<f32>(0.0), vec3<f32>(parts - 1.0)));
+        let slot = cell.z + 2u * (part.x + cell.w * (part.y + cell.w * part.z));
+        let reaching = indices[slot + 1u];
+        if (reaching != NO_SIGHT) {
+            first = indices[slot];
+            count = reaching;
+        }
+    }
     for (var index = 0u; index < count; index = index + 1u) {
-        total = add_light(total, shine_all(lights[indices[cell.x + index]], world, normal, model, gloss));
+        total = add_light(total, shine_all(lights[indices[first + index]], world, normal, model, gloss));
     }
     return total;
 }

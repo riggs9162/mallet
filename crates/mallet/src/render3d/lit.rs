@@ -43,6 +43,7 @@ use mallet_vmf::light::{
 use mallet_vmf::lightmap::{pack_rows, LuxelGrid};
 
 use super::bounce::{half, AtlasFace, BounceInput, BounceSetup, Bounced, Kind, Triangle};
+use super::sight::{Sight, SightGrid, SightInput};
 use super::{
     box_visible, frustum_planes, material_key, pipeline, signature, Batches, Depth, FaceMesh, FacePipelines, FaceVertex,
     GpuTexture, ModelInstanceData, RenderStats, Renderer3D, Translucent, COLOR_FORMAT, WHITE_KEY,
@@ -258,6 +259,17 @@ struct PreviewLight {
 /// above the count of all its lights. A cell lists at most 256 lights.
 const CELL_LIVE_SHIFT: u32 = 16;
 
+/// The part of a cell's count that is the count of all its lights.
+const CELL_COUNT: u32 = (1 << CELL_LIVE_SHIFT) - 1;
+
+/// What a part of a cell has for the number of lights that reach its props while
+/// nobody has looked: props there add up every light the cell lists.
+const NO_SIGHT: u32 = u32::MAX;
+
+/// How long the lights, the props and what blocks light must stay as they are before a
+/// search for the lights that reach props starts.
+const SIGHT_DELAY: Duration = Duration::from_millis(400);
+
 /// Lights sorted into world-space cells, each listing the lights that reach it.
 #[derive(Default)]
 struct Grid {
@@ -271,6 +283,13 @@ struct Grid {
     cells: Vec<[u32; 2]>,
     indices: Vec<u32>,
     busiest: usize,
+}
+
+impl Grid {
+    /// The grid as the search for the lights that reach props counts its cells.
+    fn sight_grid(&self) -> SightGrid {
+        SightGrid::new(self.origin, self.cell, self.size)
+    }
 }
 
 /// A storage buffer that grows as needed.
@@ -587,6 +606,9 @@ struct Casters {
     positions: wgpu::Buffer,
     tested: wgpu::Buffer,
     chunks: Vec<CasterChunk>,
+    /// The corners of the opaque and sky faces, three to a triangle, for the rays that
+    /// find which lights reach the props.
+    blockers: Arc<Vec<[f32; 3]>>,
 }
 
 /// The casters of one zone in one cube of the world. Its sky faces follow its opaque
@@ -786,6 +808,7 @@ impl Casters {
                 bytemuck::cast_slice(&tested_vertices),
             ),
             chunks,
+            blockers: Arc::new(positions),
         }
     }
 }
@@ -1237,6 +1260,20 @@ pub(super) struct LitState {
     luxels: Option<Luxels>,
     /// A luxel layout being made on a worker thread, and what it is for.
     luxel_loading: Loading<u64, LuxelLayout>,
+    /// Which lights reach the props of each cell, with what it was worked out from, and
+    /// a newer answer on its way from a worker thread, with what stops that early.
+    sight: Option<(u64, Sight)>,
+    sight_loading: Loading<u64, Option<Sight>>,
+    sight_cancel: Arc<AtomicBool>,
+    /// What the next search is to be made from and when that last changed: the search
+    /// starts once nothing has changed for [`SIGHT_DELAY`], so a run of edits is not
+    /// slowed down by searches nobody will see the end of.
+    sight_due: Option<(u64, Instant, SightInput)>,
+    /// What the last search that broke off was made from, so it is not started over
+    /// and over.
+    sight_failed: Option<u64>,
+    /// The grid and the sight the cells on the graphics card were put together from.
+    cells_key: Option<(u64, Option<u64>)>,
     /// Stand-ins bound while faces are lit per pixel.
     blank_light: (wgpu::Texture, wgpu::TextureView),
     blank_points: (wgpu::Texture, wgpu::TextureView),
@@ -1698,6 +1735,12 @@ impl LitState {
             zones: None,
             luxels: None,
             luxel_loading: None,
+            sight: None,
+            sight_loading: None,
+            sight_cancel: Arc::new(AtomicBool::new(false)),
+            sight_due: None,
+            sight_failed: None,
+            cells_key: None,
             blank_light: blank("mallet blank luxel light", LUXEL_FORMAT),
             blank_points: blank("mallet blank luxel points", wgpu::TextureFormat::Rgba32Uint),
             blank_faces: Storage::new(device, "mallet blank luxel faces"),
@@ -1717,14 +1760,19 @@ impl LitState {
     /// Whether lights are still waiting for their small shadow maps, or luxels are being
     /// laid out or baked.
     pub(super) fn pending(&self) -> bool {
-        self.stats.waiting > 0 || self.stats.baking.is_some() || self.luxel_loading.is_some() || self.bounce.pending()
+        self.stats.waiting > 0
+            || self.stats.baking.is_some()
+            || self.luxel_loading.is_some()
+            || self.sight_loading.is_some()
+            || self.sight_due.is_some()
+            || self.bounce.pending()
     }
 
     /// Whether all that is left to do is bounced light being worked out on worker threads,
     /// so drawing more frames changes nothing until they are done.
     pub(super) fn on_workers(&self) -> bool {
         let drawing = self.stats.waiting > 0 || self.stats.baking.is_some() || self.luxel_loading.is_some();
-        !drawing && self.bounce.on_workers()
+        !drawing && (self.bounce.on_workers() || self.sight_loading.is_some() || self.sight_due.is_some())
     }
 
     /// A fingerprint of what the preview shows besides the scene and camera, for cached
@@ -1760,7 +1808,107 @@ impl LitState {
                 Err(mpsc::RecvTimeoutError::Disconnected) => {}
             }
         }
+        self.poll_sight();
         self.poll_bounce(device, queue);
+    }
+
+    /// Takes in which lights reach the props once the worker thread has found it, and
+    /// starts the next search on a worker thread when one is due.
+    fn poll_sight(&mut self) {
+        if let Some((key, receiver)) = self.sight_loading.take() {
+            match receiver.try_recv() {
+                Ok(Some(sight)) => {
+                    self.sight = Some((key, sight));
+                    self.version += 1;
+                }
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.give_up_sight(key),
+                Err(mpsc::TryRecvError::Empty) => self.sight_loading = Some((key, receiver)),
+            }
+        }
+        let due = self.sight_due.as_ref().is_some_and(|(_, since, _)| since.elapsed() >= SIGHT_DELAY);
+        if self.sight_loading.is_some() || !due {
+            return;
+        }
+        let Some((key, _, input)) = self.sight_due.take() else {
+            return;
+        };
+        self.sight_cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::clone(&self.sight_cancel);
+        let (sender, receiver) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("mallet light sight".to_owned())
+            .spawn(move || {
+                let _ = sender.send(Sight::find(input, &cancel));
+            });
+        match spawned {
+            Ok(_) => self.sight_loading = Some((key, receiver)),
+            Err(_) => self.give_up_sight(key),
+        }
+    }
+
+    /// Stops asking for the search made from `key`, which broke off without an answer,
+    /// and lets go of the older answer, which nothing would replace: props add up every
+    /// light until a search made from something else succeeds.
+    fn give_up_sight(&mut self, key: u64) {
+        self.sight_failed = Some(key);
+        if self.sight.take().is_some() {
+            self.version += 1;
+        }
+    }
+
+    /// Asks for a search for the lights that reach the props of each cell when the
+    /// lights, the props or what blocks light changed. A search under way for anything
+    /// else is stopped, and none is asked for while something is dragged. The answer of
+    /// the last search stays in use until a new one arrives. With the option off, the
+    /// answer and any search are let go, and props add up every light.
+    fn update_sight(&mut self, renderer: &Renderer3D, options: &LightingOptions, grid_key: u64, dragging: bool) {
+        if !options.light_sight {
+            self.sight_cancel.store(true, Ordering::Relaxed);
+            self.sight_loading = None;
+            self.sight_due = None;
+            self.sight = None;
+            return;
+        }
+        let Some(casters) = &self.casters else {
+            return;
+        };
+        let key = signature(|hasher| (grid_key, casters.key, renderer.mesh_lists.props.len()).hash(hasher));
+        let current = self.sight.as_ref().is_some_and(|(found, _)| *found == key);
+        let loading = self.sight_loading.as_ref().map(|(loading, _)| *loading);
+        if current {
+            self.sight_cancel.store(true, Ordering::Relaxed);
+            self.sight_loading = None;
+            self.sight_due = None;
+            return;
+        }
+        if loading == Some(key) {
+            self.sight_due = None;
+            return;
+        }
+        let waiting = self.sight_due.as_ref().is_some_and(|(due, ..)| *due == key);
+        if dragging || waiting || self.sight_failed == Some(key) {
+            return;
+        }
+        self.sight_cancel.store(true, Ordering::Relaxed);
+        self.sight_loading = None;
+        let input = SightInput {
+            grid: self.grid.sight_grid(),
+            blockers: Arc::clone(&casters.blockers),
+            props: renderer.mesh_lists.props.iter().map(|row| (row.min, row.max)).collect(),
+            lights: self
+                .prepared
+                .iter()
+                .map(|light| (light.key, light.light.origin.as_vec3()))
+                .collect(),
+            cells: self
+                .grid
+                .cells
+                .iter()
+                .map(|[start, count]| [*start, count & CELL_COUNT])
+                .collect(),
+            indices: self.grid.indices.clone(),
+        };
+        self.sight_due = Some((key, Instant::now(), input));
     }
 
     /// Starts making bounced light's patches on a worker thread when the geometry or its
@@ -2103,18 +2251,24 @@ impl LitState {
                 options.lights_per_spot(),
                 &|light| bakes(light, options),
             );
-            let mut replaced = self.cells.write(device, queue, bytemuck::cast_slice(&self.grid.cells));
-            replaced |= self
-                .indices
-                .write(device, queue, bytemuck::cast_slice(&self.grid.indices));
-            if replaced {
-                self.group = None;
-            }
             self.grid_key = Some(grid_key);
         }
         self.update_zones(scene);
         self.update_bounce(scene, renderer, options, settled);
         self.update_casters(renderer, scene, settled);
+        self.update_sight(renderer, options, grid_key, !moving.is_empty() || overlay.transform.is_some());
+        let cells_key = (grid_key, self.sight.as_ref().map(|(key, _)| *key));
+        if self.cells_key != Some(cells_key) {
+            let keys: Vec<u64> = self.prepared.iter().map(|light| light.key).collect();
+            let sight = self.sight.as_ref().map(|(_, sight)| sight);
+            let (cells, indices) = cells_with_sight(&self.grid, &keys, sight);
+            let mut replaced = self.cells.write(device, queue, bytemuck::cast_slice(&cells));
+            replaced |= self.indices.write(device, queue, bytemuck::cast_slice(&indices));
+            if replaced {
+                self.group = None;
+            }
+            self.cells_key = Some(cells_key);
+        }
         self.update_props(scene, renderer, options);
         let luxel_mode = options.detail == LightingDetail::Luxels && !scene.bounds.is_empty();
         self.update_luxels(scene, renderer, settled, luxel_mode);
@@ -4378,6 +4532,49 @@ fn blocks(texture: &GpuTexture) -> bool {
     !matches!(texture.surface, Surface::Sky | Surface::Tool) && !texture.alpha.see_through()
 }
 
+/// The grid's cells and light lists as the shader reads them, for lights with `keys`.
+/// Each cell has its own list. A cell whose props `sight` has looked at also has a table
+/// after the lists, with two numbers for each of its parts: where the list of the lights
+/// that reach the props in that part starts and how many there are, or [`NO_SIGHT`] for
+/// a part nobody looked at. The pixels of props add up those lists instead of the cell's
+/// own. A light the search did not look at for a cell, because it is new or the cell did
+/// not list it then, stays in the lists of that cell's parts until the next search has,
+/// and a search made for another grid is left out.
+fn cells_with_sight(grid: &Grid, keys: &[u64], sight: Option<&Sight>) -> (Vec<[u32; 4]>, Vec<u32>) {
+    let mut cells: Vec<[u32; 4]> = grid.cells.iter().map(|[start, count]| [*start, *count, 0, 0]).collect();
+    let mut indices = grid.indices.clone();
+    let Some(sight) = sight.filter(|sight| sight.grid == grid.sight_grid()) else {
+        return (cells, indices);
+    };
+    let parts = sight.grid.parts;
+    for (part, seen) in &sight.parts {
+        let (cell, within) = sight.grid.cell_of(*part);
+        let Some(entry) = cells.get_mut(cell as usize) else {
+            continue;
+        };
+        if entry[3] == 0 {
+            entry[2] = indices.len() as u32;
+            entry[3] = parts;
+            indices.extend((0..parts * parts * parts).flat_map(|_| [0, NO_SIGHT]));
+        }
+        let listed = entry[0] as usize..(entry[0] + (entry[1] & CELL_COUNT)) as usize;
+        let first = indices.len();
+        let looked = sight.listed.get(&cell);
+        let reaches = |key: &u64| {
+            seen.binary_search(key).is_ok() || looked.is_none_or(|looked| looked.binary_search(key).is_err())
+        };
+        for light in &grid.indices[listed] {
+            if keys.get(*light as usize).is_none_or(reaches) {
+                indices.push(*light);
+            }
+        }
+        let slot = (entry[2] + within * 2) as usize;
+        indices[slot] = first as u32;
+        indices[slot + 1] = (indices.len() - first) as u32;
+    }
+    (cells, indices)
+}
+
 /// Whether a light's share of a face's light is baked into the face's luxels: every light
 /// but those every pixel adds up, projected textures, lights for models alone and, while
 /// appearances play, the lights that have one.
@@ -4942,7 +5139,7 @@ mod tests {
     /// The lights a cell lists, and how many of them are not baked into luxels.
     fn listed(grid: &Grid, cell: usize) -> (&[u32], u32) {
         let [start, count] = grid.cells[cell];
-        let all = count & ((1 << CELL_LIVE_SHIFT) - 1);
+        let all = count & CELL_COUNT;
         (&grid.indices[start as usize..(start + all) as usize], count >> CELL_LIVE_SHIFT)
     }
 
@@ -4970,6 +5167,63 @@ mod tests {
 
         let later = build_grid(&bounds, &lights, 1, 0.004, 64, &baked);
         assert_eq!(listed(&later, nearest), (&[2, 1, 3][..], 1), "the first light is added up everywhere");
+    }
+
+    #[test]
+    fn props_add_up_the_lights_that_reach_their_part_of_a_cell() {
+        let grid = Grid {
+            origin: Vec3::ZERO,
+            cell: 320.0,
+            size: [2, 1, 1],
+            cells: vec![[0, 3 | 1 << CELL_LIVE_SHIFT], [3, 2]],
+            indices: vec![0, 1, 2, 1, 2],
+            busiest: 3,
+        };
+        let keys = [10, 11, 12];
+        let plain = cells_with_sight(&grid, &keys, None);
+        assert_eq!(plain.0, [[0, 3 | 1 << CELL_LIVE_SHIFT, 0, 0], [3, 2, 0, 0]]);
+        assert_eq!(plain.1, grid.indices);
+
+        let sight_grid = grid.sight_grid();
+        assert_eq!(sight_grid.parts, 2);
+        assert_eq!(sight_grid.cell_of(13), (0, 7));
+        assert_eq!(sight_grid.cell_of(2), (1, 0));
+        let sight = Sight {
+            grid: sight_grid,
+            listed: [(0, vec![10, 11]), (1, vec![11])].into_iter().collect(),
+            parts: [(13, vec![10]), (2, Vec::new())].into_iter().collect(),
+        };
+        let (cells, indices) = cells_with_sight(&grid, &keys, Some(&sight));
+        let lights_at = |cell: usize, part: usize| {
+            assert_eq!(cells[cell][3], 2, "the cell is cut into two parts a side");
+            let slot = cells[cell][2] as usize + part * 2;
+            match indices[slot + 1] {
+                NO_SIGHT => None,
+                count => Some(&indices[indices[slot] as usize..(indices[slot] + count) as usize]),
+            }
+        };
+        assert_eq!(&cells[0][..2], [0, 3 | 1 << CELL_LIVE_SHIFT], "the cell's own list stays");
+        assert_eq!(&indices[..5], grid.indices, "as do the lists themselves");
+        assert_eq!(lights_at(0, 7), Some(&[0, 2][..]), "the light in sight and the one nobody looked at");
+        assert_eq!(lights_at(0, 0), None, "a part nobody looked at adds up the cell's list");
+        assert_eq!(lights_at(1, 0), Some(&[2][..]), "the light that was looked at does not reach it");
+
+        let unlisted = Sight {
+            grid: sight_grid,
+            listed: [(0, vec![10])].into_iter().collect(),
+            parts: [(13, vec![10])].into_iter().collect(),
+        };
+        let (cells, indices) = cells_with_sight(&grid, &keys, Some(&unlisted));
+        let start = indices[cells[0][2] as usize + 14] as usize;
+        assert_eq!(indices[cells[0][2] as usize + 15], 3);
+        assert_eq!(&indices[start..start + 3], [0, 1, 2], "a light the cell did not list then stays");
+
+        let other = Sight {
+            grid: SightGrid::new(Vec3::ZERO, 640.0, [1, 1, 1]),
+            listed: sight.listed.clone(),
+            parts: sight.parts.clone(),
+        };
+        assert_eq!(cells_with_sight(&grid, &keys, Some(&other)), plain, "a search of another grid is left out");
     }
 
     #[test]
