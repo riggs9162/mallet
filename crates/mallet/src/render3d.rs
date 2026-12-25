@@ -854,31 +854,131 @@ struct MeshLists {
     generation: u64,
     /// The selection generation `selected` and `selected_faces` were made from.
     selection: u64,
-    /// Meshes that show a model, each with what a frame needs of it.
+    /// Meshes that show a model, each with what a frame needs of it, in mesh order.
     props: Vec<PropRow>,
     /// The keys of the models the props show, each once; [`PropRow::model`] counts in it.
     models: Vec<String>,
+    /// Where each model's key is in `models`.
+    model_numbers: HashMap<String, u32>,
     /// Point entities shown as an editor icon.
     icons: Vec<u32>,
     /// Point entities the game draws as a sprite.
     game_sprites: Vec<u32>,
     /// Entities that show text.
     texts: Vec<u32>,
+    /// The geometry generation in which a mesh that shows text last changed or the
+    /// lists were last made anew, which is what the letters kept in
+    /// [`Renderer3D::text_cache`] were built from.
+    texts_generation: u64,
     /// Meshes that belong to nothing, such as a leak line.
     ownerless: Vec<u32>,
     /// Selected meshes.
     selected: Vec<u32>,
     /// The faces picked with the texture tool, as meshes of their own.
     selected_faces: Arc<Vec<WireMesh>>,
+    /// The meshes `selected_faces` were taken from.
+    face_meshes: Vec<u32>,
 }
 
 impl MeshLists {
+    /// The most meshes an edit can change for the lists to follow it mesh by mesh. Each
+    /// one moves the rows after it in the lists, so past this many, making the lists anew,
+    /// which looks at every mesh of the map once, is no slower.
+    const FEW: usize = 32;
+
     /// Lists that match no scene, so the first frame makes them.
     fn unmade() -> Self {
         Self {
             generation: u64::MAX,
             selection: u64::MAX,
             ..Self::default()
+        }
+    }
+
+    /// Makes the lists by kind from every mesh of `scene`.
+    fn remake(&mut self, scene: &Scene) {
+        self.props.clear();
+        self.models.clear();
+        self.model_numbers.clear();
+        for list in [&mut self.icons, &mut self.game_sprites, &mut self.texts, &mut self.ownerless] {
+            list.clear();
+        }
+        for (index, mesh) in scene.meshes.iter().enumerate() {
+            self.place(index as u32, mesh);
+        }
+        self.texts_generation = scene.geometry_generation;
+    }
+
+    /// Looks at mesh `index` of `scene` again after an edit changed it: takes it out of
+    /// the lists by kind and puts it where it belongs now.
+    fn refresh(&mut self, scene: &Scene, index: usize) {
+        let number = index as u32;
+        if let Ok(at) = self.props.binary_search_by_key(&number, |row| row.mesh) {
+            self.props.remove(at);
+        }
+        for list in [&mut self.icons, &mut self.game_sprites, &mut self.ownerless] {
+            if let Ok(at) = list.binary_search(&number) {
+                list.remove(at);
+            }
+        }
+        let mut text = false;
+        if let Ok(at) = self.texts.binary_search(&number) {
+            self.texts.remove(at);
+            text = true;
+        }
+        if let Some(mesh) = scene.meshes.get(index) {
+            text |= mesh.text.is_some();
+            self.place(number, mesh);
+        }
+        if text {
+            self.texts_generation = scene.geometry_generation;
+        }
+    }
+
+    /// Puts mesh number `index` into every list by kind it belongs in, keeping each in
+    /// mesh order.
+    fn place(&mut self, index: u32, mesh: &WireMesh) {
+        let insert = |list: &mut Vec<u32>| {
+            if let Err(at) = list.binary_search(&index) {
+                list.insert(at, index);
+            }
+        };
+        if let Some(instance) = &mesh.model {
+            let model = match self.model_numbers.get(&instance.key) {
+                Some(model) => *model,
+                None => {
+                    let model = self.models.len() as u32;
+                    self.models.push(instance.key.clone());
+                    self.model_numbers.insert(instance.key.clone(), model);
+                    model
+                }
+            };
+            if let Err(at) = self.props.binary_search_by_key(&index, |row| row.mesh) {
+                let row = PropRow {
+                    mesh: index,
+                    model,
+                    helper: instance.helper,
+                    instanced: mesh.instanced,
+                    fade_max: instance.fade_max,
+                    min: mesh.bounds.min.as_vec3(),
+                    max: mesh.bounds.max.as_vec3(),
+                    center: mesh.bounds.center(),
+                    origin: instance.transform.w_axis.truncate().as_vec3(),
+                    transform: instance.transform.as_mat4().to_cols_array(),
+                };
+                self.props.insert(at, row);
+            }
+        }
+        match &mesh.sprite {
+            Some(sprite) if sprite.game.is_some() => insert(&mut self.game_sprites),
+            Some(_) => insert(&mut self.icons),
+            None => {}
+        }
+        if mesh.text.is_some() {
+            insert(&mut self.texts);
+        }
+        if mesh.owner.is_none() {
+            insert(&mut self.ownerless);
         }
     }
 }
@@ -1217,9 +1317,9 @@ pub struct Renderer3D {
     smoke_time: f64,
     /// Which of the scene's meshes are props, icons, sprites, text and selected.
     mesh_lists: MeshLists,
-    /// The letters of the map's text entities, with the geometry and selection
-    /// generations they were built from and whether the typeface was loaded. They do
-    /// not depend on the camera, and a map can show thousands of letters.
+    /// The letters of the map's text entities, with the generation its text entities
+    /// last changed in, which of them were selected and whether the typeface was loaded.
+    /// They do not depend on the camera, and a map can show thousands of letters.
     text_cache: Option<((u64, u64, bool), Arc<Vec<TranslucentFace>>)>,
     /// What can hide a glow from the camera, sorted for sight lines, with the geometry
     /// and model generations it was made from and whether instances' brushes are in it.
@@ -2498,62 +2598,52 @@ impl Renderer3D {
     }
 
     /// Brings [`Self::mesh_lists`] up to the scene: the lists by kind when its geometry
-    /// changed, and what is selected when that or the selection did.
+    /// changed, and what is selected when that or the selection did. An edit that changed
+    /// a few meshes has only those looked at again; making the lists anew takes
+    /// milliseconds on a city map, which the frame after every edit would pay.
     fn update_mesh_lists(&mut self, scene: &Scene) {
         let lists = &mut self.mesh_lists;
-        let rebuilt = lists.generation != scene.geometry_generation;
-        if rebuilt {
-            lists.generation = scene.geometry_generation;
-            for list in [
-                &mut lists.icons,
-                &mut lists.game_sprites,
-                &mut lists.texts,
-                &mut lists.ownerless,
-            ] {
-                list.clear();
-            }
-            lists.props.clear();
-            lists.models.clear();
-            let mut numbered: HashMap<&str, u32> = HashMap::new();
-            for (index, mesh) in scene.meshes.iter().enumerate() {
-                let index = index as u32;
-                if let Some(instance) = &mesh.model {
-                    let model = *numbered.entry(instance.key.as_str()).or_insert_with(|| {
-                        lists.models.push(instance.key.clone());
-                        lists.models.len() as u32 - 1
-                    });
-                    lists.props.push(PropRow {
-                        mesh: index,
-                        model,
-                        helper: instance.helper,
-                        instanced: mesh.instanced,
-                        fade_max: instance.fade_max,
-                        min: mesh.bounds.min.as_vec3(),
-                        max: mesh.bounds.max.as_vec3(),
-                        center: mesh.bounds.center(),
-                        origin: instance.transform.w_axis.truncate().as_vec3(),
-                        transform: instance.transform.as_mat4().to_cols_array(),
-                    });
-                }
-                match &mesh.sprite {
-                    Some(sprite) if sprite.game.is_some() => lists.game_sprites.push(index),
-                    Some(_) => lists.icons.push(index),
-                    None => {}
-                }
-                if mesh.text.is_some() {
-                    lists.texts.push(index);
-                }
-                if mesh.owner.is_none() {
-                    lists.ownerless.push(index);
-                }
-            }
+        let edited = lists.generation != scene.geometry_generation;
+        let few = changed_meshes(scene, lists.generation)
+            .map(|(changed, _)| changed)
+            .filter(|changed| changed.len() <= MeshLists::FEW);
+        match &few {
+            Some(changed) => changed.iter().for_each(|index| lists.refresh(scene, *index)),
+            None if edited => lists.remake(scene),
+            None => {}
         }
-        if rebuilt || lists.selection != scene.selection_generation {
-            lists.selection = scene.selection_generation;
-            lists.selected = (0..scene.meshes.len() as u32)
-                .filter(|index| scene.meshes[*index as usize].selected)
-                .collect();
-            lists.selected_faces = Arc::new(selected_face_meshes(scene));
+        lists.generation = scene.geometry_generation;
+        let reselected = lists.selection != scene.selection_generation;
+        lists.selection = scene.selection_generation;
+        let Some(changed) = few.filter(|_| !reselected) else {
+            if edited || reselected {
+                lists.selected = (0..scene.meshes.len() as u32)
+                    .filter(|index| scene.meshes[*index as usize].selected)
+                    .collect();
+                let (meshes, faces) = selected_face_meshes(scene);
+                lists.face_meshes = meshes;
+                lists.selected_faces = Arc::new(faces);
+            }
+            return;
+        };
+        let mut faces_changed = false;
+        for index in changed {
+            let number = index as u32;
+            let mesh = scene.meshes.get(index);
+            match (lists.selected.binary_search(&number), mesh.is_some_and(|mesh| mesh.selected)) {
+                (Ok(at), false) => {
+                    lists.selected.remove(at);
+                }
+                (Err(at), true) => lists.selected.insert(at, number),
+                _ => {}
+            }
+            faces_changed |= lists.face_meshes.binary_search(&number).is_ok()
+                || mesh.is_some_and(|mesh| mesh.faces.iter().any(|face| face.selected));
+        }
+        if faces_changed {
+            let (meshes, faces) = selected_face_meshes(scene);
+            lists.face_meshes = meshes;
+            lists.selected_faces = Arc::new(faces);
         }
     }
 
@@ -3724,11 +3814,18 @@ impl Renderer3D {
     /// full brightness. The quads are drawn from both sides, so text seen from behind
     /// shows mirrored instead of vanishing. Selected text is tinted and follows a drag.
     ///
-    /// The letters are kept from frame to frame while the map, the selection and the
-    /// typeface stay as they are; while a drag moves the selection they are built anew.
+    /// The letters are kept from frame to frame while the text entities, the selection
+    /// and the typeface stay as they are; while a drag moves the selection they are built
+    /// anew.
     fn text_faces(&mut self, scene: &Scene, overlay: &Overlay) -> Arc<Vec<TranslucentFace>> {
         let loaded = matches!(self.textures.get(world_text::TEXTURE_KEY), Some(Some(_)));
-        let made_from = (scene.geometry_generation, scene.selection_generation, loaded);
+        let lists = &self.mesh_lists;
+        let selected = signature(|hasher| {
+            for text in lists.texts.iter().filter(|text| lists.selected.binary_search(text).is_ok()) {
+                text.hash(hasher);
+            }
+        });
+        let made_from = (lists.texts_generation, selected, loaded);
         if overlay.transform.is_some() {
             return Arc::new(self.build_text_faces(scene, overlay));
         }
@@ -5242,25 +5339,29 @@ fn chunk_cell(bounds: &mallet_vmf::geometry::Bounds) -> [i32; 3] {
 const FACE_TINT: f32 = 0.18;
 
 /// The faces the texture tool has selected, as meshes holding just those faces and their
-/// edges, so the selection tint and outline can draw them.
-fn selected_face_meshes(scene: &Scene) -> Vec<WireMesh> {
+/// edges, so the selection tint and outline can draw them, and the numbers of the meshes
+/// they were taken from, in mesh order. What instances place has no faces to pick, so
+/// those meshes, most of a map built from instances, are not looked through.
+fn selected_face_meshes(scene: &Scene) -> (Vec<u32>, Vec<WireMesh>) {
     scene
         .meshes
         .iter()
-        .filter(|mesh| !mesh.selected && mesh.faces.iter().any(|face| face.selected))
-        .map(|mesh| {
+        .enumerate()
+        .filter(|(_, mesh)| !mesh.selected && !mesh.instanced && mesh.faces.iter().any(|face| face.selected))
+        .map(|(index, mesh)| {
             let faces: Vec<SceneFace> = mesh.faces.iter().filter(|face| face.selected).cloned().collect();
             let edges = faces.iter().flat_map(SceneFace::edges).collect();
-            WireMesh {
+            let picked = WireMesh {
                 faces,
                 edges,
                 selected: true,
                 first_face: None,
                 shadowless: false,
                 ..mesh.clone()
-            }
+            };
+            (index as u32, picked)
         })
-        .collect()
+        .unzip()
 }
 
 fn material_key(material: &str) -> String {
@@ -5494,5 +5595,134 @@ mod tests {
     #[test]
     fn painted_weights_are_kept_as_bytes() {
         assert_eq!(painted_weights(&[0.0, 0.5, 1.0, 1.7]), [0, 128, 255, 255]);
+    }
+
+    /// A scene of point entities in a row, with a glow sprite and a text among them.
+    fn row_of_points() -> Scene {
+        let mut map = String::new();
+        for number in 0..24 {
+            let keys = match number {
+                3 => "\"classname\" \"env_sprite\"\n\"model\" \"sprites/glow01.vmt\"",
+                5 => "\"classname\" \"editor_text\"\n\"message\" \"Hello\"",
+                _ => "\"classname\" \"info_target\"",
+            };
+            map += &format!(
+                "entity\n{{\n\"id\" \"{}\"\n{keys}\n\"origin\" \"{} 0 0\"\n}}\n",
+                number + 10,
+                number * 64
+            );
+        }
+        let vmf = mallet_vmf::Vmf::parse(&map).expect("the map parses");
+        Scene::build(&vmf, &ModelCache::default(), None, &Default::default())
+    }
+
+    #[test]
+    fn mesh_lists_follow_meshes_that_change_kind() {
+        let mut scene = row_of_points();
+        let glow = scene
+            .meshes
+            .iter()
+            .find_map(|mesh| mesh.sprite.clone())
+            .expect("the map has a sprite");
+        assert!(glow.game.is_some());
+        let text = scene
+            .meshes
+            .iter()
+            .find_map(|mesh| mesh.text.clone())
+            .expect("the map has a text");
+        let dress = |mesh: &mut WireMesh, index: usize, kind: usize, shift: f64| {
+            let prop = |key: &str, helper: bool, fade_max: f32| crate::scene::ModelInstance {
+                key: key.to_owned(),
+                transform: glam::DMat4::from_translation(DVec3::new(shift, index as f64, 0.0)),
+                casts_shadows: true,
+                helper,
+                fade_max,
+            };
+            mesh.owner = Some(Owner::Entity(index as u32 + 10));
+            mesh.model = None;
+            mesh.sprite = None;
+            mesh.text = None;
+            mesh.bounds.min = DVec3::new(shift, index as f64, 0.0);
+            mesh.bounds.max = mesh.bounds.min + DVec3::splat(16.0);
+            match kind % 7 {
+                1 => mesh.model = Some(prop("models/a.mdl", false, 0.0)),
+                2 => mesh.model = Some(prop("models/b.mdl", true, 512.0)),
+                3 => {
+                    mesh.sprite = Some(crate::scene::Sprite {
+                        game: None,
+                        ..glow.clone()
+                    })
+                }
+                4 => mesh.sprite = Some(glow.clone()),
+                5 => mesh.text = Some(text.clone()),
+                6 => mesh.owner = None,
+                _ => {}
+            }
+        };
+        let contents = |lists: &MeshLists| {
+            let props: Vec<String> = lists
+                .props
+                .iter()
+                .map(|row| {
+                    format!(
+                        "{} {} {} {} {} {:?} {:?} {:?} {:?} {:?}",
+                        row.mesh,
+                        lists.models[row.model as usize],
+                        row.helper,
+                        row.instanced,
+                        row.fade_max,
+                        row.min,
+                        row.max,
+                        row.center,
+                        row.origin,
+                        row.transform
+                    )
+                })
+                .collect();
+            (
+                props,
+                lists.icons.clone(),
+                lists.game_sprites.clone(),
+                lists.texts.clone(),
+                lists.ownerless.clone(),
+            )
+        };
+        for (index, mesh) in scene.meshes.iter_mut().enumerate() {
+            dress(mesh, index, index, 0.0);
+        }
+        let mut lists = MeshLists::unmade();
+        lists.remake(&scene);
+        let made = contents(&lists);
+        assert!(made.0.len() > 2 && !made.1.is_empty() && !made.2.is_empty() && !made.3.is_empty() && !made.4.is_empty());
+
+        let (mut with_text, mut without_text) = (0, 0);
+        for round in 1..=21usize {
+            scene.geometry_generation += 1;
+            if round % 5 == 0 {
+                let mut added = scene.meshes[0].clone();
+                dress(&mut added, scene.meshes.len(), 0, 0.0);
+                scene.meshes.push(added);
+            }
+            let changed: Vec<usize> = (0..scene.meshes.len())
+                .filter(|index| (index * 7 + round) % 11 == 0 || (round % 5 == 0 && index + 1 == scene.meshes.len()))
+                .collect();
+            let mut text_changed = false;
+            for &index in &changed {
+                let mesh = &mut scene.meshes[index];
+                text_changed |= mesh.text.is_some();
+                dress(mesh, index, index + round * (index % 5), round as f64 * 8.0);
+                text_changed |= mesh.text.is_some();
+            }
+            for &index in &changed {
+                lists.refresh(&scene, index);
+            }
+            let mut fresh = MeshLists::unmade();
+            fresh.remake(&scene);
+            assert_eq!(contents(&lists), contents(&fresh), "round {round}");
+            assert_eq!(lists.texts_generation == scene.geometry_generation, text_changed, "round {round}");
+            with_text += usize::from(text_changed);
+            without_text += usize::from(!text_changed);
+        }
+        assert!(with_text > 2 && without_text > 2, "{with_text} rounds with a text, {without_text} without");
     }
 }
