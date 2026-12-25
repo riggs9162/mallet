@@ -117,8 +117,9 @@ impl Editor {
         };
         let vmf = self.document.as_ref().map(|document| &document.vmf);
         let on_origin = self.selection.iter().all(|owner| match (owner, vmf) {
-            (Owner::Entity(id), Some(vmf)) => find_entity(vmf, *id)
-                .is_ok_and(|entity| is_instance(entity) || EntityGhost::rests_on_origin(entity)),
+            (Owner::Entity(id), Some(vmf)) => {
+                find_entity(vmf, *id).is_ok_and(|entity| is_instance(entity) || EntityGhost::rests_on_origin(entity))
+            }
             _ => false,
         });
         Some(Seat {
@@ -138,7 +139,9 @@ impl Editor {
         let out = main_axis(resting_normal(&landing));
         if seat.is_point() {
             let placed = seat.bounds.min;
-            shift = DVec3::from_array(std::array::from_fn(|axis| rounded(placed[axis] + shift[axis]) - placed[axis]));
+            shift = DVec3::from_array(std::array::from_fn(|axis| {
+                rounded(placed[axis] + shift[axis]) - placed[axis]
+            }));
         } else {
             let touching = if landing.normal[out] > 0.0 {
                 seat.seat.min[out]
@@ -271,7 +274,11 @@ mod tests {
         let seat = editor.selection_seat().unwrap();
         assert_eq!(editor.resting_side(0, &seat), Some(DVec3::Z));
         assert_eq!(seat.foot(DVec3::Z), DVec3::new(16.0, 16.0, 16.0));
-        block(&mut editor, DVec3::new(0.0, 160.0, 100.0), DVec3::new(32.0, 192.0, 164.0));
+        block(
+            &mut editor,
+            DVec3::new(0.0, 160.0, 100.0),
+            DVec3::new(32.0, 192.0, 164.0),
+        );
         let seat = editor.selection_seat().unwrap();
         assert_eq!(editor.resting_side(0, &seat), Some(DVec3::NEG_Y));
         block(&mut editor, DVec3::new(0.0, 0.0, 100.0), DVec3::new(32.0, 32.0, 164.0));
@@ -284,7 +291,10 @@ mod tests {
         let mut editor = editor_with_room();
         block(&mut editor, DVec3::new(0.0, 0.0, 16.0), DVec3::new(32.0, 32.0, 80.0));
         let seat = editor.selection_seat().unwrap();
-        assert_eq!(editor.surface_move(0, DVec3::new(0.0, 0.0, 500.0), DVec3::Z, &seat), None);
+        assert_eq!(
+            editor.surface_move(0, DVec3::new(0.0, 0.0, 500.0), DVec3::Z, &seat),
+            None
+        );
     }
 
     #[test]

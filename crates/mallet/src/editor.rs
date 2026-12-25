@@ -57,6 +57,7 @@ mod displacements;
 mod drop;
 mod entity_ghost;
 mod face_push;
+mod gizmo_frame;
 mod groups;
 mod hollow;
 mod layout;
@@ -1889,7 +1890,8 @@ impl Editor {
         Some(format!("{count} {noun} selected, {}w {}l {}h", size.x, size.y, size.z))
     }
 
-    /// Moves the selection, with texture lock. Entity origins move with it, and so do
+    /// Moves the selection, with texture lock. Entity origins move with it, rounded to six
+    /// decimals so a move along a turned axis leaves no long numbers behind, and so do
     /// overlays lying on the moved brushes while texture lock is on.
     pub fn move_selection(&mut self, offset: DVec3) -> Result<(), String> {
         let (solids, origins) = self.selection_parts()?;
@@ -1908,7 +1910,7 @@ impl Editor {
                 lock: TextureLock::Off,
             }
         }];
-        edits.extend(origin_edits(origins, |origin| origin + offset));
+        edits.extend(origin_edits(origins, |origin| mallet_vmf::transform::clean_vec3(origin + offset)));
         edits.extend(self.selected_overlay_edits(&glam::DMat4::from_translation(offset)));
         edits.extend(riding);
         self.apply_edit(&Edit::Batch(edits))?;
@@ -2766,6 +2768,18 @@ impl Editor {
         self.config.transform.gizmo_mode = mode;
         self.overlay.handle_mode = crate::transform::HandleMode::for_gizmo(mode);
         self.message = format!("Gizmo: {}", mode.label());
+        self.save_config();
+    }
+
+    /// Switches the 3D gizmo between the world's axes and the selection's own, then saves
+    /// the choice.
+    pub fn toggle_gizmo_space(&mut self) {
+        let space = self.config.transform.gizmo_space.other();
+        self.config.transform.gizmo_space = space;
+        self.message = match space {
+            crate::transform::GizmoSpace::World => "Gizmo follows the world's axes".to_owned(),
+            crate::transform::GizmoSpace::Local => "Gizmo follows the selection's own axes".to_owned(),
+        };
         self.save_config();
     }
 

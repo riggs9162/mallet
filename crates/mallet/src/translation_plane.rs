@@ -2,10 +2,11 @@
 //! 2D views alike, so snapping and axis constraints behave the same everywhere.
 //!
 //! A drag fixes the plane when it starts: through the point the drag started on, spanned
-//! by two world axes. Each frame the mouse ray meets the plane, and the difference from
-//! the start point, snapped and constrained, is the move.
+//! by two world axes, or by two of the selection's own axes when the 3D gizmo works in
+//! its local space. Each frame the mouse ray meets the plane, and the difference from the
+//! start point, snapped and constrained, is the move.
 
-use glam::DVec3;
+use glam::{DMat3, DVec3};
 
 use crate::view2d::Axis2D;
 
@@ -32,7 +33,8 @@ pub fn snap(value: f64, step: f64) -> f64 {
     }
 }
 
-/// A plane through `origin`, facing `normal`, with two world axes lying in it.
+/// A plane through `origin`, facing `normal`, with two axes square to each other lying
+/// in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TranslationPlane {
     pub origin: DVec3,
@@ -82,19 +84,31 @@ impl TranslationPlane {
         Self::spanned(origin, horizontal, vertical)
     }
 
-    /// The plane a drag along one world axis moves on, with the constraint that keeps it to
-    /// that axis: the axis together with whichever other world axis is most square to the
-    /// view direction.
-    pub fn along_axis(origin: DVec3, axis: usize, view_direction: DVec3) -> (Self, Constraint) {
-        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
-        let other = if view_direction[a].abs() <= view_direction[b].abs() { a } else { b };
-        (Self::spanned(origin, axis, other), Constraint::Horizontal)
+    /// The plane through `origin` spanned by two directions square to each other.
+    fn spanned_by(origin: DVec3, horizontal: DVec3, vertical: DVec3) -> Self {
+        Self {
+            origin,
+            normal: horizontal.cross(vertical),
+            horizontal,
+            vertical,
+        }
     }
 
-    /// The plane through `origin` square to world axis `axis`, as the gizmo's plane
-    /// squares move on.
-    pub fn across_axis(origin: DVec3, axis: usize) -> Self {
-        Self::spanned(origin, (axis + 1) % 3, (axis + 2) % 3)
+    /// The plane a drag along one axis moves on, with the constraint that keeps it to that
+    /// axis: the axis together with whichever of the other two is most square to the view
+    /// direction. The three axes are the columns of `axes`: the world's, or the
+    /// selection's own.
+    pub fn along(origin: DVec3, axes: &DMat3, axis: usize, view_direction: DVec3) -> (Self, Constraint) {
+        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        let facing = |index: usize| view_direction.dot(axes.col(index)).abs();
+        let other = if facing(a) <= facing(b) { a } else { b };
+        (Self::spanned_by(origin, axes.col(axis), axes.col(other)), Constraint::Horizontal)
+    }
+
+    /// The plane through `origin` square to one of the three axes that are the columns of
+    /// `axes`, as the gizmo's plane squares move on.
+    pub fn across(origin: DVec3, axes: &DMat3, axis: usize) -> Self {
+        Self::spanned_by(origin, axes.col((axis + 1) % 3), axes.col((axis + 2) % 3))
     }
 
     /// The plane of a 2D view through `origin`: the view's horizontal and vertical axes.
@@ -178,7 +192,7 @@ mod tests {
 
     #[test]
     fn an_axis_drag_keeps_to_its_axis() {
-        let (plane, constraint) = TranslationPlane::along_axis(DVec3::ZERO, 2, DVec3::new(1.0, 0.0, 0.0));
+        let (plane, constraint) = TranslationPlane::along(DVec3::ZERO, &DMat3::IDENTITY, 2, DVec3::new(1.0, 0.0, 0.0));
         assert_eq!(plane.horizontal, DVec3::Z);
         assert_eq!(plane.vertical, DVec3::Y);
         let moved = plane
@@ -188,8 +202,23 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_along_a_turned_axis_keeps_to_it_in_grid_steps() {
+        let turn = 30.0_f64.to_radians();
+        let axes = DMat3::from_rotation_z(turn);
+        let (plane, constraint) = TranslationPlane::along(DVec3::ZERO, &axes, 0, DVec3::NEG_Z);
+        assert_eq!(plane.normal.abs(), DVec3::Z);
+        let moved = plane
+            .translation(DVec3::new(40.0, 10.0, 100.0), DVec3::NEG_Z, 16.0, constraint)
+            .unwrap();
+        let along = axes.col(0);
+        assert!((moved - along * 32.0).length() < 1e-9);
+        let across = TranslationPlane::across(DVec3::ZERO, &axes, 2);
+        assert_eq!((across.horizontal, across.vertical), (axes.col(0), axes.col(1)));
+    }
+
+    #[test]
     fn a_ray_behind_the_camera_misses() {
-        let plane = TranslationPlane::across_axis(DVec3::ZERO, 2);
+        let plane = TranslationPlane::across(DVec3::ZERO, &DMat3::IDENTITY, 2);
         assert_eq!(plane.intersect(DVec3::new(0.0, 0.0, 10.0), DVec3::Z), None);
         assert_eq!(plane.intersect(DVec3::new(0.0, 0.0, 10.0), DVec3::X), None);
     }

@@ -1256,6 +1256,18 @@ pub(super) fn editing(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
             });
             changed
         });
+        form.row(ui, "Gizmo axes", "The axes the 3D gizmo works along (Ctrl+J).", |ui| {
+            let mut changed = false;
+            ui.horizontal_wrapped(|ui| {
+                for space in crate::transform::GizmoSpace::ALL {
+                    changed |= ui
+                        .selectable_value(&mut transform.gizmo_space, space, space.label())
+                        .on_hover_text(space.hint())
+                        .changed();
+                }
+            });
+            changed
+        });
     });
 }
 

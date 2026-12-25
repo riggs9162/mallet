@@ -319,6 +319,8 @@ pub struct TransformOptions {
     pub gizmo: bool,
     /// What dragging the gizmo does.
     pub gizmo_mode: crate::transform::GizmoMode,
+    /// The axes the gizmo works along: the world's or the selection's own.
+    pub gizmo_space: crate::transform::GizmoSpace,
     /// Arrow keys over a 2D view nudge the selection by one grid step (Ctrl: one unit).
     pub arrow_nudge: bool,
     /// Snap to half the grid size, for finer control than the grid gives.
@@ -351,6 +353,7 @@ impl Default for TransformOptions {
             snap_rotation: true,
             gizmo: false,
             gizmo_mode: crate::transform::GizmoMode::Move,
+            gizmo_space: crate::transform::GizmoSpace::World,
             arrow_nudge: true,
             half_grid_snap: false,
         }

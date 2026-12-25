@@ -8,6 +8,11 @@
 //! the window; a rotate or scale drag previews its transform through the overlay, like the
 //! 2D handles, before it is applied as one undoable edit.
 //!
+//! The gizmo works along the world's axes or, in its local space, along the axes of the
+//! selection itself (see `editor/gizmo_frame.rs`): its arrows, squares, rings and cubes
+//! point along those axes, and the resize handles sit on the selection's box as measured
+//! along them. Everything about that box is then in the coordinates of those axes.
+//!
 //! The centre does something different in each mode, and the window carries all three
 //! out: in the move mode it drags the selection over the surfaces under the mouse and
 //! sets it down on them, in the rotate mode it drags the pivot the rings turn around, and
@@ -77,8 +82,11 @@ pub enum Part {
 }
 
 /// One of the resize handles on the selection's box in a 3D view: -1, 0 or 1 along each
-/// world axis, where -1 is the minimum face and 1 the maximum. A handle in the middle of
-/// a face has one side set, and a corner has all three.
+/// axis of the box, where -1 is the minimum face and 1 the maximum. A handle in the middle
+/// of a face has one side set, and a corner has all three.
+///
+/// The box may be turned: its corners are then given along its own axes, the columns of
+/// a `frame` that takes those coordinates to the world's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoxHandle {
     pub sides: [i8; 3],
@@ -94,7 +102,7 @@ impl BoxHandle {
             .filter(|handle| matches!(handle.sides.iter().filter(|side| **side != 0).count(), 1 | 3))
     }
 
-    /// Where the handle sits on a box.
+    /// Where the handle sits on a box, along the box's own axes.
     pub fn position(self, bounds: &Bounds) -> DVec3 {
         let center = bounds.center();
         DVec3::from_array(std::array::from_fn(|axis| match self.sides[axis] {
@@ -104,10 +112,10 @@ impl BoxHandle {
         }))
     }
 
-    /// Where a mouse ray carries the handle from `position`. A face handle slides along
-    /// its axis. A corner slides on the plane through it across the world axis most along
-    /// `forward`, so it resizes the two axes that face the view. `None` when the ray runs
-    /// along that axis or plane.
+    /// Where a mouse ray carries the handle from `position`, all along the box's own
+    /// axes. A face handle slides along its axis. A corner slides on the plane through it
+    /// across the axis most along `forward`, so it resizes the two axes that face the
+    /// view. `None` when the ray runs along that axis or plane.
     fn follow(self, position: DVec3, forward: DVec3, origin: DVec3, direction: DVec3) -> Option<DVec3> {
         let mut active = (0..3).filter(|axis| self.sides[*axis] != 0);
         if let (Some(axis), None) = (active.next(), active.next()) {
@@ -122,14 +130,18 @@ impl BoxHandle {
         (distance > 0.0).then(|| origin + direction * distance)
     }
 
-    /// The box after dragging this handle by `delta`. Moved faces snap to the grid and
-    /// stop one grid step short of the opposite face, as the 2D handles do.
-    pub fn resize(self, bounds: &Bounds, delta: DVec3, grid: f64) -> Bounds {
+    /// The box after dragging this handle by `delta`. Moved faces stop one grid step short
+    /// of the opposite face, as the 2D handles do. With `on_grid` they land on grid
+    /// lines, which suits a box along the world's axes; without it they move in whole
+    /// grid steps from where they were, which suits a turned box, whose faces lie on no
+    /// grid lines.
+    pub fn resize(self, bounds: &Bounds, delta: DVec3, grid: f64, on_grid: bool) -> Bounds {
+        let moved = |from: f64, by: f64| if on_grid { snap(from + by, grid) } else { from + snap(by, grid) };
         let mut resized = *bounds;
         for axis in 0..3 {
             match self.sides[axis] {
-                -1 => resized.min[axis] = snap(bounds.min[axis] + delta[axis], grid).min(bounds.max[axis] - grid),
-                1 => resized.max[axis] = snap(bounds.max[axis] + delta[axis], grid).max(bounds.min[axis] + grid),
+                -1 => resized.min[axis] = moved(bounds.min[axis], delta[axis]).min(bounds.max[axis] - grid),
+                1 => resized.max[axis] = moved(bounds.max[axis], delta[axis]).max(bounds.min[axis] + grid),
                 _ => {}
             }
         }
@@ -138,16 +150,16 @@ impl BoxHandle {
 
     /// The handles of a box with where they are on screen, leaving out those behind the
     /// camera.
-    fn on_screen(bounds: &Bounds, camera: &Camera3D, rect: Rect) -> Vec<(BoxHandle, Pos2)> {
+    fn on_screen(bounds: &Bounds, frame: DMat3, camera: &Camera3D, rect: Rect) -> Vec<(BoxHandle, Pos2)> {
         BoxHandle::all()
-            .filter_map(|handle| Some((handle, camera.project(rect, handle.position(bounds))?)))
+            .filter_map(|handle| Some((handle, camera.project(rect, frame * handle.position(bounds))?)))
             .collect()
     }
 
     /// The handle of a box nearest a screen point, within reach of it.
-    pub fn at(bounds: &Bounds, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<BoxHandle> {
+    pub fn at(bounds: &Bounds, frame: DMat3, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<BoxHandle> {
         let reach = HANDLE_HALF_SIZE + HANDLE_GRAB_PIXELS;
-        Self::on_screen(bounds, camera, rect)
+        Self::on_screen(bounds, frame, camera, rect)
             .into_iter()
             .map(|(handle, at)| (handle, (at - pointer).abs().max_elem()))
             .filter(|(_, distance)| *distance <= reach)
@@ -157,8 +169,15 @@ impl BoxHandle {
 
     /// Draws the handles of a box over a 3D view, with the hovered or dragged one
     /// highlighted.
-    pub fn draw_all(painter: &egui::Painter, camera: &Camera3D, rect: Rect, bounds: &Bounds, hot: Option<BoxHandle>) {
-        for (handle, at) in Self::on_screen(bounds, camera, rect) {
+    pub fn draw_all(
+        painter: &egui::Painter,
+        camera: &Camera3D,
+        rect: Rect,
+        bounds: &Bounds,
+        frame: DMat3,
+        hot: Option<BoxHandle>,
+    ) {
+        for (handle, at) in Self::on_screen(bounds, frame, camera, rect) {
             let fill = if hot == Some(handle) {
                 HOT_COLOR
             } else {
@@ -179,32 +198,50 @@ impl BoxHandle {
 #[derive(Clone, Copy, Debug)]
 pub struct BoxDrag {
     pub handle: BoxHandle,
-    /// The box when the drag started.
+    /// The box when the drag started, along its own axes.
     bounds: Bounds,
+    /// The box's axes, as columns.
+    frame: DMat3,
     /// Where the press carried the handle to, which later positions are measured from.
     start_point: DVec3,
 }
 
 impl BoxDrag {
-    /// Starts dragging a handle of `bounds` from a press at `pointer`. `None` when the
-    /// handle cannot be dragged from this angle.
-    pub fn begin(handle: BoxHandle, bounds: Bounds, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<Self> {
-        let (origin, direction) = camera.build_ray(rect, pointer);
-        let start_point = handle.follow(handle.position(&bounds), camera.forward(), origin, direction)?;
-        Some(Self {
+    /// Starts dragging a handle of `bounds`, a box along the axes of `frame`, from a
+    /// press at `pointer`. `None` when the handle cannot be dragged from this angle.
+    pub fn begin(
+        handle: BoxHandle,
+        bounds: Bounds,
+        frame: DMat3,
+        camera: &Camera3D,
+        rect: Rect,
+        pointer: Pos2,
+    ) -> Option<Self> {
+        let drag = Self {
             handle,
             bounds,
-            start_point,
-        })
+            frame,
+            start_point: DVec3::ZERO,
+        };
+        let start_point = drag.carried(camera, rect, pointer)?;
+        Some(Self { start_point, ..drag })
     }
 
-    /// The box with the mouse at `pointer`, its moved faces snapped to the grid. `None`
-    /// when the mouse ray cannot be followed from this angle.
-    pub fn resized(&self, camera: &Camera3D, rect: Rect, pointer: Pos2, grid: f64) -> Option<Bounds> {
+    /// Where the mouse at `pointer` carries the handle, along the box's own axes.
+    fn carried(&self, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<DVec3> {
         let (origin, direction) = camera.build_ray(rect, pointer);
+        let to_box = self.frame.transpose();
         let position = self.handle.position(&self.bounds);
-        let point = self.handle.follow(position, camera.forward(), origin, direction)?;
-        Some(self.handle.resize(&self.bounds, point - self.start_point, grid))
+        self.handle
+            .follow(position, to_box * camera.forward(), to_box * origin, to_box * direction)
+    }
+
+    /// The box with the mouse at `pointer`, along its own axes, its moved faces snapped
+    /// to the grid. `None` when the mouse ray cannot be followed from this angle.
+    pub fn resized(&self, camera: &Camera3D, rect: Rect, pointer: Pos2, grid: f64) -> Option<Bounds> {
+        let point = self.carried(camera, rect, pointer)?;
+        let on_grid = self.frame == DMat3::IDENTITY;
+        Some(self.handle.resize(&self.bounds, point - self.start_point, grid, on_grid))
     }
 }
 
@@ -215,7 +252,11 @@ pub struct Gizmo {
     pub mode: GizmoMode,
     /// Length of an arm in world units at the centre's distance.
     arm: f64,
-    /// The selection's box, which carries the resize handles, when there is one to resize.
+    /// The axes the gizmo works along, as columns: the world's, or the selection's own in
+    /// local space.
+    frame: DMat3,
+    /// The selection's box along those axes, which carries the resize handles, when
+    /// there is one to resize.
     bounds: Option<Bounds>,
 }
 
@@ -259,24 +300,46 @@ impl Gizmo {
             center,
             mode,
             arm: depth * ARM_PIXELS / camera.focal(rect),
+            frame: DMat3::IDENTITY,
             bounds: None,
         })
     }
 
-    /// The gizmo with resize handles on `bounds`, the selection's box. The rotate mode
-    /// has none, like the 2D views' rotate handles.
+    /// The gizmo working along the axes of `frame`, its columns, instead of the world's.
+    pub fn in_frame(mut self, frame: DMat3) -> Self {
+        self.frame = frame;
+        self
+    }
+
+    /// The gizmo with resize handles on `bounds`, the selection's box along the gizmo's
+    /// axes. The rotate mode has none, like the 2D views' rotate handles.
     pub fn with_box(mut self, bounds: Bounds) -> Self {
         self.bounds = (self.mode != GizmoMode::Rotate).then_some(bounds);
         self
     }
 
+    /// The selection's box along the gizmo's axes, when the gizmo has resize handles.
+    pub fn bounds(&self) -> Option<Bounds> {
+        self.bounds
+    }
+
+    /// The axes the gizmo works along, as columns.
+    pub fn frame(&self) -> DMat3 {
+        self.frame
+    }
+
+    /// One of the three axes the gizmo works along.
+    pub fn axis(&self, axis: usize) -> DVec3 {
+        self.frame.col(axis)
+    }
+
     /// The resize handle nearest a screen point, within reach of it.
     fn box_hit(&self, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<Part> {
-        BoxHandle::at(&self.bounds?, camera, rect, pointer).map(Part::Box)
+        BoxHandle::at(&self.bounds?, self.frame, camera, rect, pointer).map(Part::Box)
     }
 
     fn tip(&self, axis: usize) -> DVec3 {
-        self.center + AXES[axis] * self.arm
+        self.center + self.axis(axis) * self.arm
     }
 
     /// The screen ends of an arm, when it is long enough on screen to grab.
@@ -289,7 +352,7 @@ impl Gizmo {
     fn plane_corners(&self, camera: &Camera3D, rect: Rect, axis: usize) -> Option<[Pos2; 4]> {
         let (u, v) = others(axis);
         let [near, far] = PLANE_SPAN.map(|share| share * self.arm);
-        let corner = |a: f64, b: f64| camera.project(rect, self.center + AXES[u] * a + AXES[v] * b);
+        let corner = |a: f64, b: f64| camera.project(rect, self.center + self.axis(u) * a + self.axis(v) * b);
         let corners = [
             corner(near, near)?,
             corner(far, near)?,
@@ -306,7 +369,7 @@ impl Gizmo {
         (0..=RING_SEGMENTS)
             .map(|step| {
                 let angle = step as f64 / RING_SEGMENTS as f64 * TAU;
-                self.center + (AXES[u] * angle.cos() + AXES[v] * angle.sin()) * self.arm * RING_RADIUS
+                self.center + (self.axis(u) * angle.cos() + self.axis(v) * angle.sin()) * self.arm * RING_RADIUS
             })
             .collect()
     }
@@ -381,7 +444,7 @@ impl Gizmo {
                 Some(Part::Box(handle)) => Some(handle),
                 _ => None,
             };
-            BoxHandle::draw_all(painter, camera, rect, bounds, hot_handle);
+            BoxHandle::draw_all(painter, camera, rect, bounds, self.frame, hot_handle);
         }
         let Some(center) = camera.project(rect, self.center) else {
             return;
@@ -503,16 +566,20 @@ pub enum Change {
     Rotate(DMat4),
     /// A scale: entity angles stay.
     Scale(DMat4),
-    /// A resize from a handle on the selection's box, to the box given.
+    /// A resize from a handle on the selection's box, to the box given, along the
+    /// gizmo's axes.
     Resize(Bounds),
 }
 
 impl Change {
-    /// The transform to preview while dragging a selection whose box is `bounds`.
-    pub fn matrix(&self, bounds: &Bounds) -> DMat4 {
+    /// The transform the change makes to a selection whose box along the axes of `frame`
+    /// is `bounds`.
+    pub fn matrix(&self, frame: DMat3, bounds: &Bounds) -> DMat4 {
         match *self {
             Self::Rotate(matrix) | Self::Scale(matrix) => matrix,
-            Self::Resize(to) => Remap::boxes(bounds, &to).matrix(),
+            Self::Resize(to) => {
+                DMat4::from_mat3(frame) * Remap::boxes(bounds, &to).matrix() * DMat4::from_mat3(frame.transpose())
+            }
         }
     }
 }
@@ -523,7 +590,7 @@ pub struct GizmoDrag {
     pub slot: usize,
     pub part: Part,
     pub gizmo: Gizmo,
-    /// The selection's bounds when the drag started.
+    /// The selection's box along the gizmo's axes when the drag started.
     pub bounds: Bounds,
     start_pointer: Pos2,
     /// Where the press landed on the dragged axis, in units from the centre.
@@ -562,9 +629,12 @@ impl GizmoDrag {
     ) -> Option<Self> {
         let (origin, direction) = camera.build_ray(rect, pointer);
         let (start_along, start_point) = match (gizmo.mode, part) {
-            (_, Part::Box(handle)) => (0.0, BoxDrag::begin(handle, bounds, camera, rect, pointer)?.start_point),
+            (_, Part::Box(handle)) => {
+                let drag = BoxDrag::begin(handle, bounds, gizmo.frame, camera, rect, pointer)?;
+                (0.0, drag.start_point)
+            }
             (GizmoMode::Move, _) => return None,
-            (_, Part::Axis(axis)) => (along_axis(gizmo.center, AXES[axis], origin, direction)?, DVec3::ZERO),
+            (_, Part::Axis(axis)) => (along_axis(gizmo.center, gizmo.axis(axis), origin, direction)?, DVec3::ZERO),
             _ => (0.0, DVec3::ZERO),
         };
         Some(Self {
@@ -588,11 +658,20 @@ impl GizmoDrag {
     /// stretching along an axis holds the selection's opposite face, the one at its
     /// minimum along that axis.
     pub fn pivot(&self) -> DVec3 {
-        let mut pivot = self.gizmo.center;
-        if let (GizmoMode::Scale, Part::Axis(axis)) = (self.gizmo.mode, self.part) {
-            pivot[axis] = self.bounds.min[axis];
+        let center = self.gizmo.center;
+        match (self.gizmo.mode, self.part) {
+            (GizmoMode::Scale, Part::Axis(axis)) => {
+                let along = self.gizmo.axis(axis);
+                center + along * (self.bounds.min[axis] - center.dot(along))
+            }
+            _ => center,
         }
-        pivot
+    }
+
+    /// The point textures stay pinned at when a resize from a box handle keeps their
+    /// scale: the box's minimum corner, as for the 2D handles.
+    pub fn resize_anchor(&self) -> DVec3 {
+        self.gizmo.frame * self.bounds.min
     }
 
     /// What the drag does with the mouse at `pointer`. Scales snap the selection's size to
@@ -612,6 +691,7 @@ impl GizmoDrag {
                 let drag = BoxDrag {
                     handle,
                     bounds: self.bounds,
+                    frame: self.gizmo.frame,
                     start_point: self.start_point,
                 };
                 drag.resized(camera, rect, pointer, grid).map(Change::Resize)
@@ -621,18 +701,19 @@ impl GizmoDrag {
                 let angle = |at: Pos2| f64::from(-(at.y - middle.y)).atan2(f64::from(at.x - middle.x));
                 let mut turned = angle(pointer) - angle(self.start_pointer);
                 turned = (turned + PI).rem_euclid(TAU) - PI;
-                if AXES[axis].dot(center - camera.position) > 0.0 {
+                let around_axis = self.gizmo.axis(axis);
+                if around_axis.dot(center - camera.position) > 0.0 {
                     turned = -turned;
                 }
                 let mut degrees = turned.to_degrees();
                 if let Some(step) = angle_step {
                     degrees = snap_angle(degrees, step);
                 }
-                let rotation = DMat3::from_axis_angle(AXES[axis], degrees.to_radians());
+                let rotation = DMat3::from_axis_angle(around_axis, degrees.to_radians());
                 Some(Change::Rotate(around(center, rotation)))
             }
             (GizmoMode::Scale, Part::Axis(axis)) => {
-                let along = along_axis(center, AXES[axis], origin, direction)?;
+                let along = along_axis(center, self.gizmo.axis(axis), origin, direction)?;
                 let size = self.bounds.size()[axis];
                 if size <= 0.0 {
                     return None;
@@ -640,7 +721,9 @@ impl GizmoDrag {
                 let wanted = size + along - self.start_along;
                 let mut factors = DVec3::ONE;
                 factors[axis] = snap(wanted, grid).max(grid) / size;
-                Some(Change::Scale(around(self.pivot(), DMat3::from_diagonal(factors))))
+                let frame = self.gizmo.frame;
+                let stretch = frame * DMat3::from_diagonal(factors) * frame.transpose();
+                Some(Change::Scale(around(self.pivot(), stretch)))
             }
             (GizmoMode::Scale, Part::Center) => {
                 let size = self.bounds.size();

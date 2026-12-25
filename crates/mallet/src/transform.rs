@@ -92,6 +92,47 @@ impl GizmoMode {
     }
 }
 
+/// The axes the 3D gizmo works along.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GizmoSpace {
+    /// The world's X, Y and Z.
+    #[default]
+    World,
+    /// The selection's own: an entity's angles, or the faces of a brush.
+    Local,
+}
+
+impl GizmoSpace {
+    pub const ALL: [GizmoSpace; 2] = [Self::World, Self::Local];
+
+    /// The other space.
+    pub fn other(self) -> Self {
+        match self {
+            Self::World => Self::Local,
+            Self::Local => Self::World,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::World => "World",
+            Self::Local => "Local",
+        }
+    }
+
+    /// What the space does, for tooltips.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::World => "The gizmo's arrows, rings and handles follow the world's X, Y and Z",
+            Self::Local => {
+                "The gizmo's arrows, rings and handles follow the selection: an entity's angles, or the faces of \
+                 a brush that has been turned. Objects that do not agree use the world's axes"
+            }
+        }
+    }
+}
+
 /// Where a numeric transform turns or scales around.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Pivot {

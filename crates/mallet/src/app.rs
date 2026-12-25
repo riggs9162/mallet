@@ -63,7 +63,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Id, Modifiers, PointerButton, Pos2, Rect, Response, Sense, ViewportCommand};
-use glam::{DVec2, DVec3};
+use glam::{DMat3, DMat4, DVec2, DVec3};
 use mallet_vmf::geometry::Bounds;
 
 use eframe::egui_wgpu;
@@ -208,6 +208,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::ToggleTextureLock,
     Action::ToggleGizmo,
     Action::CycleGizmoMode,
+    Action::ToggleGizmoSpace,
     Action::ToggleRotationSnap,
 ];
 
@@ -385,6 +386,9 @@ pub struct MalletApp {
     transform: transform_window::TransformState,
     /// The 3D gizmo part being dragged, if any.
     gizmo_drag: Option<crate::gizmo::GizmoDrag>,
+    /// The selection's own axes for the gizmo's local space and its box along them, with
+    /// the selection and geometry generations they were worked out for.
+    gizmo_box: std::cell::Cell<Option<(u64, u64, DMat3, Bounds)>>,
     /// The pivot as it was before the drag of the gizmo's centre that is moving it, which
     /// Escape puts back: `None` inside when it was at the selection's centre.
     pivot_before: Option<Option<DVec3>>,
@@ -542,6 +546,7 @@ impl MalletApp {
             applied_scale: None,
             transform: transform_window::TransformState::default(),
             gizmo_drag: None,
+            gizmo_box: std::cell::Cell::new(None),
             pivot_before: None,
             context_menu: context_menu::ContextMenuState::default(),
             vertex_drag: None,
@@ -971,6 +976,8 @@ impl MalletApp {
                     let gizmo_mode = editor.config.transform.gizmo_mode.label();
                     let cycle_label = format!("Next Gizmo Mode (now {gizmo_mode})");
                     menu_item(ui, &self.keymap, &cycle_label, Action::CycleGizmoMode, &mut chosen);
+                    let local = editor.config.transform.gizmo_space == transform::GizmoSpace::Local;
+                    menu_toggle(ui, &self.keymap, "Local Gizmo Axes", local, Action::ToggleGizmoSpace, &mut chosen);
                     ui.horizontal(|ui| {
                         ui.label("3D draw distance");
                         ui.add(
@@ -1682,8 +1689,14 @@ impl MalletApp {
                 } else {
                     egui::Color32::GRAY
                 };
-                if let Some(handles) = editor.handle_box() {
-                    editor.camera.draw_box_measurements(canvas, rect, &handles, crate::style::current().tool);
+                let turned = self
+                    .gizmo_for(slot, rect, editor)
+                    .filter(|gizmo| gizmo.frame() != DMat3::IDENTITY)
+                    .and_then(|gizmo| Some((gizmo.frame(), gizmo.bounds()?)));
+                let measured = turned.or_else(|| Some((DMat3::IDENTITY, editor.handle_box()?)));
+                if let Some((frame, handles)) = measured {
+                    let color = crate::style::current().tool;
+                    editor.camera.draw_box_measurements(canvas, rect, &handles, frame, color);
                 }
                 canvas.label(rect.left_top() + egui::vec2(6.0, 4.0), label, color);
                 if looking {
@@ -1852,10 +1865,34 @@ impl MalletApp {
         }
     }
 
+    /// The axes the gizmo works along for the selection as it is now, and the selection's
+    /// box along them: the world's axes and the selection's bounds, or in local space the
+    /// selection's own. Those are worked out again only when the selection or the map
+    /// changes, and the axes not while a move is being dragged, which cannot turn
+    /// anything.
+    fn gizmo_box(&self, editor: &Editor) -> (DMat3, Bounds) {
+        if editor.config.transform.gizmo_space == transform::GizmoSpace::World {
+            return (DMat3::IDENTITY, editor.scene.selection_bounds());
+        }
+        let (selection, geometry) = (editor.scene.selection_generation, editor.scene.geometry_generation);
+        let known = self.gizmo_box.get().filter(|(at, ..)| *at == selection);
+        if let Some((_, _, axes, extent)) = known.filter(|(_, at, ..)| *at == geometry) {
+            return (axes, extent);
+        }
+        let axes = match known {
+            Some((_, _, axes, _)) if self.live_move.is_some() => axes,
+            _ => editor.gizmo_axes(),
+        };
+        let extent = editor.selection_extent(axes);
+        self.gizmo_box.set(Some((selection, geometry, axes, extent)));
+        (axes, extent)
+    }
+
     /// The gizmo for the selection in a 3D view, while the selection tool has one. It
-    /// sits at the centre of the selection's bounds, or at the rotation pivot in rotate
-    /// mode. During a rotate or scale drag it follows the previewed transform; a move is
-    /// applied as it goes, so the gizmo follows the selection itself.
+    /// sits at the centre of the selection's box, or at the rotation pivot in rotate
+    /// mode, and works along the axes of [`Self::gizmo_box`]. During a rotate or scale
+    /// drag it follows the previewed transform; a move is applied as it goes, so the
+    /// gizmo follows the selection itself.
     fn gizmo_for(&self, slot: usize, rect: Rect, editor: &Editor) -> Option<Gizmo> {
         let shown = editor.tool == Tool::Select
             && editor.config.transform.gizmo
@@ -1867,19 +1904,21 @@ impl MalletApp {
         if let Some(drag) = self.gizmo_drag.filter(|drag| drag.slot == slot) {
             let held = if drag.places_pivot() { editor.pivot() } else { drag.gizmo.center };
             let center = editor.overlay.transform.map_or(held, |remap| remap.apply(held));
-            let bounds = editor
-                .overlay
-                .transform
-                .map_or(drag.bounds, |remap| remap.map_bounds(&drag.bounds));
-            return Gizmo::new(&editor.camera, rect, center, drag.gizmo.mode).map(|gizmo| gizmo.with_box(bounds));
+            let frame = drag.gizmo.frame();
+            let bounds = editor.overlay.transform.map_or(drag.bounds, |remap| {
+                let matrix = DMat4::from_mat3(frame.transpose()) * remap.matrix * DMat4::from_mat3(frame);
+                Remap { matrix }.map_bounds(&drag.bounds)
+            });
+            return Gizmo::new(&editor.camera, rect, center, drag.gizmo.mode)
+                .map(|gizmo| gizmo.in_frame(frame).with_box(bounds));
         }
         let mode = editor.config.transform.gizmo_mode;
-        let bounds = editor.scene.selection_bounds();
+        let (frame, bounds) = self.gizmo_box(editor);
         let center = match mode {
             transform::GizmoMode::Rotate => editor.pivot(),
-            transform::GizmoMode::Move | transform::GizmoMode::Scale => bounds.center(),
+            transform::GizmoMode::Move | transform::GizmoMode::Scale => frame * bounds.center(),
         };
-        Gizmo::new(&editor.camera, rect, center, mode).map(|gizmo| gizmo.with_box(bounds))
+        Gizmo::new(&editor.camera, rect, center, mode).map(|gizmo| gizmo.in_frame(frame).with_box(bounds))
     }
 
     /// Runs the gizmo for one frame of a 3D view: a press on one of its parts becomes a
@@ -1958,7 +1997,7 @@ impl MalletApp {
             .and_then(|position| drag.change(&editor.camera, rect, position, editor.snap_step(), angle_step));
         if let Some(change) = change {
             editor.overlay.transform = Some(Remap {
-                matrix: change.matrix(&drag.bounds),
+                matrix: change.matrix(drag.gizmo.frame(), &drag.bounds),
             });
             editor.overlay.cloning = cloning;
             if let GizmoChange::Rotate(matrix) = change {
@@ -1987,10 +2026,24 @@ impl MalletApp {
                 Some(GizmoChange::Scale(matrix)) if matrix != glam::DMat4::IDENTITY => editor
                     .transform_selection(matrix, false, pivot)
                     .map(|()| editor.message = "Scaled selection".to_owned()),
-                Some(GizmoChange::Resize(to)) if to != drag.bounds && cloning => {
-                    editor.clone_selection_and("resized", |editor| editor.resize_selection(to))
+                Some(resize @ GizmoChange::Resize(to)) if to != drag.bounds => {
+                    let frame = drag.gizmo.frame();
+                    let matrix = resize.matrix(frame, &drag.bounds);
+                    let apply = |editor: &mut Editor| {
+                        if frame == DMat3::IDENTITY {
+                            return editor.resize_selection(to);
+                        }
+                        editor.transform_selection(matrix, false, drag.resize_anchor())?;
+                        let size = to.size();
+                        editor.message = format!("Resized selection to {}w {}l {}h", size.x, size.y, size.z);
+                        Ok(())
+                    };
+                    if cloning {
+                        editor.clone_selection_and("resized", apply)
+                    } else {
+                        apply(editor)
+                    }
                 }
-                Some(GizmoChange::Resize(to)) if to != drag.bounds => editor.resize_selection(to),
                 _ => Ok(()),
             };
             if let Err(error) = result {
@@ -2015,7 +2068,7 @@ impl MalletApp {
     ) {
         self.clone_drag = pointer.modifiers.shift;
         if gizmo.mode != transform::GizmoMode::Move || matches!(part, GizmoPart::Box(_)) {
-            let bounds = editor.scene.selection_bounds();
+            let (_, bounds) = self.gizmo_box(editor);
             self.gizmo_drag = GizmoDrag::begin(slot, gizmo, part, &editor.camera, rect, origin, bounds);
             if self.gizmo_drag.is_some_and(|drag| drag.places_pivot()) {
                 self.pivot_before = Some(editor.overlay.pivot);
@@ -2024,8 +2077,11 @@ impl MalletApp {
         }
         let forward = editor.camera.forward();
         let (plane, constraint) = match part {
-            GizmoPart::Axis(axis) => TranslationPlane::along_axis(gizmo.center, axis, forward),
-            GizmoPart::Plane(axis) => (TranslationPlane::across_axis(gizmo.center, axis), Constraint::Free),
+            GizmoPart::Axis(axis) => TranslationPlane::along(gizmo.center, &gizmo.frame(), axis, forward),
+            GizmoPart::Plane(axis) => (
+                TranslationPlane::across(gizmo.center, &gizmo.frame(), axis),
+                Constraint::Free,
+            ),
             GizmoPart::Center | GizmoPart::Ring(_) | GizmoPart::Box(_) => {
                 self.begin_surface_move(slot, rect, origin, editor, pointer);
                 return;
@@ -4196,6 +4252,7 @@ fn run(action: Action, editor: &mut Editor) {
             editor.save_config();
         }
         Action::CycleGizmoMode => editor.cycle_gizmo_mode(),
+        Action::ToggleGizmoSpace => editor.toggle_gizmo_space(),
         Action::ToggleRotationSnap => {
             let transform = &mut editor.config.transform;
             transform.snap_rotation = !transform.snap_rotation;

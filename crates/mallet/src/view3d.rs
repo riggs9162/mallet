@@ -546,10 +546,21 @@ impl Camera3D {
     /// Labels the edges of a box that face the camera with their lengths, centred on the
     /// edge where it shows, as the 2D views label the selection and the Block tool's box.
     /// An edge faces the camera when either face it borders does. Edges behind the camera,
-    /// outside the view or too short on screen to fit their label get none.
-    pub fn draw_box_measurements(&self, canvas: &mut dyn Canvas, rect: Rect, bounds: &Bounds, color: Color32) {
-        for [a, b] in box_edges(bounds).into_iter().filter(|edge| self.edge_faces_camera(bounds, *edge)) {
-            self.draw_measurement(canvas, rect, a, b, color);
+    /// outside the view or too short on screen to fit their label get none. The box may
+    /// be turned: `bounds` is along the axes that are the columns of `frame`.
+    pub fn draw_box_measurements(
+        &self,
+        canvas: &mut dyn Canvas,
+        rect: Rect,
+        bounds: &Bounds,
+        frame: DMat3,
+        color: Color32,
+    ) {
+        let eye = frame.transpose() * self.position;
+        for [a, b] in box_edges(bounds) {
+            if edge_faces(bounds, [a, b], eye) {
+                self.draw_measurement(canvas, rect, frame * a, frame * b, color);
+            }
         }
     }
 
@@ -572,16 +583,6 @@ impl Camera3D {
         }
         let at = middle - egui::vec2(text_pixels / 2.0, LINE_PIXELS / 2.0);
         canvas.label(at, &text, color);
-    }
-
-    /// Whether either face of a box that borders one of its edges faces the camera.
-    fn edge_faces_camera(&self, bounds: &Bounds, [a, b]: [DVec3; 2]) -> bool {
-        let middle = (a + b) * 0.5;
-        let center = bounds.center();
-        (0..3).filter(|&axis| a[axis] == b[axis]).any(|axis| {
-            let outward = if middle[axis] >= center[axis] { 1.0 } else { -1.0 };
-            (self.position[axis] - middle[axis]) * outward > 0.0
-        })
     }
 
     /// Draws every wireframe in perspective, clipping edges at the near plane. Selected
@@ -648,7 +649,7 @@ impl Camera3D {
         }
 
         if let Some(handles) = &overlay.handles {
-            self.draw_box_measurements(canvas, rect, handles, style.tool);
+            self.draw_box_measurements(canvas, rect, handles, DMat3::IDENTITY, style.tool);
         }
 
         let label_color = if active { Color32::WHITE } else { Color32::GRAY };
@@ -658,6 +659,17 @@ impl Camera3D {
             label_color,
         );
     }
+}
+
+/// Whether either face of a box that borders one of its edges faces `eye`, a point in
+/// the box's own coordinates.
+fn edge_faces(bounds: &Bounds, [a, b]: [DVec3; 2], eye: DVec3) -> bool {
+    let middle = (a + b) * 0.5;
+    let center = bounds.center();
+    (0..3).filter(|&axis| a[axis] == b[axis]).any(|axis| {
+        let outward = if middle[axis] >= center[axis] { 1.0 } else { -1.0 };
+        (eye[axis] - middle[axis]) * outward > 0.0
+    })
 }
 
 /// Width over height of a viewport rectangle.

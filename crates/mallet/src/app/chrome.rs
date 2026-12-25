@@ -17,7 +17,7 @@ use crate::config::PanelPlace;
 use crate::dock_layout::DockPane;
 use crate::editor::{Editor, PickMode, Tool};
 use crate::keymap::Action;
-use crate::transform::{GizmoMode, HandleMode};
+use crate::transform::{GizmoMode, GizmoSpace, HandleMode};
 
 const TOOLBAR_ICON_SIZE: f32 = 17.0;
 const PALETTE_ICON_SIZE: f32 = 21.0;
@@ -1138,6 +1138,16 @@ pub(super) fn transform_section(ui: &mut egui::Ui, editor: &mut Editor) {
             if ui.add(egui::Button::new(mode.label()).selected(selected)).clicked() {
                 editor.config.transform.gizmo_mode = mode;
                 editor.config.transform.gizmo = true;
+                editor.save_config();
+            }
+        }
+    });
+    field_row(ui, "Space", "The axes the 3D gizmo works along", |ui| {
+        for space in GizmoSpace::ALL {
+            let selected = editor.config.transform.gizmo_space == space;
+            let button = egui::Button::new(space.label()).selected(selected);
+            if ui.add(button).on_hover_text(space.hint()).clicked() && !selected {
+                editor.config.transform.gizmo_space = space;
                 editor.save_config();
             }
         }

@@ -3,7 +3,7 @@
 //! resize it as the 2D views' handles do.
 
 use eframe::egui::{self, PointerButton, Pos2, Rect, Response, Stroke};
-use glam::DVec3;
+use glam::{DMat3, DVec3};
 use mallet_vmf::geometry::{Bounds, MAP_LIMIT};
 
 use super::{MalletApp, PointerState};
@@ -134,9 +134,9 @@ fn work_plane(editor: &Editor, origin: DVec3, direction: DVec3) -> WorkPlane {
 /// the view looks along the surface or the handle.
 fn begin_drag(slot: usize, rect: Rect, press: Pos2, editor: &mut Editor) -> Option<BlockDrag> {
     let pending = editor.overlay.block;
-    let handle = pending.and_then(|bounds| Some((bounds, BoxHandle::at(&bounds, &editor.camera, rect, press)?)));
+    let handle = pending.and_then(|bounds| Some((bounds, BoxHandle::at(&bounds, DMat3::IDENTITY, &editor.camera, rect, press)?)));
     if let Some((bounds, handle)) = handle {
-        let Some(drag) = BoxDrag::begin(handle, bounds, &editor.camera, rect, press) else {
+        let Some(drag) = BoxDrag::begin(handle, bounds, DMat3::IDENTITY, &editor.camera, rect, press) else {
             editor.message = "That handle points at the camera; turn the view to drag it".to_owned();
             return None;
         };
@@ -250,7 +250,7 @@ impl MalletApp {
             None => hovered_handle(rect, response, editor),
         };
         if let Some(bounds) = &editor.overlay.block {
-            BoxHandle::draw_all(painter, &editor.camera, rect, bounds, hot);
+            BoxHandle::draw_all(painter, &editor.camera, rect, bounds, DMat3::IDENTITY, hot);
         }
         if self.block_drag.is_some() || hot.is_some() {
             return;
@@ -268,7 +268,7 @@ impl MalletApp {
 /// The handle of the pending box under the mouse in a 3D view, if any.
 fn hovered_handle(rect: Rect, response: &Response, editor: &Editor) -> Option<BoxHandle> {
     let bounds = editor.overlay.block?;
-    BoxHandle::at(&bounds, &editor.camera, rect, response.hover_pos()?)
+    BoxHandle::at(&bounds, DMat3::IDENTITY, &editor.camera, rect, response.hover_pos()?)
 }
 
 /// Draws a cross lying on the work plane at the corner a new box would start from. Its

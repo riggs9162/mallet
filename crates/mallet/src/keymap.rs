@@ -222,6 +222,8 @@ pub enum Action {
     ToggleGizmo,
     /// Switch the 3D transform gizmo to its next mode: move, rotate, then scale.
     CycleGizmoMode,
+    /// Switch the 3D transform gizmo between the world's axes and the selection's own.
+    ToggleGizmoSpace,
     /// Turn snapping rotations to the rotation step on or off.
     ToggleRotationSnap,
     ToggleMouseLook,
@@ -470,6 +472,7 @@ impl KeyMap {
                 (Action::ToggleTextureLock, Chord::shift(Key::L)),
                 (Action::ToggleGizmo, Chord::key(Key::X)),
                 (Action::CycleGizmoMode, Chord::key(Key::Q)),
+                (Action::ToggleGizmoSpace, Chord::ctrl(Key::J)),
                 (Action::ToggleMouseLook, Chord::key(Key::Z)),
                 (Action::MoveForward, Chord::key(Key::W)),
                 (Action::MoveBack, Chord::key(Key::S)),
