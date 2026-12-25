@@ -1,14 +1,16 @@
 //! Picking a sound position for a soundscape entity: the crosshair button next to
-//! `position0` to `position7` in Object Properties. While picking, a click on a surface
-//! in the 3D view puts an `info_target` there under a name of its own and writes that
-//! name into the key, for every entity the window edits. A key that already names a
-//! single `info_target` moves that one instead, so picking again leaves nothing behind.
+//! `position0` to `position7` in Object Properties. While picking, a click in the 3D view
+//! puts an `info_target` on whatever is under it, a brush face, a prop, what an instance
+//! places or another entity's box, under a name of its own and writes that name into the
+//! key, for every entity the window edits. A key that already names a single
+//! `info_target` moves that one instead, so picking again leaves nothing behind.
 
 use glam::DVec3;
 use mallet_vmf::edit::Edit;
 use mallet_vmf::{format_vec3, Entity, IdAllocator};
 
 use crate::editor::{class_plays_soundscape, Editor};
+use crate::scene::{Owner, WireMesh};
 
 /// The class of the entities that mark sound positions.
 const POSITION_CLASS: &str = "info_target";
@@ -76,18 +78,23 @@ impl Editor {
             .filter(|pick| !self.in_agent_view() && pick.tab == self.active_tab_id())
     }
 
-    /// A click along a ray while picking a sound position: the point of the surface it
-    /// meets, on whole units, becomes the position, and the pick ends.
-    pub fn position_pick_click(&mut self, origin: DVec3, direction: DVec3) {
+    /// A click along a ray from the 3D view in `slot` while picking a sound position:
+    /// the point where it lands, on whole units, becomes the position, and the pick ends.
+    /// It lands on whatever that view shows there, as [`Editor::landing_in`] finds it,
+    /// passing through the `info_target` the click is about to move, so a position picked
+    /// again in the same place stays there instead of climbing onto its own box.
+    pub fn position_pick_click(&mut self, slot: usize, origin: DVec3, direction: DVec3) {
         let Some(pick) = self.active_position_pick().cloned() else {
             return;
         };
-        let Some(point) = self.scene.surface_hit(origin, direction) else {
+        let moved = self.named_position(&pick.ids, &pick.key).map(|(entity, _)| Owner::Entity(entity));
+        let stands = |mesh: &WireMesh| moved.is_none_or(|moved| mesh.owner != Some(moved));
+        let Some(landing) = self.landing_in(slot, origin, direction, stands) else {
             self.message = format!("Click on a surface to put {} there", pick.key);
             return;
         };
         self.position_pick = None;
-        if let Err(error) = self.place_position(&pick.ids, &pick.key, point.round() + DVec3::ZERO) {
+        if let Err(error) = self.place_position(&pick.ids, &pick.key, landing.point.round() + DVec3::ZERO) {
             self.message = error;
         }
     }
@@ -237,6 +244,41 @@ mod tests {
 
         assert!(editor.place_position(&ids, "radius", DVec3::ZERO).is_err());
         assert!(editor.place_position(&[first.entity], "position0", DVec3::ZERO).is_err());
+    }
+
+    #[test]
+    fn a_click_puts_a_position_on_the_floor_or_on_an_entity_under_it() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor
+            .create_block(DVec3::new(-256.0, -256.0, -16.0), DVec3::new(256.0, 256.0, 0.0))
+            .unwrap();
+        editor.create_entity("light", DVec3::new(64.0, 0.0, 32.0), &[]).unwrap();
+        let soundscape = editor.create_entity("env_soundscape", DVec3::new(0.0, 0.0, 128.0), &[]).unwrap();
+        let origin_of = |editor: &Editor, key: &str| {
+            let name = editor.entity(soundscape)?.get(key)?.to_owned();
+            let vmf = &editor.document.as_ref()?.vmf;
+            let target = vmf.entities().find(|entity| entity.get("targetname") == Some(name.as_str()))?;
+            target.origin()
+        };
+
+        editor.start_position_pick(vec![soundscape], "position0");
+        editor.position_pick_click(0, DVec3::new(-100.3, 40.2, 512.0), DVec3::NEG_Z);
+        assert_eq!(origin_of(&editor, "position0"), Some(DVec3::new(-100.0, 40.0, 0.0)));
+        assert!(editor.active_position_pick().is_none());
+
+        editor.start_position_pick(vec![soundscape], "position0");
+        editor.position_pick_click(0, DVec3::new(-100.3, 40.2, 512.0), DVec3::NEG_Z);
+        assert_eq!(origin_of(&editor, "position0"), Some(DVec3::new(-100.0, 40.0, 0.0)));
+
+        editor.start_position_pick(vec![soundscape], "position1");
+        editor.position_pick_click(0, DVec3::new(64.0, 0.0, 512.0), DVec3::NEG_Z);
+        assert_eq!(origin_of(&editor, "position1"), Some(DVec3::new(64.0, 0.0, 40.0)));
+
+        editor.start_position_pick(vec![soundscape], "position2");
+        editor.position_pick_click(0, DVec3::new(64.0, 0.0, 512.0), DVec3::Z);
+        assert_eq!(origin_of(&editor, "position2"), None);
+        assert!(editor.active_position_pick().is_some());
     }
 
     #[test]
