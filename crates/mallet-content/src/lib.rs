@@ -8,6 +8,7 @@
 mod error;
 pub mod fgd;
 pub mod filesystem;
+mod four_way;
 pub mod material;
 pub mod model;
 mod motion;
@@ -23,6 +24,7 @@ mod vtx_layout;
 pub use error::ContentError;
 pub use fgd::{default_fgd, fgd_folders, Choice, ClassKind, EntityClass, GameData, Port, Property};
 pub use filesystem::{mounted_games, GameFile, GameFs, Source, SourceKind};
+pub use four_way::FourWayMix;
 pub use material::{
     parallel_map, AlphaMode, Detail, DetailBlend, GlowFresnel, Gloss, GlossMaps, Material, MaterialDetails, MaterialInfo, MaterialLoader, Materials,
     Phong, Reflection, ReflectionMask, Rim, SpriteLook, SpriteOrientation, Surface, Texture, TextureTransform, Water,

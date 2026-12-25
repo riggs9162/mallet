@@ -6,6 +6,7 @@ use std::sync::Arc;
 use mallet_kv::{Block, Item, Pair};
 
 use crate::filesystem::GameFile;
+use crate::four_way::{FourWayKeys, FourWayMix};
 use crate::motion::Motion;
 use crate::vpk::normalize;
 use crate::vtf::{self, Image, Mips};
@@ -368,6 +369,10 @@ pub struct GlossMaps {
     pub bump: Option<Mips>,
     /// `$phongexponenttexture` for materials with `$phong`, `$envmapmask` for the others.
     pub mask: Option<Mips>,
+    /// Textures 2 to 4 of a material with a [`FourWayMix`], those that load.
+    pub layers: [Option<Mips>; 3],
+    /// `$bumpmap2` of such a material: the second texture's normals.
+    pub second_bump: Option<Mips>,
 }
 
 impl GlossMaps {
@@ -378,6 +383,8 @@ impl GlossMaps {
             + self.second.as_ref().map_or(0, Mips::bytes)
             + self.detail.as_ref().map_or(0, Mips::bytes)
             + self.glow_mask.as_ref().map_or(0, Mips::bytes)
+            + self.second_bump.as_ref().map_or(0, Mips::bytes)
+            + self.layers.iter().flatten().map(Mips::bytes).sum::<usize>()
             + self.frames.iter().map(Mips::bytes).sum::<usize>()
     }
 }
@@ -554,6 +561,11 @@ pub struct Material {
     /// paints, as the `Lightmapped_4WayBlend` and `MultiBlend` shaders do; other blended
     /// materials fade into their second texture by the displacement's alpha.
     pub four_way: bool,
+    /// How a `Lightmapped_4WayBlend` material mixes its four textures; `None` for the
+    /// others, `MultiBlend` among them, which reads other keys.
+    pub four_way_mix: Option<FourWayMix>,
+    /// Such a material has a normal map that shapes the light on it.
+    pub four_way_bump: bool,
     /// `$basetexturetransform`, which the game applies to the texture coordinates of
     /// `$basetexture` after working them out from a face's axes in its own pixels. Not
     /// applied when the editor shows a `%tooltexture` instead.
@@ -600,6 +612,8 @@ impl Material {
             sprite: SpriteLook::default(),
             water: None,
             four_way: false,
+            four_way_mix: None,
+            four_way_bump: false,
             base_transform: TextureTransform::IDENTITY,
             gloss: None,
             model_tint: [1.0; 3],
@@ -638,6 +652,8 @@ struct Properties {
     /// Set with `texture`: whether it is the `%tooltexture` rather than `$basetexture`.
     /// A `%tooltexture` that names the base texture itself does not count.
     tool_texture: Option<bool>,
+    /// `$basetexture`, whether or not a `%tooltexture` stands in for it.
+    base_texture: Option<String>,
     /// `$basetexturetransform`.
     base_transform: Option<TextureTransform>,
     /// The second texture of a blended material (`$basetexture2`), which displacements
@@ -647,6 +663,7 @@ struct Properties {
     /// `$basetexture4`).
     third_texture: Option<String>,
     fourth_texture: Option<String>,
+    four_way: FourWayKeys,
     translucent: Option<bool>,
     additive: Option<bool>,
     alpha_test: Option<bool>,
@@ -1100,10 +1117,12 @@ impl Properties {
             tool_texture: (block.get("%tooltexture").is_some() || block.get("$basetexture").is_some())
                 .then(|| texture_key(block, "%tooltexture") != texture_key(block, "$basetexture"))
                 .map(|differs| differs && block.get("%tooltexture").is_some()),
+            base_texture: texture_key(block, "$basetexture"),
             base_transform: block.get("$basetexturetransform").and_then(TextureTransform::parse),
             second_texture: texture_key(block, "$basetexture2"),
             third_texture: texture_key(block, "$basetexture3"),
             fourth_texture: texture_key(block, "$basetexture4"),
+            four_way: FourWayKeys::read(block),
             translucent: flag("$translucent"),
             additive: flag("$additive"),
             alpha_test: flag("$alphatest"),
@@ -1184,10 +1203,12 @@ impl Properties {
                 self.tool_texture
             },
             texture: other.texture.or(self.texture),
+            base_texture: other.base_texture.or(self.base_texture),
             base_transform: other.base_transform.or(self.base_transform),
             second_texture: other.second_texture.or(self.second_texture),
             third_texture: other.third_texture.or(self.third_texture),
             fourth_texture: other.fourth_texture.or(self.fourth_texture),
+            four_way: self.four_way.overridden_by(other.four_way),
             translucent: other.translucent.or(self.translucent),
             additive: other.additive.or(self.additive),
             alpha_test: other.alpha_test.or(self.alpha_test),
@@ -1228,6 +1249,26 @@ impl Properties {
             frame_rate: other.frame_rate.or(self.frame_rate),
             texture2: other.texture2.or(self.texture2),
         }
+    }
+
+    /// How the material mixes four textures, when `Lightmapped_4WayBlend` draws it.
+    fn four_way_mix(&self) -> Option<FourWayMix> {
+        (self.shader.as_deref() == Some("lightmapped_4wayblend")).then(|| self.four_way.mix())
+    }
+
+    /// The texture the views draw the material with. A `%tooltexture` stands in for the
+    /// base texture, but not in a four-texture mix, which reads the base texture's
+    /// brightness.
+    fn drawn_texture(&self) -> Option<&String> {
+        match (&self.base_texture, self.four_way_mix()) {
+            (Some(base), Some(_)) => Some(base),
+            _ => self.texture.as_ref(),
+        }
+    }
+
+    /// Whether the views draw a `%tooltexture` in place of the base texture.
+    fn shows_tool_texture(&self) -> bool {
+        self.tool_texture == Some(true) && self.four_way_mix().is_none()
     }
 
     /// The colour models multiply the texture by, as [`Material::model_tint`] says. A
@@ -1278,9 +1319,14 @@ impl Properties {
         let shader = self.shader.as_deref()?;
         let draws = matches!(
             shader,
-            "vertexlitgeneric" | "lightmappedgeneric" | "worldvertextransition" | "unlitgeneric" | "worldtwotextureblend"
+            "vertexlitgeneric"
+                | "lightmappedgeneric"
+                | "lightmapped_4wayblend"
+                | "worldvertextransition"
+                | "unlitgeneric"
+                | "worldtwotextureblend"
         );
-        if !draws || self.tool_texture == Some(true) {
+        if !draws || self.shows_tool_texture() {
             return None;
         }
         self.detail.as_ref()?;
@@ -1366,7 +1412,7 @@ impl Properties {
             .shader
             .as_deref()
             .is_some_and(|shader| matches!(shader, "unlitgeneric" | "unlittwotexture" | "sky" | "sprite" | "refract"));
-        let shows_tool_texture = self.tool_texture == Some(true);
+        let shows_tool_texture = self.shows_tool_texture();
         let two_textures =
             !shows_tool_texture && self.shader.as_deref() == Some("unlittwotexture") && self.texture2.is_some();
         let motion = self.motion.clone().filter(|_| !shows_tool_texture);
@@ -1399,6 +1445,8 @@ impl Properties {
                 .shader
                 .as_deref()
                 .is_some_and(|shader| matches!(shader, "lightmapped_4wayblend" | "multiblend")),
+            four_way_mix: self.four_way_mix(),
+            four_way_bump: self.four_way_mix().is_some() && self.gloss.bumped() && self.four_way.bumps_light(),
             base_transform: if shows_tool_texture || motion.as_ref().is_some_and(|motion| motion.moves_base()) {
                 TextureTransform::IDENTITY
             } else {
@@ -1712,8 +1760,7 @@ impl MaterialLoader {
             return Material::missing();
         };
         let image = properties
-            .texture
-            .as_ref()
+            .drawn_texture()
             .and_then(|name| self.texture_file(name))
             .and_then(|file| vtf::load(|start, length| file.read(start, length), max_side).ok())
             .map(|mut image| {
@@ -1751,8 +1798,7 @@ impl MaterialLoader {
             return Material::missing();
         };
         let size = properties
-            .texture
-            .as_ref()
+            .drawn_texture()
             .and_then(|name| self.texture_file(name))
             .and_then(|file| vtf::size(|start, length| file.read(start, length)).ok());
         Material {
@@ -1775,15 +1821,14 @@ impl MaterialLoader {
             Some(refract_picture(properties.refract_tint.unwrap_or([1.0; 3])))
         } else {
             properties
-                .texture
-                .as_ref()
+                .drawn_texture()
                 .and_then(|name| self.texture_file(name))
                 .and_then(|file| {
                     vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
                 })
         };
         let reflectivity = properties.reflectivity.or_else(|| {
-            let file = self.texture_file(properties.texture.as_ref()?)?;
+            let file = self.texture_file(properties.drawn_texture()?)?;
             vtf::reflectivity(|start, length| file.read(start, length)).ok()
         });
         let material = Material {
@@ -1795,9 +1840,9 @@ impl MaterialLoader {
     }
 
     /// The textures a material's [`Gloss`] reads besides its base texture, as
-    /// [`MaterialLoader::load_mips`] loads that one, and its animation's later frames.
-    /// Empty for materials that neither shine, play an animation nor have a second
-    /// texture.
+    /// [`MaterialLoader::load_mips`] loads that one, its animation's later frames, and the
+    /// textures and normal maps a [`FourWayMix`] reads. Empty for materials that have none
+    /// of these.
     pub fn load_gloss_maps(&self, material: &str, blocks: bool) -> GlossMaps {
         let Some(properties) = self.properties(&material_key(material), 0) else {
             return GlossMaps::default();
@@ -1808,6 +1853,8 @@ impl MaterialLoader {
         };
         let shines = properties.gloss().is_some();
         let material = properties.material();
+        let mixes = material.four_way_mix.is_some();
+        let bumps = material.four_way_bump;
         let detail = material.detail.and_then(|detail| {
             let file = self.texture_file(properties.detail.as_ref()?)?;
             let read = |start, length| file.read(start, length);
@@ -1818,8 +1865,15 @@ impl MaterialLoader {
             glow_mask: load(properties.self_illum_mask.as_ref().filter(|_| material.self_illum_mask)),
             frames: self.animation_frames(&properties, blocks),
             second: load(properties.texture2.as_ref().filter(|_| properties.material().two_textures)),
-            bump: load(properties.gloss.bump_map.as_ref().filter(|_| shines)),
+            bump: load(properties.gloss.bump_map.as_ref().filter(|_| shines || bumps)),
             mask: load(properties.gloss.mask_texture().filter(|_| shines)),
+            layers: [
+                &properties.second_texture,
+                &properties.third_texture,
+                &properties.fourth_texture,
+            ]
+            .map(|name| load(name.as_ref().filter(|_| mixes))),
+            second_bump: load(properties.four_way.second_bump_map.as_ref().filter(|_| bumps)),
         }
     }
 
@@ -1829,7 +1883,7 @@ impl MaterialLoader {
         if properties.material().frame_rate <= 0.0 {
             return Vec::new();
         }
-        let Some(file) = properties.texture.as_ref().and_then(|name| self.texture_file(name)) else {
+        let Some(file) = properties.drawn_texture().and_then(|name| self.texture_file(name)) else {
             return Vec::new();
         };
         (1..MAX_ANIMATION_FRAMES)
@@ -1894,10 +1948,12 @@ impl MaterialLoader {
         if let Some(properties) = self.properties(&key, 0) {
             let textures = [
                 &properties.texture,
+                &properties.base_texture,
                 &properties.second_texture,
                 &properties.third_texture,
                 &properties.fourth_texture,
                 &properties.normal_map,
+                &properties.four_way.second_bump_map,
             ];
             files.extend(textures.into_iter().flatten().map(|name| format!("materials/{name}.vtf")));
             if let Some(name) = &properties.rectangle_map {
@@ -1937,7 +1993,7 @@ impl MaterialLoader {
 
     /// A material's texture as the viewports show it, decoded.
     fn image(&self, properties: &Properties) -> Option<Image> {
-        let file = self.texture_file(properties.texture.as_ref()?)?;
+        let file = self.texture_file(properties.drawn_texture()?)?;
         let mut image = vtf::load(|start, length| file.read(start, length), MAX_TEXTURE_SIDE).ok()?;
         if properties.multiplies() {
             multiply_to_blend(&mut image.rgba);
@@ -2131,8 +2187,9 @@ impl MaterialLoader {
         let key = material_key(material);
         let properties = self.properties(&key, 0)?;
         let file = properties.texture.as_ref().and_then(|name| self.texture_file(name));
-        let size = file
-            .as_ref()
+        let size = properties
+            .drawn_texture()
+            .and_then(|name| self.texture_file(name))
             .and_then(|file| vtf::size(|start, length| file.read(start, length)).ok());
         let details = MaterialDetails {
             shader: properties.shader.clone(),
@@ -2323,7 +2380,7 @@ const GPU_LEVEL: i32 = 3;
 
 /// A texture named by a material key, without `materials/` or `.vtf`, or `None` when the
 /// key is missing or empty.
-fn texture_key(block: &Block, key: &str) -> Option<String> {
+pub(crate) fn texture_key(block: &Block, key: &str) -> Option<String> {
     block
         .get(key)
         .map(|name| normalize(name).trim_end_matches(".vtf").to_owned())
@@ -2481,6 +2538,29 @@ mod tests {
         assert_eq!(four.fourth_texture.as_deref(), Some("d"));
         assert!(four.material().four_way);
         assert!(!patched.material().four_way);
+        assert!(four.material().four_way_mix.is_some());
+        let multi = properties_of("MultiBlend { \"$basetexture\" \"a\" \"$basetexture2\" \"b\" }").material();
+        assert!(multi.four_way && multi.four_way_mix.is_none());
+    }
+
+    #[test]
+    fn four_texture_mixes_draw_their_base_texture_and_not_the_tool_texture() {
+        let text = |shader: &str| {
+            format!(
+                "{shader} {{ \"$basetexture\" \"road\" \"%tooltexture\" \"road_tool\" \"$detail\" \"noise\" \"$bumpmap\" \"road_normal\" }}"
+            )
+        };
+        let four = properties_of(&text("Lightmapped_4WayBlend"));
+        assert_eq!(four.drawn_texture().map(String::as_str), Some("road"));
+        assert_eq!(four.texture.as_deref(), Some("road_tool"), "thumbnails keep the tool texture");
+        assert!(four.material().detail.is_some());
+        assert!(four.material().four_way_bump);
+        let two = properties_of(&text("WorldVertexTransition"));
+        assert_eq!(two.drawn_texture().map(String::as_str), Some("road_tool"));
+        assert!(two.material().detail.is_none() && !two.material().four_way_bump);
+        let patched = four.overridden_by(properties_of("replace { \"$basetexture\" \"path\" \"$ssbump\" \"1\" }"));
+        assert_eq!(patched.drawn_texture().map(String::as_str), Some("path"));
+        assert!(!patched.material().four_way_bump);
     }
 
     #[test]
