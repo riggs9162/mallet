@@ -669,4 +669,38 @@ mod nudge_tests {
         assert!(editor.vertex.invalid.is_empty());
         assert!(editor.message.contains("displacement"), "{}", editor.message);
     }
+
+    fn side_ids(editor: &Editor) -> Vec<u32> {
+        let vmf = &editor.document.as_ref().unwrap().vmf;
+        vmf.all_entities()
+            .flat_map(|entity| entity.solids())
+            .flat_map(|solid| solid.sides())
+            .map(|side| side.id)
+            .collect()
+    }
+
+    #[test]
+    fn a_drag_gives_new_faces_ids_that_a_brush_added_meanwhile_did_not_take() {
+        let mut editor = editor_with_top_selected();
+        editor.vertex_select_where(|point| point.z > 0.0 && point.x > 0.0, false);
+        assert_eq!(editor.vertex.selected.len(), 2);
+        editor.begin_vertex_drag();
+        editor.drag_vertices(DVec3::new(0.0, 0.0, 16.0));
+        assert_eq!(side_ids(&editor).len(), 6, "a raised edge leaves every face flat");
+
+        editor
+            .create_block(DVec3::splat(256.0), DVec3::splat(320.0))
+            .unwrap();
+        for (offset, step) in [(DVec3::new(0.0, 16.0, 16.0), "first"), (DVec3::new(0.0, 32.0, 16.0), "second")] {
+            editor.drag_vertices(offset);
+            assert_eq!(editor.message, format!("Moved vertices by {}", format_vec3(offset)));
+            let mut ids = side_ids(&editor);
+            assert!(ids.len() > 12, "the {step} slide bends the faces at the ends of the edge");
+            let count = ids.len();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), count, "two faces share an id after the {step} slide");
+        }
+        editor.end_vertex_drag();
+    }
 }
