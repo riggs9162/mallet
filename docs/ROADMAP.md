@@ -285,6 +285,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 
 - [x] Hammer's normal Run Map dialog (F9), with Expert... for the compile window and remembering which was used. Hammer
 - [x] Leak finding: Load and Unload Pointfile, Go to Leak, a walk along the line, Check for Leaks (VBSP alone), the entity that leaks and the hole it gets out through, with what in the hole does not seal. Hammer, extended
+- [x] A compile queue: one compile runs at a time, and the maps queued behind it start by themselves, with a Queue tab to reorder and take out the waiting compiles and to show the ones that ended. Mallet
 - [ ] Find every leak at once without compiling, by flood-filling the map from its entities. Mallet
 - [x] Show VBSP's portal file (`.prt`) to check how VVIS sees the map, with where the most portals crowd. Hammer
 - [x] Bounced light in the lighting preview, worked out as VRAD's radiosity does it, with ambient cubes for props. Mallet
@@ -317,7 +318,7 @@ left. See the [README](../README.md) for how each one works.
 - Prop models in 3D and 2D, placed by `origin`, `angles` and `modelscale`.
 - Hammer++'s 3D Lighting Preview, with per-luxel lighting, shadows, the 2D and 3D skybox, fog, glows, light helpers and the highlights and reflections of `$phong` and `$envmap` materials.
 - A sound preview at the 3D camera: soundscapes chosen and played by the game's rules, and the ambient generics that play from the start, including those that instances place.
-- CompilePal-style compile window with presets, a separate thread, a Problems tab, SourceCubemap and leak lines (Load and Unload Pointfile).
+- CompilePal-style compile window with presets, a separate thread, a Problems tab, a queue that runs compiles one at a time, SourceCubemap and leak lines (Load and Unload Pointfile).
 - A Pack content compile step that finds the custom materials, models, sounds, particles and scripts a map uses and puts them into the BSP with BSPZip, as CompilePal's PACK step does.
 - Editable key bindings, Mallet Options for every setting (grouped pages of explained settings with switches, per-page reset and a search across every page), and a local automation interface (MCP).
 - Update checks against GitHub releases when Mallet starts and every five minutes while it is open, and an Update Mallet window that installs a newer version in place.

@@ -436,7 +436,7 @@ These follow Hammer++'s default keybindings.
 | Shift+K / Ctrl+Shift+K | Cordon tool: draw, move and resize the picked cordon in the 2D views / switch all the cordons on or off. These two keys are Mallet's own. See [Cordon](#cordon) |
 | Shift+G | Magnify tool: left-click a 2D view to zoom in and right-click to zoom out, around the cursor |
 | Alt+Enter or double-click | Object Properties for the selection: keyvalues, outputs, inputs and flags from the game's FGD. The Flags tab lists every flag a class has, with its bit number as in Hammer, those it inherits included, such as all of `trigger_teleport`'s. The Model tab, for an entity with its own model, picks the skin, the sequence it is posed in and the frame, as Hammer's does: the 3D view shows the pose, a ragdoll falls from it and a dynamic prop starts playing from it. It writes `skin`, `sequence` and `cycle`, and `DefaultAnim` for classes that have it; a static prop has only skins. Angles get Hammer's compass with Up and Down, models a Browse... button, and colours a colour picker; fields apply when you leave them, and Apply applies what is still being typed. Text you paste goes in as one line: line breaks become spaces, or go at either end, spaces at the end go, and quotation marks become apostrophes, as a map file cannot hold them. A `\n` typed as two characters, as in an `editor_text` message, stays. Turn SmartEdit off to see every key as plain text. Fields that name something suggest it as you type: classes, the map's targetnames, the class's keys, a key's choices, and output and input names with their help. The Outputs and Inputs tabs are described under [Map logic](#map-logic). Up and Down pick a suggestion, Enter, Tab or a click takes it, and without one picked the field keeps what you typed. Choosing a class with world brushes selected ties just those brushes to a new entity of that class, as Ctrl+T does; the world itself always stays `worldspawn` |
-| F9 / Shift+F9 | Run Map: Hammer's normal compile dialog, or the compile window after Expert... / compile again with the preset used last |
+| F9 / Shift+F9 | Run Map: Hammer's normal compile dialog, or the compile window after Expert... / compile again with the preset used last. While a compile runs, the new one waits in the [compile queue](#compile-queue) |
 | Ctrl+F9 | Check for Leaks: run VBSP alone and show the leak line if the map leaks |
 | Ctrl+Shift+L | Go to Leak: point the camera at the hole the leak line gets out through |
 | Alt+Page Down / Alt+Page Up | Walk the leak line one point out towards the void / back towards the entity |
@@ -1245,10 +1245,39 @@ Every option the game's own compile tools and the Hammer++ builds (`vbspplusplus
 Mallet sees which build a step runs and hides the options that build does not
 understand; tick "Show Hammer++ options" (or "Show game tools options") to see them all.
 
-While it runs, the window shows each step's progress and time and the live output.
-Errors and warnings are collected on the Problems tab, with buttons that select the brush
-or show the place a message names. Logs are kept in `%APPDATA%\Mallet\logs`, and
-Shift+F9 compiles again with the last preset.
+While it runs, the window shows each step's progress and time and the live output. A line
+in the compile window names the map being compiled, its preset, progress and time, with a
+Cancel button. That line stays on the compiling map whichever tab is in front. "This tab"
+above it names the map the Compile button takes, and the status bar and the toolbar tooltip
+name the compiling map too. Errors and warnings are collected on
+the Problems tab, with buttons that select the brush or show the place a message names;
+those buttons bring the compiled map's tab to the front first. Logs are kept in
+`%APPDATA%\Mallet\logs`, and Shift+F9 compiles again with the last preset.
+
+### Compile queue
+
+Only one compile runs at a time. A compile started while another is running waits in a
+queue and starts by itself when the ones before it end. The Compile button, OK in the Run
+Map dialog, Shift+F9, the toolbar button and the MCP `compile_map` tool all queue the map
+the same way. While a compile runs, the Compile button reads "Add to Queue". A failed or
+cancelled compile does not stop the rest of the queue, and Cancel stops only the running
+compile.
+
+The compile window has a Queue tab. It lists the running compile, the waiting ones and
+the ones that ended. A waiting compile can be moved up or down or taken out, and Clear
+Queue takes out every waiting compile. The ended ones are listed latest first, up to 20
+besides the current one, with their outcome, errors and warnings. Show on a row brings
+that compile's output and problems back. When one fails while others wait, its Problems
+are shown, with a "Now compiling" button that returns to the running one.
+
+What gets compiled depends on the map. A `.mallet` map, or a map with a cordon switched
+on, is compiled as it was when it was queued. A VMF is saved when it is queued, if "Save
+the map first" is on, and the compilers read its file when its turn comes, so a later save
+is included. The map's tab can be closed while it waits. Queueing the same map with the
+same preset again while it waits updates the waiting compile instead of adding a second
+one. Map > Check for Leaks goes ahead of the waiting compiles. A preset's Run game step
+starts the game when that compile ends, so leave it off for all but the last compile in a
+queue. The queue lasts until Mallet closes.
 
 ### Finding leaks
 
@@ -1267,8 +1296,9 @@ entity inside the map. Mallet reads it after the compile and shows where the map
   panel says it most likely stands outside the map.
 - Alt+Page Down and Alt+Page Up (or the arrows in the panel) walk the camera along the
   line one point at a time.
-- Map > Check for Leaks (Ctrl+F9) runs VBSP alone, which takes seconds, and loads the
-  new line. It compiles a copy of the map as it is now, unsaved changes included, beside
+- Map > Check for Leaks (Ctrl+F9) goes ahead of any compiles waiting in the
+  [queue](#compile-queue), runs VBSP alone, which takes seconds, and loads the new line.
+  It compiles a copy of the map as it is now, unsaved changes included, beside
   the VMF the compilers read, then deletes the copy, so your own BSP is left alone. A map
   that does not leak gets "sealed" in the status bar.
 - Map > Load Pointfile... and Unload Pointfile do what Hammer's do, and a map opened

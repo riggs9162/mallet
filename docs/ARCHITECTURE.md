@@ -66,8 +66,11 @@ it in 140 ms against 554 ms, and the file is 2.8 MB. `MALLET_BIG_VMF=<map> cargo
 --release -p mallet-format big -- --nocapture` measures it on any map.
 
 The compilers read VMF only. For a `.mallet` map, `Editor::compile_context` points the
-compile at `mallet_compile/<name>.vmf` beside the map (or the folder Mallet Options names), and `start_compile` writes that copy
-of the map as it is, saved or not, before the first step.
+compile at `mallet_compile/<name>.vmf` beside the map (or the folder Mallet Options names).
+`start_compile` takes that copy's bytes while the map is in front, so the copy is the map as
+it is, saved or not, and keeps them in memory until the compile's turn. The runner thread
+writes the copy just before the first step, since a running compile of the same map may
+still read the old file.
 
 `shell.rs` sets up the Windows file types from Mallet Options > Files, for the current
 user only (`HKEY_CURRENT_USER\Software\Classes`, no administrator rights): `.mallet` points
@@ -1489,9 +1492,9 @@ point entities whose origin is outside them all. It adds the brushes of `sealing
 six slabs around each box from `wall_boxes` less the parts inside another box, so boxes that
 overlap or touch stay open to each other, with fresh ids. The cordons are switched off in the
 copy, so a compiler that knows cordons does not apply them twice. It borrows the map when no
-cordon is in effect. Only compiles use it: `Document::export_for_compile` writes it, and
+cordon is in effect. Only compiles use it: `Document::compile_copy` encodes it, and
 `Editor::compile_vmf_path` sends a map with a cordon in effect to the compile folder even when
-it is a VMF, since the map's own file must keep the whole map. `start_leak_check` writes its
+it is a VMF, since the map's own file must keep the whole map. `start_leak_check` makes its
 copy the same way.
 
 VBSP opens a `func_instance` map relative to the VMF it compiles and takes no full
@@ -1564,10 +1567,20 @@ or warnings become `Problem`s with the brush id or position they name. After VBS
 `.lin` pointfile (or "leaked" in the output) marks a leak: the compile stops and the
 editor reads the line into a `leak::Leak`. Cancelling kills the running program and
 skips the rest. Map > Check for Leaks exports the open map, saved or not, to
-`<map>_leakcheck.vmf` beside the VMF the compilers read (so instances resolve the same)
-and runs a one-step preset of VBSP alone on it, using the last preset's VBSP step when it
-has one; Compile Again does not remember it. When it ends, the copy's pointfile is moved
+`<map>_leakcheck.vmf` beside the VMF the compilers read (so instances resolve the same),
+hands that copy over the same way a compile does, and goes ahead of the waiting compiles.
+It runs a one-step preset of VBSP alone on the copy, using the last preset's VBSP step when
+it has one; Compile Again does not remember it. When it ends, the copy's pointfile is moved
 to `<map>.lin` and the copy's VMF, BSP, portal file and log are deleted.
+
+`compile::CompileQueue` (compile/queue.rs, held as `Editor::compiles`) keeps the current
+`CompileJob`, the waiting `CompileRequest`s and the ended jobs, each with an id.
+`Editor::start_compile` works out everything while the map is in front (`plan`, the notes,
+the environment, and the VMF copy's bytes, which stay in memory) and queues the request.
+`Editor::poll_compile` deals with an ended compile once and then starts the next, so the
+queue moves on with the window closed and without the map's tab needing to be open.
+`JobState::file` is the map's own file; it is compared with the open map to decide where
+leak lines and problem buttons act.
 
 Map > Load Portal File reads VBSP's `<map>.prt` with `portals::PortalFile` (a `PRT1`
 line, the visleaf and portal counts, then one portal a line: its point count, the two
@@ -2398,8 +2411,9 @@ Tools:
 | `show_properties` | Open or close Object Properties on a tab: keyvalues, outputs, inputs, flags, model or visgroups |
 | `get_settings`, `set_settings` | Read and change Mallet Options, with the programs found for each tool. `interface.viewports`, `interface.docks` and `interface.panels` arrange the window |
 | `list_compile_presets`, `set_compile_preset`, `delete_compile_preset` | Compile presets, with each step's command for the open map |
-| `compile_map` | Save and compile, returning at once or waiting up to `wait_seconds`; like `save_map` it replaces a newer file only with `overwrite` |
-| `compile_status`, `cancel_compile` | Steps, progress, problems, leak and output of the compile |
+| `compile_map` | Save and compile, returning at once or waiting up to `wait_seconds`. Returns an `id`; while another compile runs, the map is queued (`state` "waiting" with its `place`) instead of failing, and `wait_seconds` waits for that compile. Like `save_map` it replaces a newer file only with `overwrite` |
+| `compile_status` | Steps, progress, problems, leak and output of a compile: the one with `id`, or else the running or latest one. Also lists `queue` and `finished` |
+| `cancel_compile` | Stops the running compile; with `id`, takes that compile out of the queue or stops it; with `all` true, stops the running compile and empties the queue |
 | `show_compile`, `show_options`, `show_about` | Open the compile window or Mallet Options on a tab (Options can also open on a search of every setting), or Help > About |
 | `list_recent_maps` | The maps opened or saved lately, latest first |
 | `load_pointfile`, `clear_pointfile` | Show or hide a leak line; loading reports the entity that leaks, the hole, the brushes around it and what in the hole does not seal |
