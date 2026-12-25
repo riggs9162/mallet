@@ -2437,9 +2437,10 @@ impl Scene {
         self.first_surface(origin, direction, false, |_| true)
     }
 
-    /// The overlay or decal whose node a ray enters first among those `wanted` lets
-    /// count, by entity id, and how far along the ray that is. The node is the entity's
-    /// own box, as against the picture it puts on brush faces.
+    /// The overlay or decal of the map whose node a ray enters first among those `wanted`
+    /// lets count, by entity id, and how far along the ray that is. The node is the
+    /// entity's own box, as against the picture it puts on brush faces. What instances
+    /// place is passed over, as it is picked as its instance.
     pub fn picture_node_hit(
         &self,
         origin: DVec3,
@@ -2449,7 +2450,7 @@ impl Scene {
         let pictured = self.pictured();
         self.meshes
             .iter()
-            .filter(|mesh| !mesh.decal)
+            .filter(|mesh| !mesh.decal && !mesh.instanced)
             .filter_map(|mesh| {
                 let owner = mesh.owner.filter(|owner| pictured.contains(owner))?;
                 let Owner::Entity(id) = owner else {

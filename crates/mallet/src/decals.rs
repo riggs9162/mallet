@@ -74,6 +74,26 @@ pub enum OverlayAim {
     Nothing,
 }
 
+/// What the Decal tool points at along a ray.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DecalAim {
+    /// The node of a decal, by entity id, which a click selects.
+    Node(u32),
+    /// A point on a brush face, where a click places a decal.
+    Face(DVec3),
+    /// Neither.
+    Nothing,
+}
+
+/// What a click of the Decal tool does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecalClick {
+    /// Places a new decal, or selects the decal whose node is clicked.
+    Place,
+    /// Selects the decal whose picture is clicked.
+    Select,
+}
+
 /// What a click of the Overlay tool does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverlayClick {
@@ -288,17 +308,38 @@ impl Editor {
     /// enters one before it meets a brush, and otherwise the brush face it meets first.
     pub fn overlay_aim(&self, origin: DVec3, direction: DVec3) -> OverlayAim {
         let spot = self.overlay_spot(origin, direction);
-        let length = direction.length_squared();
-        let reach = spot.map_or(f64::INFINITY, |spot| (spot.point - origin).dot(direction) / length);
-        let is_overlay = |id: u32| {
-            self.entity(id)
-                .is_some_and(|entity| entity.classname().eq_ignore_ascii_case(OVERLAY_CLASS))
-        };
-        match (self.scene.picture_node_hit(origin, direction, is_overlay), spot) {
-            (Some((id, distance)), _) if distance <= reach => OverlayAim::Node(id),
-            (_, Some(spot)) => OverlayAim::Face(spot),
-            _ => OverlayAim::Nothing,
+        let node = self.node_before(origin, direction, OVERLAY_CLASS, spot.map(|spot| spot.point));
+        match (node, spot) {
+            (Some(id), _) => OverlayAim::Node(id),
+            (None, Some(spot)) => OverlayAim::Face(spot),
+            (None, None) => OverlayAim::Nothing,
         }
+    }
+
+    /// What the Decal tool points at along a ray: the node of a decal when the ray enters
+    /// one before it meets a brush, and otherwise where it meets a brush face.
+    pub fn decal_aim(&self, origin: DVec3, direction: DVec3) -> DecalAim {
+        let spot = self.decal_spot(origin, direction);
+        match (self.node_before(origin, direction, DECAL_CLASS, spot), spot) {
+            (Some(id), _) => DecalAim::Node(id),
+            (None, Some(point)) => DecalAim::Face(point),
+            (None, None) => DecalAim::Nothing,
+        }
+    }
+
+    /// The overlay or decal of class `classname` whose node a ray enters first, by entity
+    /// id, unless the ray passes `wall` before it: the point where it meets a brush.
+    fn node_before(&self, origin: DVec3, direction: DVec3, classname: &str, wall: Option<DVec3>) -> Option<u32> {
+        let length = direction.length_squared();
+        let reach = wall.map_or(f64::INFINITY, |point| (point - origin).dot(direction) / length);
+        let of_class = |id: u32| {
+            self.entity(id)
+                .is_some_and(|entity| entity.classname().eq_ignore_ascii_case(classname))
+        };
+        self.scene
+            .picture_node_hit(origin, direction, of_class)
+            .filter(|(_, distance)| *distance <= reach)
+            .map(|(id, _)| id)
     }
 
     /// The edges that show which brush faces the selected overlay lists: each face's
@@ -372,16 +413,29 @@ impl Editor {
         }
     }
 
-    /// A click of the Decal tool along a ray: selects a decal under it, or else places a
-    /// new one with the current material where the ray meets a brush face, the map's own
-    /// or one an instance places.
-    pub fn decal_tool_click(&mut self, origin: DVec3, direction: DVec3) {
-        if self.select_class_under(origin, direction, DECAL_CLASS) {
-            return;
-        }
-        let Some(point) = self.decal_spot(origin, direction) else {
-            self.message = "Click on a brush face to place a decal".to_owned();
-            return;
+    /// A click of the Decal tool along a ray. A plain click on a decal's node selects that
+    /// decal; anywhere else on a brush face, the map's own or one an instance places, it
+    /// places a new decal with the current material, also on top of the decals already
+    /// there. [`DecalClick::Select`] selects the decal whose picture is under the ray.
+    pub fn decal_tool_click(&mut self, origin: DVec3, direction: DVec3, click: DecalClick) {
+        let point = match click {
+            DecalClick::Select => {
+                if !self.select_class_under(origin, direction, DECAL_CLASS) {
+                    self.message = "No decal is under the cursor".to_owned();
+                }
+                return;
+            }
+            DecalClick::Place => match self.decal_aim(origin, direction) {
+                DecalAim::Node(node) => {
+                    self.select([Owner::Entity(node)], SelectMode::Replace);
+                    return;
+                }
+                DecalAim::Face(point) => point,
+                DecalAim::Nothing => {
+                    self.message = "Click on a brush face to place a decal".to_owned();
+                    return;
+                }
+            },
         };
         let material = self.material.clone();
         if let Err(error) = self.create_decal(point, &material) {
