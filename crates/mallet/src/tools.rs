@@ -898,9 +898,13 @@ fn editor_definitions() -> Value {
              window's viewports: a part is a slot number from 0 to 3, or a list of columns or rows, the share \
              the first part takes, and the two parts. Slots left out are closed. \
              {\"interface\": {\"docks\": {\"left\": [{\"tabs\": [\"selection\", \"texture\"]}]}}} arranges the parts of \
-             the object panel (selection, texture, transform, new_objects, visgroups): each dock, left and \
-             right, is a list of groups from top to bottom, the tabs of a group share its place, floating \
-             lists the groups in windows of their own and hidden the parts not shown; pass all four lists together. \
+             the object panel (selection, texture, transform, new_objects, visgroups) and the tool dialogs \
+             (properties, face_edit, entity_report, problems, logic, cordons, leak, edit_visgroups, propper, \
+             compile, textures, models, sounds, soundscapes, skies, instances): each dock, left, right and \
+             bottom, is a list of groups, the tabs of a group share its place, floating lists the groups in \
+             windows of their own and hidden the parts of the object panel not shown; pass all five lists \
+             together. A dialog in no list has its own window, and compile and the browsers only go in bottom \
+             or floating. A docked dialog shows while it is open. \
              {\"interface\": {\"panels\": {\"toolbar\": \"bottom\", \"tool_palette_floating\": true}}} moves the bars.",
             json!({ "settings": { "type": "object" } }),
             &["settings"],
