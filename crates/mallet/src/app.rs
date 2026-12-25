@@ -3838,7 +3838,12 @@ fn run(action: Action, editor: &mut Editor) {
         }
         Action::PreviousCamera | Action::NextCamera => {}
         Action::DeleteSelection if editor.tool == Tool::Camera => report(editor.delete_camera(), editor),
-        Action::BlockTool => editor.set_tool(Tool::Block),
+        Action::BlockTool => {
+            editor.set_tool(Tool::Block);
+            editor.message =
+                "Block tool: drag in a 2D view, or on a face or the ground in the 3D view, to draw a box; Enter creates it"
+                    .to_owned();
+        }
         Action::EntityTool => editor.set_tool(Tool::Entity),
         Action::TextureTool => editor.set_tool(Tool::Texture),
         Action::ApplyCurrentTexture => report(editor.apply_current_texture().map(drop), editor),
