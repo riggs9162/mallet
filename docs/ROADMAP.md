@@ -70,7 +70,9 @@ The tools a mapper reaches for every few minutes.
 - [x] Push and pull: Shift+drag a face of a selected brush in the 3D view to move it along its normal, snapped to the grid, with the faces of other selected brushes in the same plane moving along. Mallet
 - [ ] Torus primitive with its properties dialog. Hammer
 - [ ] Center Origins. Hammer
-- [ ] Move objects to the nearest floor or ceiling, optionally aligned to the surface normal. H++
+- [x] Drop to Floor (End): set each selected object down on what lies below it. H++
+- [ ] Move objects to the nearest ceiling, and align dropped objects to the surface normal. H++
+- [x] Entity tool ghost: the entity or prop a click would make follows the cursor over surfaces in the 3D view, set down by its box, and the click creates it there. Mallet
 
 ### Entities and groups
 

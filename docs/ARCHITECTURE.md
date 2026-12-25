@@ -373,6 +373,30 @@ so every tool that sets something down in the 3D view lands on the same things. 
 position pick passes over the `info_target` it is about to move, which would otherwise
 climb onto its own box when picked again in the same place.
 
+The Entity tool shows what a click would make before it is made. `editor/entity_ghost.rs`
+builds that entity once for both (`Editor::point_entity`, which `create_entity` uses too)
+and sets it down where the ray lands with the paste's own `paste_shift` and
+`resting_normal`: a point box at the origin keeps the origin on the grid along the surface
+while the entity's drawn box, from `EntityGhost::of`, rests on it. Instances, decals and
+overlays rest by their origin. The ghost (`Overlay::entity_ghost`) is that entity as
+`point_mesh` would draw it, and the click finishes loading the model and creates the entity
+at the ghost's origin. `app/entity_ghost.rs` sets the ghost each frame as the Overlay and
+Decal tools set their picture. It is worked out anew only when the aim, the camera, the map,
+the model cache, the grid or the tool's class and keys change, and it is held back after a
+click until the aim changes. The hover never waits for a model: `start_tool_model` starts
+the load on a background thread and the ghost shows the class's box until
+`take_loaded_models` brings the model. In the renderer the ghost's box and origin cross are
+outline edges. `load_ghost_model` uploads a model the map does not use yet and starts its
+textures, and `model_instances` adds one tinted row for it in the main pass, outside
+occlusion culling; the ghost is left out of the occlusion signature, so mouse moves do not
+invalidate it.
+
+`editor/drop.rs` is Drop to Floor. Each selected object, or the selected members of a group
+as one, sends rays down from just under the top of its box, at the middle and halfway to
+each corner, through `landing_in` against everything that is not selected. The highest
+landing is the floor and the bottom of the box goes there. The moves go into one
+`Edit::Batch`, built as `move_selection` builds its own.
+
 ## Map tabs
 
 Several maps can be open at once, one per tab. The active tab's map state (document and
