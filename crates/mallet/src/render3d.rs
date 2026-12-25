@@ -2178,7 +2178,7 @@ impl Renderer3D {
         }
         let glow_sprites = game_sprites.selected.as_ref();
         let glow_shapes = if textured {
-            self.glow_shapes(scene, overlay, helpers, icons.iter().chain(texts.iter()), glow_sprites)
+            self.glow_shapes(scene, overlay, helpers, &icons, &texts, glow_sprites)
         } else {
             None
         };
@@ -2345,7 +2345,7 @@ impl Renderer3D {
             self.draw_lines(&mut pass, outline.as_ref());
         }
         if let Some(shapes) = &glow_shapes {
-            self.draw_selection_glow(&mut encoder, slot, shapes, glow_sprites, look.selection_3d);
+            self.draw_selection_glow(&mut encoder, slot, shapes, glow_sprites, &look);
         }
         let asked = occlusion_frame.map(|frame| {
             let target = self.targets[slot].as_ref().expect("target was just created");

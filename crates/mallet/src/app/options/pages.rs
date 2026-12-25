@@ -1134,7 +1134,7 @@ pub(super) fn colors(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
             ui,
             form,
             "Selection in the 3D view",
-            "Outlines of selected brushes, and the glow around selected props, icons, sprites and text.",
+            "Outlines of selected brushes, displacements and boxed entities.",
             &mut colors.selection_3d,
         );
         swatch(ui, form, "Selected prop boxes in the 3D view", "", &mut colors.prop_box_3d);
@@ -1142,6 +1142,18 @@ pub(super) fn colors(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
         swatch(ui, form, "Block tool and marquee", "", &mut colors.tool);
         swatch(ui, form, "Faces picked for texturing", "", &mut colors.selected_faces);
         swatch(ui, form, "3D camera in the 2D views", "", &mut colors.camera);
+    });
+    form.card(ui, "Selection glow in the 3D view", |ui, form| {
+        swatch(ui, form, "Props", "The glow around selected props.", &mut colors.glow_props);
+        swatch(
+            ui,
+            form,
+            "Entity icons",
+            "The glow around a selected entity's icon and its name.",
+            &mut colors.glow_icons,
+        );
+        swatch(ui, form, "Sprites", "The glow around the bright part of a selected sprite.", &mut colors.glow_sprites);
+        swatch(ui, form, "Text", "The glow around the letters of selected text.", &mut colors.glow_text);
     });
 }
 

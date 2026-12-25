@@ -25,11 +25,18 @@ pub struct ViewStyle {
     pub selected_faces: Color32,
     /// The 3D view's camera drawn in the 2D views.
     pub camera: Color32,
-    /// Outlines of selected brushes and displacements, and the glow around selected props,
-    /// editor icons, sprites and text, in the 3D view.
+    /// Outlines of selected brushes, displacements and boxed entities in the 3D view.
     pub selection_3d: Color32,
     /// Boxes around selected props in the 3D view.
     pub prop_box_3d: Color32,
+    /// The glow around selected props in the 3D view.
+    pub glow_props: Color32,
+    /// The glow around selected editor icons in the 3D view.
+    pub glow_icons: Color32,
+    /// The glow around selected sprites in the 3D view.
+    pub glow_sprites: Color32,
+    /// The glow around selected text in the 3D view.
+    pub glow_text: Color32,
     /// The map border at ±16384 units, past which nothing compiles.
     pub map_border: Color32,
     /// Grid lines closer than this many pixels are thinned out by doubling their spacing.
@@ -63,6 +70,10 @@ impl ViewStyle {
         camera: Color32::from_rgb(255, 40, 40),
         selection_3d: Color32::from_rgb(255, 255, 0),
         prop_box_3d: Color32::from_rgb(64, 192, 255),
+        glow_props: Color32::from_rgb(255, 255, 0),
+        glow_icons: Color32::from_rgb(255, 140, 0),
+        glow_sprites: Color32::from_rgb(255, 90, 255),
+        glow_text: Color32::from_rgb(120, 255, 80),
         map_border: Color32::from_rgb(230, 90, 40),
         grid_min_pixels: 4,
         grid_highlight_every: 64,
@@ -101,6 +112,10 @@ impl ViewStyle {
             camera: color(colors.camera),
             selection_3d: color(colors.selection_3d),
             prop_box_3d: color(colors.prop_box_3d),
+            glow_props: color(colors.glow_props),
+            glow_icons: color(colors.glow_icons),
+            glow_sprites: color(colors.glow_sprites),
+            glow_text: color(colors.glow_text),
             map_border: color(colors.map_border),
             grid_min_pixels: min_pixels,
             grid_highlight_every: spacing(view.grid_highlight),

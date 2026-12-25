@@ -1,8 +1,9 @@
 //! Hammer++'s selection glow: selected props are not tinted but drawn with a glowing band
 //! just outside their silhouette, and selected editor icons, sprites and text get the same
-//! band around their tinted shape. Everything selected that glows is drawn into a
-//! one-channel mask the size of the viewport, then one full-screen pass paints the band
-//! around the mask's edge.
+//! band around their tinted shape, each kind in a colour of its own. Everything selected
+//! that glows is drawn into a one-channel mask the size of the viewport, as a value that
+//! names its kind, then one full-screen pass paints the band around the mask's edge in
+//! the colour of the nearest shape's kind.
 
 use eframe::egui::{self, Color32};
 use eframe::wgpu::{self, util::DeviceExt};
@@ -13,11 +14,58 @@ use super::{
     COLOR_FORMAT,
 };
 use crate::scene::{Overlay, Scene};
+use crate::style::ViewStyle;
 
 /// The format of the mask the selection is drawn into.
 const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// How many pixels the glow reaches beyond a silhouette.
 const GLOW_PIXELS: f32 = 3.0;
+
+/// The kinds of selected shape the glow tells apart by colour, in the order `glow.wgsl`
+/// keeps their colours.
+#[derive(Clone, Copy)]
+enum GlowKind {
+    Prop,
+    Icon,
+    Sprite,
+    Text,
+}
+
+impl GlowKind {
+    const ALL: [Self; 4] = [Self::Prop, Self::Icon, Self::Sprite, Self::Text];
+
+    /// What the mask holds where a shape of this kind covers the image: the kind's
+    /// number, from 1, as a share of how many kinds there are, which `glow.wgsl` turns
+    /// back into the kind. The mask pipelines write it as their blend constant.
+    fn mark(self) -> wgpu::Color {
+        wgpu::Color {
+            r: (self as u32 + 1) as f64 / Self::ALL.len() as f64,
+            ..wgpu::Color::TRANSPARENT
+        }
+    }
+
+    /// The colour the look gives this kind's glow.
+    fn color(self, look: &ViewStyle) -> Color32 {
+        match self {
+            Self::Prop => look.glow_props,
+            Self::Icon => look.glow_icons,
+            Self::Sprite => look.glow_sprites,
+            Self::Text => look.glow_text,
+        }
+    }
+}
+
+/// The glow's settings as `glow.wgsl` reads them: a colour for each kind, then how far
+/// the glow reaches.
+fn glow_settings(look: &ViewStyle) -> [f32; 20] {
+    let mut settings = [0.0; 20];
+    for (kind, slot) in GlowKind::ALL.into_iter().zip(settings.chunks_exact_mut(4)) {
+        let color = egui::Rgba::from(kind.color(look));
+        slot.copy_from_slice(&[color.r(), color.g(), color.b(), 1.0]);
+    }
+    settings[16] = GLOW_PIXELS;
+    settings
+}
 
 /// The pipelines and settings shared by every viewport's glow.
 pub(super) struct GlowPipelines {
@@ -30,7 +78,7 @@ pub(super) struct GlowPipelines {
     /// Paints the band around the mask onto the viewport.
     glow: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
-    /// The glow's colour and reach, as `glow.wgsl` reads them.
+    /// The glow's colours and reach, as [`glow_settings`] lays them out.
     settings: wgpu::Buffer,
 }
 
@@ -43,7 +91,10 @@ pub(super) struct GlowTarget {
 
 impl GlowPipelines {
     /// Builds the pipelines. `face_layout` and `shader` are the textured view's, whose
-    /// model vertex shader places the props in the mask exactly where they are drawn.
+    /// vertex shaders place the shapes in the mask exactly where they are drawn. The mask
+    /// pipelines write their blend constant wherever a shape covers the image, so one
+    /// set of shaders marks every kind: a pass sets the constant to a kind's
+    /// [`GlowKind::mark`] before it draws that kind.
     pub(super) fn new(device: &wgpu::Device, face_layout: &wgpu::PipelineLayout, shader: &wgpu::ShaderModule) -> Self {
         let mask_pipeline = |label, vertex, buffers: &[wgpu::VertexBufferLayout<'_>], fragment| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -63,7 +114,14 @@ impl GlowPipelines {
                     entry_point: Some(fragment),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: MASK_FORMAT,
-                        blend: None,
+                        blend: Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::Constant,
+                                dst_factor: wgpu::BlendFactor::Zero,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                            alpha: wgpu::BlendComponent::REPLACE,
+                        }),
                         write_mask: wgpu::ColorWrites::RED,
                     })],
                     compilation_options: Default::default(),
@@ -137,7 +195,7 @@ impl GlowPipelines {
         });
         let settings = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mallet selection glow"),
-            contents: bytemuck::cast_slice(&[1.0f32, 1.0, 0.0, GLOW_PIXELS]),
+            contents: bytemuck::cast_slice(&glow_settings(&ViewStyle::HAMMER)),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         Self {
@@ -192,8 +250,10 @@ impl GlowPipelines {
 pub(super) struct GlowShapes {
     /// Selected props, by model.
     props: Option<Batches>,
-    /// The quads of selected editor icons and text, by texture.
-    quads: Option<Batches>,
+    /// The quads of selected editor icons, by texture.
+    icons: Option<Batches>,
+    /// The quads of selected text's letters, by texture.
+    texts: Option<Batches>,
 }
 
 /// Whether a face carries the selection tint, as the quads of selected icons and text do.
@@ -203,25 +263,30 @@ fn tinted(face: &TranslucentFace) -> bool {
 
 impl Renderer3D {
     /// What the selection glow goes around in this frame: the selected props, and the
-    /// selected among `faces`, which are the frame's editor icons and text. `None` when
-    /// nothing selected glows, so the frame skips the glow altogether.
-    pub(super) fn glow_shapes<'a>(
+    /// selected among the frame's editor `icons` and the letters of its `texts`. `None`
+    /// when nothing selected glows, so the frame skips the glow altogether.
+    pub(super) fn glow_shapes(
         &self,
         scene: &Scene,
         overlay: &Overlay,
         helpers: bool,
-        faces: impl Iterator<Item = &'a TranslucentFace>,
+        icons: &[TranslucentFace],
+        texts: &[TranslucentFace],
         sprites: Option<&SpriteDraws>,
     ) -> Option<GlowShapes> {
-        let props = self.selected_model_instances(scene, overlay, helpers);
-        let quads = self.selected_quads(faces);
-        (props.is_some() || quads.is_some() || sprites.is_some()).then_some(GlowShapes { props, quads })
+        let shapes = GlowShapes {
+            props: self.selected_model_instances(scene, overlay, helpers),
+            icons: self.selected_quads(icons),
+            texts: self.selected_quads(texts),
+        };
+        let any = shapes.props.is_some() || shapes.icons.is_some() || shapes.texts.is_some() || sprites.is_some();
+        any.then_some(shapes)
     }
 
     /// The selected among `faces` in one vertex buffer, in runs that share a texture.
-    fn selected_quads<'a>(&self, faces: impl Iterator<Item = &'a TranslucentFace>) -> Option<Batches> {
+    fn selected_quads(&self, faces: &[TranslucentFace]) -> Option<Batches> {
         let mut by_texture: Vec<(&str, Vec<FaceVertex>)> = Vec::new();
-        for face in faces.filter(|face| tinted(face)) {
+        for face in faces.iter().filter(|face| tinted(face)) {
             match by_texture.iter_mut().find(|(key, _)| *key == face.key) {
                 Some((_, vertices)) => vertices.extend_from_slice(&face.vertices),
                 None => by_texture.push((face.key.as_str(), face.vertices.clone())),
@@ -292,24 +357,21 @@ impl Renderer3D {
     }
 
     /// Draws the glow around `shapes` and the selected `sprites` over a 3D viewport's
-    /// image, in `color`. The viewport's uniforms must already hold this frame's camera.
+    /// image, each kind in the colour `look` gives it. The viewport's uniforms must
+    /// already hold this frame's camera.
     pub(super) fn draw_selection_glow(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         slot: usize,
         shapes: &GlowShapes,
         sprites: Option<&SpriteDraws>,
-        color: Color32,
+        look: &ViewStyle,
     ) {
         let (Some(target), Some(glow)) = (self.targets[slot].as_ref(), self.glow_targets[slot].as_ref()) else {
             return;
         };
-        let rgba = egui::Rgba::from(color);
-        self.queue.write_buffer(
-            &self.glow.settings,
-            0,
-            bytemuck::cast_slice(&[rgba.r(), rgba.g(), rgba.b(), GLOW_PIXELS]),
-        );
+        self.queue
+            .write_buffer(&self.glow.settings, 0, bytemuck::cast_slice(&glow_settings(look)));
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mallet selection mask"),
@@ -328,6 +390,7 @@ impl Renderer3D {
             pass.set_bind_group(0, &target.uniform_group, &[]);
             if let Some((instances, ranges)) = &shapes.props {
                 pass.set_pipeline(&self.glow.mask);
+                pass.set_blend_constant(GlowKind::Prop.mark());
                 pass.set_vertex_buffer(1, instances.slice(..));
                 for (key, range) in ranges {
                     let Some(Some(model)) = self.gpu_models.get(key) else {
@@ -341,8 +404,12 @@ impl Renderer3D {
                     }
                 }
             }
-            if let Some((vertices, ranges)) = &shapes.quads {
+            for (kind, quads) in [(GlowKind::Icon, &shapes.icons), (GlowKind::Text, &shapes.texts)] {
+                let Some((vertices, ranges)) = quads else {
+                    continue;
+                };
                 pass.set_pipeline(&self.glow.quad_mask);
+                pass.set_blend_constant(kind.mark());
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 for (key, range) in ranges {
                     pass.set_bind_group(1, &self.texture_for(key).bind_group, &[]);
@@ -351,6 +418,7 @@ impl Renderer3D {
             }
             if let Some(sprites) = sprites {
                 pass.set_pipeline(&self.glow.sprite_mask);
+                pass.set_blend_constant(GlowKind::Sprite.mark());
                 self.draw_sprite_batches(&mut pass, sprites);
             }
         }

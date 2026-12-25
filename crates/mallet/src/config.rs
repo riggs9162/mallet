@@ -996,11 +996,18 @@ pub struct ColorOptions {
     pub selected_faces: Rgb,
     /// The 3D view's camera drawn in the 2D views.
     pub camera: Rgb,
-    /// Outlines of selected brushes and displacements, and the glow around selected props,
-    /// editor icons, sprites and text, in the 3D view.
+    /// Outlines of selected brushes, displacements and boxed entities in the 3D view.
     pub selection_3d: Rgb,
     /// Boxes around selected props in the 3D view.
     pub prop_box_3d: Rgb,
+    /// The glow around selected props in the 3D view.
+    pub glow_props: Rgb,
+    /// The glow around selected editor icons in the 3D view.
+    pub glow_icons: Rgb,
+    /// The glow around selected sprites in the 3D view.
+    pub glow_sprites: Rgb,
+    /// The glow around selected text in the 3D view.
+    pub glow_text: Rgb,
     /// The map border at ±16384 units, past which nothing compiles.
     pub map_border: Rgb,
 }
@@ -1020,6 +1027,10 @@ impl Default for ColorOptions {
             camera: [255, 40, 40],
             selection_3d: [255, 255, 0],
             prop_box_3d: [64, 192, 255],
+            glow_props: [255, 255, 0],
+            glow_icons: [255, 140, 0],
+            glow_sprites: [255, 90, 255],
+            glow_text: [120, 255, 80],
             map_border: [230, 90, 40],
         }
     }
