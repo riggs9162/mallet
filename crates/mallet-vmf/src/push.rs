@@ -5,7 +5,7 @@
 use std::fmt;
 
 use crate::geometry::{faces_bounds, solid_faces, Face, Plane, MAP_LIMIT};
-use crate::vertex::drop_precise_vertices;
+use crate::vertex::{drop_precise_vertices, plane_points};
 use crate::Solid;
 
 /// Why a face could not be pushed or pulled.
@@ -36,8 +36,10 @@ impl std::error::Error for PushError {}
 
 /// The brush with the side whose id is `side` moved `distance` units along that side's
 /// outward normal: out of the brush when positive, into it when negative. Only the
-/// side's plane points move. Every other side keeps its plane, and every side keeps its
-/// texture axes, so textures stay where they are in the world.
+/// side's plane moves, and it is written through three of the face's corners as they come
+/// out, so a face whose corners land on whole units is saved exactly. Every other side
+/// keeps its plane, and every side keeps its texture axes, so textures stay where they are
+/// in the world.
 ///
 /// A move is refused when a side that had a face would be left without one, which stops
 /// a pushed face short of the far side of the brush and a pulled face short of where
@@ -65,6 +67,16 @@ pub fn push_side(solid: &Solid, side: u32, distance: f64) -> Result<Solid, PushE
     let bounds = faces_bounds(&faces);
     if bounds.min.min_element() < -MAP_LIMIT || bounds.max.max_element() > MAP_LIMIT {
         return Err(PushError::OutsideMap);
+    }
+    let seated = pushed
+        .sides()
+        .position(|candidate| candidate.id == side)
+        .and_then(|index| {
+            let face = faces.iter().find(|face| face.side == index)?;
+            plane_points(&face.vertices, face.plane.normal)
+        });
+    if let (Some(seated), Some(moved)) = (seated, pushed.sides_mut().find(|candidate| candidate.id == side)) {
+        moved.plane = seated;
     }
     Ok(pushed)
 }
@@ -156,6 +168,35 @@ mod tests {
         let pulled = push_side(&wedge, id, 16.0).expect("the slope can be pulled out");
         assert!(crate::geometry::solid_volume(&pulled) > crate::geometry::solid_volume(&wedge));
         assert_eq!(push_side(&wedge, id, -4096.0), Err(PushError::Collapsed));
+    }
+
+    #[test]
+    fn a_sloping_face_moved_onto_the_grid_is_saved_through_whole_units() {
+        let mut ids = IdAllocator::for_map(&Vmf::new_map());
+        let wedge = primitive_solid(
+            Shape::Wedge,
+            DVec3::ZERO,
+            DVec3::splat(64.0),
+            8,
+            "DEV/DEV_MEASUREGENERIC01B",
+            &mut ids,
+        )
+        .expect("a wedge");
+        let faces = solid_faces(&wedge);
+        let slope = faces
+            .iter()
+            .find(|face| face.plane.normal.abs().max_element() < 0.999)
+            .expect("a wedge has a sloping face");
+        let id = wedge.sides().nth(slope.side).expect("the face has a side").id;
+        let lean = slope.plane.normal.abs().max_element();
+        let pulled = push_side(&wedge, id, 32.0 * lean).expect("the slope can be pulled out");
+        let moved = pulled.sides().find(|side| side.id == id).expect("the side is kept");
+        for point in moved.plane {
+            assert_eq!(point, point.round());
+        }
+        let bounds = bounds_of(&pulled);
+        assert_eq!(bounds.min, bounds.min.round());
+        assert_eq!(bounds.max, bounds.max.round());
     }
 
     #[test]

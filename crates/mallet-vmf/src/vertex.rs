@@ -459,7 +459,7 @@ fn plane_groups(planes: &[Plane]) -> Vec<Vec<usize>> {
 
 /// Three of the corners spanning the largest triangle, in Hammer's winding for a plane
 /// facing along `normal`. Using real corners keeps grid-aligned brushes exact.
-fn plane_points(corners: &[DVec3], normal: DVec3) -> Option<[DVec3; 3]> {
+pub(crate) fn plane_points(corners: &[DVec3], normal: DVec3) -> Option<[DVec3; 3]> {
     let mut best = None;
     let mut best_area = 1e-6;
     for (i, &a) in corners.iter().enumerate() {

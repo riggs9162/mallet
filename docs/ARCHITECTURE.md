@@ -167,7 +167,8 @@ which is how Escape and a change of tool cancel it.
 Pushing and pulling a face is the one 3D drag on an object that changes it.
 `mallet_vmf::push::push_side` moves one side of a brush along its normal: the side's three
 plane points move, every other side keeps its plane, all texture axes stay, and
-`vertices_plus` is dropped. The result is refused when a side that had a face is left
+`vertices_plus` is dropped. The moved plane is written through three of the face's new
+corners, so corners that land on whole units are saved exactly. The result is refused when a side that had a face is left
 without one, which stops the face short of closing the brush, or when the brush would leave
 the map. `editor/face_push.rs` builds a `FacePush` from the face under a press
 (`Editor::face_push_at`): the pressed side, the side of every other selected brush in the
@@ -176,11 +177,14 @@ those originals at the total distance and applies one `Edit::ReplaceSolids` thro
 `History::apply_grouped`, so the drag is one undo step. Letting go carries the overlays
 that lie only on moved sides along with `follow_keys` and joins that edit to the step.
 `app/face_push.rs` starts the push from `select_3d`, when a Shift press on a brush that was
-already selected crosses the drag threshold. It measures the mouse where its ray passes
-closest to the normal line through the point that was hit, and refuses a view that looks
-along the normal. A face square to a world axis snaps its plane to grid lines and a sloping
-one snaps the distance. The faces are outlined with egui while Shift is held over them or
-they are dragged.
+already selected crosses the drag threshold. It measures the mouse on a `DragPlane` fixed at
+the press: through the point that was hit, along the face's normal and turned about it to
+face the camera, so the mouse ray meets it at one point however far the mouse goes; a view
+that looks along the normal is refused. A face square to a world axis snaps its plane to
+grid lines, and a sloping one moves in steps of one grid step along the axis it faces most.
+A refused step is halved back towards the last allowed one, so the face stops as far as it
+can go. The faces are washed and outlined with egui while Shift is held over them or they
+are dragged, and nothing is looked up on frames where there is neither.
 
 Moves are not previewed but applied as they are dragged. Every move drag, from the gizmo or
 from the selection's body in a 2D view, goes through one `TranslationPlane`

@@ -54,6 +54,9 @@ pub struct FacePush {
     anchor: DVec3,
     /// How far along the normal the faces have been moved so far.
     applied: f64,
+    /// Whether any move has been applied, which leaves an undo step even when the faces
+    /// are back where they began.
+    stepped: bool,
 }
 
 impl FacePush {
@@ -79,13 +82,27 @@ impl FacePush {
 
     /// The distance to move for a mouse that has travelled `raw` units along the normal.
     /// Faces square to a world axis land on grid lines, so a face that started off the
-    /// grid ends on it; sloping faces move in whole grid steps.
+    /// grid ends on it. A sloping face moves in steps that carry it one grid step along
+    /// the world axis it faces most, which keeps its corners on the grid where they were.
     pub fn snapped(&self, raw: f64, grid: f64) -> f64 {
-        let snap = |value: f64| (value / grid).round() * grid;
+        let step = self.step(grid);
+        let snap = |value: f64| (value / step).round() * step;
         if self.normal.abs().max_element() >= SAME_DIRECTION {
             snap(self.dist + raw) - self.dist
         } else {
             snap(raw)
+        }
+    }
+
+    /// The distance along the normal between two places the faces snap to: the grid step
+    /// for faces square to a world axis, and for sloping ones the part of it that lies
+    /// along the normal when the face moves one grid step along the axis it faces most.
+    pub fn step(&self, grid: f64) -> f64 {
+        let lean = self.normal.abs().max_element();
+        if lean >= SAME_DIRECTION {
+            grid
+        } else {
+            grid * lean
         }
     }
 }
@@ -131,6 +148,7 @@ impl Editor {
             dist: plane.dist,
             anchor: hit.point,
             applied: 0.0,
+            stepped: false,
         })
     }
 
@@ -149,13 +167,19 @@ impl Editor {
             .map_err(|error| error.to_string())?;
         self.apply_edit_grouped(&Edit::ReplaceSolids(moved), push.group)?;
         push.applied = distance;
+        push.stepped = true;
         Ok(())
     }
 
     /// Ends a push where the faces are. With texture lock on, overlays that lie only on
-    /// moved faces go with them, in the same undo step.
+    /// moved faces go with them, in the same undo step. A push that ends where it began
+    /// takes back the undo step its moves made.
     pub fn end_face_push(&mut self, push: FacePush) {
         if push.applied == 0.0 {
+            if push.stepped {
+                let _ = self.step_history(false);
+                self.message = "The face is back where it was".to_owned();
+            }
             return;
         }
         let riding = self.pushed_overlay_edits(&push);
@@ -173,7 +197,7 @@ impl Editor {
 
     /// Cancels a push: the brushes go back to how they were when it began.
     pub fn cancel_face_push(&mut self, push: FacePush) {
-        if push.applied != 0.0 {
+        if push.stepped {
             if let Err(error) = self.step_history(false) {
                 self.message = error;
                 return;
@@ -313,6 +337,48 @@ mod tests {
         assert_eq!(bounds(&editor, first).max.z, 80.0);
         assert_eq!(bounds(&editor, second).max.z, 80.0);
         assert_eq!(bounds(&editor, lower).max.z, 32.0);
+    }
+
+    #[test]
+    fn a_push_that_ends_where_it_began_leaves_no_undo_step() {
+        let (mut editor, solid, hit) = editor_with_cube();
+        let mut push = editor.face_push_at(&hit).unwrap();
+        editor.push_faces(&mut push, 16.0).unwrap();
+        editor.push_faces(&mut push, 0.0).unwrap();
+        editor.end_face_push(push);
+        assert_eq!(bounds(&editor, solid).max.z, 64.0);
+        assert!(editor.step_history(false).unwrap());
+        assert!(editor.document.as_ref().unwrap().vmf.solid_by_id(solid).is_none());
+    }
+
+    #[test]
+    fn a_sloping_face_keeps_its_corners_on_the_grid() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let solid = editor
+            .create_primitive(mallet_vmf::primitive::Shape::Wedge, DVec3::ZERO, DVec3::splat(128.0))
+            .unwrap();
+        editor.select([Owner::Solid(solid)], SelectMode::Replace);
+        let vmf = &editor.document.as_ref().unwrap().vmf;
+        let slope = vmf
+            .solid_by_id(solid)
+            .unwrap()
+            .sides()
+            .find(|side| Plane::from_points(side.plane).is_some_and(|plane| plane.normal.abs().max_element() < 0.999))
+            .unwrap();
+        let hit = FaceHit {
+            side: slope.id,
+            solid,
+            point: (slope.plane[0] + slope.plane[1] + slope.plane[2]) / 3.0,
+        };
+        let mut push = editor.face_push_at(&hit).unwrap();
+        let distance = push.snapped(20.0, 16.0);
+        assert!((distance - 32.0 * push.normal().abs().max_element()).abs() < 1e-9);
+        editor.push_faces(&mut push, distance).unwrap();
+        let pulled = bounds(&editor, solid);
+        assert_eq!(pulled.min, pulled.min.round());
+        assert_eq!(pulled.max, pulled.max.round());
+        assert_eq!(pulled.size().max_element(), 160.0);
     }
 
     #[test]

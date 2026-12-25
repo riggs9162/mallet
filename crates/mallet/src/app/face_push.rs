@@ -90,22 +90,22 @@ type HoverKey = (usize, Pos2, u64, u64, [f64; 5]);
 pub(super) type PushHover = (HoverKey, Vec<u32>);
 
 /// Moves a push to `wanted`, or when that is refused, as near to it as the brushes allow:
-/// the distance between where the faces are and the refused one is halved, in whole grid
-/// steps, until the last allowed step is found. Returns the refusal either way.
+/// the distance between where the faces are and the refused one is halved, in whole steps
+/// of the push back from the refused one, until the last allowed step is found. Returns
+/// the refusal either way.
 fn reach(editor: &mut Editor, push: &mut FacePush, wanted: f64, grid: f64) -> Result<(), String> {
     let refusal = match editor.push_faces(push, wanted) {
         Ok(()) => return Ok(()),
         Err(refusal) => refusal,
     };
-    let step = grid.max(1.0);
+    let step = push.step(grid.max(1.0));
     let mut refused = wanted;
     for _ in 0..NEARER_TRIES {
-        let allowed = push.applied();
-        let steps = ((refused - allowed) / step / 2.0).trunc();
+        let steps = ((refused - push.applied()) / step / 2.0).trunc();
         if steps == 0.0 {
             break;
         }
-        let between = allowed + steps * step;
+        let between = refused - steps * step;
         if editor.push_faces(push, between).is_err() {
             refused = between;
         }
@@ -211,6 +211,9 @@ impl MalletApp {
                 hovered
             }
         };
+        if sides.is_empty() {
+            return;
+        }
         let stroke = Stroke::new(2.0_f32, OUTLINE_COLOR);
         let shadow = Stroke::new(4.0_f32, SHADOW_COLOR);
         for (outline, normal) in editor.face_outlines(sides.into_iter()) {
