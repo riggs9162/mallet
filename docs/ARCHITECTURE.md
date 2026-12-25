@@ -273,7 +273,7 @@ a graphics card it falls back to a wireframe drawn with the egui painter. It sha
 
 ## Selection
 
-The side panel's selection mode (`PickMode`) decides what a click picks, as in Hammer.
+The Selection pane's selection mode (`PickMode`) decides what a click picks, as in Hammer.
 Groups, the default, picks the whole VMF group a brush or entity is in (its `groupid`),
 and clicking any part of an entity selects the whole entity. Objects picks one brush, or one whole entity, even inside a group. Solids picks one brush
 even inside a brush entity. Ctrl+W cycles the three modes. `Scene::pick_2d`, `pick_ray` and `owners_inside` take a
@@ -346,7 +346,7 @@ skybox, tool brushes and their kinds, point and brush entities, lights, nodes, t
 props. `Editor::refresh_visgroups` runs after every edit that may change the groups (`Touched::grouping`), and keeps the
 panel's rows (`Editor::visgroups`): member counts and whether a group shows, is hidden or is partly
 hidden, read from the members' flags. `editor/visgroups.rs` holds the operations, each one undo
-step, and `app/visgroups.rs` the side panel section, the Move Selection to VisGroup dialog and the
+step, and `app/visgroups.rs` the VisGroups pane, the Move Selection to VisGroup dialog and the
 Edit VisGroups window. A group's members take its colour in the 2D views, as in Hammer.
 
 A box dragged with the Selection tool in a 2D view selects the objects whose centre crosses
@@ -456,35 +456,92 @@ on the left and the object panel on the right. Keyboard shortcuts are ignored wh
 field has focus.
 
 The toolbar and the map tabs can sit along the top or the bottom of the window. The tool
-palette and the object panel can sit along its left or right side. Any of the four can be
-hidden. The menu bar and the status bar always stay where they are. `app/panels.rs` makes
-the four movable. Each has a grip, the six dots at the start of a bar or at the top of a
-panel. Dragging the grip to the other side of the window moves it, and the edge of the
-viewport area lights up where it will go. `grip` draws the grip and handles that drag and
-its right-click menu. `background_menu` opens the same menu from an empty part of the bar
-or panel. `panels_menu` holds the View > Panels entries, which bring a hidden panel back,
-and Reset Panels, which also restores the object panel's starting width. `PanelPlace` in
-`config.rs` is one place, and `PanelOptions` in `InterfaceOptions::panels` keeps each
-panel's place. Its accessors (`toolbar()`, `tabs()`, `tool_palette()` and
-`object_panel()`) fall back to the starting place when the saved place is not one that
-panel can take. Mallet Options > Interface > Panels offers the same places. `bar_panel`
-and `side_panel_at` in `app/chrome.rs` return the egui panel for a place, or `None` while
-the panel is hidden.
+palette can sit along its left or right side. Any of the three can be hidden. The toolbar
+and the tool palette can also float over the window, in a window of their own. The menu bar
+and the status bar always stay where they are. `app/panels.rs` makes the three bars movable.
+Each has a grip, the six dots at the start of a bar or at the top of a panel. Dragging the
+grip to the other side of the window moves it, and the edge of the viewport area lights up
+where it will go. Letting go of the grip within a quarter of the window from a side docks
+the toolbar or the tool palette there. Letting it go further in floats it where the grip was
+let go. The map tabs do not float. Their grip docks them to the nearer edge. `Panel` is
+`Toolbar`, `Tabs` or `ToolPalette`, and a `Spot` is `At(PanelPlace)` or `Floating`.
+`Panel::spots` lists the spots a panel can take, `spot` and `set_spot` read and set them,
+and `spot_at` gives the spot for the point where a grip is let go. A floating bar keeps the
+side it was last docked on, which is where a version of Mallet without floating bars shows
+it. `grip` draws the grip and handles that drag and its right-click menu. `background_menu`
+opens the same menu from an empty part of the bar or panel. `panels_menu` holds the View >
+Panels entries: the spots of each bar, the places of each pane of the object panel, and
+Reset Panels. Reset Panels puts the bars back where they started, and every pane back in the
+right dock, unfolded, at the starting width. `PanelPlace` in `config.rs` is one place.
+`PanelOptions` in `InterfaceOptions::panels` keeps each panel's place, and
+`toolbar_floating` and `tool_palette_floating` say whether those two float. Its accessors
+(`toolbar()`, `tabs()` and `tool_palette()`) fall back to the starting place when the saved
+place is not one that panel can take. Mallet Options > Interface > Panels offers the same
+spots. `bar_panel` and `side_panel_at` in `app/chrome.rs` return the egui panel for a place,
+or `None` while the panel is hidden. `floating_bar` in `app/chrome.rs` builds the window of
+a floating bar. A bar let go to float leaves its position in egui's temporary data, and
+`panels::take_float_at` reads it for the window's first frame.
 
 `MalletApp::frame` draws the menu bar, the status bar, the toolbar, the map tabs, the key
-hints, the object panel and the tool palette in that order, all before the viewports. The
-status bar comes before the toolbar and the map tabs, so it stays lowest when either sits
-at the bottom. The tool palette comes after the object panel, so on a shared side it sits
-next to the viewports. `MalletApp::bottom_bars_top` is the top edge of the bars along the
-bottom, which the key hints sit above.
+hints, the docks and the tool palette in that order, all before the viewports.
+`MalletApp::docks` draws the two docks and each floating group. The status bar comes before
+the toolbar and the map tabs, so it stays lowest when either sits at the bottom. The tool
+palette comes after the docks, so on a shared side it sits next to the viewports.
+`MalletApp::bottom_bars_top` is the top edge of the bars along the bottom, which the key
+hints sit above.
 
-The object panel is a fixed-width `SidePanel` whose width belongs to
-`InterfaceOptions::side_panel_width` in the config rather than to egui's stored panel
-state. `side_panel_edge(ui, editor, on_left)` drags that width from the edge that turns to
-the viewports: the left edge when the panel is on the right, the right edge when it is on
-the left. The width is saved when the drag ends, and a double-click returns it to the
-starting width. Its sections sit in a vertical scroll area, rows use `horizontal_wrapped`
-and labels truncate, so no row can force the panel wider than the width the user chose.
+The panes of the object panel are the `DockPane` values: Selection, Texture, Transform, New
+objects and VisGroups. `DockLayout` in `dock_layout.rs` says where each one is, and it is
+kept in `InterfaceOptions::docks`. Its `left` and `right` fields hold the groups of the two
+docks from top to bottom, `floating` holds the groups that float in windows of their own,
+and `hidden` holds the panes that are not shown. A `TabGroup` is one or more panes that
+share a place as tabs. Its `id` names the group, and `shown` is the index of the tab on
+show. `DockSide` is `Left` or `Right`, and `PanePlace` is `Docked(DockSide)`, `Floating` or
+`Hidden`. Mallet starts with each pane in a group of its own in the right dock. `left_width`
+and `right_width` hold the widths of the docks, kept within `SIDE_PANEL_WIDTHS` in
+`config.rs`. A pane name from a newer version reads as `DockPane::Unknown`, so settings from
+that version still open. The operations are `tab_into`, `stack`, `float`, `hide`,
+`show_tab`, `put` for the menus, `reset`, and `width` and `set_width`.
+
+`sanitized` puts a layout into a state Mallet can show. Every known pane ends up in exactly
+one place, empty groups go, every group gets a number of its own, and the widths come within
+range. A pane the layout does not mention gets a group of its own at the bottom of the right
+dock. Group numbers are never given out twice. `next_id` only grows, `reset` keeps it, and a
+number names a floating group's window and keys whether a docked group is folded. So a new
+floating window never takes over the place an old one was left in. Settings from before the
+panes were split are read once by `InterfaceOptions::upgrade`, which also runs `sanitized`.
+`side_panel_width` sets the width of both docks. `PanelOptions::object_panel` moves every
+group to the left dock for `PanelPlace::Left`, or hides every pane for `PanelPlace::Hidden`.
+Neither is written again. New places are new fields, so a version of Mallet from before
+still reads the settings file.
+
+`app/docks.rs` draws the docks. `MalletApp::docks` draws a `SidePanel` for each dock that
+has a group, and an `egui::Window` without a title bar for each floating group, all from a
+copy of the layout. `docked_group` draws a group in a dock, with egui's `CollapsingState`
+for its fold arrow. `floating_group` draws a group in a window of its own, with a button
+that hides the pane on show and that pane in a scroll area below its names. `pane_names`
+draws a group's names: one name for a group with a single pane, or a tab for each. A click
+on a name shows that pane's tab, or folds a docked group whose pane is on show already. A
+right-click opens the menu of places. Each name's interaction id is its pane under the
+`dock_tab` tag, so a drag survives the row being laid out anew. While the docks are drawn, a
+`DockFrame` collects the `DrawnGroup`s (their rectangles, the rectangles of their names and
+their layers), the rectangles of the docks, the pane being dragged and the `DockChange`s
+asked for. A `DockChange` shows a pane's tab, puts a pane in a place picked from a menu, or
+folds a group. `finish_docks` makes those changes once everything is drawn, and then handles
+the drag.
+
+Letting go of a dragged pane is resolved by `drop_at` in `app/docks.rs`, which is separate
+from the viewports' `Drop` in `app/viewport_move.rs`. The result is a `Drop::Tab`, a
+`Drop::Stack` or a `Drop::Float`. A floating group counts only where its window is on top,
+as `Context::layer_id_at` says, and a dock only where nothing floats over it. `draw_drop`
+shows what letting go would do while the drag lasts. On release, the layout changes and the
+settings are saved. On a `Drop::Float`, `finish_docks` sets the `float_at` field of
+`MalletApp`, which `floating_group` uses as the new window's `default_pos`. A dock scrolls
+when its groups are taller than the window. `dock_edge` drags a dock's width from the edge
+that turns to the viewports, and a double-click returns it to the starting width. `docks`
+caps a dock at 0.6 of the window's width, or at 0.3 each when both docks are on show, and
+never below the narrowest width a dock can have. Rows in a pane's contents wrap, and their
+labels truncate, so no row forces a dock wider than the width the user chose.
 
 `ViewportLayout` in `editor/layout.rs` says which viewports are on show and where. Its
 `modes` hold what each of the four slots shows, also while the slot is closed. Its `panes`
@@ -2116,7 +2173,7 @@ Tools:
 | `describe_entity_class`, `list_entity_classes` | Entity classes from the FGD files |
 | `set_fgds` | Read entity classes from chosen FGD files |
 | `show_properties` | Open or close Object Properties on a tab: keyvalues, outputs, inputs, flags, model or visgroups |
-| `get_settings`, `set_settings` | Read and change Mallet Options, with the programs found for each tool. `interface.viewports` and `interface.panels` arrange the window |
+| `get_settings`, `set_settings` | Read and change Mallet Options, with the programs found for each tool. `interface.viewports`, `interface.docks` and `interface.panels` arrange the window |
 | `list_compile_presets`, `set_compile_preset`, `delete_compile_preset` | Compile presets, with each step's command for the open map |
 | `compile_map` | Save and compile, returning at once or waiting up to `wait_seconds` |
 | `compile_status`, `cancel_compile` | Steps, progress, problems, leak and output of the compile |

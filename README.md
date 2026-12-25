@@ -200,10 +200,30 @@ pixels of the line it could continue joins that line again. Double-click a line 
 point to put it back in the middle. Autosize Views (Ctrl+A, View > Viewport Layout > Autosize
 Views) puts every line back in the middle at once.
 
-The object panel has folding sections: Selection (the selection mode and the size and
-centre of what is selected), Texture, Transform, New objects (the Block and Entity tools)
-and VisGroups. It scrolls when it is taller than the window; when it is narrow, its rows
-wrap and long labels end in an ellipsis, with the whole text shown when you point at them.
+The object panel is made of five separate parts: Selection (the selection mode and the size and
+centre of what is selected), Texture, Transform, New objects (the Block and Entity tools) and
+VisGroups. They start stacked in the right dock. Each one folds away with the arrow beside its
+name, or a click on the name. A dock scrolls when its parts are taller than the window. When a
+part is narrow, its rows wrap and long labels end in an ellipsis, with the whole text shown when
+you point at them.
+
+Drag a part's name to move it. Dropped onto another part's name, the two share one place as
+tabs: click a tab to show its part, and drag a tab along the row to change the order. Dropped
+onto the upper or lower half of a docked part, it stands on its own above or below it. Dropped
+onto the empty space of a dock, it goes to the bottom of that dock. Dropped onto the left or
+right edge of the viewports, it starts the dock on that side, or joins the bottom of it. Dropped
+anywhere else, it floats over the window in a window of its own, placed where it was let go.
+While the name is dragged, the place it would take is marked: a line where a tab or part would
+go, a band at the edge of the viewports, or the outline of a floating window.
+
+A floating window can hold several parts as tabs too: drop another part's name on it. Drag its
+empty space to move it, and its corner to resize it. It scrolls when it is short. The cross in
+its corner hides the part on show. Right-click a part's name for a menu of Left, Right, Floating
+and Hidden. View > Panels lists the same for every part, and is where a hidden part is brought
+back. Mallet Options > Interface > Panels has the same choices. Each dock has a width of its own,
+set by dragging the edge that faces the viewports. Double-click that edge for the starting width.
+One dock can take up to 0.6 of the window's width. With both docks on show, each can take up to
+0.3, so the viewports always keep room.
 
 The label in each viewport's corner opens its menu of view types, which also has Split Right,
 Split Down, Maximize (Restore Views while one is maximized) and Close Viewport. Split Right and
@@ -226,21 +246,30 @@ Active View Right, Split Active View Down, Close Active View, Autosize Views and
 Layout, which brings Hammer's four views back. Mallet remembers the layout and each viewport's
 view type the next time it starts.
 
-The toolbar and the map tabs can sit along the top or the bottom of the window, or be hidden.
-The tool palette and the object panel can sit on the left or the right side, or be hidden. The
-menu bar and the status bar always stay where they are. To move or hide one, drag its grip, the
-six dots at the start of a bar or at the top of a panel, to the other side of the window. The
-edge of the viewport area lights up where it will go. Or right-click the grip, or an empty part
-of the bar or panel, for a menu of its places. View > Panels has Toolbar, Map Tabs, Tool Palette
-and Object Panel, and Mallet Options > Interface > Panels has the same choices. A hidden bar or
-panel comes back from either one. View > Panels > Reset Panels puts all four back where they
-started and gives the object panel its starting width.
+The toolbar and the tool palette can sit against a side, float over the window or be hidden.
+The toolbar can sit against the top or the bottom, and the tool palette against the left or the
+right. To move one, drag its grip, the six dots at the start of the toolbar or the top of the
+tool palette, into the middle of the window and let go: the bar floats where it was let go. Drag the grip to within a quarter of the
+window from a side to dock it there. The edge of the viewport area lights up where it will go.
+A floating bar moves the same way, by its grip. A floating toolbar can be made wider or narrower
+by its corner, and its buttons wrap to fit. The map tabs do not float: they sit along the top or
+the bottom, or are hidden, and their grip moves them between the two. The menu bar and the status
+bar always stay where they are.
 
-Drag the object panel's edge that faces the viewports to make it wider or narrower, and
-double-click that edge for its starting width. When the tool palette and the object panel are on
-the same side, the palette sits next to the viewports and the object panel at the window's edge.
-With the map tabs hidden, Ctrl+Tab still switches maps. With the tool palette hidden, its tools
-keep their keys and their entries in the Tools menu.
+Right-click a bar's grip, or an empty part of the bar, for a menu of its places. View > Panels
+has Toolbar, Map Tabs, Tool Palette and each part of the object panel, and Mallet Options >
+Interface > Panels has the same choices. Floating is listed beside the other places for the
+toolbar and the tool palette. A hidden bar or part comes back from either one. View > Panels >
+Reset Panels puts every part back in the right dock, unfolded, at the starting width, and the bars
+back where they started. When the tool palette and a dock are on the same side, the palette sits
+next to the viewports and the dock at the window's edge. With the map tabs hidden, Ctrl+Tab still
+switches maps. With the tool palette hidden, its tools keep their keys and their entries in the
+Tools menu.
+
+Mallet remembers which part is where, which tab is on show wherever parts share a place, the dock
+widths and where each floating window was left, with its size. Settings from an earlier version
+that had the whole object panel on one side, or hidden, or a custom width, keep that: all five
+parts start on that side, or hidden, at that width.
 
 The Discord button at the right end of the menu bar, or Help > Join the Discord, opens the
 invite to Mallet's Discord server in your browser, where you can ask questions, share maps
@@ -388,6 +417,7 @@ These follow Hammer++'s default keybindings.
 | Z | Toggle mouselook in the 3D view (Escape leaves it); the cursor stays in the view and returns afterwards. Switching to another window, such as with Alt+Tab, ends mouselook and frees the cursor there. Clicks and right-clicks act on what the crosshair points at, so you can select objects and faces and apply textures while flying |
 | Click a viewport's label | Open its menu: switch that viewport between 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and the 2D Top, Front and Side views, or split, maximize or close it |
 | Drag a viewport's label onto another viewport | Swap places with it when dropped in the middle, or dock against the edge it is near when dropped near one |
+| Drag the name of a part of the object panel | Onto another part's name: share its place as a tab. Between parts or onto a dock: stand on its own there. Anywhere else: float in a window of its own |
 | W A S D, R / F | Fly the 3D camera forward, back and sideways along its view, and R / F straight up and down. It speeds up to the camera speed and stops the moment the keys are let go. A key pressed with Ctrl or Alt, such as the S of Ctrl+S, does not move it until released |
 | Arrow keys over the 3D view | Turn the camera left and right and look up and down |
 | Alt (in mouselook) | Crouch: fly at a third of the camera speed. Alt with W A S D moves instead of starting a shortcut |
@@ -1313,9 +1343,9 @@ by action or by key.
 - **Texture browser**: scrolling, thumbnail size, loading threads and how many
   thumbnails stay in memory.
 - **Interface**: the size of menus, panels and text, vertical sync, the Christmas
-  decorations, where the toolbar, map tabs, tool palette and object panel sit or whether
-  they are hidden, whether your Discord profile shows the map you are editing (Rich Presence,
-  on by default), and whether Mallet checks for newer releases by itself (see
+  decorations, where the toolbar, map tabs, tool palette and the parts of the object panel sit,
+  float or whether they are hidden, whether your Discord profile shows the map you are editing
+  (Rich Presence, on by default), and whether Mallet checks for newer releases by itself (see
   [Updates](#updates)). Christmas decorations are snow falling over the window and a
   garland of lights along the top of the viewports. They show from 1 December to
   6 January unless you set them to Always or Off, never get in the way of a click, and
@@ -1344,8 +1374,10 @@ Where you leave the main window and every panel (Face Edit, the texture browser,
 Options and the rest), and their sizes, are remembered between runs in
 `%APPDATA%\Mallet\data` on Windows or `~/.local/share/mallet` on Linux. Set
 `MALLET_PROFILE` to keep a separate layout, as test copies do.
-The viewport layout, each viewport's view type and the places of the toolbar, map tabs,
-tool palette and object panel are remembered in the settings (`config.json`).
+The viewport layout, each viewport's view type, the places of the toolbar, map tabs and tool
+palette, the places of the object panel's parts, their tabs and the dock widths are remembered
+in the settings (`config.json`). A floating window's position and size are
+kept with the other window positions.
 
 ## Automation
 
@@ -1353,7 +1385,10 @@ While Mallet runs, a local automation interface (an MCP server) on
 `http://127.0.0.1:7414/mcp` lets other programs on your computer inspect and edit the open
 map, compile it and take screenshots. Mallet Options > Automation changes the port or turns
 it off. The included `.mcp.json` registers it for MCP clients, and
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists its tools.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists its tools. `set_settings` can arrange the
+window: the viewports with `{"interface": {"viewports": {...}}}`, the parts of the object panel
+with `{"interface": {"docks": {...}}}`, and the bars with `{"interface": {"panels": {...}}}`,
+where `"toolbar_floating": true` or `"tool_palette_floating": true` lets one float.
 
 A connected program works in its own view by default: its own tab, camera, 2D views, grid,
 selection and tools. Its changes show in your viewports straight away and undo with Ctrl+Z,
