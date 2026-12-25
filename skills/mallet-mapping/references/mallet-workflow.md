@@ -204,4 +204,10 @@ final bounce, which the preview approximates.
   the user's window too. Work in small steps and restore the camera afterwards.
 - Organise as you go: `create_visgroup` per area or per kind (`blockout`, `detail`,
   `lighting`, `clips`, `optimisation`), so stages can be hidden and reviewed apart.
-- Do not edit the `.vmf` on disk while it is open. If another program wrote it, `reload_map`.
+- A script may write the `.vmf` of an open map. A tab without unsaved changes shows the new
+  version by itself within about two seconds; `reload_map` does it at once. Save the tab before
+  the script runs: with unsaved changes the map is left alone, the user is asked in the window,
+  and `list_tabs` and `get_status` report `on_disk: "newer"`. Then agree with the user which
+  version stays. `save_map` and `compile_map` refuse to replace the newer file; pass
+  `overwrite: true`, or `discard: true` to `reload_map`, only when the user wants to lose the
+  other version.
