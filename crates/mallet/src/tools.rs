@@ -53,6 +53,11 @@ out the lighting preview's light, in the background, so some props, textures, ba
 missing. Take the screenshot again in a few seconds; get_status shows how many models are still loading under models \
 and how far the light is under lighting_preview.";
 
+/// What a screenshot of a 3D view says beside a picture that shows the map's 3D grid, so
+/// the lines are not taken for part of the map.
+const GRID_3D_SHOWN: &str = "This map has its 3D grid switched on, so the lines drawn on brush faces in the 3D view \
+are the editor's grid and not part of the map. set_grid with show_3d false hides it.";
+
 /// The tools that read and draw the game's content, which takes a while. Each gathers
 /// what it needs from the editor and hands back a [`Job`] that does the rest.
 const CONTENT_TOOLS: [&str; 7] = [
@@ -3155,6 +3160,9 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             let mut result = ToolResult::png(editor.render_png(target, share as f32)?);
             if editor.picture_unfinished(target) {
                 result.content.push(Content::Text(UNFINISHED_PICTURE.to_owned()));
+            }
+            if editor.show_grid_3d && matches!(target, ShotTarget::All | ShotTarget::Camera) {
+                result.content.push(Content::Text(GRID_3D_SHOWN.to_owned()));
             }
             Ok(result)
         }
