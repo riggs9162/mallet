@@ -1130,8 +1130,11 @@ pub struct Renderer3D {
     /// The selection's outline where a drag has taken it, kept while the views move;
     /// shared by the camera and the 2D views. Keyed by [`selection_key`].
     selection_edges: Option<(u64, Option<LineMesh>)>,
-    /// The selection's outline in the 3D view, drawn in the 3D selection colours.
-    selection_edges_3d: Option<(u64, Option<LineMesh>)>,
+    /// The selection's outline in the 3D view, drawn in the 3D selection colours: one
+    /// for views that box everything selected, and one for the textured views that show
+    /// editor helpers, where selected icons and text glow instead and get no box. Both are
+    /// kept so two 3D views of different kinds do not rebuild it for each other.
+    selection_edges_3d: [Option<(u64, Option<LineMesh>)>; 2],
     /// Draws prop model wireframes: each model's edges once per placement.
     model_line_pipeline: wgpu::RenderPipeline,
     /// Every prop model's own edges uploaded for the 2D views, by model key.
@@ -1412,7 +1415,7 @@ impl Renderer3D {
             model_wires: (None, None),
             wire_layer_pipelines: wire_layer::WireLayerPipelines::new(device),
             wire_layers: [None, None, None, None],
-            selection_edges_3d: None,
+            selection_edges_3d: [None, None],
             glow,
             glow_targets: [None, None, None, None],
             textures_checked: 0,
@@ -1878,7 +1881,8 @@ impl Renderer3D {
         } else {
             Arc::default()
         };
-        self.update_selection_edges_3d(scene, overlay, &look, textured && filter.helpers);
+        let own_shapes = textured && filter.helpers;
+        self.update_selection_edges_3d(scene, overlay, &look, own_shapes);
         if culling && filter.brush_cells {
             self.update_brush_cells(scene);
         }
@@ -1890,7 +1894,9 @@ impl Renderer3D {
         }
         let selection = self.selection_faces.as_ref();
         let tinted = selection.map(|selection| &selection.opaque);
-        let selection_edges = self.selection_edges_3d.as_ref().and_then(|(_, mesh)| mesh.as_ref());
+        let selection_edges = self.selection_edges_3d[usize::from(own_shapes)]
+            .as_ref()
+            .and_then(|(_, mesh)| mesh.as_ref());
         let selected_faces = Arc::clone(&self.mesh_lists.selected_faces);
         // Faces picked with the texture tool get a lighter tint, so the texture being
         // lined up stays easy to see.
@@ -2335,13 +2341,15 @@ impl Renderer3D {
     /// Hammer++ outlines it: brushes and displacements in the 3D selection colour, and the
     /// boxes of props, whose models glow instead, in the prop box colour. With `shapes`
     /// set, the view draws editor icons and text, and the selected among them get no box:
-    /// the selection glow goes around their own shape instead.
+    /// the selection glow goes around their own shape instead. Each kind of view has its
+    /// own outline, so the two do not take turns rebuilding one.
     fn update_selection_edges_3d(&mut self, scene: &Scene, overlay: &Overlay, look: &ViewStyle, shapes: bool) {
         let key = signature(|hasher| {
             (selection_key(scene, overlay, look.selection_3d), look.prop_box_3d).hash(hasher);
             (shapes, self.textures_version).hash(hasher);
         });
-        if self.selection_edges_3d.as_ref().is_some_and(|(built, _)| *built == key) {
+        let kept = usize::from(shapes);
+        if self.selection_edges_3d[kept].as_ref().is_some_and(|(built, _)| *built == key) {
             return;
         }
         let mut vertices = Vec::new();
@@ -2354,7 +2362,7 @@ impl Renderer3D {
             };
             push_edges(&mut vertices, &mesh.edges, overlay.transform.as_ref(), color);
         }
-        self.selection_edges_3d = Some((key, self.line_mesh(&vertices)));
+        self.selection_edges_3d[kept] = Some((key, self.line_mesh(&vertices)));
     }
 
     /// Keeps [`Self::model_wires`] matching `wires`, uploading the edges of any model
