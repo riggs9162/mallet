@@ -792,7 +792,7 @@ fn drop_at(
             let before = group
                 .tabs
                 .iter()
-                .find(|(_, tab)| tab.center().x > pointer.x)
+                .find(|(_, tab)| pointer.y < tab.top() || (pointer.y <= tab.bottom() && pointer.x < tab.center().x))
                 .map(|(pane, _)| *pane);
             return Drop::Tab {
                 group: group.id,
@@ -857,12 +857,12 @@ fn draw_drop(
             };
             painter.rect_filled(group.strip, 0.0, DROP_FILL);
             let next = before.and_then(|before| group.tabs.iter().find(|(pane, _)| *pane == before));
-            let at = match (next, group.tabs.last()) {
-                (Some((_, tab)), _) => tab.left() - 1.0,
-                (None, Some((_, last))) => last.right() + 1.0,
-                (None, None) => group.strip.left(),
+            let (at, row) = match (next, group.tabs.last()) {
+                (Some((_, tab)), _) => (tab.left() - 1.0, tab.y_range()),
+                (None, Some((_, last))) => (last.right() + 1.0, last.y_range()),
+                (None, None) => (group.strip.left(), group.strip.y_range()),
             };
-            painter.vline(at, group.strip.y_range(), line);
+            painter.vline(at, row, line);
             "Share this place as a tab"
         }
         Drop::Stack { side, before } => {
