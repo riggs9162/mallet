@@ -2214,7 +2214,9 @@ impl Scene {
 
     /// Whether something drawn in the game stands between `from` and `to`, as for a glow
     /// sprite's visibility test: a brush whose face the line enters through is
-    /// `drawn`, or a prop's triangles. Point entity boxes and decals do not count.
+    /// `drawn`, or a prop's triangles, those that face away from `from` only where
+    /// `behind` says that their material shows both sides. Point entity boxes and decals
+    /// do not count.
     /// `blockers` is this scene's [`Scene::blockers`], which names the few meshes the
     /// line passes; without it every mesh of the map would be tried for every line.
     pub fn line_blocked(
@@ -2224,6 +2226,7 @@ impl Scene {
         to: DVec3,
         models: &ModelCache,
         drawn: impl Fn(&SceneFace) -> bool,
+        behind: impl Fn(&str) -> bool,
     ) -> bool {
         let offset = to - from;
         let length = offset.length();
@@ -2242,12 +2245,12 @@ impl Scene {
         let sorted = blockers.any_along(&line, |index| {
             self.meshes
                 .get(index)
-                .is_some_and(|mesh| blocks_line(mesh, &line, models, &drawn))
+                .is_some_and(|mesh| blocks_line(mesh, &line, models, &drawn, &behind))
         });
         sorted
             || blockers.loose.iter().any(|index| {
                 self.meshes.get(*index as usize).is_some_and(|mesh| {
-                    blocks_lines(mesh, blockers.instances) && blocks_line(mesh, &line, models, &drawn)
+                    blocks_lines(mesh, blockers.instances) && blocks_line(mesh, &line, models, &drawn, &behind)
                 })
             })
     }
@@ -2727,6 +2730,8 @@ pub struct Sight<'a> {
     pub helpers: bool,
     /// Where the camera is, when props past their fade distance are left out.
     pub fade_eye: Option<DVec3>,
+    /// Whether the faces of a prop with a material are drawn when seen from behind.
+    pub behind: &'a dyn Fn(&str) -> bool,
 }
 
 impl Sight<'_> {
@@ -2735,6 +2740,7 @@ impl Sight<'_> {
         draws: &draws_everything,
         helpers: true,
         fade_eye: None,
+        behind: &shows_both_sides,
     };
 
     /// Whether the prop or editor model a mesh shows is drawn.
@@ -2761,9 +2767,14 @@ fn draws_everything(_: Option<&str>) -> bool {
     true
 }
 
-/// How far along a ray it meets a mesh where the mesh is drawn: a prop must be shown,
-/// and a brush is hit only where the face the ray enters through is drawn, since faces
-/// are seen from the front only.
+fn shows_both_sides(_: &str) -> bool {
+    true
+}
+
+/// How far along a ray it meets a mesh where the mesh is drawn: a prop must be shown and
+/// is hit where one of its faces shows on the side the ray comes from, and a brush is hit
+/// only where the face the ray enters through is drawn, since faces are seen from the
+/// front only.
 fn seen_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, models: &ModelCache, sight: &Sight) -> Option<f64> {
     if !sight.sees_model(mesh) {
         return None;
@@ -2773,7 +2784,7 @@ fn seen_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, models: &ModelCach
         .as_ref()
         .and_then(|instance| Some((instance, models.get(&instance.key)?.as_deref()?)));
     match loaded {
-        Some((instance, model)) => ray_model(origin, direction, instance, model),
+        Some((instance, model)) => ray_model(origin, direction, instance, model, sight.behind),
         None => seen_face_hit(mesh, origin, direction, sight).map(|(distance, _)| distance),
     }
 }
@@ -2824,7 +2835,7 @@ fn landing_on(
             ray_box(origin, direction, &mesh.bounds)?;
         }
         let (local_origin, local_direction) = model_ray(origin, direction, instance, model)?;
-        let (distance, normal) = model.ray_face(local_origin, local_direction, f64::INFINITY)?;
+        let (distance, normal) = model.ray_face(local_origin, local_direction, f64::INFINITY, sight.behind)?;
         let outward = DMat3::from_mat4(instance.transform).inverse().transpose() * normal;
         return Some((distance, outward.try_normalize()?, false));
     }
@@ -2872,10 +2883,18 @@ fn model_ray(origin: DVec3, direction: DVec3, instance: &ModelInstance, model: &
     Some((local_origin, local_direction))
 }
 
-/// Distance along a ray to the nearest triangle of a placed model, from either side.
-fn ray_model(origin: DVec3, direction: DVec3, instance: &ModelInstance, model: &Model) -> Option<f64> {
+/// Distance along a ray to the nearest triangle of a placed model. Triangles met from
+/// behind count when `behind` says so of their material. Nothing places a model mirrored,
+/// so its triangles face the same way in the model's own space.
+fn ray_model(
+    origin: DVec3,
+    direction: DVec3,
+    instance: &ModelInstance,
+    model: &Model,
+    behind: impl Fn(&str) -> bool,
+) -> Option<f64> {
     let (local_origin, local_direction) = model_ray(origin, direction, instance, model)?;
-    model.ray_hit(local_origin, local_direction, f64::INFINITY)
+    model.ray_hit(local_origin, local_direction, f64::INFINITY, behind)
 }
 
 /// A sight line: where it starts, its unit direction, how long it is and the box around
@@ -2902,8 +2921,15 @@ fn blocks_lines(mesh: &WireMesh, instances: bool) -> bool {
 /// Whether a mesh that [`blocks_lines`] stands in the way of `line`: a prop when the line
 /// meets one of its triangles, or its box while its model is not loaded, and a brush when
 /// the face the line enters it through, or its displacement where the line meets it, is
-/// `drawn`.
-fn blocks_line(mesh: &WireMesh, line: &Line, models: &ModelCache, drawn: &impl Fn(&SceneFace) -> bool) -> bool {
+/// `drawn`. A prop's triangle that faces away from the start of the line counts when
+/// `behind` says so of its material.
+fn blocks_line(
+    mesh: &WireMesh,
+    line: &Line,
+    models: &ModelCache,
+    drawn: &impl Fn(&SceneFace) -> bool,
+    behind: &impl Fn(&str) -> bool,
+) -> bool {
     if !(mesh.bounds.min.cmple(line.bounds.max).all() && mesh.bounds.max.cmpge(line.bounds.min).all()) {
         return false;
     }
@@ -2911,7 +2937,7 @@ fn blocks_line(mesh: &WireMesh, line: &Line, models: &ModelCache, drawn: &impl F
     if let Some(instance) = &mesh.model {
         return match models.get(&instance.key).and_then(Option::as_deref) {
             Some(model) => model_ray(from, direction, instance, model)
-                .is_some_and(|(origin, direction)| model.ray_blocked(origin, direction, length)),
+                .is_some_and(|(origin, direction)| model.ray_blocked(origin, direction, length, behind)),
             None => displacement_hit(mesh, from, direction)
                 .map(|(distance, _)| distance)
                 .or_else(|| ray_convex(from, direction, &mesh.planes))
@@ -4182,8 +4208,8 @@ mod tests {
                     .meshes
                     .iter()
                     .filter(|mesh| blocks_lines(mesh, true))
-                    .any(|mesh| blocks_line(mesh, &line, &models, &|_| true));
-                assert_eq!(scene.line_blocked(blockers, from, to, &models, |_| true), expected, "line {index}");
+                    .any(|mesh| blocks_line(mesh, &line, &models, &|_| true, &|_| true));
+                assert_eq!(scene.line_blocked(blockers, from, to, &models, |_| true, |_| true), expected, "line {index}");
                 blocked += usize::from(expected);
             }
             blocked
@@ -4211,7 +4237,7 @@ mod tests {
         assert!(after > 100 && after != blocked, "{after} lines were blocked after the move, {blocked} before");
         let every: Vec<usize> = (0..scene.meshes.len()).collect();
         assert!(!blockers.loosen(&every), "a change to most of the map does");
-        assert!(!Scene::default().line_blocked(&Blockers::default(), DVec3::ZERO, DVec3::X, &models, |_| true));
+        assert!(!Scene::default().line_blocked(&Blockers::default(), DVec3::ZERO, DVec3::X, &models, |_| true, |_| true));
     }
 
     /// A map with a prop at 100 0 0 that shows `fence.mdl`, and what an instance placing
@@ -4339,7 +4365,7 @@ mod tests {
         let (from, to) = (DVec3::new(64.0, 0.0, 64.0), DVec3::new(-64.0, 0.0, 64.0));
         let blocked = |instances: bool, drawn: bool, aside: f64| {
             let aside = DVec3::new(0.0, aside, 0.0);
-            scene.line_blocked(&scene.blockers(&models, instances), from + aside, to + aside, &models, |_| drawn)
+            scene.line_blocked(&scene.blockers(&models, instances), from + aside, to + aside, &models, |_| drawn, |_| true)
         };
         assert!(blocked(true, true, 0.0), "the instance's wall stands in the way");
         assert!(!blocked(false, true, 0.0), "without the option only props of instances do");
@@ -4422,6 +4448,7 @@ mod tests {
             draws: &no_tools,
             helpers: true,
             fade_eye: None,
+            behind: &shows_both_sides,
         };
         assert_eq!(
             scene.pick_ray_seen(origin, DVec3::X, &models, false, &Sight::EVERYTHING),
@@ -4437,6 +4464,38 @@ mod tests {
             .map(|(owner, _)| owner)
             .collect();
         assert_eq!(behind, vec![Owner::Solid(1)]);
+    }
+
+    #[test]
+    fn a_one_sided_prop_face_lets_clicks_and_glows_through_from_behind() {
+        let (prop, models) = fence();
+        let wall = box_mesh(
+            Owner::Solid(1),
+            DVec3::new(200.0, -64.0, 0.0),
+            DVec3::new(216.0, 64.0, 64.0),
+        );
+        let scene = Scene {
+            meshes: vec![prop, wall],
+            ..Scene::default()
+        };
+        let blockers = scene.blockers(&models, true);
+        let met = |from: f64, direction: DVec3, behind: &dyn Fn(&str) -> bool| {
+            let start = DVec3::new(from, -20.0, 8.0);
+            let sight = Sight {
+                behind,
+                ..Sight::EVERYTHING
+            };
+            let picked = scene.pick_ray_seen(start, direction, &models, false, &sight);
+            let landed = scene.landing(start, direction, &models, &sight, |_| true);
+            let end = start + direction * 150.0;
+            let blocked = scene.line_blocked(&blockers, start, end, &models, |_| true, behind);
+            (picked, landed.map(|landing| landing.point.x), blocked)
+        };
+        let on_fence = (Some(Owner::Entity(7)), Some(100.0), true);
+        let on_wall = (Some(Owner::Solid(1)), Some(200.0), false);
+        assert_eq!(met(128.0, DVec3::NEG_X, &|_| false), on_fence, "from the front");
+        assert_eq!(met(0.0, DVec3::X, &|_| false), on_wall, "from behind");
+        assert_eq!(met(0.0, DVec3::X, &|material| material == "fence"), on_fence, "two-sided");
     }
 
     #[test]

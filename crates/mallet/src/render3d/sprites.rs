@@ -716,7 +716,8 @@ impl Renderer3D {
                 !matches!(texture.surface, Surface::Tool | Surface::Nodraw) && !texture.alpha.see_through()
             })
         };
-        scene.line_blocked(blockers, camera.position, proxy, models, drawn)
+        let behind = |material: &str| self.shows_both_sides(self.texture_for(&material_key(material)));
+        scene.line_blocked(blockers, camera.position, proxy, models, drawn, behind)
     }
 
     /// Uploads sorted sprites into one vertex buffer, in runs that share a texture and a

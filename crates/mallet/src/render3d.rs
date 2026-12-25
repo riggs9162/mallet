@@ -3223,6 +3223,11 @@ impl Renderer3D {
         !self.hides(&material.map_or_else(|| WHITE_KEY.to_owned(), material_key), filter)
     }
 
+    /// Whether the faces of props with `material` show from behind under `filter`.
+    pub fn draws_behind(&self, material: &str, filter: ViewFilter) -> bool {
+        !filter.one_sided_props || self.texture_for(&material_key(material)).facts.two_sided
+    }
+
     /// Whether the view being drawn shows the faces of props with `texture` from behind.
     fn shows_both_sides(&self, texture: &GpuTexture) -> bool {
         !self.one_sided_props || texture.facts.two_sided

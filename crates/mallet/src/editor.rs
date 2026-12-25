@@ -3368,10 +3368,12 @@ impl Editor {
         };
         let filter = self.view_filter();
         let draws = |material: Option<&str>| gpu.draws_material(material, filter);
+        let behind = |material: &str| gpu.draws_behind(material, filter);
         pick(&Sight {
             draws: &draws,
             helpers: filter.helpers,
             fade_eye: filter.prop_fades.then_some(self.camera.position),
+            behind: &behind,
         })
     }
 

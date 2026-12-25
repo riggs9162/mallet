@@ -31,11 +31,19 @@ struct Node {
     count: u32,
 }
 
+/// A triangle of a model.
+#[derive(Clone, Copy, Debug)]
+struct Triangle {
+    corners: [[f32; 3]; 3],
+    /// Which of the model's meshes it is part of.
+    mesh: u32,
+}
+
 /// The triangles of a model's highest level of detail, leaf by leaf.
 #[derive(Clone, Debug)]
 struct Tree {
     nodes: Vec<Node>,
-    triangles: Vec<[[f32; 3]; 3]>,
+    triangles: Vec<Triangle>,
 }
 
 impl Tree {
@@ -43,10 +51,16 @@ impl Tree {
     /// vertex the model lacks are left out.
     fn new(vertices: &[ModelVertex], meshes: &[ModelMesh]) -> Self {
         let corner = |index: u32| vertices.get(index as usize).map(|vertex| vertex.position);
-        let mut triangles: Vec<[[f32; 3]; 3]> = meshes
+        let mut triangles: Vec<Triangle> = meshes
             .iter()
-            .flat_map(|mesh| mesh.indices.as_chunks::<3>().0)
-            .filter_map(|&[a, b, c]| Some([corner(a)?, corner(b)?, corner(c)?]))
+            .zip(0..)
+            .flat_map(|(mesh, number)| mesh.indices.as_chunks::<3>().0.iter().map(move |corners| (*corners, number)))
+            .filter_map(|([a, b, c], mesh)| {
+                Some(Triangle {
+                    corners: [corner(a)?, corner(b)?, corner(c)?],
+                    mesh,
+                })
+            })
             .collect();
         let mut nodes = vec![Node {
             min: [0.0; 3],
@@ -58,7 +72,7 @@ impl Tree {
         while let Some(index) = pending.pop() {
             let Node { first, count, .. } = nodes[index];
             let range = first as usize..(first + count) as usize;
-            let (min, max) = bounds(triangles[range.clone()].iter().flatten().copied());
+            let (min, max) = bounds(triangles[range.clone()].iter().flat_map(|triangle| triangle.corners));
             nodes[index].min = min;
             nodes[index].max = max;
             if range.len() <= LEAF_TRIANGLES {
@@ -97,10 +111,18 @@ impl Tree {
         Self { nodes, triangles }
     }
 
-    /// How far along a ray, in lengths of `direction`, it meets a triangle from either
-    /// side nearer than `reach`, and which triangle that is: the nearest one, or with
-    /// `first` the first one found, which is enough to know that the ray is blocked.
-    fn hit(&self, origin: DVec3, direction: DVec3, reach: f64, first: bool) -> Option<(f64, usize)> {
+    /// How far along a ray, in lengths of `direction`, it meets a triangle nearer than
+    /// `reach`, and which triangle that is: the nearest one, or with `first` the first one
+    /// found, which is enough to know that the ray is blocked. A triangle met from behind
+    /// counts when `behind` says so of its mesh.
+    fn hit(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        reach: f64,
+        first: bool,
+        behind: impl Fn(u32) -> bool,
+    ) -> Option<(f64, usize)> {
         if self.triangles.is_empty() {
             return None;
         }
@@ -124,6 +146,10 @@ impl Tree {
             for index in leaf {
                 let [a, b, c] = self.corners(index);
                 if let Some(distance) = ray_triangle(origin, direction, a, b, c).filter(|distance| *distance < nearest) {
+                    let from_behind = (b - a).cross(c - a).dot(direction) > 0.0;
+                    if from_behind && !behind(self.triangles[index].mesh) {
+                        continue;
+                    }
                     if first {
                         return Some((distance, index));
                     }
@@ -137,7 +163,9 @@ impl Tree {
 
     /// The corners of the triangle numbered `index`.
     fn corners(&self, index: usize) -> [DVec3; 3] {
-        self.triangles[index].map(|corner| DVec3::from_array(corner.map(f64::from)))
+        self.triangles[index]
+            .corners
+            .map(|corner| DVec3::from_array(corner.map(f64::from)))
     }
 
     /// The unit normal of the triangle numbered `index`, on the side a ray along
@@ -160,8 +188,9 @@ fn bounds(points: impl Iterator<Item = [f32; 3]>) -> ([f32; 3], [f32; 3]) {
 }
 
 /// Three times the middle of a triangle, which sorts triangles as their middles do.
-fn middle(triangle: &[[f32; 3]; 3]) -> [f32; 3] {
-    std::array::from_fn(|axis| triangle[0][axis] + triangle[1][axis] + triangle[2][axis])
+fn middle(triangle: &Triangle) -> [f32; 3] {
+    let [a, b, c] = triangle.corners;
+    std::array::from_fn(|axis| a[axis] + b[axis] + c[axis])
 }
 
 /// Whether a ray passes through a node's box nearer than `reach`.
@@ -222,7 +251,8 @@ pub struct RayCache {
 
 impl RayCache {
     /// How far along a ray, in lengths of `direction`, it first meets a triangle of
-    /// `meshes` over `vertices` from either side, nearer than `reach`.
+    /// `meshes` over `vertices`, nearer than `reach`. The triangles of the materials that
+    /// `behind` names count from both sides, the others only from the front.
     pub(crate) fn nearest(
         &self,
         vertices: &[ModelVertex],
@@ -230,9 +260,10 @@ impl RayCache {
         origin: DVec3,
         direction: DVec3,
         reach: f64,
+        behind: impl Fn(&str) -> bool,
     ) -> Option<f64> {
         self.tree(vertices, meshes)
-            .hit(origin, direction, reach, false)
+            .hit(origin, direction, reach, false, of_mesh(meshes, behind))
             .map(|(distance, _)| distance)
     }
 
@@ -245,13 +276,15 @@ impl RayCache {
         origin: DVec3,
         direction: DVec3,
         reach: f64,
+        behind: impl Fn(&str) -> bool,
     ) -> Option<(f64, DVec3)> {
         let tree = self.tree(vertices, meshes);
-        let (distance, triangle) = tree.hit(origin, direction, reach, false)?;
+        let (distance, triangle) = tree.hit(origin, direction, reach, false, of_mesh(meshes, behind))?;
         Some((distance, tree.normal_towards(triangle, direction)?))
     }
 
-    /// Whether a ray meets any triangle of `meshes` over `vertices` nearer than `reach`.
+    /// Whether a ray meets any triangle of `meshes` over `vertices` nearer than `reach`,
+    /// with `behind` as in [`RayCache::nearest`].
     pub(crate) fn blocked(
         &self,
         vertices: &[ModelVertex],
@@ -259,8 +292,11 @@ impl RayCache {
         origin: DVec3,
         direction: DVec3,
         reach: f64,
+        behind: impl Fn(&str) -> bool,
     ) -> bool {
-        self.tree(vertices, meshes).hit(origin, direction, reach, true).is_some()
+        self.tree(vertices, meshes)
+            .hit(origin, direction, reach, true, of_mesh(meshes, behind))
+            .is_some()
     }
 
     /// The smallest and largest coordinates of `vertices`.
@@ -273,6 +309,11 @@ impl RayCache {
     fn tree(&self, vertices: &[ModelVertex], meshes: &[ModelMesh]) -> &Tree {
         self.tree.get_or_init(|| Tree::new(vertices, meshes))
     }
+}
+
+/// `behind`, which is asked of a material, asked of a mesh by its number instead.
+fn of_mesh<'a>(meshes: &'a [ModelMesh], behind: impl Fn(&str) -> bool + 'a) -> impl Fn(u32) -> bool + 'a {
+    move |mesh| meshes.get(mesh as usize).is_some_and(|mesh| behind(&mesh.material))
 }
 
 impl Clone for RayCache {
@@ -340,8 +381,15 @@ mod tests {
         (vertices, meshes)
     }
 
-    /// The nearest hit found by trying every triangle, as models were traced before.
-    fn nearest_of_all(vertices: &[ModelVertex], meshes: &[ModelMesh], origin: DVec3, direction: DVec3) -> Option<f64> {
+    /// The nearest hit found by trying every triangle, as models were traced before, those
+    /// met from behind included when `behind` is set.
+    fn nearest_of_all(
+        vertices: &[ModelVertex],
+        meshes: &[ModelMesh],
+        origin: DVec3,
+        direction: DVec3,
+        behind: bool,
+    ) -> Option<f64> {
         let corner = |index: u32| {
             vertices
                 .get(index as usize)
@@ -350,7 +398,9 @@ mod tests {
         meshes
             .iter()
             .flat_map(|mesh| mesh.indices.as_chunks::<3>().0)
-            .filter_map(|&[a, b, c]| ray_triangle(origin, direction, corner(a)?, corner(b)?, corner(c)?))
+            .filter_map(|&[a, b, c]| Some([corner(a)?, corner(b)?, corner(c)?]))
+            .filter(|[a, b, c]| behind || (*b - *a).cross(*c - *a).dot(direction) <= 0.0)
+            .filter_map(|[a, b, c]| ray_triangle(origin, direction, a, b, c))
             .min_by(f64::total_cmp)
     }
 
@@ -358,7 +408,8 @@ mod tests {
     fn the_tree_finds_what_trying_every_triangle_finds() {
         let (vertices, meshes) = cloud(700);
         let cache = RayCache::default();
-        let mut hits = 0;
+        let both = |_: &str| true;
+        let (mut hits, mut passed) = (0, 0);
         for ray in 0..4000u32 {
             let seed = 100_000 + ray * 6;
             let origin = DVec3::from_array(std::array::from_fn(|axis| f64::from(noise(seed + axis as u32)) * 500.0 - 250.0));
@@ -367,16 +418,55 @@ mod tests {
             if ray % 7 == 0 {
                 direction[(ray % 3) as usize] = 0.0;
             }
-            let expected = nearest_of_all(&vertices, &meshes, origin, direction);
-            assert_eq!(cache.nearest(&vertices, &meshes, origin, direction, f64::INFINITY), expected);
+            let expected = nearest_of_all(&vertices, &meshes, origin, direction, true);
+            assert_eq!(cache.nearest(&vertices, &meshes, origin, direction, f64::INFINITY, both), expected);
             hits += usize::from(expected.is_some());
             for reach in [0.5, 40.0, 150.0, 900.0] {
                 let within = expected.filter(|distance| *distance < reach);
-                assert_eq!(cache.nearest(&vertices, &meshes, origin, direction, reach), within);
-                assert_eq!(cache.blocked(&vertices, &meshes, origin, direction, reach), within.is_some());
+                assert_eq!(cache.nearest(&vertices, &meshes, origin, direction, reach, both), within);
+                assert_eq!(cache.blocked(&vertices, &meshes, origin, direction, reach, both), within.is_some());
             }
+            let from_front = nearest_of_all(&vertices, &meshes, origin, direction, false);
+            assert_eq!(cache.nearest(&vertices, &meshes, origin, direction, f64::INFINITY, |_| false), from_front);
+            passed += usize::from(from_front != expected);
         }
         assert!(hits > 500, "only {hits} rays hit the cloud");
+        assert!(passed > 200, "only {passed} rays went through a triangle seen from behind");
+    }
+
+    #[test]
+    fn a_closed_box_is_met_from_outside_only() {
+        let vertices: Vec<ModelVertex> = (0..8)
+            .map(|corner| ModelVertex {
+                position: std::array::from_fn(|axis| if corner >> axis & 1 == 1 { 16.0 } else { -16.0 }),
+                normal: [0.0, 0.0, 1.0],
+                uv: [0.0, 0.0],
+            })
+            .collect();
+        let sides = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]];
+        let mesh = |material: &str, sides: &[[u32; 4]]| ModelMesh {
+            material: material.to_owned(),
+            indices: sides.iter().flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d]).collect(),
+        };
+        let meshes = vec![mesh("tin", &sides[..1]), mesh("leaf", &sides[1..2]), mesh("tin", &sides[2..])];
+        let cache = RayCache::default();
+        let leaf = |material: &str| material == "leaf";
+        for direction in [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z] {
+            let start = DVec3::new(3.0, 5.0, 7.0) - direction * 50.0;
+            let outside = cache.nearest(&vertices, &meshes, start, direction, f64::INFINITY, |_| false);
+            assert!(outside.is_some_and(|distance| distance < 50.0), "from outside along {direction}");
+            assert!(cache.blocked(&vertices, &meshes, start, direction, f64::INFINITY, |_| false));
+            let inside = |behind: &dyn Fn(&str) -> bool| {
+                cache.nearest(&vertices, &meshes, DVec3::ZERO, direction, f64::INFINITY, behind)
+            };
+            assert_eq!(inside(&|_| false), None, "from inside along {direction}");
+            assert_eq!(inside(&|_| true), Some(16.0));
+            assert_eq!(inside(&leaf), (direction == DVec3::X).then_some(16.0));
+            assert_eq!(
+                cache.blocked(&vertices, &meshes, DVec3::ZERO, direction, f64::INFINITY, leaf),
+                direction == DVec3::X
+            );
+        }
     }
 
     #[test]
@@ -396,18 +486,20 @@ mod tests {
             indices: vec![0, 1, 2],
         }];
         let cache = RayCache::default();
-        let hit = cache.nearest(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, f64::INFINITY);
+        let both = |_: &str| true;
+        let hit = cache.nearest(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, f64::INFINITY, both);
         assert_eq!(hit, Some(10.0));
-        assert!(!cache.blocked(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, 10.0));
-        assert!(cache.blocked(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, 10.5));
-        assert_eq!(cache.nearest(&vertices, &meshes, DVec3::new(-10.0, 8.0, 4.0), DVec3::X, f64::INFINITY), None);
-        let front = cache.nearest_face(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, f64::INFINITY);
+        assert!(!cache.blocked(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, 10.0, both));
+        assert!(cache.blocked(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, 10.5, both));
+        let aside = DVec3::new(-10.0, 8.0, 4.0);
+        assert_eq!(cache.nearest(&vertices, &meshes, aside, DVec3::X, f64::INFINITY, both), None);
+        let front = cache.nearest_face(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, f64::INFINITY, both);
         assert_eq!(front, Some((10.0, DVec3::NEG_X)));
-        let back = cache.nearest_face(&vertices, &meshes, DVec3::new(10.0, -24.0, 4.0), DVec3::NEG_X, f64::INFINITY);
+        let back = cache.nearest_face(&vertices, &meshes, DVec3::new(10.0, -24.0, 4.0), DVec3::NEG_X, f64::INFINITY, both);
         assert_eq!(back, Some((10.0, DVec3::X)));
         assert_eq!(cache.extent(&vertices), ([0.0, -32.0, 0.0], [0.0, 0.0, 32.0]));
         let empty = RayCache::default();
-        assert_eq!(empty.nearest(&[], &[], DVec3::ZERO, DVec3::X, f64::INFINITY), None);
+        assert_eq!(empty.nearest(&[], &[], DVec3::ZERO, DVec3::X, f64::INFINITY, both), None);
         assert_eq!(cache.clone(), empty);
     }
 }

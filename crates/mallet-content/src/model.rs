@@ -67,23 +67,40 @@ impl Model {
     }
 
     /// How far along a ray, in lengths of `direction`, it first meets a triangle of the
-    /// highest level of detail from either side, nearer than `reach`. The ray is in the
-    /// model's own space. The first ray sorts the triangles into a tree, which later
-    /// rays walk instead of trying every triangle.
-    pub fn ray_hit(&self, origin: DVec3, direction: DVec3, reach: f64) -> Option<f64> {
-        self.rays.nearest(&self.vertices, &self.meshes, origin, direction, reach)
+    /// highest level of detail, nearer than `reach`. The ray is in the model's own space.
+    /// `behind` says of a material whether the ray meets its triangles from behind too, or
+    /// goes through them to what they do not hide. The first ray sorts the triangles into a
+    /// tree, which later rays walk instead of trying every triangle.
+    pub fn ray_hit(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        reach: f64,
+        behind: impl Fn(&str) -> bool,
+    ) -> Option<f64> {
+        self.rays
+            .nearest(&self.vertices, &self.meshes, origin, direction, reach, behind)
     }
 
     /// As [`Model::ray_hit`], with the unit normal of the triangle the ray meets, in the
     /// model's own space and on the side the ray comes from.
-    pub fn ray_face(&self, origin: DVec3, direction: DVec3, reach: f64) -> Option<(f64, DVec3)> {
-        self.rays.nearest_face(&self.vertices, &self.meshes, origin, direction, reach)
+    pub fn ray_face(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        reach: f64,
+        behind: impl Fn(&str) -> bool,
+    ) -> Option<(f64, DVec3)> {
+        self.rays
+            .nearest_face(&self.vertices, &self.meshes, origin, direction, reach, behind)
     }
 
     /// Whether a ray in the model's own space meets any triangle of the highest level of
     /// detail nearer than `reach`, which takes less work than finding the nearest.
-    pub fn ray_blocked(&self, origin: DVec3, direction: DVec3, reach: f64) -> bool {
-        self.rays.blocked(&self.vertices, &self.meshes, origin, direction, reach)
+    /// `behind` counts as in [`Model::ray_hit`].
+    pub fn ray_blocked(&self, origin: DVec3, direction: DVec3, reach: f64, behind: impl Fn(&str) -> bool) -> bool {
+        self.rays
+            .blocked(&self.vertices, &self.meshes, origin, direction, reach, behind)
     }
 
     /// The smallest and largest coordinates of the model's vertices. The model's box,
@@ -1154,6 +1171,12 @@ mod tests {
                 assert!(wound_volume(&model, &lod.meshes) > 0.0, "{path}, level of detail {}", level + 1);
             }
         }
+        let drum = load_model(&filesystem, "models/props_c17/oildrum001.mdl").unwrap();
+        let center = DVec3::new(0.0, 0.0, 22.0);
+        let one_sided = |_: &str| false;
+        assert!(drum.ray_hit(center, DVec3::X, 100.0, one_sided).is_none(), "seen from inside");
+        assert!(drum.ray_hit(center - DVec3::X * 50.0, DVec3::X, 50.0, one_sided).is_some());
+        assert!(drum.ray_hit(center, DVec3::X, 100.0, |_| true).is_some());
     }
 
     #[test]
