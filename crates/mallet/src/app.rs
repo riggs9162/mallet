@@ -1476,7 +1476,7 @@ impl MalletApp {
         let aim = if looking { Some(rect.center()) } else { pointer.position };
         if let (Some(aim), true) = (aim, response.hovered()) {
             let (origin, direction) = editor.camera.build_ray(rect, aim);
-            editor.paste_cursor = Some(PasteCursor::Ray { origin, direction });
+            editor.paste_cursor = Some(PasteCursor::Ray { slot, origin, direction });
         }
         let placing = editor.follow_paste_cursor();
         let picking = editor.active_face_pick().is_some();

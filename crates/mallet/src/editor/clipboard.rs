@@ -21,7 +21,7 @@ use super::groups::CopyGroups;
 use super::{find_entity, Editor, SelectMode};
 use crate::document::Document;
 use crate::model_loading::ModelCache;
-use crate::scene::{point_entity_bounds, Owner, Remap};
+use crate::scene::{point_entity_bounds, Landing, Owner, Remap};
 use crate::transform::rotation_xyz;
 use crate::view2d::Axis2D;
 
@@ -129,10 +129,10 @@ pub enum PasteAt {
     View { axis: Axis2D, point: DVec2 },
     /// Centred on a point in the world.
     Center(DVec3),
-    /// Resting on a brush face at `point`, where `normal` points out of the face:
-    /// centred on the point across the face and moved out along the normal until they
-    /// touch it. The move is snapped to the grid across the face, and along the normal
-    /// too unless the face lies square to a world axis.
+    /// Resting on a surface at `point`, where `normal` points out of it: centred on the
+    /// point across the surface and moved out along the normal until they touch it. The
+    /// move is snapped to the grid across the surface, and along the normal too unless
+    /// the surface lies square to a world axis.
     Surface { point: DVec3, normal: DVec3 },
 }
 
@@ -141,8 +141,9 @@ pub enum PasteAt {
 pub enum PasteCursor {
     /// Over a 2D view, at a grid-snapped point of it.
     View { axis: Axis2D, point: DVec2 },
-    /// Over a 3D view, as the ray from the camera through the cursor.
-    Ray { origin: DVec3, direction: DVec3 },
+    /// Over the 3D view in viewport `slot`, as the ray from the camera through the
+    /// cursor.
+    Ray { slot: usize, origin: DVec3, direction: DVec3 },
 }
 
 /// A paste made over a 3D view that still follows the mouse, until a click drops it or
@@ -249,8 +250,8 @@ impl Editor {
         }
     }
 
-    /// Where Paste puts objects: under the cursor in the 2D view it is over, on the brush
-    /// face under the cursor in a 3D view, or in the middle of the 2D view used last, as
+    /// Where Paste puts objects: under the cursor in the 2D view it is over, on whatever
+    /// is under the cursor in a 3D view, or in the middle of the 2D view used last, as
     /// Hammer does. A 3D view cursor over empty space counts as no cursor.
     pub fn paste_point(&self) -> PasteAt {
         if let Some(at) = self.cursor_paste_point(false) {
@@ -263,27 +264,29 @@ impl Editor {
         }
     }
 
-    /// Where the cursor points for a paste: its point in a 2D view, or the brush face
-    /// under it in a 3D view. `behind_selection` looks through the selected brushes.
+    /// Where the cursor points for a paste: its point in a 2D view, or in a 3D view
+    /// whatever that view shows under it, as [`Scene::landing`] finds it: a brush face, a
+    /// prop, what an instance places or the box of another entity. `behind_selection`
+    /// looks through the selected objects.
+    ///
+    /// [`Scene::landing`]: crate::scene::Scene::landing
     fn cursor_paste_point(&self, behind_selection: bool) -> Option<PasteAt> {
         match self.paste_cursor? {
             PasteCursor::View { axis, point } => Some(PasteAt::View { axis, point }),
-            PasteCursor::Ray { origin, direction } => {
-                let (hit, normal) = if behind_selection {
-                    self.scene.surface_face_behind_selection(origin, direction)?
-                } else {
-                    self.scene.surface_face(origin, direction)?
-                };
+            PasteCursor::Ray { slot, origin, direction } => {
+                let landing = self.with_sight(slot, |sight| {
+                    self.scene.landing(origin, direction, &self.models, sight, behind_selection)
+                })?;
                 Some(PasteAt::Surface {
-                    point: hit.point,
-                    normal,
+                    point: landing.point,
+                    normal: resting_normal(&landing),
                 })
             }
         }
     }
 
     /// Pastes one copy of the clipboard under the cursor. Over a 3D view the pasted
-    /// objects then follow the mouse across the faces it points at, until
+    /// objects then follow the mouse across whatever it points at, until
     /// [`Editor::drop_paste`] leaves them there or [`Editor::cancel_paste`] takes them
     /// back. Over a 2D view, or no view, they are placed at once.
     pub fn paste_at_cursor(&mut self) -> Result<usize, String> {
@@ -321,8 +324,8 @@ impl Editor {
     }
 
     /// Shows a paste that is following the mouse where the cursor points now. With the
-    /// cursor over no view or no brush face it stays where it was shown last. Returns
-    /// whether a paste is following the mouse.
+    /// cursor over no view, or over empty space, it stays where it was shown last.
+    /// Returns whether a paste is following the mouse.
     pub fn follow_paste_cursor(&mut self) -> bool {
         if !self.paste_is_following() {
             return false;
@@ -657,6 +660,24 @@ fn objects(count: usize) -> String {
 /// world axis, so objects pasted on it sit exactly on it even when it is off the grid.
 const SQUARE_FACE: f64 = 0.999;
 
+/// The world axis a normal points along most, by its number.
+fn main_axis(normal: DVec3) -> usize {
+    let facing = normal.abs();
+    (0..3).fold(0, |best, index| if facing[index] > facing[best] { index } else { best })
+}
+
+/// The normal a paste rests against where it lands. A brush face gives its own, so
+/// objects set down on a slope keep to the grid. A prop or an entity's box has no grid
+/// of its own, so it gives the world axis it faces most, which rests the objects exactly
+/// on it instead of up to a grid step above.
+fn resting_normal(landing: &Landing) -> DVec3 {
+    if landing.brush {
+        return landing.normal;
+    }
+    let out = main_axis(landing.normal);
+    DVec3::AXES[out] * landing.normal[out].signum()
+}
+
 /// How far pasting at `at` moves objects whose bounds are `bounds`. Pasted on a surface,
 /// the `seat` box rests on it while `bounds` keeps to the grid along the surface.
 fn paste_shift(at: PasteAt, bounds: &Bounds, seat: &Bounds, grid: f64) -> DVec3 {
@@ -674,8 +695,7 @@ fn paste_shift(at: PasteAt, bounds: &Bounds, seat: &Bounds, grid: f64) -> DVec3 
             shift
         }
         PasteAt::Surface { point, normal } => {
-            let facing = normal.abs();
-            let out = (0..3).fold(0, |best, index| if facing[index] > facing[best] { index } else { best });
+            let out = main_axis(normal);
             let mut shift = DVec3::ZERO;
             for index in 0..3 {
                 if index != out {
@@ -983,12 +1003,14 @@ mod tests {
         editor.create_block(DVec3::ZERO, DVec3::splat(64.0)).unwrap();
         editor.copy_selection().unwrap();
         editor.paste_cursor = Some(PasteCursor::Ray {
+            slot: 0,
             origin: DVec3::new(32.0, 32.0, 512.0),
             direction: DVec3::NEG_Z,
         });
         let at = editor.paste_point();
         assert!(matches!(at, PasteAt::Surface { normal, .. } if normal == DVec3::Z), "{at:?}");
         editor.paste_cursor = Some(PasteCursor::Ray {
+            slot: 0,
             origin: DVec3::new(32.0, 32.0, 512.0),
             direction: DVec3::Z,
         });
@@ -1009,6 +1031,7 @@ mod tests {
 
     fn point_down_at(editor: &mut Editor, x: f64, y: f64) {
         editor.paste_cursor = Some(PasteCursor::Ray {
+            slot: 0,
             origin: DVec3::new(x, y, 512.0),
             direction: DVec3::NEG_Z,
         });
@@ -1071,6 +1094,114 @@ mod tests {
             .filter_map(Entity::origin)
             .collect();
         assert!(origins.contains(&DVec3::new(32.0, 0.0, 3.25)), "{origins:?}");
+    }
+
+    /// A closed box of triangles for a model, reaching `half` to either side of its
+    /// origin and `height` above it.
+    fn box_model(half: [f32; 2], height: f32) -> mallet_content::Model {
+        use mallet_content::model::{ModelMesh, ModelVertex};
+        let side = |corner: u32, bit: u32, reach: f32| if corner & bit == 0 { -reach } else { reach };
+        let vertices = (0..8)
+            .map(|corner| ModelVertex {
+                position: [
+                    side(corner, 1, half[0]),
+                    side(corner, 2, half[1]),
+                    if corner & 4 == 0 { 0.0 } else { height },
+                ],
+                normal: [0.0, 0.0, 1.0],
+                uv: [0.0, 0.0],
+            })
+            .collect();
+        let quads: [[u32; 4]; 6] = [
+            [0, 1, 3, 2],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 3, 7, 6],
+            [0, 2, 6, 4],
+            [1, 3, 7, 5],
+        ];
+        mallet_content::Model {
+            vertices,
+            meshes: vec![ModelMesh {
+                material: "crate".to_owned(),
+                indices: quads.iter().flat_map(|&[a, b, c, d]| [a, b, c, a, c, d]).collect(),
+            }],
+            lods: Vec::new(),
+            min: [-half[0], -half[1], 0.0],
+            max: [half[0], half[1], height],
+            rays: Default::default(),
+        }
+    }
+
+    /// Stands a `prop_static` showing `model` at `origin`, turned by `angles`.
+    fn stand_prop(editor: &mut Editor, model: mallet_content::Model, origin: DVec3, angles: &str) {
+        editor
+            .models
+            .insert(crate::scene::model_key("models/crate.mdl"), Some(std::sync::Arc::new(model)));
+        let keys = [
+            ("model".to_owned(), "models/crate.mdl".to_owned()),
+            ("angles".to_owned(), angles.to_owned()),
+        ];
+        editor.create_entity("prop_static", origin, &keys).unwrap();
+    }
+
+    fn lands_at(at: PasteAt, wanted: DVec3, facing: DVec3) -> bool {
+        matches!(at, PasteAt::Surface { point, normal } if point.distance(wanted) < 1e-6 && normal == facing)
+    }
+
+    #[test]
+    fn paste_in_a_3d_view_lands_on_props_and_entity_boxes_under_the_cursor() {
+        let mut editor = editor_with_map();
+        editor.grid = 16.0;
+        editor
+            .create_block(DVec3::new(-256.0, -256.0, -16.0), DVec3::new(256.0, 256.0, 0.0))
+            .unwrap();
+        stand_prop(&mut editor, box_model([16.0, 32.0], 32.0), DVec3::ZERO, "0 90 0");
+        editor.create_entity("info_target", DVec3::new(128.0, 128.0, 64.0), &[]).unwrap();
+        editor
+            .create_block(DVec3::new(512.0, 512.0, 0.0), DVec3::new(576.0, 576.0, 32.0))
+            .unwrap();
+        editor.copy_selection().unwrap();
+
+        point_down_at(&mut editor, 24.0, 8.0);
+        let top = editor.paste_point();
+        assert!(lands_at(top, DVec3::new(24.0, 8.0, 32.0), DVec3::Z), "{top:?}");
+        editor.paste_cursor = Some(PasteCursor::Ray {
+            slot: 0,
+            origin: DVec3::new(-200.0, 4.0, 16.0),
+            direction: DVec3::X,
+        });
+        let side = editor.paste_point();
+        assert!(lands_at(side, DVec3::new(-32.0, 4.0, 16.0), DVec3::NEG_X), "{side:?}");
+        point_down_at(&mut editor, 24.0, 24.0);
+        let floor = editor.paste_point();
+        assert!(lands_at(floor, DVec3::new(24.0, 24.0, 0.0), DVec3::Z), "{floor:?}");
+        point_down_at(&mut editor, 128.0, 128.0);
+        let marker = editor.paste_point();
+        assert!(lands_at(marker, DVec3::new(128.0, 128.0, 72.0), DVec3::Z), "{marker:?}");
+
+        point_down_at(&mut editor, 24.0, 8.0);
+        editor.paste_at_cursor().unwrap();
+        editor.drop_paste();
+        assert_eq!(editor.scene.selection_bounds().min, DVec3::new(-16.0, -32.0, 32.0));
+    }
+
+    #[test]
+    fn a_pasted_prop_that_follows_the_mouse_is_looked_through() {
+        let mut editor = editor_with_map();
+        editor.grid = 16.0;
+        editor
+            .create_block(DVec3::new(-256.0, -256.0, -16.0), DVec3::new(256.0, 256.0, 0.0))
+            .unwrap();
+        stand_prop(&mut editor, box_model([16.0, 16.0], 32.0), DVec3::new(512.0, 512.0, 0.0), "0 0 0");
+        editor.copy_selection().unwrap();
+        point_down_at(&mut editor, 36.0, 4.0);
+        editor.paste_at_cursor().unwrap();
+        assert!(editor.follow_paste_cursor());
+        assert_eq!(editor.overlay.transform, None);
+        editor.drop_paste();
+        let origins: Vec<DVec3> = vmf(&editor).entities().filter_map(Entity::origin).collect();
+        assert!(origins.contains(&DVec3::new(32.0, 0.0, 0.0)), "{origins:?}");
     }
 
     #[test]

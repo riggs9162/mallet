@@ -861,6 +861,18 @@ pub struct SurfaceHit<'a> {
     pub normal: DVec3,
 }
 
+/// Where a ray lands on what stands in the map, for setting objects down there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Landing {
+    /// Where the ray met the surface.
+    pub point: DVec3,
+    /// The surface's outward unit normal there, on the side the ray came from.
+    pub normal: DVec3,
+    /// Whether the surface is a brush face, of the map or placed by an instance, rather
+    /// than a triangle of a prop or the box of a point entity.
+    pub brush: bool,
+}
+
 /// The cache key for a model path: lower case with forward slashes.
 pub fn model_key(path: &str) -> String {
     path.trim().replace('\\', "/").to_ascii_lowercase()
@@ -2253,19 +2265,7 @@ impl Scene {
     /// The brush face a ray hits first and where, seeing through point entities, props,
     /// overlays and decals. Used to place overlays and decals on the face under the cursor.
     pub fn surface_face(&self, origin: DVec3, direction: DVec3) -> Option<(FaceHit, DVec3)> {
-        self.surface_face_among(origin, direction, false)
-    }
-
-    /// As [`Scene::surface_face`], seeing through the selected brushes too. Used while
-    /// the selection is shown somewhere other than where its brushes are.
-    pub fn surface_face_behind_selection(&self, origin: DVec3, direction: DVec3) -> Option<(FaceHit, DVec3)> {
-        self.surface_face_among(origin, direction, true)
-    }
-
-    /// The brush face a ray hits first, its hit point and its outward normal, passing
-    /// over selected brushes when `skip_selected` is set.
-    fn surface_face_among(&self, origin: DVec3, direction: DVec3, skip_selected: bool) -> Option<(FaceHit, DVec3)> {
-        self.surface_face_where(origin, direction, |mesh| !(skip_selected && mesh.selected))
+        self.surface_face_where(origin, direction, |_| true)
     }
 
     /// The brush face a ray hits first among the brushes `wanted` lets count, its hit
@@ -2325,17 +2325,50 @@ impl Scene {
             .min_by(|a, b| a.1.total_cmp(&b.1))?;
         let face = mesh.faces.get(plane)?;
         let point = origin + direction * distance;
-        let normal = face
-            .displacement
-            .as_ref()
-            .and_then(|surface| Some(surface.normals[surface.nearest_vertex(point)?]))
-            .unwrap_or(face.normal);
         Some(SurfaceHit {
             mesh,
             face,
             point,
-            normal,
+            normal: normal_at(face, point),
         })
+    }
+
+    /// What a ray lands on first of everything that stands in the map and `sight` sees,
+    /// as a click there picks it: a brush face, those instances place included, a prop
+    /// where the ray meets its model's triangles, or the box of any other point entity.
+    /// A prop whose model has not loaded counts by its box. Overlays and decals are seen
+    /// through, pictures and nodes alike, and so is the selection when `skip_selected` is
+    /// set, for objects shown somewhere other than where they are.
+    pub fn landing(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        models: &ModelCache,
+        sight: &Sight,
+        skip_selected: bool,
+    ) -> Option<Landing> {
+        let pictured = self.pictured();
+        let (distance, normal, brush) = self
+            .meshes
+            .iter()
+            .filter(|mesh| !mesh.decal && !(skip_selected && mesh.selected))
+            .filter(|mesh| !mesh.owner.is_some_and(|owner| pictured.contains(&owner)))
+            .filter_map(|mesh| landing_on(mesh, origin, direction, models, sight))
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        Some(Landing {
+            point: origin + direction * distance,
+            normal,
+            brush,
+        })
+    }
+
+    /// The overlays and decals that show a picture on brush faces.
+    fn pictured(&self) -> HashSet<Owner> {
+        self.meshes
+            .iter()
+            .filter(|mesh| mesh.decal)
+            .filter_map(|mesh| mesh.owner)
+            .collect()
     }
 
     /// The brush face nearest to a point and no further than `reach` from it, passing
@@ -2360,12 +2393,7 @@ impl Scene {
         direction: DVec3,
         wanted: impl Fn(u32) -> bool,
     ) -> Option<(u32, f64)> {
-        let pictured: HashSet<Owner> = self
-            .meshes
-            .iter()
-            .filter(|mesh| mesh.decal)
-            .filter_map(|mesh| mesh.owner)
-            .collect();
+        let pictured = self.pictured();
         self.meshes
             .iter()
             .filter(|mesh| !mesh.decal)
@@ -2617,6 +2645,58 @@ fn seen_face_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, sight: &Sight
         None => mesh.faces.is_empty() || mesh.faces.iter().any(|face| sight.sees_face(face)),
     };
     seen.then_some((distance, plane))
+}
+
+/// A face's outward normal at `point` on it: a displacement's where it is sculpted.
+fn normal_at(face: &SceneFace, point: DVec3) -> DVec3 {
+    face.displacement
+        .as_ref()
+        .and_then(|surface| Some(surface.normals[surface.nearest_vertex(point)?]))
+        .unwrap_or(face.normal)
+}
+
+/// How far along a ray it lands on a mesh where `sight` sees it, the outward normal
+/// there and whether that is a brush face, for [`Scene::landing`]. A loaded model is met
+/// at its triangles alone, so the ray passes through the gaps in a fence; its box is
+/// tried first, which costs less, unless it is an editor model outlined by its class's
+/// box instead of its own.
+fn landing_on(
+    mesh: &WireMesh,
+    origin: DVec3,
+    direction: DVec3,
+    models: &ModelCache,
+    sight: &Sight,
+) -> Option<(f64, DVec3, bool)> {
+    if !sight.sees_model(mesh) {
+        return None;
+    }
+    let loaded = mesh
+        .model
+        .as_ref()
+        .and_then(|instance| Some((instance, models.get(&instance.key)?.as_deref()?)));
+    if let Some((instance, model)) = loaded {
+        if !instance.helper {
+            ray_box(origin, direction, &mesh.bounds)?;
+        }
+        let (local_origin, local_direction) = model_ray(origin, direction, instance, model)?;
+        let (distance, normal) = model.ray_face(local_origin, local_direction, f64::INFINITY)?;
+        let outward = DMat3::from_mat4(instance.transform).inverse().transpose() * normal;
+        return Some((distance, outward.try_normalize()?, false));
+    }
+    if let Some((distance, index)) = displacement_hit(mesh, origin, direction) {
+        let face = &mesh.faces[index];
+        let normal = normal_at(face, origin + direction * distance);
+        return sight.sees_face(face).then_some((distance, normal, true));
+    }
+    let (distance, plane) = ray_convex_face(origin, direction, &mesh.planes)?;
+    let plane = plane?;
+    let face = mesh.faces.get(plane);
+    let seen = match face {
+        Some(face) => sight.sees_face(face),
+        None => mesh.faces.is_empty() || mesh.faces.iter().any(|face| sight.sees_face(face)),
+    };
+    let brush = face.is_some_and(|face| face.material.is_some());
+    seen.then_some((distance, mesh.planes[plane].normal, brush))
 }
 
 /// The nearest displacement surface of a mesh that a ray meets: how far along the ray,
