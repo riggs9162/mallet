@@ -2292,21 +2292,6 @@ impl Scene {
         self.selection_generation = next_generation();
     }
 
-    /// Where a ray first hits a brush face, ignoring point entities and props. Used to
-    /// place new entities on the surface under the cursor.
-    pub fn surface_hit(&self, origin: DVec3, direction: DVec3) -> Option<DVec3> {
-        self.meshes
-            .iter()
-            .filter(|mesh| mesh.model.is_none() && !mesh.decal && mesh.faces.iter().any(|face| face.material.is_some()))
-            .filter_map(|mesh| {
-                displacement_hit(mesh, origin, direction)
-                    .map(|(distance, _)| distance)
-                    .or_else(|| ray_convex(origin, direction, &mesh.planes))
-            })
-            .min_by(f64::total_cmp)
-            .map(|distance| origin + direction * distance)
-    }
-
     /// The brush face a ray hits first and where, seeing through point entities, props,
     /// overlays and decals. Used to place overlays and decals on the face under the cursor.
     pub fn surface_face(&self, origin: DVec3, direction: DVec3) -> Option<(FaceHit, DVec3)> {

@@ -1538,7 +1538,7 @@ impl MalletApp {
             editor.position_pick_click(slot, origin, direction);
         } else if let (true, Some(aim), true) = (clicked, aim, originating) {
             let (origin, direction) = editor.camera.build_ray(rect, aim);
-            editor.origin_pick_click(origin, direction);
+            editor.origin_pick_click(slot, origin, direction);
         } else if let (true, Some(aim), false) = (clicked, aim, gizmo_hot) {
             let (origin, direction) = editor.camera.build_ray(rect, aim);
             match editor.tool {

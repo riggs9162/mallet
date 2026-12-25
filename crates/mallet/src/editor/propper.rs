@@ -513,15 +513,16 @@ impl Editor {
         picking
     }
 
-    /// A click along a ray in the 3D view while placing the origin: the point of the
-    /// surface it meets, snapped to the grid, becomes the origin and the placing ends.
-    pub fn origin_pick_click(&mut self, origin: DVec3, direction: DVec3) {
-        let Some(point) = self.scene.surface_hit(origin, direction) else {
+    /// A click along a ray from the 3D view in `slot` while placing the origin: the point
+    /// where it lands, snapped to the grid, becomes the origin and the placing ends. It
+    /// lands on whatever that view shows there, as [`Editor::landing_in`] finds it.
+    pub fn origin_pick_click(&mut self, slot: usize, origin: DVec3, direction: DVec3) {
+        let Some(landing) = self.landing_in(slot, origin, direction, |_| true) else {
             self.message = "Click on a surface to put the model's origin there".to_owned();
             return;
         };
         let step = self.snap_step();
-        let snapped = (point / step).round() * step + DVec3::ZERO;
+        let snapped = (landing.point / step).round() * step + DVec3::ZERO;
         self.config.propper.origin_point = snapped.to_array();
         self.propper.picking_origin = false;
         self.message = format!("The model's origin is at {} {} {}", snapped.x, snapped.y, snapped.z);

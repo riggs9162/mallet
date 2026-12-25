@@ -3480,6 +3480,20 @@ mod landing_tests {
         assert_eq!(editor.clipper.points.len(), 2);
         assert_eq!(editor.message, "Click on a surface to place a clip point");
     }
+
+    #[test]
+    fn the_propper_origin_lands_on_an_entity_under_the_click() {
+        let mut editor = editor_with_floor();
+        editor.grid = 8.0;
+        editor.create_entity("light", DVec3::new(64.0, 0.0, 32.0), &[]).unwrap();
+
+        editor.propper.picking_origin = true;
+        editor.origin_pick_click(0, DVec3::new(64.0, 0.0, 512.0), DVec3::Z);
+        assert!(editor.propper.picking_origin);
+        editor.origin_pick_click(0, DVec3::new(64.0, 0.0, 512.0), DVec3::NEG_Z);
+        assert!(!editor.propper.picking_origin);
+        assert_eq!(editor.config.propper.origin_point, [64.0, 0.0, 40.0]);
+    }
 }
 
 #[cfg(test)]
