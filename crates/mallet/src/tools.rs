@@ -1,6 +1,6 @@
 //! The tools the MCP server exposes, run against the shared [`Editor`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use glam::{DVec2, DVec3};
@@ -19,6 +19,7 @@ use eframe::egui::Pos2;
 
 use crate::compile::{self, Outcome, Preset, Severity};
 use crate::config::{self, Config, ToolKind};
+use crate::disk::FileState;
 use crate::editor::{
     Editor, GroupState, HistoryMark, MoveOptions, SelectMode, ShotTarget, Tool, ViewMode, MAX_GRID, MIN_GRID,
 };
@@ -100,7 +101,9 @@ fn editor_definitions() -> Value {
         tool(
             "get_status",
             "Show the open map, its brush and entity counts and bounds, the grid size, the 3D camera, \
-             the 2D view positions, and whether undo or redo is available.",
+             the 2D view positions, and whether undo or redo is available. on_disk says how the map's file \
+             stands to it: same, newer when another program changed it, unreadable when what it wrote is not a \
+             map, missing when it was deleted or moved, or null for a map that was never saved.",
             json!({}),
             &[],
         ),
@@ -132,7 +135,9 @@ fn editor_definitions() -> Value {
         tool(
             "list_tabs",
             "List the open map tabs, which one is active, which have unsaved changes, and the autosaved copy \
-             that holds those changes once one has been made.",
+             that holds those changes once one has been made. on_disk says how each map's file stands to it, as \
+             in get_status. Mallet reads a newer file again by itself within about two seconds when the tab has \
+             no unsaved changes, so newer on a tab with unsaved changes means that the user is being asked.",
             json!({}),
             &[]
         ),
@@ -155,8 +160,12 @@ fn editor_definitions() -> Value {
             "save_map",
             "Save the open map. Overwrites its file unless a new path is given, which then becomes the map's \
              path. A new map needs a path. The extension picks the format: .mallet is Mallet's own binary \
-             format (much faster to open and save, about a tenth of the size), anything else is VMF text.",
-            json!({ "path": { "type": "string", "description": "Optional absolute path to save to instead." } }),
+             format (much faster to open and save, about a tenth of the size), anything else is VMF text. A \
+             file another program changed since it was read or saved is only replaced with overwrite set to true.",
+            json!({
+                "path": { "type": "string", "description": "Optional absolute path to save to instead." },
+                "overwrite": { "type": "boolean", "description": "Save even over a version of the map's file that another program wrote, which is lost." }
+            }),
             &[],
         ),
         tool(
@@ -169,9 +178,11 @@ fn editor_definitions() -> Value {
         tool(
             "reload_map",
             "Read the open map's file again in place of what is open, for a map another program has written \
-             since, such as a generator. The tab, the camera, the 2D views and the grid stay as they are; the \
-             selection and the undo history start over. A map with unsaved changes is only read again with \
-             discard set to true.",
+             since, such as a generator. Mallet does this by itself within about two seconds for a map without \
+             unsaved changes; this is for when it should happen now, or for a map with unsaved changes, which is \
+             only read again with discard set to true. The tab, the camera, the 2D views, the grid and what the \
+             VisGroups hide stay as they are, and so does the selection where its objects are still there; the \
+             undo history starts over. A file that is empty or broken is refused and the open map stays.",
             json!({
                 "discard": { "type": "boolean", "description": "Read the file again even with unsaved changes, which are lost." }
             }),
@@ -903,8 +914,8 @@ fn editor_definitions() -> Value {
              compile, textures, models, sounds, soundscapes, skies, instances, options, transform_dialog, \
              paste_special, replace_textures, map_information, atlas_preview, update, about, run_map, \
              go_to_brush, go_to_coordinates, make_hollow, arch, merge_brushes, merge_vertices, \
-             move_to_visgroup, tie_to_entity, close_unsaved, quit_unsaved, recovery): each dock, left, right \
-             and bottom, is a list of groups, the tabs of a group share its place, floating lists the groups \
+             move_to_visgroup, tie_to_entity, close_unsaved, quit_unsaved, changed_on_disk, recovery): each \
+             dock, left, right and bottom, is a list of groups, the tabs of a group share its place, floating lists the groups \
              in windows of their own and hidden the parts of the object panel not shown; pass all five lists \
              together. A dialog in no list has its own window, and compile, options and the browsers only go \
              in bottom or floating. A docked dialog shows while it is open, and a question that waits for an \
@@ -939,9 +950,11 @@ fn editor_definitions() -> Value {
             "compile_map",
             "Save the open map and compile it with a preset (default: the one used last). Returns at once with \
              the plan, or waits up to wait_seconds for the compile to finish and returns its result. Check on a \
-             running compile with compile_status.",
+             running compile with compile_status. As with save_map, a file another program changed is only \
+             replaced with overwrite set to true.",
             json!({
                 "preset": { "type": "string" },
+                "overwrite": { "type": "boolean", "description": "Save even over a version of the map's file that another program wrote, which is lost." },
                 "wait_seconds": { "type": "number", "minimum": 0, "maximum": 3600 }
             }),
             &[],
@@ -1680,6 +1693,18 @@ fn changes_agent_settings(args: &Value) -> bool {
         .is_some()
 }
 
+/// Refuses to save the open map over a version of its file that another program wrote, and
+/// says what can be done instead.
+fn refuse_saving_over(editor: &mut Editor, path: Option<&Path>) -> Result<(), String> {
+    if !editor.saves_over_newer(path) {
+        return Ok(());
+    }
+    let map = editor.document.as_ref().map(|document| document.display_path()).unwrap_or_default();
+    Err(format!(
+        "{map} has changed on disk since Mallet read or saved it, so saving would replace a version the open map does not have; read it with reload_map (discard: true loses the open map's unsaved changes), save to another path, or pass overwrite: true to replace it"
+    ))
+}
+
 /// Refuses to close a tab with unsaved changes unless the call passes `discard`.
 fn check_discard(editor: &Editor, index: usize, args: &Value) -> Result<(), String> {
     let discard = args.get("discard").and_then(Value::as_bool).unwrap_or(false);
@@ -1779,7 +1804,12 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
         }
         "save_map" => {
             let path = optional_string(args, "path")?.map(PathBuf::from);
-            let saved = editor.save(path)?;
+            let saved = if optional_flag(args, "overwrite")? == Some(true) {
+                editor.save_over(path)?
+            } else {
+                refuse_saving_over(editor, path.as_deref())?;
+                editor.save(path)?
+            };
             Ok(ToolResult::text(format!("Saved {}", saved.display())))
         }
         "export_map" => {
@@ -1809,9 +1839,11 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
         }
         "reload_map" => {
             let unsaved = editor.document.as_ref().is_some_and(|document| document.dirty);
-            if unsaved && optional_flag(args, "discard")? != Some(true) {
+            let discard = optional_flag(args, "discard")? == Some(true);
+            if unsaved && !discard {
                 return Err(
-                    "the map has unsaved changes; save it first, or pass discard: true to lose them".to_owned(),
+                    "the map has unsaved changes; save it first, to another path when its own file is newer, or pass discard: true to lose them"
+                        .to_owned(),
                 );
             }
             editor.reload()?;
@@ -2066,6 +2098,14 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             let preset = optional_string(args, "preset")?
                 .map(str::to_owned)
                 .unwrap_or_else(|| editor.config.compile.last_preset.clone());
+            let overwrite = optional_flag(args, "overwrite")? == Some(true);
+            if editor.compile_saves_first() && !editor.compile_running() {
+                if overwrite {
+                    editor.save_over(None)?;
+                } else {
+                    refuse_saving_over(editor, None)?;
+                }
+            }
             editor.start_compile(&preset)?;
             Ok(ToolResult::json(&compile_status_json(editor, 10)))
         }
@@ -3163,6 +3203,7 @@ fn status_json(editor: &Editor) -> Value {
     let history = editor.document.as_ref().map(|document| &document.history);
     json!({
         "map": editor.document.as_ref().map(|document| document.display_path()),
+        "on_disk": editor.document.as_ref().and_then(|document| document.file_state()).map(FileState::key),
         "solids": editor.scene.solid_count,
         "entities": editor.scene.entity_count,
         "bounds": (!bounds.is_empty()).then(|| json!({
@@ -3294,11 +3335,13 @@ fn tabs_json(editor: &Editor) -> Value {
     let tabs: Vec<Value> = editor
         .tabs()
         .into_iter()
-        .map(|tab| {
+        .zip(editor.file_states())
+        .map(|(tab, file)| {
             json!({
                 "title": tab.title,
                 "path": tab.path,
                 "unsaved": tab.dirty,
+                "on_disk": file.map(FileState::key),
                 "autosave": tab.backup.map(|copy| copy.display().to_string()),
             })
         })
@@ -5039,8 +5082,53 @@ mod tests {
         let status = json_of(&run(&mut editor, "reload_map", &json!({ "discard": true })));
         assert_eq!(status["solids"], 2);
 
+        editor.select([crate::scene::Owner::Solid(2)], crate::editor::SelectMode::Replace);
+        let kept = editor.selection.clone();
+        run(&mut editor, "reload_map", &json!({}));
+        assert_eq!(editor.selection, kept, "what is selected and still there stays selected");
+        std::fs::write(&file.0, "").unwrap();
+        assert!(error_of(&run(&mut editor, "reload_map", &json!({}))).contains("holds no map"));
+        assert_eq!(editor.scene.solid_count, 2, "an empty file does not replace the open map");
+
         let mut unsaved = self::editor();
         assert!(error_of(&run(&mut unsaved, "reload_map", &json!({}))).contains("never been saved"));
+    }
+
+    #[test]
+    fn tools_say_when_the_file_is_newer_and_do_not_replace_it_unasked() {
+        let file = TempMap::new("newer");
+        let on_disk = |editor: &mut Editor| {
+            let status = json_of(&run(editor, "get_status", &json!({})))["on_disk"].clone();
+            let tabs = json_of(&run(editor, "list_tabs", &json!({})));
+            assert_eq!(tabs["tabs"][0]["on_disk"], status);
+            status
+        };
+        let mut editor = editor();
+        block(&mut editor, 0.0);
+        assert_eq!(on_disk(&mut editor), Value::Null, "a map that was never saved has no file");
+        run(&mut editor, "save_map", &json!({ "path": file.path() }));
+        assert_eq!(on_disk(&mut editor), "same");
+
+        let mut generator = self::editor();
+        block(&mut generator, 0.0);
+        block(&mut generator, 64.0);
+        file.write(&mut generator);
+        let written = std::fs::read(&file.0).unwrap();
+        block(&mut editor, 128.0);
+        assert_eq!(on_disk(&mut editor), "newer");
+        let refused = error_of(&run(&mut editor, "save_map", &json!({})));
+        assert!(refused.contains("changed on disk") && refused.contains("overwrite: true"), "{refused}");
+        assert_eq!(std::fs::read(&file.0).unwrap(), written, "the newer file is left alone");
+        let same_path = run(&mut editor, "save_map", &json!({ "path": file.path() }));
+        assert!(error_of(&same_path).contains("changed on disk"));
+
+        run(&mut editor, "save_map", &json!({ "overwrite": true }));
+        assert_ne!(std::fs::read(&file.0).unwrap(), written);
+        assert_eq!(on_disk(&mut editor), "same");
+        std::fs::remove_file(&file.0).unwrap();
+        assert_eq!(on_disk(&mut editor), "missing");
+        run(&mut editor, "save_map", &json!({}));
+        assert_eq!(on_disk(&mut editor), "same", "a missing file is written again without a question");
     }
 
     #[test]

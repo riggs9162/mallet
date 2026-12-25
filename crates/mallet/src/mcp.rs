@@ -38,8 +38,10 @@ To work quickly: batch runs several calls in one request and makes their edits o
 step; preview_materials and preview_models show what textures and props look like before \
 you use them, and describe_model says which prop classes a model works as; select, \
 list_entities and list_solids find objects by class, material and place; trace_line finds \
-floors and walls; reload_map reads the open map again after another program wrote its \
-file, and insert_map pastes another map file in.";
+floors and walls; insert_map pastes another map file in. When another program writes the \
+file of an open map, Mallet reads it again by itself within about two seconds, or at once \
+with reload_map; a map with unsaved changes is left alone and the user is asked, and \
+list_tabs and get_status say so with on_disk: newer.";
 
 /// One piece of a tool result.
 pub enum Content {
