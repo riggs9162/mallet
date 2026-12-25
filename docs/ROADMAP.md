@@ -91,6 +91,8 @@ The tools a mapper reaches for every few minutes.
 - [x] 3D grid on brush faces (P), at the grid size with the 2D grid's highlighted and major lines, in the textured, shaded and lighting views. Hammer, overhauled in H++
 - [x] Outline what the mouse is over in the 3D view: what a click would select, or the face the texture tool would pick.
 - [x] A tool hint line in the 3D view that follows the tool, the gizmo, drags and what the mouse is on, with keys named as they are bound.
+- [x] Two-point clip line drawn on a brush face in the 3D view; the cut runs straight into the face.
+- [ ] Drag the ends of a clip line in the 3D view, and grab a face line's points in a 2D view.
 - [x] Maximise and restore a viewport (Shift+Z). Hammer
 - [x] Resizable viewports: drag any line between them, or the point where they cross; double-click a line to centre it. The layout is remembered. Hammer
 - [x] Autosize Views (Ctrl+A) puts every line between the viewports back in the middle. Hammer

@@ -1176,7 +1176,8 @@ that, as Hammer does; Create and Face Edit's luxel scale call it, Face Edit show
 and Check for Problems reports displacements over the limit with a fix.
 
 `crates/mallet/src/clipper.rs` holds the tool. Two-point clipping drags a line in a 2D view
-and runs the plane along that view's depth; three-point clipping (C) takes three points from
+and runs the plane along that view's depth, or on a brush face in a 3D view and runs it along
+that face's normal; three-point clipping (C) takes three points from
 the 2D views or from whatever a click lands on in the 3D view. As in Hammer, a click away from the points,
 Shift+X or clicking the tool again cycles the halves kept (one side, the other, then both),
 a drag away from the points draws a new line, Enter clips and Esc drops the line, then goes
@@ -1187,6 +1188,20 @@ draw the kept pieces in white and a two-point line in cyan between white points,
 plane outline. The preview (kept pieces, the plane's outline and the sizes) is recomputed
 only when the points, the selection or the map change, and travels in `Overlay::clip`, so
 every view draws it.
+
+A two-point line remembers where it was drawn in `Clipper::line`, a `ClipLine`: `View(Axis2D)`
+for a line dragged in a 2D view, `Face(normal)` for one dragged on a brush face in a 3D view.
+`Clipper::plane_points` builds the plane the same way for both, through the two points and
+along `ClipLine::toward_viewer` (out of the view, or out of the face), so a line on a floor cuts
+as the same line in the top view does and the front is on the right of the way the line was
+drawn. `app/clip_3d.rs` runs the drag: `Editor::start_clip_line_on_face` takes the face under the
+press with `Scene::surface_where`, as the Block tool does, and keeps its flat normal;
+`Editor::drag_clip_line_on_face` meets the mouse ray with that face's whole plane and holds the
+end while the ray grazes it; `snapped_on_plane` rounds the two coordinates across the normal's
+main axis to `Editor::snap_step` and puts the point back on the plane, which is where the 3D
+grid's lines cross. `ClipOverlay::line` lets the 3D views draw the segment, and a face line has
+no `ClipOverlay::axis`, so the 2D views show its points and the plane's outline as they do for
+three-point clipping.
 
 ## Overlays and decals
 
