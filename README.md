@@ -108,7 +108,12 @@ still wait loads their models first, so it works with their real size.
 As in the game, a prop past its fade distance (`fademaxdist`) is not drawn, and a distant
 prop is drawn with the simpler level of detail its model carries for that size on screen,
 switching at the model's own `$lod` distances. Both keep big maps quick; turn either off in
-Options > Viewports to see every prop at full detail. Blended displacement ground is uploaded to the
+Options > Viewports to see every prop at full detail. A prop's faces show from their front
+only, as in the game, so a model with faces turned inside out has the same holes in Mallet,
+and one without a back shows nothing from behind. Materials with `$nocull`, such as foliage
+and curtains, show both sides. The model browser's pictures follow the same rule, and
+Options > Viewports > One-sided props turns it off, so that every face shows from both
+sides. Blended displacement ground is uploaded to the
 graphics card once rather than every frame, and flying the 3D camera no longer redraws the
 2D views, so a large outdoor map stays smooth to fly through. Maps with more geometry than
 one graphics buffer holds are spread over several, so a whole district of displacements
@@ -453,7 +458,7 @@ These follow Hammer++'s default keybindings.
 | Drag the centre of the move gizmo (3D) | Carries the selection over whatever the mouse points at in the 3D view (floors, walls, ceilings, props, instances and other entities' boxes) and sets it down there, resting on the surface and kept to the grid along it (Alt moves freely). Over empty space it stays where it is, and the selection never turns to match the surface. The move applies as you drag and is one undo step; hold Shift as the drag starts to drag a copy, and Escape takes the move back |
 | Drag the centre of the rotate gizmo (3D) | In rotate mode the centre is the pivot the rings turn around, and dragging it puts the pivot on whatever the mouse points at, including the selected object's own faces, kept to the grid along the surface (Alt moves freely). Over empty space it stays where it is, Escape puts it back, and a plain click on the centre still switches the mode |
 | Rest the mouse (3D) | With the Selection and Vertex tools a light blue outline shows the object a click would select: a brush by its edges, a prop by the box of its model, and in Groups select mode the whole group. Of something very large, such as an instance of a whole building, only the piece under the mouse is outlined, and an outline that would box the camera in, such as that of a tree you stand under, is left out. With the texture tool it shows the face a click would pick or a right-click would texture. Objects that are already selected get no outline, and none shows while a button is held, something is dragged, the mouse is over the gizmo, in mouselook or while the camera flies; View > Outline Under the Mouse in 3D switches it off |
-| Click | In 2D, click a brush's centre × or its outline to select it; in 3D, click it (or aim the crosshair at it in mouselook). Props are hit where their model is, so clicks through gaps reach what is behind; only when nothing else is hit does a prop's box count. In the textured and lighting views a click only hits what the view draws: tool, nodraw and sky faces hidden from the toolbar, hidden helpers and props past their fade distance let the click through to what shows behind them. The wireframe view still hits everything. Entities are selected whole; Ctrl+click adds or removes and Shift+click adds |
+| Click | In 2D, click a brush's centre × or its outline to select it; in 3D, click it (or aim the crosshair at it in mouselook). Props are hit where their model is, so clicks through gaps reach what is behind; only when nothing else is hit does a prop's box count. In the textured and lighting views a click only hits what the view draws: tool, nodraw and sky faces hidden from the toolbar, hidden helpers, props past their fade distance and prop faces seen from behind let the click through to what shows behind them. The wireframe view still hits everything. Entities are selected whole; Ctrl+click adds or removes and Shift+click adds |
 | Hold the left button on an object (3D) | Every half second the selection steps to the next object behind it, under the cursor, so stacked objects can be reached without clicking again |
 | Click a selected object (3D) | Select only that object when others are selected too; otherwise, while the gizmo is shown, switch it between moving and scaling |
 | Drag on empty space | Draw a rubber band; letting go selects everything whose centre cross lies inside it, so a band that only crosses the edge of a large floor or wall leaves it alone. In the 3D view that is everything whose centre lies in the part of the view the band covers. Ctrl toggles what it selects and Shift adds it |
@@ -1485,7 +1490,8 @@ by action or by key.
 - **Viewports**: draw distance (5000 units at first), field of view, how strongly the
   shaded textured view shades faces, the frame rate limit, hiding props past their
   fade distance, lower levels of detail for distant props, occlusion culling, whether walls that instances place hide
-  glows (which they do at first), the 3D camera's preview in the 2D views
+  glows (which they do at first), whether prop faces are left out when seen from behind
+  (which they are at first), the 3D camera's preview in the 2D views
   and how far it reaches, where the map border shows (the 2D views, the 3D views, and
   whether brushes and props in front of it hide it in 3D, which they do at first) and
   whether the 2D grid ends at it, camera speed, crouch speed and acceleration,

@@ -310,7 +310,9 @@ builds a `Sight` from the toolbar's view filter, asking the renderer
 (`Renderer3D::draws_material`) whether each material is drawn, and `Scene::pick_ray_seen`,
 `pick_ray_all` and `pick_face_seen` then count a brush only where the face the ray enters
 through is drawn, since faces are seen from the front only, and skip hidden editor models
-and props past their fade distance. The wireframe view sees everything.
+and props past their fade distance. A prop's triangle met from behind counts only where
+the renderer draws its back (`Renderer3D::draws_behind`), so a click goes through the back
+of a one-sided face. The wireframe view sees everything, from both sides.
 
 The 3D camera (`view3d.rs`) is a position, a pitch clamped to ±90° and an unbounded yaw.
 `Camera3D::build_view_matrix` rotates by pitch about X, then yaw about Z, applied to the
@@ -1116,6 +1118,8 @@ filters change: a game's files often sit on a slow disk, and reading all of them
 worth it. The physics filter reads only the models that have a `.phy`. Thumbnails and
 the preview are drawn on the CPU by `model_render.rs`, a small depth-buffered triangle
 filler with perspective-correct texturing, half-Lambert lighting and alpha test and blend.
+It leaves out faces seen from behind as the 3D views do, by the way their corners turn in
+the picture.
 That keeps model pictures off the graphics card and away from the 3D views' renderer:
 worker threads paint thumbnails newest request first, and one preview thread keeps the
 selected model loaded and redraws it for the newest camera angle only, at a lower quality
@@ -1718,6 +1722,20 @@ changes, never for selection changes or camera moves:
   bounds are outside the view frustum are skipped. Faces are one-sided, wound
   counter-clockwise from outside with back faces culled, so brushes look solid from
   outside and open from inside, as in Hammer.
+- Props are drawn one-sided too, as the game draws them. The model files wind their
+  triangles clockwise seen from the front and the parser turns them round, so a
+  `ModelMesh` is wound counter-clockwise like a brush face; nothing places a model
+  mirrored. Every way of drawing props has a pair of pipelines (`ModelPipelines`): one
+  that culls back faces, and one that does not for materials with
+  `Material::two_sided`. That is set by `$nocull`, also from a `patch`, and for the
+  `Sprite`, `SpriteCard` and `EyeGlint` shaders, which switch culling off themselves in
+  the Source SDK. A frame draws the one-sided meshes of every model first and then the
+  two-sided ones, so it changes pipelines once. The lighting preview's depth pass splits
+  them the same way; if it did not, the back of a one-sided face would hide what is
+  behind it without being drawn. The sight lines of glow sprites go through such backs
+  as well. `ViewOptions::one_sided_props` (Options > Viewports > One-sided props, on at
+  first) turns this off. The selection's glow still marks the whole model, and shadow
+  maps still draw both sides, because VRAD's rays stop at a triangle from either side.
 - VMT keys with a condition, such as `srgb?$alpha` or `!hdr?$envmaptint`, are settled
   before a material is read (`settle_conditions`), as the material system settles them on
   a PC with a modern graphics card: sRGB blending, HDR and the highest GPU level hold,

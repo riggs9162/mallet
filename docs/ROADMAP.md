@@ -246,6 +246,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Toggle editor objects: tool textures (Ctrl+Shift+F2) and editor models and sprites (Alt+O) in the textured view. H++
 - [ ] Add collision model wireframe and detail sprite toggles. Nodraw already has its own toolbar switch. Hammer
 - [x] Props past their fade distance hidden, and distant props drawn with their models' lower levels of detail, as the game does. Mallet
+- [x] Prop faces seen from behind are not drawn, as in the game, unless their material has `$nocull`, with a switch in the options to show both sides. Mallet
 - [x] Occlusion culling in the textured and lighting views: brushes and props wholly behind what is in front of them are not drawn. Mallet
 - [x] Glow sprites hide behind the walls that instances place, as in the game, with a switch in the options to see them through. Mallet
 - [x] A much quicker lighting preview where there are many lights: props add up only the lights that reach them past walls, found in the background, which also stops lights shining through walls onto props, with a switch in the options; hidden surfaces are no longer lit, and faces showing their luxels skip the lights baked into them. Mallet
