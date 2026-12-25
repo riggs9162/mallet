@@ -1865,6 +1865,21 @@ changes, never for selection changes or camera moves:
   flag, as stale answers would stay in their picture: the instance browser turns it off,
   and screenshots draw until nothing is pending or their time is up. The query, resolve and readback buffers
   are kept and used again, as making them every frame cost more than the culling saved.
+- The 3D grid (Map > Show 3D Grid, P) is drawn by the face shaders, not as lines.
+  `Editor::show_grid_3d` is kept per map: in `MapState` for background tabs and in the
+  map's `viewsettings` as Hammer's `bShow3DGrid`. `Editor::face_grid` turns it into a
+  `FaceGrid`, the units between lines, between highlighted lines and between major lines
+  in 64ths of a unit, which rides in `ViewFilter` so the render signature changes with it;
+  the occlusion signature leaves it out. `view_uniform` puts the three spacings in the
+  last three floats of the view uniform, and the lighting preview gets them in
+  `GpuFrame::face_grid` through `set_face_grid`. `render3d/face_grid.wgsl` is concatenated
+  into both shader modules: `gridded` picks the two world coordinates across the axis the
+  face's normal points most along, the same rule as `main_axis` for pastes and
+  `WorkPlane::on_surface` for the Block tool, and `grid_cover` measures the distance to
+  the nearest line in pixels from the screen-space derivative of the world position, taken
+  before any `discard`. Each kind of line fades with the size of its cells on screen.
+  Models, the boxes of point entities, the 3D skybox pass and the 2D views get a zero
+  spacing or are skipped.
 - The 2D views can show only what the 3D camera sees (`ViewOptions::only_seen_2d`).
   Chunks are too coarse for that, so `ViewFilter::brush_cells` has the camera view also
   ask about the box around the brushes and point entities of every 256-unit cell in view
@@ -2362,7 +2377,7 @@ Tools:
 | `sculpt_displacement` | Hammer's Sculpt tool: Push, Carve, Smooth or Blend along points of the camera viewport, one undo step |
 | `edit_displacements` | Sew, Select Adjacent, Subdivide, Noise, Invert Alpha, the elevation, scale and power attributes, collision flags, Reset Shape, Reset Alpha, Smooth and Blend by slope or height |
 | `undo`, `redo` | Step the shared history |
-| `set_grid`, `center_views` | Grid size, Snap to Grid and Show Grid, and framing |
+| `set_grid`, `center_views` | Grid size, Snap to Grid, Show Grid and the 3D grid (`show_3d`), and framing |
 | `set_cordon` | Add, change or remove one of the map's cordons (its name, box and switch), or switch all of them on or off; `get_status` reports the list |
 | `set_viewport_type` | Switch a viewport slot between 3D (textured, wireframe, lighting preview) and 2D types. In the agent's own view, the four slots 0 to 3 start as the standard views, whatever the window shows |
 | `list_lights` | The map's lights as the lighting preview reads them, the sky light, fog, sky, texture lights in use, the latest frame's lighting numbers and, optionally, the lighting entity catalogue |

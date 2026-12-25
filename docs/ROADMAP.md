@@ -88,7 +88,7 @@ The tools a mapper reaches for every few minutes.
 - [x] Show Grid (Shift+R) and Snap to Grid (Shift+W) toggles; Alt held while dragging skips snapping. Hammer
 - [x] `[` and `]` (and Alt+A, Alt+S) for the grid size. Hammer
 - [ ] Microgrid sizes 0.125, 0.25 and 0.5, and a custom grid size (View > Set Grid Size). H++
-- [ ] 3D grid on brush faces (P). Hammer, overhauled in H++
+- [x] 3D grid on brush faces (P), at the grid size with the 2D grid's highlighted and major lines, in the textured, shaded and lighting views. Hammer, overhauled in H++
 - [x] Maximise and restore a viewport (Shift+Z). Hammer
 - [x] Resizable viewports: drag any line between them, or the point where they cross; double-click a line to centre it. The layout is remembered. Hammer
 - [x] Autosize Views (Ctrl+A) puts every line between the viewports back in the middle. Hammer

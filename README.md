@@ -366,7 +366,7 @@ The toolbar has the buttons of Hammer's Map Operations and Map View toolbars: ne
 and save, undo and redo, cut, copy and paste, Carve, Group, Ungroup and Toggle Group
 Ignore (which cycles the selection mode), the three QuickHide buttons, toEntity, toWorld,
 Make Hollow and Merge Brushes, centring the views on the selection and maximising the active view, the
-grid size with Snap to Grid and Show Grid, the texture and rotation locks, the gizmo,
+grid size with Snap to Grid, Show Grid and Show 3D Grid, the texture and rotation locks, the gizmo,
 Check for Problems, Entity Report, Map Logic, Map Properties and Run Map. It wraps onto a second row
 when the window is too narrow for one.
 
@@ -490,6 +490,7 @@ These follow Hammer++'s default keybindings.
 | `[` / `]`, Alt+A / Alt+S, Numpad `-` / Numpad `+` | Smaller / larger grid; on keyboards that type brackets with AltGr, AltGr+`[` and AltGr+`]` work too |
 | Shift+W | Snap to Grid on or off (Map > Snap to Grid). Hold Alt while dragging to move freely of the grid for one drag |
 | Shift+R | Show or hide the grid in the 2D views (Map > Show Grid). As in Hammer, the grid stops at the map border at ±16384 units, which every view outlines in its own colour, so you can see where the compilers stop accepting brushes. In the 3D view, brushes and props in front of the border hide it. Options > Viewports can hide it in either kind of view, draw it over everything in 3D, or let the grid run past it |
+| P | Show or hide the 3D grid (Map > Show 3D Grid, or the toolbar button beside Show Grid). It draws the grid on brush faces in the 3D views at the current grid size, with the highlighted and major lines of the 2D grid, in the textured, shaded and lighting views. Each map keeps its own choice |
 | Ctrl+E / Ctrl+R (or Ctrl+Shift+E) | Centre the 2D views / the 3D view on the selection, or on the whole map with nothing selected |
 | Shift+Z | Maximize the viewport under the mouse, or bring the other views back (View > Maximize Active View) |
 | Ctrl+A | Autosize Views: put every line between the viewports back in the middle (View > Viewport Layout) |
@@ -739,6 +740,15 @@ an instance still shows only on that instance's own brushes.
 Besides moving and resizing, the selection can be rotated, skewed and mirrored, with one
 undo step per change. Rotating or mirroring an entity turns its `angles` with it;
 displacements turn with their brushes.
+
+Map > Show 3D Grid (P) draws the grid on brush faces in the 3D views at the grid size you are
+working at, so `[` and `]` change it too. A face shows the lines of the two world axes that
+run most along it, the same plane the Block tool and a paste snap in, so the lines show where
+things land; sloped faces and displacements get the grid projected onto them along the axis
+they face most, and a turned brush still shows the world's grid. Each kind of line fades out
+when its cells get too small on screen; props, the boxes of point entities and the 3D skybox
+get no lines, the wireframe view shows none, and the setting is saved in the map file as
+Hammer saves it, so each map keeps its own choice.
 
 In the 3D view the selection tool can show a transform gizmo at the centre of the selection,
 as in Hammer++. The gizmo starts hidden: press X, or use View > 3D Transform Gizmo or the
