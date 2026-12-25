@@ -93,6 +93,7 @@ The tools a mapper reaches for every few minutes.
 - [x] Resizable viewports: drag any line between them, or the point where they cross; double-click a line to centre it. The layout is remembered. Hammer
 - [x] Autosize Views (Ctrl+A) puts every line between the viewports back in the middle. Hammer
 - [x] Split, close, swap and dock viewports from their labels, and pick a layout of one to four views from View > Viewport Layout. Each viewport's view type is remembered. Mallet
+- [x] Each map tab keeps its own 3D view type for every camera viewport: textured, shaded textured, wireframe or lighting preview. Mallet
 - [x] Move the toolbar, map tabs and tool palette to another side of the window or hide them, and let the toolbar and tool palette float over it. Mallet
 - [x] An object panel made of parts that tab together, stack in a dock on the left, on the right or along the bottom of the window, float in windows of their own or hide. Mallet
 - [x] Dockable dialogs: every dialog, from Object Properties, Compile and the browsers to Mallet Options and questions such as Make Hollow, joins the docks as a tab or on its own and goes back to its own window; a question that waits for an answer stays in front of its group. Mallet

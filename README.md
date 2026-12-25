@@ -302,6 +302,12 @@ Active View Right, Split Active View Down, Close Active View, Autosize Views and
 Layout, which brings Hammer's four views back. Mallet remembers the layout and each viewport's
 view type the next time it starts.
 
+Each map tab keeps its own 3D view types. A viewport that shows the camera can be 3D Textured
+in one tab and 3D Lighting Preview in another, and switching tabs brings back what that tab
+had: textured, shaded textured, wireframe or lighting preview. A new tab starts with the
+types of the tab it was opened from. The layout itself is the same in every tab: where the
+viewports lie, which of them show the camera and which 2D view the others show.
+
 The toolbar and the tool palette can sit against a side, float over the window or be hidden.
 The toolbar can sit against the top or the bottom, and the tool palette against the left or the
 right. To move one, drag its grip, the six dots at the start of the toolbar or the top of the

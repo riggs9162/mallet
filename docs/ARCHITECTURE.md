@@ -1580,7 +1580,21 @@ SourceCubemap, on `PATH` and in the usual install folders.
 Each of the four viewport slots shows a `ViewMode`: 3D Textured, 3D Shaded Textured, 3D
 Wireframe, 3D Lighting Preview, or the 2D Top, Front or Side view, switched by clicking
 the slot's label. A slot the layout has closed is not drawn, and it keeps its view type
-for when it is shown again. The two textured modes share their pipelines: the view uniform
+for when it is shown again.
+
+The layout is one for all map tabs, but each tab has its own 3D view types.
+`Editor::show_tab_camera_modes` runs whenever another tab comes to the front
+(`bring_to_front`, `new_tab`, `close_tab`): it files the layout's `modes` in `tab_modes`
+under the id of the tab that was left (`modes_tab`), and gives every slot that shows the
+camera now the 3D type the new tab was left with. Slots showing a 2D view are not
+touched, so which slots show the camera stays the same in every tab, and a tab with
+nothing on file, such as a new one, keeps the types of the tab before it. The layout is
+saved afterwards, which keeps `config.interface.viewports` equal to `Editor::layout`, as
+`set_settings` expects. Nothing happens while `in_agent_view` holds: an agent's own layout
+is the same in every tab. `agent_add_tab` adds its tab with `add_tab`, which leaves this
+step out, because the agent's layout stands in for the window's at that moment.
+
+The two textured modes share their pipelines: the view uniform
 carries how strongly `facing_shade` in `render3d.wgsl` darkens faces by their normal,
 which is zero for 3D Textured and `view.shade_strength` for 3D Shaded Textured.
 `MalletApp::pace_frame` holds each frame back to the frame rate limit (`view.fps_limit`)
