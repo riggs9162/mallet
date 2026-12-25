@@ -54,6 +54,7 @@ mod carve;
 mod clipboard;
 mod cordon;
 mod displacements;
+mod drop;
 mod entity_ghost;
 mod face_push;
 mod groups;

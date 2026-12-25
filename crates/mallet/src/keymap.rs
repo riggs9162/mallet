@@ -113,6 +113,8 @@ pub enum Action {
     /// Turn the selected brush entities back into world brushes, as Hammer's Move to
     /// World does.
     MoveToWorld,
+    /// Set each selected object down on what lies below it.
+    DropToFloor,
     /// Open the compile window (Hammer's Run Map).
     Compile,
     /// Compile again with the preset used last.
@@ -421,6 +423,7 @@ impl KeyMap {
                 (Action::Properties, Chord::alt(Key::Enter)),
                 (Action::TieToEntity, Chord::ctrl(Key::T)),
                 (Action::MoveToWorld, Chord::ctrl_shift(Key::W)),
+                (Action::DropToFloor, Chord::key(Key::End)),
                 (Action::MergeBrushes, Chord::ctrl_shift(Key::M)),
                 (Action::Carve, Chord::ctrl_shift(Key::C)),
                 (Action::Group, Chord::ctrl(Key::G)),

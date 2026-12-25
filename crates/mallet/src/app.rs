@@ -162,6 +162,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::Properties,
     Action::TieToEntity,
     Action::MoveToWorld,
+    Action::DropToFloor,
     Action::MergeBrushes,
     Action::Carve,
     Action::Propper,
@@ -995,6 +996,7 @@ impl MalletApp {
                     menu_item(ui, &self.keymap, "Merge Brushes...", Action::MergeBrushes, &mut chosen);
                     menu_item(ui, &self.keymap, "Tie to Entity", Action::TieToEntity, &mut chosen);
                     menu_item(ui, &self.keymap, "Move to World", Action::MoveToWorld, &mut chosen);
+                    menu_item(ui, &self.keymap, "Drop to Floor", Action::DropToFloor, &mut chosen);
                     menu_item(ui, &self.keymap, "Propper...", Action::Propper, &mut chosen);
                     ui.separator();
                     if ui
@@ -4126,6 +4128,7 @@ fn run(action: Action, editor: &mut Editor) {
             editor.properties_open = true;
         }
         Action::MoveToWorld => report(editor.move_to_world().map(drop), editor),
+        Action::DropToFloor => report(editor.drop_to_floor().map(drop), editor),
         Action::Carve => report(editor.carve().map(drop), editor),
         Action::Group => report(editor.group_selection(), editor),
         Action::Ungroup => report(editor.ungroup_selection(), editor),
