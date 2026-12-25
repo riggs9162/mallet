@@ -186,12 +186,36 @@ Edit > Mallet Options > Files turns autosave off, sets the time between autosave
 number of copies and the space they may take, and picks the folder: `%APPDATA%\Mallet\autosave`
 on Windows and `~/.config/Mallet/autosave` on Linux unless you choose another.
 
+## Maps another program writes
+
+Mallet watches the file of every open map, whether its tab is in front or not. When another
+program writes a `.vmf` or `.mallet` file that is open, such as a script that generates part of
+your map, what happens depends on the tab:
+
+- **Without unsaved changes**, Mallet reads the file again by itself, within about two seconds.
+  The tab, the camera, the 2D views, the grid and what the VisGroups and QuickHide hide stay as
+  they are, and so does the selection where its objects are still in the map. The undo history
+  starts over. The status bar says that the map was reloaded.
+- **With unsaved changes**, nothing is replaced. Mallet asks what to do: keep your changes, save
+  them to another file and then load the version on disk, or load it and lose them. When you
+  keep them, the tab shows a warning sign, and you are asked again only when the file changes
+  once more.
+
+A save never replaces a version of the file you have not seen without asking first, and neither
+does a compile that saves the map. The questions about closing a tab or Mallet say so as well.
+
+Mallet waits until a file has been left alone for a second and the other program is done with it,
+so several quick writes end in one reload. A file that is empty, cut off or broken does not
+replace the open map; the status bar says why it could not be read. When a file is deleted or
+moved away, its map stays open, and saving writes it again.
+
 ## Layout
 
 The window follows Hammer++ at first: menus with an icon toolbar underneath, browser-style map
 tabs, the tool palette on the left, the four viewports, and an object panel on the right.
 Tools that are not built yet are shown greyed out. Each tab is its own map with its own
-views, camera, selection and undo history; a dot marks unsaved changes.
+views, camera, selection and undo history; a dot marks unsaved changes, and a warning sign a
+map whose file [another program changed](#maps-another-program-writes) meanwhile.
 
 Drag a line between two viewports to resize them. Two lines that continue each other across a
 third line move together, and dragging the point where they cross that line moves all three.
@@ -227,15 +251,15 @@ the starting width. A side dock is made wide enough for the dialog in front of i
 itself when a form's contents would be cut off. One side dock can take up to 0.6 of the window's
 width. With both side docks on show, each can take up to 0.3, so the viewports always keep room.
 
-Every dialog of Mallet can be docked, thirty-six in all. Sixteen tool dialogs are Object
+Every dialog of Mallet can be docked, thirty-seven in all. Sixteen tool dialogs are Object
 Properties, Face Edit, Entity Report, Check for Problems, Map Logic, Cordons, Leak, Edit
 VisGroups, Propper, Compile, and the six browsers (Textures, Models, Sounds, Soundscapes, Skies
 and Instances). Eight other dialogs, which inform you or take a few settings, are Mallet Options,
 Transform Dialog, Paste Special, Replace Textures, Map Information, Atlas preview, Update Mallet
-and About Mallet. Twelve questions are Run Map, Go to Brush Number, Go to Coordinates, Make
+and About Mallet. Thirteen questions are Run Map, Go to Brush Number, Go to Coordinates, Make
 Hollow, Arch Properties, Merge Brushes, Merge vertices, Move Selection to VisGroup, Tie to
-Entity, Unsaved changes on close, Unsaved changes on exit and Restore unsaved maps. File pickers
-belong to the system and are not part of this.
+Entity, Unsaved changes on close, Unsaved changes on exit, Map changed on disk and Restore
+unsaved maps. File pickers belong to the system and are not part of this.
 
 Until a dialog is docked it is its own window, as before, in the place and at the size it was
 left. To dock one, drag its window by the title bar and let go on the names of a group (parts or
@@ -268,8 +292,8 @@ its group: another tab of the group cannot be shown instead, and the group canno
 question is never lost behind another tab. If another window lies over the place of a docked
 question, the question is asked in its own window instead, so it is never asked out of sight. If
 a group holds several open questions, the most pressing one is in front: Unsaved changes on exit
-first, then Unsaved changes on close, then Restore unsaved maps, then the others. Of the others,
-the one whose tab was clicked is in front.
+first, then Unsaved changes on close, then Map changed on disk, then Restore unsaved maps, then
+the others. Of the others, the one whose tab was clicked is in front.
 
 The window has a third dock, along its bottom, between the viewports and the bars at the bottom
 of the window. It spans the whole width, with the side docks standing on it, and is shown only
@@ -400,7 +424,7 @@ These follow Hammer++'s default keybindings.
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+N / Ctrl+O / Ctrl+S | New map tab / open in a tab / save (a new map asks where to save) |
+| Ctrl+N / Ctrl+O / Ctrl+S | New map tab / open in a tab / save (a new map asks where to save, and a map whose file another program changed asks before replacing it) |
 | File > Recent Maps | The maps opened or saved last, the latest first (20 unless Mallet Options > Files says otherwise) |
 | Ctrl+F4 / Ctrl+Tab / Ctrl+Shift+Tab | Close tab (asks about unsaved changes) / next tab / previous tab |
 | Alt+F4, File > Exit or the window's close button | Close Mallet. Each map with unsaved changes is asked about first, as in Hammer: save it, close without saving it, or cancel and keep working. Nothing is thrown away until Mallet really closes |
@@ -643,7 +667,8 @@ brings that tab to the front when the map is open already. The map has to be sav
 since instance names are relative to its folder.
 
 Mallet notices a saved instance map within about a second and shows it anew; Map > Reload
-Instances reads them all again at once. An instance whose map is missing or cannot be read
+Instances reads them all again at once. An instance map that is open in a tab of its own is
+[updated there too](#maps-another-program-writes). An instance whose map is missing or cannot be read
 shows only its marker, and Check for Problems says why: a map VBSP would not find is reported
 before you compile, rather than failing the compile with "Could not open instance file".
 
@@ -1465,7 +1490,9 @@ where `"toolbar_floating": true` or `"tool_palette_floating": true` lets one flo
 
 A connected program works in its own view by default: its own tab, camera, 2D views, grid,
 selection and tools. Its changes show in your viewports straight away and undo with Ctrl+Z,
-while your camera, selection and tab stay where you left them. In its own view a connected
+while your camera, selection and tab stay where you left them. When a map's file changes on disk,
+the question about unsaved changes is yours to answer in the window; a connected program is told
+that the file is newer and is refused a save that would replace it. In its own view a connected
 program always has the four standard views (camera, top, front and side), whatever viewports the
 window shows. Turn off "Connected programs work in their own view" in the same panel to let it
 drive the window itself, for example to test tools with `send_input`.

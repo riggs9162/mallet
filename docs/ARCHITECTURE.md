@@ -418,6 +418,44 @@ closes and Cancel leaves every map as it was. Once no tab is left to ask about,
 down correctly and removes its autosave marker, so maps given up this way are not offered
 back at the next start.
 
+## Maps written by other programs
+
+`disk.rs` tells whether another program wrote an open map's file. A document's `FileNotes`
+hold the `FileVersion` it stands for: the time and length of the file, and a hash of its
+bytes. `Document::load` takes it before it reads the file, and `Document::save` takes it from
+the temporary file before the rename, so Mallet's own saves never look like a change and a
+write right after one is not missed. Autosaved copies and the VMF a compile reads are files
+of their own and touch no document's notes. `InstanceLibrary` compares the same `stamp`s for
+the maps instances place, and keeps its own look at them, so a map that is open in a tab and
+placed as an instance in another updates in both.
+
+A thread started with the window looks at the files every half second (`Watch::round`). It
+locks the editor only to list the maps (`Editor::watched_maps`) and to hand over what it found,
+so files are looked at, read and parsed without holding the window up, and it goes on while
+the window is minimized. `Seen::look` decides what a look means: a changed file has to stay the
+same for a second first, which joins quick writes into one reading, and on Windows it is not
+read while another program still has it open for writing (`being_written`). A map the user is
+dragging or looking around in waits as well.
+
+`Editor::take_disk_version` (`editor/disk.rs`) decides what becomes of a complete reading.
+The same bytes as before only bring the notes up to date. Something that is no map, or holds no
+world while the open one does, is reported and left alone. A map without unsaved changes is
+replaced by `Editor::replace_map`, which `Editor::reload` and the `reload_map` tool use too: it
+applies `visgroup::keep_visibility` to the new map, keeps the selection for `sync_selection` to
+trim, and starts the undo and selection histories over. `History::after` goes on with the
+count of changes, so a leak line or portals loaded before are marked as out of date. A tab in the background gets the new
+document at once and is marked `stale`, so its scene is built when it comes to the front. For a
+map with unsaved changes the version is noted as `newer`, `Editor::disk_question` names the map,
+and `app/disk_dialogs.rs` asks. Keeping the changes notes the version as `kept`, which ends the
+question until the file changes again.
+
+`Editor::save` compares the file with the notes itself (`Document::changed_on_disk`), so it
+refuses to replace a newer version even before the thread has come to it; `Editor::save_over`
+replaces it. The window turns the refusal into a question through
+`Editor::ask_before_saving_over`, whose `AfterSave` says what to go on with, such as the compile
+that wanted the save. MCP tools never wait for a question: `list_tabs` and `get_status` report
+`on_disk`, and `save_map` and `compile_map` fail unless they pass `overwrite`.
+
 ## Autosave and crash recovery
 
 `autosave.rs` keeps copies of maps with unsaved changes in the autosave folder, named
@@ -451,7 +489,8 @@ that any marker lists is never pruned.
 
 `app/recovery.rs` shows the offer. `Editor::restore_copy` loads a copy and gives the
 document the map's own path, unsaved changes and the copy as its `Backup`, so it is
-listed again at once and saving writes the map's own file.
+listed again at once and saving writes the map's own file. When that file was saved after the
+copy, `Editor::restored_file` notes it as newer, so the save asks first.
 
 `crash.rs` handles errors on the main thread. The panic hook writes `crash.log` and keeps
 a one-line summary. `MalletApp::update` runs the frame inside `catch_unwind` while it
@@ -522,13 +561,13 @@ after the docks, so on a shared side it sits next to the viewports.
 hints sit above.
 
 The panes of the object panel are the `DockPane` values: Selection, Texture, Transform, New
-objects and VisGroups. Every dialog is a pane too, with a variant each for the thirty-six in
+objects and VisGroups. Every dialog is a pane too, with a variant each for the thirty-seven in
 `DockPane::DIALOGS`; `DockPane::ALL` still holds the five parts. `is_dialog` tells a dialog
 from a part, and `is_browser` picks out the six browsers. `is_wide` marks Compile, Mallet
 Options and the browsers, which dock only along the bottom. `has_cross` says whether a
-dialog's window has a cross, which its tab then has too. `is_question` marks the twelve
+dialog's window has a cross, which its tab then has too. `is_question` marks the thirteen
 dialogs that have no cross and are not Leak: the ones that wait for an answer. `urgency`
-ranks the questions for the one in front of a group, from 4 for Unsaved changes on exit down
+ranks the questions for the one in front of a group, from 5 for Unsaved changes on exit down
 to 1 for the other questions, and is 0 for every other pane. `opens_centred` marks the
 questions, Update Mallet and About Mallet, which open in the middle of the Mallet window.
 `dialog_menus` gives the three slices of `DIALOGS` that the Dialogs submenus list, with
@@ -677,9 +716,10 @@ Textures), `entity_report.rs`, `problems_window.rs`, `logic_window.rs`, `cordon_
 (Merge Brushes, Make Hollow and Arch Properties), `chrome.rs` (Unsaved changes on close),
 `entity_tools.rs` (Tie to Entity), `map_dialogs.rs` (Go to Brush Number, Go to Coordinates
 and Map Information), `options/mod.rs` (Mallet Options), `paste_special.rs` (Paste Special),
-`quit.rs` (Unsaved changes on exit), `recovery.rs` (Restore unsaved maps), `run_map.rs` (Run
-Map), `transform_window.rs` (Transform Dialog), `update_window.rs` (Update Mallet),
-`vertex_tool.rs` (Merge vertices), `app.rs` (About Mallet), and the six browser files:
+`quit.rs` (Unsaved changes on exit), `disk_dialogs.rs` (Map changed on disk), `recovery.rs`
+(Restore unsaved maps), `run_map.rs` (Run Map), `transform_window.rs` (Transform Dialog),
+`update_window.rs` (Update Mallet), `vertex_tool.rs` (Merge vertices), `app.rs` (About Mallet),
+and the six browser files:
 `texture_browser.rs`, `model_browser.rs`, `sound_browser.rs`, `soundscape_browser.rs`,
 `sky_browser.rs` and `instance_browser.rs`. A dialog must not use up one-shot state, such as
 a flag that gives a field the keyboard focus, outside the contents it passes to `show`,
@@ -2282,15 +2322,15 @@ Tools:
 
 | Tool | What it does |
 | --- | --- |
-| `get_status` | Open map, counts, bounds, grid, camera, 2D views, undo/redo state, how many models are loaded, still loading or failed, and what the lighting preview drew last |
+| `get_status` | Open map, counts, bounds, grid, camera, 2D views, undo/redo state, how many models are loaded, still loading or failed, what the lighting preview drew last, and under `on_disk` how the map's file stands to it: `same`, `newer`, `unreadable` or `missing` |
 | `set_game_dir` | Mount a game's content for textures and remember it |
 | `batch` | Several tool calls in one request, in order; their edits become one undo step, and a failing call stops the batch, is passed over or has the batch undone |
-| `new_map`, `open_map`, `save_map` | Start an empty map or load a VMF or `.mallet` map in a new tab (`focus` also brings the window to the front); save in place or to a new path, the extension picking the format |
+| `new_map`, `open_map`, `save_map` | Start an empty map or load a VMF or `.mallet` map in a new tab (`focus` also brings the window to the front); save in place or to a new path, the extension picking the format. A file another program changed is only replaced with `overwrite` |
 | `export_map` | Write a copy of the map in either format without switching to it |
-| `reload_map` | Read the open map's file again in place, after another program wrote it; unsaved changes need `discard` |
+| `reload_map` | Read the open map's file again in place, after another program wrote it. Mallet does so by itself within about two seconds for a map without unsaved changes; unsaved changes need `discard` |
 | `insert_map` | Paste every brush and entity of another map file into the open map as one undo step, with its VisGroups matched by name |
 | `get_user_view` | What the user has in the window while the agent works in its own view: the tab and map, selected objects and faces, tool, grid, camera and 2D views, and the viewport slots on show |
-| `list_tabs`, `switch_tab`, `close_tab` | Work with the open map tabs; closing unsaved work needs `discard`, and `list_tabs` names the autosaved copy of a tab with unsaved changes |
+| `list_tabs`, `switch_tab`, `close_tab` | Work with the open map tabs; closing unsaved work needs `discard`, and `list_tabs` names the autosaved copy of a tab with unsaved changes and says with `on_disk` whether another program changed a map's file |
 | `list_entities`, `get_entity` | Browse entities, filtered by classname, targetname, key values (`*` stands for any text), a box and the selection, with extra keys on request, or counted by class |
 | `list_solids` | Brushes with the box around each, their entity and their materials, filtered by entity, material, box and selection |
 | `set_entity_key`, `remove_entity_key` | Undoable key edits. Line breaks in a value become spaces and quotation marks become apostrophes |
@@ -2343,7 +2383,7 @@ Tools:
 | `show_properties` | Open or close Object Properties on a tab: keyvalues, outputs, inputs, flags, model or visgroups |
 | `get_settings`, `set_settings` | Read and change Mallet Options, with the programs found for each tool. `interface.viewports`, `interface.docks` and `interface.panels` arrange the window |
 | `list_compile_presets`, `set_compile_preset`, `delete_compile_preset` | Compile presets, with each step's command for the open map |
-| `compile_map` | Save and compile, returning at once or waiting up to `wait_seconds` |
+| `compile_map` | Save and compile, returning at once or waiting up to `wait_seconds`; like `save_map` it replaces a newer file only with `overwrite` |
 | `compile_status`, `cancel_compile` | Steps, progress, problems, leak and output of the compile |
 | `show_compile`, `show_options`, `show_about` | Open the compile window or Mallet Options on a tab (Options can also open on a search of every setting), or Help > About |
 | `list_recent_maps` | The maps opened or saved lately, latest first |
