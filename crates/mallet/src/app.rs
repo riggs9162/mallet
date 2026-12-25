@@ -769,6 +769,7 @@ impl MalletApp {
         let mut show_net_graph = editor.config.view.net_graph;
         let mut hover_highlight = editor.config.view.hover_highlight;
         let mut tool_hints = editor.config.view.tool_hints;
+        let mut three_d_first = editor.three_d_first();
         let mut sound_preview = editor.config.sound.preview;
         let mut reload_sounds = false;
         let mut draw_distance = editor.config.view.draw_distance;
@@ -988,7 +989,11 @@ impl MalletApp {
                     let hints = ui
                         .checkbox(&mut tool_hints, "Tool Hints in 3D")
                         .on_hover_text("Show a line at the bottom of the 3D view that says what the mouse does right now.");
-                    if outline.clicked() || hints.clicked() {
+                    let first = ui.checkbox(&mut three_d_first, "3D-First Editing").on_hover_text(
+                        "One switch for working mostly in the 3D view: the transform gizmo, the 3D grid and nudging \
+                         with the arrow keys in the 3D view, all on. Off is classic Hammer, with all three off.",
+                    );
+                    if outline.clicked() || hints.clicked() || first.clicked() {
                         ui.close_menu();
                     }
                     let sound_check = ui.checkbox(&mut sound_preview, "Sound Preview").on_hover_text(
@@ -1232,6 +1237,9 @@ impl MalletApp {
         if reload_sounds {
             editor.sound.reload_scripts();
             editor.message = "Reading the game's sound scripts again.".to_owned();
+        }
+        if three_d_first != editor.three_d_first() {
+            editor.set_three_d_first(three_d_first);
         }
         if hover_highlight != editor.config.view.hover_highlight || tool_hints != editor.config.view.tool_hints {
             editor.config.view.hover_highlight = hover_highlight;
@@ -3518,6 +3526,7 @@ fn load_game_content(editor: &mut Editor) {
     editor.layout = editor.config.interface.viewports.clone();
     editor.place_viewports();
     editor.grid = editor.config.view.default_grid;
+    editor.adopt_new_map_options();
     editor.material = editor.config.editing.material();
     editor.entity_class = editor.config.editing.entity();
     let config = editor.config.clone();

@@ -1244,7 +1244,7 @@ impl Editor {
         }
         self.snap_to_grid = snap.unwrap_or(true);
         self.show_grid = show.unwrap_or(true);
-        self.show_grid_3d = show_3d.unwrap_or(false);
+        self.show_grid_3d = show_3d.unwrap_or(self.config.view.grid_3d_new_maps);
         if let Some(modes) = view_types {
             self.set_tab_camera_modes(modes);
         }
@@ -1259,7 +1259,7 @@ impl Editor {
         self.camera = Camera3D::new();
         self.snap_to_grid = true;
         self.show_grid = true;
-        self.show_grid_3d = false;
+        self.show_grid_3d = self.config.view.grid_3d_new_maps;
         self.refit_on_layout = false;
         self.message = "New map".to_owned();
     }
@@ -2503,6 +2503,42 @@ impl Editor {
         }
         let style = crate::style::current();
         FaceGrid::new(self.grid, style.grid_highlight_every, style.grid_major_every)
+    }
+
+    /// Whether the 3D-first way of working is switched on as a whole: the transform
+    /// gizmo, nudging with the arrow keys in the 3D view, and the 3D grid in new maps.
+    /// It is not a setting of its own but what those three say together, so it can never
+    /// disagree with them: with any one of them off, it is off.
+    pub fn three_d_first(&self) -> bool {
+        self.config.transform.gizmo && self.config.transform.arrow_nudge_3d && self.config.view.grid_3d_new_maps
+    }
+
+    /// Switches the 3D-first way of working on or off as a whole: the gizmo, the arrow
+    /// nudge in the 3D view and the 3D grid, in new maps and in every map that is open
+    /// now. Off is classic Hammer. A map opened later keeps the 3D grid it was saved
+    /// with, and each of the three can still be changed by itself.
+    pub fn set_three_d_first(&mut self, on: bool) {
+        self.config.transform.gizmo = on;
+        self.config.transform.arrow_nudge_3d = on;
+        self.config.view.grid_3d_new_maps = on;
+        self.show_grid_3d = on;
+        for map in self.tabs.iter_mut().flatten() {
+            map.show_grid_3d = on;
+        }
+        self.message = if on {
+            "3D-first editing: the gizmo, the 3D grid and the arrow nudge in the 3D view are on".to_owned()
+        } else {
+            "Classic Hammer: the gizmo, the 3D grid and the arrow nudge in the 3D view are off".to_owned()
+        };
+        self.save_config();
+    }
+
+    /// Gives an untouched new map what the options say new maps start with. The first
+    /// empty map is made before the saved options are read, so this runs once they are.
+    pub fn adopt_new_map_options(&mut self) {
+        if self.tab_is_blank() {
+            self.show_grid_3d = self.config.view.grid_3d_new_maps;
+        }
     }
 
     /// Shows or hides the grid on brush faces in the 3D views.
@@ -4053,6 +4089,69 @@ mod face_grid_tests {
         assert_ne!(shown, FaceGrid::default());
         editor.toggle_grid_3d();
         assert_eq!(editor.view_filter().grid, FaceGrid::default());
+    }
+
+    #[test]
+    fn the_3d_first_switch_is_what_its_three_settings_say_together() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        assert!(!editor.three_d_first(), "classic Hammer is the default");
+        editor.new_tab();
+        editor.set_three_d_first(true);
+        assert!(editor.three_d_first());
+        assert!(editor.config.transform.gizmo && editor.config.transform.arrow_nudge_3d);
+        assert!(editor.show_grid_3d, "the map in front shows the grid");
+        editor.switch_tab(0).unwrap();
+        assert!(editor.show_grid_3d, "and so does a map in a background tab");
+        editor.new_tab();
+        assert!(editor.show_grid_3d, "a new map starts with it");
+
+        editor.config.transform.gizmo = false;
+        assert!(!editor.three_d_first(), "one part off shows the switch off");
+        editor.config.transform.gizmo = true;
+
+        editor.set_three_d_first(false);
+        assert!(!editor.three_d_first());
+        assert!(!editor.config.transform.gizmo && !editor.config.transform.arrow_nudge_3d);
+        assert!(!editor.show_grid_3d);
+        editor.switch_tab(0).unwrap();
+        assert!(!editor.show_grid_3d);
+        editor.new_tab();
+        assert!(!editor.show_grid_3d);
+    }
+
+    #[test]
+    fn an_opened_map_keeps_the_3d_grid_it_was_saved_with() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.set_three_d_first(true);
+        let mut saved_off = Document::untitled();
+        saved_off.vmf.set_view_flag("bShow3DGrid", false);
+        editor.show_document(saved_off);
+        assert!(!editor.show_grid_3d, "what the file says wins over the switch");
+        let mut saved_on = Document::untitled();
+        saved_on.vmf.set_view_flag("bShow3DGrid", true);
+        editor.set_three_d_first(false);
+        editor.show_document(saved_on);
+        assert!(editor.show_grid_3d);
+    }
+
+    #[test]
+    fn a_map_whose_file_says_nothing_about_the_3d_grid_follows_the_option() {
+        let bare = "world\n{\n\t\"id\" \"1\"\n\t\"classname\" \"worldspawn\"\n}\n";
+        let open = |editor: &mut Editor| {
+            let mut document = Document::untitled();
+            document.vmf = mallet_vmf::Vmf::parse(bare).unwrap();
+            assert_eq!(document.vmf.view_flag("bShow3DGrid"), None);
+            editor.show_document(document);
+        };
+        let mut editor = Editor::default();
+        editor.new_map();
+        open(&mut editor);
+        assert!(!editor.show_grid_3d);
+        editor.set_three_d_first(true);
+        open(&mut editor);
+        assert!(editor.show_grid_3d);
     }
 
     #[test]

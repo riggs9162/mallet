@@ -1384,6 +1384,9 @@ pub struct ViewOptions {
     pub hover_highlight: bool,
     /// Show a line in the 3D view that says what the mouse does with the tool in hand.
     pub tool_hints: bool,
+    /// New maps start with the grid shown on brush faces in the 3D views. A map that was
+    /// saved keeps what it was saved with.
+    pub grid_3d_new_maps: bool,
     /// Draw the map border at ±16384 units in the 2D views.
     pub map_border_2d: bool,
     /// Draw the map border at ±16384 units in the 3D views.
@@ -1436,6 +1439,7 @@ impl Default for ViewOptions {
             debug_drag_plane: false,
             hover_highlight: true,
             tool_hints: true,
+            grid_3d_new_maps: false,
             map_border_2d: true,
             map_border_3d: true,
             map_border_through: false,

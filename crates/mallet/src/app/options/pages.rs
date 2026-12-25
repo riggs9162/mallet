@@ -557,6 +557,13 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
                 });
             changed
         });
+        form.toggle(
+            ui,
+            "Show the 3D grid in new maps",
+            "A new map starts with the grid drawn on brush faces in the 3D view (Map > Show 3D Grid, P). A map that \
+             was saved keeps what it was saved with. Part of the 3D-first editing preset.",
+            &mut view.grid_3d_new_maps,
+        );
         form.row(
             ui,
             "Thin out lines closer than",
@@ -1194,6 +1201,21 @@ pub(super) fn colors(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
 
 /// The Editing page: defaults for new objects, and how selections move, turn and scale.
 pub(super) fn editing(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
+    let mut three_d_first = editor.three_d_first();
+    form.card(ui, "Way of working", |ui, form| {
+        form.toggle(
+            ui,
+            "3D-first editing (preset)",
+            "One switch for working mostly in the 3D view. It turns on the transform gizmo, nudging with the arrow \
+             keys in the 3D view and the 3D grid, in the maps that are open and in new ones. Off is classic Hammer, \
+             with all three off. Each has its own setting and can still be changed by itself; a map you open keeps \
+             the 3D grid it was saved with.",
+            &mut three_d_first,
+        );
+    });
+    if three_d_first != editor.three_d_first() {
+        editor.set_three_d_first(three_d_first);
+    }
     let defaults = config::EditingOptions::default();
     let current_material = editor.material.clone();
     let current_entity = editor.entity_class.clone();
