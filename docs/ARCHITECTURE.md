@@ -330,6 +330,19 @@ Edit VisGroups window. A group's members take its colour in the 2D views, as in 
 A box dragged with the Selection tool in a 2D view selects the objects whose centre crosses
 lie inside it when the mouse is let go (`Scene::owners_touching`), with the same Ctrl and Shift rules as clicks.
 
+Paste at the cursor (`editor/clipboard.rs`) asks `Scene::landing` what the ray through the
+cursor meets first, with the `Sight` of the 3D view the cursor is over, so it lands on what a
+click there would pick: a brush face, those of instances included, a prop where the ray meets
+its triangles (`Model::ray_face` gives the triangle's normal, turned to world space with the
+inverse transpose of the prop's transform), or the box of another point entity. Overlays and
+decals are left out, nodes and pictures alike. A `Landing` says whether it is a brush face:
+`resting_normal` keeps a brush face's own normal, so objects on a slope stay on the grid, and
+squares any other normal to the world axis it faces most, so objects rest exactly on a prop.
+While a paste follows the mouse the pasted objects are still where they were pasted, so
+`landing` skips selected meshes, which covers everything a selected instance places.
+`Clipboard::seat_bounds` is the box that rests on the surface: brush faces, each point
+entity's box or model, and for an instance its origin alone.
+
 ## Map tabs
 
 Several maps can be open at once, one per tab. The active tab's map state (document and

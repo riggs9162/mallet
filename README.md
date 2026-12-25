@@ -313,7 +313,7 @@ These follow Hammer++'s default keybindings.
 | Ctrl+F4 / Ctrl+Tab / Ctrl+Shift+Tab | Close tab (asks about unsaved changes) / next tab / previous tab |
 | Alt+F4, File > Exit or the window's close button | Close Mallet. Each map with unsaved changes is asked about first, as in Hammer: save it, close without saving it, or cancel and keep working. Nothing is thrown away until Mallet really closes |
 | Ctrl+Z / Ctrl+Y | Undo / redo. They step through selection changes as well as edits, in the order they happened: after selecting something, Ctrl+Z goes back to what was selected before and Ctrl+Y selects it again. Faces selected with the texture tool are stepped through the same way. A box drag is one step, going back to a selection never marks the map as changed, and each tab keeps its own steps |
-| Ctrl+X / Ctrl+C / Ctrl+V | Cut / copy / paste the selection; Shift+Delete, Ctrl+Insert and Shift+Insert work too. Paste centres the objects under the cursor in a 2D view, snapped to the grid. In a 3D view it sets them down on the brush face under the cursor: on a floor, against a wall or under a ceiling. A prop rests on the face by its model's box, not its origin, so it sits on top instead of sinking in, while its origin stays on the grid. They then follow the mouse from face to face until a click drops them; Escape takes the paste back. With the cursor over neither, they go to the middle of the 2D view used last |
+| Ctrl+X / Ctrl+C / Ctrl+V | Cut / copy / paste the selection; Shift+Delete, Ctrl+Insert and Shift+Insert work too. Paste centres the objects under the cursor in a 2D view, snapped to the grid. In a 3D view it sets them down on whatever is under the cursor, as a click there would pick it: a brush face, a prop, what an instance places or another entity's box, so they land on a floor, against a wall, under a ceiling, on a table or on a road tile. A prop rests there by its model's box, not its origin, so it sits on top instead of sinking in, while its origin stays on the grid; an instance rests by its origin. They then follow the mouse over all of these until a click drops them; Escape takes the paste back. With the cursor over neither, they go to the middle of the 2D view used last |
 | Ctrl+Shift+V | Paste Special: several copies, each moved and turned from the one before, renamed or grouped |
 | Shift+S / Shift+B / Shift+E / Shift+A | Selection tool / Block tool / Entity tool / Texture application |
 | Shift+C | Camera tool: drag with the left button in a 3D view to turn the camera where you look, and with the right button to slide it across the view. In a 2D view every camera of the map shows as a blue circle with a line to where it looks: drag from empty space to put the camera there, aimed where the drag ends (hold Shift to add another camera instead), drag a circle or a line's end to move or re-aim that camera (Ctrl moves both), Page Up and Page Down switch cameras and Delete removes the one shown. Cameras are saved in the map, as Hammer saves them |
@@ -636,6 +636,16 @@ gizmo.
 The clipboard belongs to no tab, so objects copied in one map paste into any other, with
 fresh ids. Copying also puts them on the system clipboard as VMF text, which another
 Mallet window can paste. Each paste is one undo step and selects what it pasted.
+
+In a 3D view a paste lands on whatever the view shows under the cursor and then follows
+the mouse until a click drops it. Brush faces count, and so do props, by the shape of
+their models, everything an instance places, and the boxes of other point entities, so
+a city built from instances and props can be furnished by pasting straight onto it.
+What the view hides, such as tool textures, helpers or props past their fade distance, is
+looked through, as are overlays and decals. On a prop the objects rest at the exact
+height the cursor points at and keep to the grid along it; on a sloped brush face they
+keep to the grid in height too. A pasted instance is set down by its origin, the point
+its map is built around.
 
 Edit > Paste Special works as Hammer's: it pastes a number of copies, each moved by the
 offset and turned by the rotation more than the one before it, starting from the cursor or
