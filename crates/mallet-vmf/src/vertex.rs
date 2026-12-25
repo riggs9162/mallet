@@ -523,7 +523,9 @@ mod tests {
     use super::*;
     use crate::build::box_solid;
     use crate::displacement::{Displacement, Surface};
+    use crate::transform::TextureLock;
     use crate::Vmf;
+    use glam::DMat4;
 
     fn cube() -> (Solid, IdAllocator) {
         let mut ids = IdAllocator::for_map(&Vmf::new_map());
@@ -773,6 +775,44 @@ mod tests {
 
         let bent = mesh.moved(&[(vertex(&mesh, near), near + lift)]);
         assert_eq!(bent.build(&solid, &mut ids).unwrap_err(), VertexError::Displacement);
+    }
+
+    /// Moves one corner of the displaced strip by itself, after the strip is placed by
+    /// `placed`, and checks that the displacement still lies on a face with four corners.
+    /// The faces beside the corner bend and are cut into triangles; the displaced one
+    /// stays flat.
+    fn one_corner_moves_alone(placed: DMat4) {
+        for corner in [DVec3::new(0.0, 0.0, 16.0), DVec3::ZERO] {
+            let (mut solid, mut ids) = displaced_strip();
+            solid.apply_matrix(&placed, TextureLock::Off);
+            let (_, flat) = displaced(&solid);
+            let mesh = BrushMesh::from_solid(&solid).unwrap();
+            let from = placed.transform_point3(corner);
+            let to = placed.transform_point3(corner + DVec3::new(0.0, -16.0, 0.0));
+            let grabbed = mesh.points.iter().position(|point| close(*point, from)).unwrap();
+            let (built, _) = mesh.moved(&[(grabbed, to)]).build(&solid, &mut ids).unwrap();
+
+            assert!(built.sides().count() > 6, "the bent faces were cut into triangles");
+            assert_eq!(built.sides().filter(|side| side.dispinfo().is_some()).count(), 1);
+            let (displacement, surface) = displaced(&built);
+            let top = corner.z > 0.0;
+            let start = if top { to } else { flat.corners[0] };
+            assert!(close(displacement.start, start));
+            assert!(close(surface.corners[0], start));
+            for index in 1..4 {
+                assert!(close(surface.corners[index], flat.corners[index]));
+            }
+        }
+    }
+
+    #[test]
+    fn one_corner_of_a_displacement_brush_moves_alone() {
+        one_corner_moves_alone(DMat4::IDENTITY);
+    }
+
+    #[test]
+    fn one_corner_of_a_turned_displacement_brush_moves_alone() {
+        one_corner_moves_alone(DMat4::from_rotation_z(0.37) * DMat4::from_translation(DVec3::new(13.5, -7.25, 3.0)));
     }
 
     #[test]
