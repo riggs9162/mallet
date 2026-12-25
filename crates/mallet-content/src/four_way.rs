@@ -16,11 +16,14 @@
 //!
 //! So with a low lean a texture first shows in the dark places of what lies below it, such
 //! as joints and cracks, and with a high one its own bright parts come first. The first
-//! texture's painted weight is never read.
+//! texture's painted weight is never read. The colours are in linear light throughout.
 
 use mallet_kv::Block;
 
 use crate::material::{material_pair, texture_key};
+
+/// The brightness of a colour in linear light, as the game's shaders weigh it.
+const LUMINANCE: [f32; 3] = [0.2125, 0.7154, 0.0721];
 
 /// How a `Lightmapped_4WayBlend` material lays its textures 2 to 4 over its first. The
 /// arrays of three hold a value for each of textures 2, 3 and 4.
@@ -62,6 +65,51 @@ impl Default for FourWayMix {
             detail: [1.0; 3],
         }
     }
+}
+
+impl FourWayMix {
+    /// One pixel of the mix, worked out as the 3D view's shaders do. `first` and `others`
+    /// are the pixels of textures 1 to 4 there, in linear light from 0 to 1 with their
+    /// alpha; a texture that did not load is `None` and covers nothing. `weights` are the
+    /// four painted there, from 0 to 1.
+    pub fn mixed(&self, first: [f32; 4], others: [Option<[f32; 4]>; 3], weights: [f32; 4]) -> [f32; 4] {
+        let multiplies = [false, self.multiplies[0], self.multiplies[1]];
+        let mut color = first;
+        let mut below = brightness(self.luminance[0], first);
+        for (at, texel) in others.into_iter().enumerate() {
+            let Some(texel) = texel else { continue };
+            let bright = brightness(self.luminance[at + 1], texel);
+            let favour = lerp(1.0 - below, bright, self.lean[at]);
+            let share = ramp(self.share[at], weights[at + 1] * (1.0 + favour));
+            color = std::array::from_fn(|channel| {
+                if multiplies[at] {
+                    color[channel] * lerp(1.0, 2.0 * texel[channel], share)
+                } else {
+                    lerp(color[channel], texel[channel], share)
+                }
+            });
+            below = lerp(below, bright, share);
+        }
+        color
+    }
+}
+
+fn lerp(from: f32, to: f32, share: f32) -> f32 {
+    from + (to - from) * share
+}
+
+/// How far `value` is from the start of a range to its end, eased at both. The start may
+/// be the larger one, which turns the range round.
+fn ramp([start, end]: [f32; 2], value: f32) -> f32 {
+    let width = end - start;
+    let width = if width.abs() < 0.000_001 { 0.000_001 } else { width };
+    let along = ((value - start) / width).clamp(0.0, 1.0);
+    along * along * (3.0 - 2.0 * along)
+}
+
+/// How bright a texture's pixel counts as, by the texture's range of brightness.
+fn brightness(range: [f32; 2], [red, green, blue, _]: [f32; 4]) -> f32 {
+    ramp(range, red * LUMINANCE[0] + green * LUMINANCE[1] + blue * LUMINANCE[2])
 }
 
 /// The keys only `Lightmapped_4WayBlend` reads. `None` means the key was not set.
@@ -204,5 +252,83 @@ mod tests {
         assert_eq!(both.mix().lean, [1.0, 0.5, 1.0]);
         assert_eq!(both.second_bump_map.as_deref(), Some("a"));
         assert!(!both.bumps_light());
+    }
+
+    const fn grey(shade: f32) -> [f32; 4] {
+        [shade, shade, shade, 1.0]
+    }
+
+    /// The shade a mix of grey textures gives, all of them loaded.
+    fn mixed_grey(mix: &FourWayMix, shades: [f32; 4], weights: [f32; 4]) -> f32 {
+        let [first, second, third, fourth] = shades.map(grey);
+        let [red, green, blue, _] = mix.mixed(first, [Some(second), Some(third), Some(fourth)], weights);
+        assert!(red == green && green == blue);
+        red
+    }
+
+    fn assert_close(value: f32, expected: f32) {
+        assert!((value - expected).abs() < 0.000_01, "{value} should be {expected}");
+    }
+
+    #[test]
+    fn unpainted_ground_shows_the_first_texture() {
+        let shade = mixed_grey(&FourWayMix::default(), [0.4, 0.9, 0.8, 0.7], [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(shade, 0.4);
+    }
+
+    #[test]
+    fn lean_picks_between_bright_parts_and_dark_places_below() {
+        let shades = [0.5, 1.0, 0.0, 0.0];
+        let painted = [0.75, 0.25, 0.0, 0.0];
+        let mut mix = FourWayMix::default();
+        assert_close(mixed_grey(&mix, shades, painted), 0.75);
+        mix.lean[0] = 0.0;
+        assert_close(mixed_grey(&mix, shades, painted), 0.658_203_1);
+    }
+
+    #[test]
+    fn a_range_may_start_above_its_end() {
+        let shades = [0.5, 1.0, 0.0, 0.0];
+        let mut mix = FourWayMix::default();
+        mix.luminance[1] = [1.0, 0.0];
+        assert_close(mixed_grey(&mix, shades, [0.75, 0.25, 0.0, 0.0]), 0.578_125);
+        mix.share[0] = [1.0, 0.0];
+        assert_close(mixed_grey(&mix, shades, [1.0, 0.0, 0.0, 0.0]), 1.0);
+        assert_close(mixed_grey(&mix, shades, [0.0, 1.0, 0.0, 0.0]), 0.5);
+    }
+
+    #[test]
+    fn a_range_without_width_is_a_hard_edge() {
+        let mut mix = FourWayMix::default();
+        mix.lean[0] = 0.0;
+        mix.share[0] = [0.5, 0.5];
+        let shades = [1.0, 0.0, 0.0, 0.0];
+        assert_eq!(mixed_grey(&mix, shades, [0.51, 0.49, 0.0, 0.0]), 1.0);
+        assert_eq!(mixed_grey(&mix, shades, [0.49, 0.51, 0.0, 0.0]), 0.0);
+    }
+
+    #[test]
+    fn each_texture_reads_the_brightness_of_the_mix_below_it() {
+        let mut mix = FourWayMix::default();
+        mix.lean[1] = 0.0;
+        let shade = mixed_grey(&mix, [0.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.5, 0.0]);
+        assert_close(shade, 0.5);
+    }
+
+    #[test]
+    fn a_multiplying_texture_stains_what_lies_below() {
+        let mut mix = FourWayMix::default();
+        mix.multiplies = [true, false];
+        let painted = [0.0, 0.0, 1.0, 0.0];
+        assert_close(mixed_grey(&mix, [0.25, 0.0, 0.5, 0.0], painted), 0.25);
+        assert_close(mixed_grey(&mix, [0.25, 0.0, 1.0, 0.0], painted), 0.5);
+    }
+
+    #[test]
+    fn a_texture_that_did_not_load_covers_nothing() {
+        let mix = FourWayMix::default();
+        let color = mix.mixed(grey(0.5), [None, Some([1.0, 0.0, 0.0, 1.0]), None], [0.0, 1.0, 1.0, 1.0]);
+        assert_eq!(color, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(mix.mixed(grey(0.5), [None; 3], [1.0; 4]), grey(0.5));
     }
 }
