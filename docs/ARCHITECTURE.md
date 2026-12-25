@@ -1026,6 +1026,16 @@ whole drag undoes at once; a refused shape is drawn red and leaves the last good
 place, and the status bar gives the reason `build` returned. `app/vertex_tool.rs` does the
 picking, the 3D drag planes and the merge question.
 
+A step costs what the dragged brushes cost, whatever the size of the map. It goes through
+`Editor::update_scene` with the edit's `Touched`, so `Scene::patch` builds only those
+brushes again and the renderer keeps its buffers, as for a move. `ReplaceSolids` marks
+`Touched::grouping`, which makes the patch count the map's objects and work out the
+VisGroups again; a vertex step clears it unless a brush's set of materials changed, which
+is all that sorts a brush into the automatic groups and happens only when a face is merged
+away. The ids for new sides are read from the map once when the drag begins and each step
+starts from a copy, so the same split face gets the same id at every step; the allocator is
+read again when the map's change count shows that something else edited it in between.
+
 ## Displacements
 
 `mallet_vmf::displacement` holds Hammer's displacements, tested on its own. A face's

@@ -431,7 +431,8 @@ speed on large maps, run the release build (`cargo build --release -p mallet`).
 Moving, rotating or changing a prop, brush or entity only redoes what the edit touched,
 however large the map is: the rest of the map's brushes, lights, sounds and the prop
 wireframes in the 2D views are left as they are, so dragging something through a city map
-keeps up with the mouse.
+keeps up with the mouse. The vertex tool works the same way: dragging the corners of a
+brush redoes that brush alone.
 
 ## Map logic
 
