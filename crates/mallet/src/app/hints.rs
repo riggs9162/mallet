@@ -61,6 +61,8 @@ pub(super) enum Doing {
     PaintSelecting,
     /// Drawing a new block.
     DrawingBlock,
+    /// Drawing a clip line on a face.
+    DrawingClip,
 }
 
 /// What the mouse rests on in a 3D view.
@@ -79,10 +81,9 @@ pub(super) enum Over {
 /// How far the Clip tool has got.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ClipStage<'a> {
-    /// The clip plane is set by three points, on faces in the 3D view too, and not by a
-    /// line in a 2D view.
+    /// The clip plane is set by three points, and not by a line in a 2D view or on a face.
     pub three_point: bool,
-    /// How many of the three points stand.
+    /// How many points stand: two make a line, three a plane in three-point mode.
     pub points: usize,
     /// Which side of the cut is kept, in words.
     pub keep: &'a str,
@@ -161,6 +162,11 @@ fn doing_hints(state: &HintState) -> Option<Vec<Hint>> {
             cancel,
         ],
         Doing::DrawingBlock => vec![remark("Let go to finish the box"), cancel],
+        Doing::DrawingClip => vec![
+            remark("Let go to place the clip line: it cuts straight into the face"),
+            pair(OFF_GRID),
+            hint("Escape", "drop it"),
+        ],
     })
 }
 
@@ -288,7 +294,8 @@ fn texture_hints(state: &HintState) -> Vec<Hint> {
     hints
 }
 
-/// The hints for the Clip tool, which follow how far the clip has got.
+/// The hints for the Clip tool, which follow how far the clip has got. Once a line or a
+/// plane stands, the key that clips comes first.
 fn clip_hints(state: &HintState) -> Vec<Hint> {
     let (keys, clip) = (state.keys, state.clip);
     if state.selected == 0 {
@@ -298,28 +305,36 @@ fn clip_hints(state: &HintState) -> Vec<Hint> {
         ];
     }
     let side = format!("keep another side (now {})", clip.keep);
-    let placing = clip.three_point && clip.points < 3;
-    let mut hints = Vec::new();
-    if placing {
-        let which = format!("place clip point {} of 3", clip.points + 1);
-        hints.push(hint("Click a surface", which));
-        hints.extend(key_hint(keys, Action::ClipTool, &side));
-    } else {
-        if !clip.three_point {
-            hints.push(remark("Drag a line across the selection in a 2D view"));
-        }
-        let switch = match keys.label(Action::ClipTool) {
-            label if label.is_empty() => "Click".to_owned(),
-            label => format!("Click or {label}"),
-        };
-        hints.push(hint(switch, side));
-    }
-    hints.extend(key_hint(keys, Action::CreateBlock, "clip"));
+    let needed = if clip.three_point { 3 } else { 2 };
     let other = if clip.three_point {
         "two-point mode"
     } else {
         "three-point mode"
     };
+    let mut hints = Vec::new();
+    if clip.points >= needed {
+        hints.extend(key_hint(keys, Action::CreateBlock, "clip"));
+        let switch = match keys.label(Action::ClipTool) {
+            label if label.is_empty() => "Click".to_owned(),
+            label => format!("Click or {label}"),
+        };
+        hints.push(hint(switch, side));
+        if !clip.three_point {
+            hints.push(hint("Drag on a face", "draw a new line"));
+        }
+        hints.push(hint("Escape", "drop it"));
+    } else if clip.three_point {
+        let which = format!("place clip point {} of 3", clip.points + 1);
+        hints.push(hint("Click a surface", which));
+        hints.extend(key_hint(keys, Action::ClipTool, &side));
+    } else {
+        hints.push(hint(
+            "Drag on a face",
+            "draw the clip line, which cuts straight into it",
+        ));
+        hints.push(remark("or drag a line in a 2D view"));
+        hints.extend(key_hint(keys, Action::ClipTool, &side));
+    }
     hints.extend(key_hint(keys, Action::ClipThreePoint, other));
     hints
 }
@@ -456,6 +471,9 @@ impl MalletApp {
         }
         if self.block_drag.as_ref().is_some_and(|drag| drag.draws_in(slot)) {
             return Doing::DrawingBlock;
+        }
+        if self.clip_drag.is_some_and(|drag| drag.in_slot(slot)) {
+            return Doing::DrawingClip;
         }
         Doing::Nothing
     }
@@ -691,20 +709,24 @@ mod tests {
         assert!(text(&tool_hints(&state)).starts_with(" Select the brushes to cut"));
         state.selected = 1;
         let line = text(&tool_hints(&state));
+        assert!(line.starts_with("Drag on a face draw the clip line"), "{line}");
         assert!(
-            line.starts_with(" Drag a line across the selection in a 2D view"),
+            line.contains("Shift+X keep another side (now the front half)"),
             "{line}"
         );
+        state.clip.points = 2;
+        let placed = text(&tool_hints(&state));
         assert!(
-            line.contains("Click or Shift+X keep another side (now the front half)"),
-            "{line}"
+            placed.starts_with("Enter clip | Click or Shift+X keep another side"),
+            "{placed}"
         );
-        assert!(line.contains("Enter clip"), "{line}");
         state.clip.three_point = true;
         state.clip.points = 1;
         assert!(text(&tool_hints(&state)).starts_with("Click a surface place clip point 2 of 3"));
         state.clip.points = 3;
-        assert!(text(&tool_hints(&state)).starts_with("Click or Shift+X keep another side"));
+        assert!(text(&tool_hints(&state)).starts_with("Enter clip | Click or Shift+X keep another side"));
+        state.doing = Doing::DrawingClip;
+        assert!(text(&tool_hints(&state)).starts_with(" Let go to place the clip line"));
     }
 
     #[test]

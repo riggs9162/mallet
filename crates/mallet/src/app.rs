@@ -5,6 +5,7 @@
 mod block_tool;
 mod camera_tool;
 mod centre_drag;
+mod clip_3d;
 mod chrome;
 mod compile_window;
 mod completion;
@@ -407,6 +408,8 @@ pub struct MalletApp {
     vertex_drag: Option<vertex_tool::VertexPointer>,
     /// The Block tool's drag in a 3D view in progress, if any.
     block_drag: Option<block_tool::BlockDrag>,
+    /// The clip line being drawn on a face in a 3D view, if any.
+    clip_drag: Option<clip_3d::ClipDrag>,
     /// The Selection tool's push or pull of a brush face in a 3D view in progress, if any.
     face_push: Option<face_push::PushDrag>,
     /// The faces a push would move under the mouse, remembered while the mouse stays put.
@@ -560,6 +563,7 @@ impl MalletApp {
             context_menu: context_menu::ContextMenuState::default(),
             vertex_drag: None,
             block_drag: None,
+            clip_drag: None,
             face_push: None,
             push_hover: None,
             overlay_drag: None,
@@ -723,6 +727,7 @@ impl MalletApp {
         self.press_2d = None;
         self.gizmo_press = None;
         self.gizmo_drag = None;
+        self.clip_drag = None;
         if let Some(pivot) = self.pivot_before.take() {
             editor.set_pivot(pivot);
         }
@@ -1583,6 +1588,7 @@ impl MalletApp {
                 || self.use_gizmo(slot, rect, response, editor, pointer)
                 || self.vertex_tool_3d(slot, rect, response, editor, pointer)
                 || self.block_tool_3d(slot, rect, response, editor, pointer)
+                || self.clip_tool_3d(slot, rect, response, editor, pointer)
                 || self.overlay_tool_3d(slot, rect, response, editor, pointer)
                 || painting);
         if !busy {

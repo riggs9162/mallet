@@ -1,7 +1,10 @@
 //! Hammer's Clipping tool (Shift+X): cuts the selected brushes along a plane.
 //!
 //! Dragging in a 2D view draws the clip line between two grid points; the plane runs
-//! through it, straight along the axis the view looks down. With three-point clipping (C,
+//! through it, straight along the axis the view looks down. Dragging on a brush face in a
+//! 3D view draws the line on that face, and the plane runs through it straight into the
+//! brush, along the face's normal: the same rule with the face in place of the view, so
+//! a line on a floor cuts as the same line in the top view does. With three-point clipping (C,
 //! as in Hammer++) the plane goes through three points placed in the 2D views or on
 //! surfaces in the 3D view. As in Hammer, the selection stays red, the pieces a clip
 //! keeps are outlined in white and the clip line is cyan between its two white points.
@@ -31,13 +34,66 @@ const POINT_MARKER_SIZE: f64 = 4.0;
 /// The colour of the clip line and plane: cyan, as in Hammer.
 pub const CLIP_PLANE_COLOR: Color32 = Color32::from_rgb(0, 255, 255);
 
+/// The least a mouse ray may lean out of a face's plane, as the cosine of its angle to the
+/// face's normal, for the end of a clip line to follow it across that plane.
+const MIN_FACING: f64 = 0.02;
+
+/// Where a two-point clip line was drawn, which says which way its plane runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ClipLine {
+    /// In a 2D view: the plane runs along the axis the view looks down.
+    View(Axis2D),
+    /// On a brush face in a 3D view: the plane runs along the face's outward normal.
+    Face(DVec3),
+}
+
+impl ClipLine {
+    /// The direction from the line towards whoever drew it, which the plane runs along:
+    /// out of a 2D view, or out of the face.
+    fn toward_viewer(self) -> DVec3 {
+        match self {
+            Self::View(axis) => {
+                let [horizontal, vertical, _] = axis.axes();
+                let (mut right, mut up) = (DVec3::ZERO, DVec3::ZERO);
+                right[horizontal] = 1.0;
+                up[vertical] = 1.0;
+                right.cross(up)
+            }
+            Self::Face(normal) => normal,
+        }
+    }
+
+    /// The 2D view the line was drawn in, which alone draws it as a line.
+    fn view(self) -> Option<Axis2D> {
+        match self {
+            Self::View(axis) => Some(axis),
+            Self::Face(_) => None,
+        }
+    }
+}
+
+/// A point moved onto the grid along a plane: its two coordinates across the axis the
+/// plane's normal points most along are rounded to `step`, and the third puts it back on
+/// the plane through `on_plane`. Those are the places where the 3D grid's lines cross on
+/// a face, whether the face is square to the axes or not.
+fn snapped_on_plane(point: DVec3, on_plane: DVec3, normal: DVec3, step: f64) -> DVec3 {
+    let facing = normal.abs();
+    let out = (0..3).fold(0, |best, axis| if facing[axis] > facing[best] { axis } else { best });
+    let (u, v) = ((out + 1) % 3, (out + 2) % 3);
+    let mut snapped = (point / step).round() * step;
+    let across = normal[u] * (snapped[u] - on_plane[u]) + normal[v] * (snapped[v] - on_plane[v]);
+    snapped[out] = on_plane[out] - across / normal[out];
+    mallet_vmf::transform::clean_vec3(snapped)
+}
+
 /// The clipping tool's points and settings, kept while the tool is in use.
 #[derive(Clone, Debug, Default)]
 pub struct Clipper {
     /// The points placed so far: up to two in two-point mode, three in three-point mode.
     pub points: Vec<DVec3>,
-    /// The 2D view a two-point line was drawn in; the plane runs along its depth axis.
-    pub axis: Option<Axis2D>,
+    /// Where a two-point line was drawn, in a 2D view or on a face, which says which way
+    /// the plane runs.
+    pub line: Option<ClipLine>,
     /// Which halves Enter keeps.
     pub keep: Keep,
     /// Whether the plane goes through three points instead of a line in one view.
@@ -51,8 +107,11 @@ pub struct Clipper {
 pub struct ClipOverlay {
     /// The tool's points, drawn as handles.
     pub points: Vec<DVec3>,
-    /// The axis a two-point line was drawn along, so only its view draws the line.
+    /// The axis a two-point line was drawn along, so only its view draws the line. A line
+    /// drawn on a face in a 3D view has none, and every 2D view shows its points.
     pub axis: Option<Axis2D>,
+    /// The two ends of a two-point line, which the 3D views draw.
+    pub line: Option<[DVec3; 2]>,
     /// Edges of the pieces that clipping would keep.
     pub kept: Vec<[DVec3; 2]>,
     /// The outline of the clip plane where it crosses the selection.
@@ -74,11 +133,12 @@ impl ClipOverlay {
         edges
     }
 
-    /// What the 3D view draws: the kept pieces, the plane's outline and a small cross at
-    /// each point.
+    /// What the 3D view draws: the kept pieces, the plane's outline, a two-point line
+    /// and a small cross at each point.
     pub fn edges_3d(&self) -> Vec<([DVec3; 2], Color32)> {
         let mut edges = self.kept_edges();
         edges.extend(self.plane.iter().map(|edge| (*edge, CLIP_PLANE_COLOR)));
+        edges.extend(self.line.map(|line| (line, CLIP_PLANE_COLOR)));
         for point in &self.points {
             for axis in [DVec3::X, DVec3::Y, DVec3::Z] {
                 let arm = axis * POINT_MARKER_SIZE;
@@ -104,7 +164,8 @@ struct Target {
 impl Clipper {
     /// The three plane points, wound so their normal points to the front, once enough
     /// points are placed. The front of a two-point line is on the right of the way it was
-    /// drawn, in every 2D view: below a line drawn from left to right.
+    /// drawn, in every 2D view and on a face seen from outside: below a line drawn from
+    /// left to right.
     pub fn plane_points(&self) -> Option<[DVec3; 3]> {
         if self.three_point {
             let [a, b, c] = self.points.as_slice().try_into().ok()?;
@@ -112,12 +173,7 @@ impl Clipper {
             return Some([a, b, c]);
         }
         let [a, b] = self.points.as_slice().try_into().ok()?;
-        let [horizontal, vertical, _] = self.axis?.axes();
-        let (mut right, mut up) = (DVec3::ZERO, DVec3::ZERO);
-        right[horizontal] = 1.0;
-        up[vertical] = 1.0;
-        let toward_viewer = right.cross(up);
-        let points = [a, a + toward_viewer * 64.0, b];
+        let points = [a, a + self.line?.toward_viewer() * 64.0, b];
         Plane::from_points(points)?;
         Some(points)
     }
@@ -133,11 +189,11 @@ impl Editor {
     pub fn toggle_three_point_clip(&mut self) {
         self.clipper.three_point = !self.clipper.three_point;
         self.clipper.points.clear();
-        self.clipper.axis = None;
+        self.clipper.line = None;
         self.message = if self.clipper.three_point {
             "Three-point clipping: place three points in the 2D views or on faces in the 3D view"
         } else {
-            "Two-point clipping: drag a line in a 2D view"
+            "Two-point clipping: drag a line in a 2D view or on a face in the 3D view"
         }
         .to_owned();
         self.refresh_clip_preview();
@@ -169,7 +225,7 @@ impl Editor {
         let place = if self.clipper.three_point {
             "place three points in the 2D views or on faces in the 3D view"
         } else {
-            "drag a line across the selection in a 2D view"
+            "drag a line across the selection in a 2D view or on a face in the 3D view"
         };
         format!(
             "Clipping tool: {place}; click or Shift+X switches the kept side (now {}), Enter clips",
@@ -181,7 +237,7 @@ impl Editor {
     pub fn clear_clip_points(&mut self) -> bool {
         let had = !self.clipper.points.is_empty();
         self.clipper.points.clear();
-        self.clipper.axis = None;
+        self.clipper.line = None;
         self.refresh_clip_preview();
         had
     }
@@ -191,13 +247,79 @@ impl Editor {
     pub fn start_clip_line(&mut self, axis: Axis2D, at: DVec2) -> usize {
         let point = self.clip_point_in_view(axis, at, None);
         self.clipper.points = vec![point, point];
-        self.clipper.axis = Some(axis);
+        self.clipper.line = Some(ClipLine::View(axis));
         self.message = format!(
             "Clip line: Enter clips, keeping {}; click away from the line to switch sides",
             self.clipper.keep.label()
         );
         self.refresh_clip_preview();
         1
+    }
+
+    /// Starts a two-point line on the brush face a ray from a 3D view hits, at the
+    /// nearest place on it where the grid's lines cross, replacing any line placed
+    /// before. The line's end starts on the same place and follows
+    /// [`Editor::drag_clip_line_on_face`]. Returns whether the ray hit a face.
+    pub fn start_clip_line_on_face(&mut self, origin: DVec3, direction: DVec3) -> bool {
+        let step = self.snap_step();
+        let Some((point, normal)) = self
+            .scene
+            .surface_where(origin, direction, |_| true)
+            .map(|hit| (hit.point, hit.face.normal))
+        else {
+            self.message = "Start the clip line on a brush face".to_owned();
+            return false;
+        };
+        let start = snapped_on_plane(point, point, normal, step);
+        self.clipper.points = vec![start, start];
+        self.clipper.line = Some(ClipLine::Face(normal));
+        self.message = "Drag across the face to draw the clip line".to_owned();
+        self.refresh_clip_preview();
+        true
+    }
+
+    /// Whether a two-point line drawn on a face is there to drag or to clip with.
+    pub fn clip_line_on_face(&self) -> bool {
+        matches!(self.clipper.line, Some(ClipLine::Face(_))) && self.clipper.points.len() == 2
+    }
+
+    /// Moves the end of a line drawn on a face to where a ray from a 3D view meets the
+    /// face's plane, on the grid. The plane goes on past the face's edges, so the line
+    /// can run off the face and across other brushes. The end stays where it is while
+    /// the ray runs along the plane or meets it behind the camera.
+    pub fn drag_clip_line_on_face(&mut self, origin: DVec3, direction: DVec3) {
+        let (Some(ClipLine::Face(normal)), [start, end]) = (self.clipper.line, self.clipper.points.as_slice()) else {
+            return;
+        };
+        let (start, end) = (*start, *end);
+        let facing = direction.dot(normal);
+        let distance = (start - origin).dot(normal) / facing;
+        if facing.abs() < MIN_FACING || !(distance > 0.0 && distance.is_finite()) {
+            return;
+        }
+        let point = snapped_on_plane(origin + direction * distance, start, normal, self.snap_step());
+        if point != end {
+            self.clipper.points[1] = point;
+            self.refresh_clip_preview();
+        }
+    }
+
+    /// Ends the drag of a line drawn on a face. A line that never left its start is
+    /// dropped; otherwise it stays for Enter. Returns whether a line stays.
+    pub fn finish_clip_line_on_face(&mut self) -> bool {
+        if !self.clip_line_on_face() {
+            return false;
+        }
+        if self.clipper.points[0] == self.clipper.points[1] {
+            self.clear_clip_points();
+            self.message = "Drag further across the face to draw a clip line".to_owned();
+            return false;
+        }
+        self.message = format!(
+            "Clip line: Enter clips, keeping {}; click to switch sides",
+            self.clipper.keep.label()
+        );
+        true
     }
 
     /// Adds a three-point clip point at a grid point of a 2D view. Its depth is the
@@ -289,7 +411,7 @@ impl Editor {
 
     /// The clip point under a 2D position, within `reach` world units.
     pub fn clip_point_at(&self, axis: Axis2D, at: DVec2, reach: f64) -> Option<usize> {
-        if !self.clipper.three_point && self.clipper.axis != Some(axis) {
+        if !self.clipper.three_point && self.clipper.line != Some(ClipLine::View(axis)) {
             return None;
         }
         self.clipper
@@ -332,7 +454,7 @@ impl Editor {
         let points = self
             .clipper
             .plane_points()
-            .ok_or("place the clip line in a 2D view first")?;
+            .ok_or("draw the clip line first, in a 2D view or on a face in the 3D view")?;
         let count = self.clip_selection(points, self.clipper.keep)?;
         self.clear_clip_points();
         Ok(count)
@@ -423,9 +545,15 @@ impl Editor {
             self.overlay.clip = None;
             return;
         }
+        let two_point = !self.clipper.three_point;
+        let line = match self.clipper.points.as_slice() {
+            [a, b] if two_point => Some([*a, *b]),
+            _ => None,
+        };
         let mut preview = ClipOverlay {
             points: self.clipper.points.clone(),
-            axis: (!self.clipper.three_point).then_some(self.clipper.axis).flatten(),
+            axis: self.clipper.line.filter(|_| two_point).and_then(ClipLine::view),
+            line,
             ..ClipOverlay::default()
         };
         if let (Some(points), Some(document)) = (self.clipper.plane_points(), self.document.as_ref()) {
@@ -539,4 +667,108 @@ fn plane_in_box(plane: &Plane, bounds: &Bounds) -> Vec<DVec3> {
         }
     }
     polygon
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An editor with the Clip tool in hand and one selected block from the origin to
+    /// (128, 64, 64).
+    fn editor_with_block() -> (Editor, u32) {
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.grid = 16.0;
+        editor.create_block(DVec3::ZERO, DVec3::new(128.0, 64.0, 64.0)).unwrap();
+        let Some(Owner::Solid(id)) = editor.selection.iter().next().copied() else {
+            panic!("the new block is selected");
+        };
+        editor.tool = Tool::Clip;
+        (editor, id)
+    }
+
+    fn solid_bounds(editor: &Editor) -> Vec<Bounds> {
+        let vmf = &editor.document.as_ref().unwrap().vmf;
+        let mut boxes: Vec<Bounds> = vmf
+            .world()
+            .unwrap()
+            .solids()
+            .map(|solid| {
+                let mut bounds = Bounds::EMPTY;
+                for vertex in solid_faces(solid).iter().flat_map(|face| &face.vertices) {
+                    bounds.add_point(*vertex);
+                }
+                bounds
+            })
+            .collect();
+        boxes.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
+        boxes
+    }
+
+    #[test]
+    fn a_line_on_the_top_face_cuts_as_the_same_line_in_the_top_view() {
+        let (mut on_face, _) = editor_with_block();
+        assert!(on_face.start_clip_line_on_face(DVec3::new(47.0, 2.0, 300.0), DVec3::NEG_Z));
+        on_face.drag_clip_line_on_face(DVec3::new(49.0, 61.0, 300.0), DVec3::NEG_Z);
+        assert_eq!(on_face.clipper.points, [DVec3::new(48.0, 0.0, 64.0), DVec3::new(48.0, 64.0, 64.0)]);
+        assert!(on_face.finish_clip_line_on_face());
+
+        let (mut in_view, _) = editor_with_block();
+        let end = in_view.start_clip_line(Axis2D::Top, DVec2::new(48.0, 0.0));
+        in_view.move_clip_point(end, Axis2D::Top, DVec2::new(48.0, 64.0));
+
+        let normal = |editor: &Editor| Plane::from_points(editor.clipper.plane_points().unwrap()).unwrap().normal;
+        assert_eq!(normal(&on_face), normal(&in_view));
+        assert_eq!(on_face.apply_clip(), Ok(1));
+        assert_eq!(in_view.apply_clip(), Ok(1));
+        let kept = solid_bounds(&on_face);
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].min, kept[0].max), (solid_bounds(&in_view)[0].min, solid_bounds(&in_view)[0].max));
+    }
+
+    #[test]
+    fn a_line_on_a_wall_cuts_straight_into_it_and_may_run_past_its_edge() {
+        let (mut editor, _) = editor_with_block();
+        editor.clipper.keep = Keep::Both;
+        assert!(editor.start_clip_line_on_face(DVec3::new(62.0, -300.0, 60.0), DVec3::Y));
+        assert_eq!(editor.clipper.points[0], DVec3::new(64.0, 0.0, 64.0));
+        editor.drag_clip_line_on_face(DVec3::new(66.0, -300.0, -40.0), DVec3::Y);
+        assert_eq!(editor.clipper.points[1], DVec3::new(64.0, 0.0, -48.0));
+        assert_eq!(editor.clipper.line, Some(ClipLine::Face(DVec3::NEG_Y)));
+        assert_eq!(editor.apply_clip(), Ok(1));
+        let pieces = solid_bounds(&editor);
+        assert_eq!(pieces.len(), 2);
+        assert_eq!((pieces[0].max.x, pieces[1].min.x), (64.0, 64.0));
+    }
+
+    #[test]
+    fn the_end_holds_while_the_ray_runs_along_the_face() {
+        let (mut editor, _) = editor_with_block();
+        assert!(editor.start_clip_line_on_face(DVec3::new(32.0, 32.0, 300.0), DVec3::NEG_Z));
+        editor.drag_clip_line_on_face(DVec3::new(96.0, 32.0, 300.0), DVec3::NEG_Z);
+        let end = editor.clipper.points[1];
+        editor.drag_clip_line_on_face(DVec3::new(0.0, 0.0, 300.0), DVec3::X);
+        editor.drag_clip_line_on_face(DVec3::new(0.0, 0.0, 300.0), DVec3::Z);
+        assert_eq!(editor.clipper.points[1], end);
+    }
+
+    #[test]
+    fn a_line_that_never_left_its_start_is_dropped_and_nothing_starts_off_a_face() {
+        let (mut editor, _) = editor_with_block();
+        assert!(!editor.start_clip_line_on_face(DVec3::new(500.0, 500.0, 300.0), DVec3::NEG_Z));
+        assert!(editor.clipper.points.is_empty());
+        assert!(editor.start_clip_line_on_face(DVec3::new(32.0, 32.0, 300.0), DVec3::NEG_Z));
+        assert!(!editor.finish_clip_line_on_face());
+        assert!(editor.clipper.points.is_empty());
+        assert_eq!(editor.clipper.line, None);
+    }
+
+    #[test]
+    fn points_on_a_slope_stay_on_it_where_the_grid_crosses() {
+        let normal = DVec3::new(0.0, -1.0, 1.0).normalize();
+        let on_plane = DVec3::new(0.0, 0.0, 16.0);
+        let snapped = snapped_on_plane(DVec3::new(37.0, 21.0, 37.0), on_plane, normal, 16.0);
+        assert_eq!((snapped.x, snapped.z), (32.0, 32.0));
+        assert!((snapped - on_plane).dot(normal).abs() < 1e-9);
+    }
 }
