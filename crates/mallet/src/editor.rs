@@ -2393,6 +2393,11 @@ impl Editor {
         self.viewport_rects
     }
 
+    /// The part of the window the viewports share.
+    pub fn viewport_area(&self) -> Rect {
+        self.viewport_area
+    }
+
     /// The viewport slot a screenshot or input target refers to: `camera` is the first
     /// 3D slot on show, `top`, `front` and `side` the first one showing that view.
     pub fn slot_for(&self, target: ShotTarget) -> Result<usize, String> {

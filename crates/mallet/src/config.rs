@@ -797,6 +797,8 @@ pub struct InterfaceOptions {
     /// lines between the viewports, splitting, closing and moving them and changing their
     /// view types set it.
     pub viewports: ViewportLayout,
+    /// Where the bars and panels around the viewports sit, and which of them are hidden.
+    pub panels: PanelOptions,
     /// Where the four viewports met in settings saved before viewports could be split,
     /// closed and moved. It is read once, into [`Self::viewports`], and not written again.
     #[serde(skip_serializing)]
@@ -813,8 +815,92 @@ impl Default for InterfaceOptions {
             spin_delay: 0.5,
             side_panel_width: DEFAULT_SIDE_PANEL_WIDTH,
             viewports: ViewportLayout::default(),
+            panels: PanelOptions::default(),
             viewport_split: None,
         }
+    }
+}
+
+/// Where a bar or panel around the viewports sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelPlace {
+    Top,
+    Bottom,
+    Left,
+    Right,
+    Hidden,
+}
+
+impl PanelPlace {
+    /// The places a bar that runs across the window can take.
+    pub const BAR: [PanelPlace; 3] = [Self::Top, Self::Bottom, Self::Hidden];
+    /// The places a panel that runs down the window can take.
+    pub const SIDE: [PanelPlace; 3] = [Self::Left, Self::Right, Self::Hidden];
+
+    /// The place's name in menus and Mallet Options.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Top => "Top",
+            Self::Bottom => "Bottom",
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Hidden => "Hidden",
+        }
+    }
+
+    /// This place if it is one of `allowed`, and `fallback` otherwise.
+    fn among(self, allowed: [PanelPlace; 3], fallback: PanelPlace) -> PanelPlace {
+        if allowed.contains(&self) {
+            self
+        } else {
+            fallback
+        }
+    }
+}
+
+/// Where the bars and panels around the viewports sit. The toolbar and the map tabs go
+/// along the top or the bottom of the window, the tool palette and the object panel along
+/// its left or right side, and any of them can be hidden.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelOptions {
+    pub toolbar: PanelPlace,
+    pub tabs: PanelPlace,
+    pub tool_palette: PanelPlace,
+    pub object_panel: PanelPlace,
+}
+
+impl Default for PanelOptions {
+    fn default() -> Self {
+        Self {
+            toolbar: PanelPlace::Top,
+            tabs: PanelPlace::Top,
+            tool_palette: PanelPlace::Left,
+            object_panel: PanelPlace::Right,
+        }
+    }
+}
+
+impl PanelOptions {
+    /// Where the toolbar sits: along the top unless it is at the bottom or hidden.
+    pub fn toolbar(&self) -> PanelPlace {
+        self.toolbar.among(PanelPlace::BAR, PanelPlace::Top)
+    }
+
+    /// Where the map tabs sit: along the top unless they are at the bottom or hidden.
+    pub fn tabs(&self) -> PanelPlace {
+        self.tabs.among(PanelPlace::BAR, PanelPlace::Top)
+    }
+
+    /// Where the tool palette sits: on the left unless it is on the right or hidden.
+    pub fn tool_palette(&self) -> PanelPlace {
+        self.tool_palette.among(PanelPlace::SIDE, PanelPlace::Left)
+    }
+
+    /// Where the object panel sits: on the right unless it is on the left or hidden.
+    pub fn object_panel(&self) -> PanelPlace {
+        self.object_panel.among(PanelPlace::SIDE, PanelPlace::Right)
     }
 }
 

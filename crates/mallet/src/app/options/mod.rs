@@ -187,7 +187,9 @@ impl Section {
                 config.view.texture_scroll = config::ViewOptions::default().texture_scroll;
             }
             Section::Interface => {
+                let viewports = std::mem::take(&mut config.interface.viewports);
                 config.interface = config::InterfaceOptions::default();
+                config.interface.viewports = viewports;
                 config.discord = config::DiscordOptions::default();
                 config.updates.check_on_start = config::UpdateOptions::default().check_on_start;
             }

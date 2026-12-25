@@ -10,7 +10,7 @@ use super::form::{confirm_button, key_caps, muted, toggle, Form};
 use super::Command;
 use crate::app::compile_window::{open_folder, path_field};
 use crate::compile::default_presets;
-use crate::config::{self, ToolKind};
+use crate::config::{self, PanelPlace, ToolKind};
 use crate::editor::Editor;
 use crate::festive::FestiveMode;
 use crate::keymap::KeyMap;
@@ -1572,6 +1572,52 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
                 changed
             },
         );
+    });
+    form.card(ui, "Panels", |ui, form| {
+        let panels = &mut interface.panels;
+        let rows = [
+            (
+                "Toolbar",
+                "Where the icon toolbar sits: along the top or the bottom of the window, or hidden. \
+                 Dragging the dots at its start to the other side, or View > Panels, sets it too.",
+                &mut panels.toolbar,
+                PanelPlace::BAR,
+            ),
+            (
+                "Map tabs",
+                "Where the tabs of the open maps sit: along the top or the bottom of the window, or hidden. \
+                 Ctrl+Tab still switches maps while they are hidden.",
+                &mut panels.tabs,
+                PanelPlace::BAR,
+            ),
+            (
+                "Tool palette",
+                "Which side of the window the tool palette is on, or hidden. The tools keep their keys \
+                 and their entries in the Tools menu.",
+                &mut panels.tool_palette,
+                PanelPlace::SIDE,
+            ),
+            (
+                "Object panel",
+                "Which side of the window the object panel is on, or hidden. View > Panels brings a \
+                 hidden panel back.",
+                &mut panels.object_panel,
+                PanelPlace::SIDE,
+            ),
+        ];
+        for (name, help, place, places) in rows {
+            form.row(ui, name, help, |ui| {
+                let mut changed = false;
+                egui::ComboBox::from_id_salt(("panel_place", name))
+                    .selected_text(place.label())
+                    .show_ui(ui, |ui| {
+                        for choice in places {
+                            changed |= ui.selectable_value(place, choice, choice.label()).changed();
+                        }
+                    });
+                changed
+            });
+        }
     });
     form.card(ui, "Controls", |ui, form| {
         form.row(

@@ -1,6 +1,7 @@
-//! The window chrome around the viewports, laid out like Hammer++: an icon toolbar under
-//! the menus, browser-style map tabs, the tool palette on the left and the object panel on
-//! the right.
+//! The window chrome around the viewports, laid out like Hammer++ to begin with: an icon
+//! toolbar under the menus, browser-style map tabs, the tool palette on the left and the
+//! object panel on the right. Each of them can be moved to the other side of the window
+//! or hidden, as `panels` lets the user do.
 
 use std::collections::HashMap;
 
@@ -9,7 +10,9 @@ use egui_phosphor::regular as icon;
 use mallet_vmf::light::{LightingGroup, CATALOGUE};
 use mallet_vmf::primitive::Shape;
 
+use super::panels::{self, Panel};
 use super::{run, save_map, MalletApp};
+use crate::config::PanelPlace;
 use crate::editor::{Editor, PickMode, Tool};
 use crate::keymap::Action;
 use crate::transform::{GizmoMode, HandleMode};
@@ -18,7 +21,7 @@ const TOOLBAR_ICON_SIZE: f32 = 17.0;
 const PALETTE_ICON_SIZE: f32 = 21.0;
 const PALETTE_WIDTH: f32 = 46.0;
 const TEXTURE_PREVIEW_SIZE: f32 = 72.0;
-/// How far into the object panel its left edge can be grabbed to resize it, in points.
+/// How far into the object panel its inner edge can be grabbed to resize it, in points.
 const SIDE_EDGE_GRAB: f32 = 5.0;
 /// Width of the name column of the object panel's rows, in points.
 const FIELD_NAME_WIDTH: f32 = 54.0;
@@ -95,15 +98,22 @@ const PALETTE: [PaletteEntry; 12] = [
 ];
 
 impl MalletApp {
-    /// The icon toolbar under the menus, with the buttons of Hammer's Map Operations and
-    /// Map View toolbars that Mallet has. It wraps onto a second row when the window is too
-    /// narrow for one.
+    /// The icon toolbar, under the menus unless it was moved to the bottom of the window
+    /// or hidden, with the buttons of Hammer's Map Operations and Map View toolbars that
+    /// Mallet has. It wraps onto a second row when the window is too narrow for one.
     pub(super) fn toolbar(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        let place = editor.config.interface.panels.toolbar();
+        let Some(bar) = bar_panel("toolbar", place) else {
+            return;
+        };
+        let area = editor.viewport_area();
         let mut chosen = None;
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+        let shown = bar.show(ctx, |ui| {
+            panels::background_menu(ui, Panel::Toolbar, editor);
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
+                panels::grip(ui, Panel::Toolbar, area, editor);
                 let groups: [&[(&str, &str, Action)]; 7] = [
                     &[
                         (icon::FILE_PLUS, "New map", Action::NewFile),
@@ -472,20 +482,29 @@ impl MalletApp {
             });
             ui.add_space(2.0);
         });
+        self.note_bar(place, shown.response.rect);
         if let Some(action) = chosen {
             self.dispatch(action, editor);
         }
     }
 
-    /// Browser-style tabs, one per open map.
+    /// Browser-style tabs, one per open map, under the toolbar unless they were moved to
+    /// the bottom of the window or hidden.
     pub(super) fn tab_strip(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        let place = editor.config.interface.panels.tabs();
+        let Some(bar) = bar_panel("tabs", place) else {
+            return;
+        };
+        let area = editor.viewport_area();
         let mut switch = None;
         let mut close = None;
         let mut open_new = false;
-        egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
+        let shown = bar.show(ctx, |ui| {
+            panels::background_menu(ui, Panel::Tabs, editor);
             ui.add_space(3.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
+                panels::grip(ui, Panel::Tabs, area, editor);
                 for (index, tab) in editor.tabs().iter().enumerate() {
                     let active = index == editor.active_tab();
                     let title = if tab.dirty {
@@ -527,6 +546,7 @@ impl MalletApp {
             });
             ui.add_space(3.0);
         });
+        self.note_bar(place, shown.response.rect);
         if let Some(index) = switch {
             let _ = editor.switch_tab(index);
         }
@@ -538,16 +558,31 @@ impl MalletApp {
         }
     }
 
-    /// The vertical tool palette on the left.
+    /// Notes where a bar along the bottom of the window begins, for the key hints that
+    /// sit just above the bottom bars.
+    fn note_bar(&mut self, place: PanelPlace, rect: egui::Rect) {
+        if place == PanelPlace::Bottom {
+            self.bottom_bars_top = self.bottom_bars_top.min(rect.top());
+        }
+    }
+
+    /// The vertical tool palette, on the left unless it was moved to the right of the
+    /// window or hidden.
     pub(super) fn tool_palette(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        let place = editor.config.interface.panels.tool_palette();
+        let Some(side) = side_panel_at("tool_palette", place) else {
+            return;
+        };
+        let area = editor.viewport_area();
         let mut chosen = None;
-        egui::SidePanel::left("tool_palette")
-            .resizable(false)
+        side.resizable(false)
             .exact_width(PALETTE_WIDTH)
             .show(ctx, |ui| {
-                ui.add_space(4.0);
+                panels::background_menu(ui, Panel::ToolPalette, editor);
+                ui.add_space(2.0);
                 ui.vertical_centered(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
+                    panels::grip(ui, Panel::ToolPalette, area, editor);
                     for (glyph, name, kind) in PALETTE {
                         match kind {
                             PaletteKind::Tool(tool, action) => {
@@ -582,22 +617,28 @@ impl MalletApp {
         }
     }
 
-    /// The object panel on the right: the selection, the current texture, the transform
-    /// controls, the tools' new objects and the VisGroups, each in a section that folds
-    /// away. It scrolls when it is taller than the window, its rows wrap when it is
-    /// narrow, and its left edge drags to set its width, which Mallet remembers.
+    /// The object panel, on the right unless it was moved to the left of the window or
+    /// hidden: the selection, the current texture, the transform controls, the tools' new
+    /// objects and the VisGroups, each in a section that folds away. It scrolls when it is
+    /// taller than the window, its rows wrap when it is narrow, and the edge it turns to
+    /// the viewports drags to set its width, which Mallet remembers.
     pub(super) fn side_panel(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        let place = editor.config.interface.panels.object_panel();
+        let Some(side) = side_panel_at("side_panel", place) else {
+            return;
+        };
+        let area = editor.viewport_area();
         let width = editor.config.interface.side_width();
-        egui::SidePanel::right("side_panel")
-            .resizable(false)
+        side.resizable(false)
             .exact_width(width)
             .show(ctx, |ui| {
-                side_panel_edge(ui, editor);
+                panels::background_menu(ui, Panel::ObjectPanel, editor);
+                side_panel_edge(ui, editor, place == PanelPlace::Left);
                 egui::ScrollArea::vertical()
                     .id_salt("side_panel_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.add_space(4.0);
+                        ui.vertical_centered(|ui| panels::grip(ui, Panel::ObjectPanel, area, editor));
                         side_section(ui, "side_selection", icon::CURSOR, "Selection", |ui| {
                             selection_section(ui, editor);
                         });
@@ -910,18 +951,47 @@ impl MalletApp {
     }
 }
 
-/// The object panel's left edge, which drags to set the panel's width and goes back to
-/// the starting width on a double-click. The width is saved once the drag ends.
-fn side_panel_edge(ui: &mut egui::Ui, editor: &mut Editor) {
+/// The egui panel of a bar that runs across the window, or `None` while it is hidden.
+fn bar_panel(id: &'static str, place: PanelPlace) -> Option<egui::TopBottomPanel> {
+    match place {
+        PanelPlace::Hidden => None,
+        PanelPlace::Bottom => Some(egui::TopBottomPanel::bottom(id)),
+        _ => Some(egui::TopBottomPanel::top(id)),
+    }
+}
+
+/// The egui panel of a panel that runs down the window, or `None` while it is hidden.
+fn side_panel_at(id: &'static str, place: PanelPlace) -> Option<egui::SidePanel> {
+    match place {
+        PanelPlace::Hidden => None,
+        PanelPlace::Left => Some(egui::SidePanel::left(id)),
+        _ => Some(egui::SidePanel::right(id)),
+    }
+}
+
+/// The edge the object panel turns to the viewports, its left one unless the panel is
+/// `on_left` of the window, which drags to set the panel's width and goes back to the
+/// starting width on a double-click. The width is saved once the drag ends.
+fn side_panel_edge(ui: &mut egui::Ui, editor: &mut Editor, on_left: bool) {
     let panel = ui.clip_rect();
-    let edge = egui::Rect::from_x_y_ranges(panel.left()..=panel.left() + SIDE_EDGE_GRAB, panel.y_range());
+    let grab = if on_left {
+        panel.right() - SIDE_EDGE_GRAB..=panel.right()
+    } else {
+        panel.left()..=panel.left() + SIDE_EDGE_GRAB
+    };
+    let edge = egui::Rect::from_x_y_ranges(grab, panel.y_range());
     let response = ui
         .interact(edge, ui.id().with("side_panel_edge"), Sense::click_and_drag())
         .on_hover_text("Drag to resize the panel; double-click for the starting width");
     if response.dragged() {
         if let Some(pointer) = response.interact_pointer_pos() {
             let widest = (ui.ctx().screen_rect().width() * 0.6).max(*crate::config::SIDE_PANEL_WIDTHS.start());
-            let width = (panel.right() - pointer.x).min(widest);
+            let dragged = if on_left {
+                pointer.x - panel.left()
+            } else {
+                panel.right() - pointer.x
+            };
+            let width = dragged.min(widest);
             editor.config.interface.side_panel_width = width;
             editor.config.interface.side_panel_width = editor.config.interface.side_width();
         }
@@ -934,8 +1004,9 @@ fn side_panel_edge(ui: &mut egui::Ui, editor: &mut Editor) {
     }
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        let line = if on_left { panel.right() - 1.0 } else { panel.left() + 1.0 };
         ui.painter().vline(
-            panel.left() + 1.0,
+            line,
             panel.y_range(),
             egui::Stroke::new(2.0_f32, Color32::from_rgb(90, 150, 220)),
         );

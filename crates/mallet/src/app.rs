@@ -25,6 +25,7 @@ mod model_browser;
 mod new_objects;
 mod options;
 mod paint_select;
+mod panels;
 mod paste_special;
 mod problems_window;
 mod propper_window;
@@ -413,8 +414,9 @@ pub struct MalletApp {
     paste_options: editor::PasteOptions,
     /// The modifiers held on their own and when they went down, for the key hints.
     hint_modifiers: Option<(egui::Modifiers, f64)>,
-    /// The top edge of the status bar, which the key hints sit just above.
-    status_bar_top: f32,
+    /// The top edge of the bars along the bottom of the window, the status bar and any
+    /// bar moved there, which the key hints sit just above.
+    bottom_bars_top: f32,
     /// Tie to Entity's question when the selection already holds a brush entity.
     tie_prompt: Option<entity_tools::TiePrompt>,
     /// The Make Hollow dialog and the wall width it remembers.
@@ -528,7 +530,7 @@ impl MalletApp {
             sculpt_brush: None,
             paste_options: editor::PasteOptions::default(),
             hint_modifiers: None,
-            status_bar_top: 0.0,
+            bottom_bars_top: 0.0,
             tie_prompt: None,
             hollow: brush_tools::HollowDialog::default(),
             merge: brush_tools::MergeDialog::default(),
@@ -848,6 +850,7 @@ impl MalletApp {
                             ui.close_menu();
                         }
                     });
+                    ui.menu_button("Panels", |ui| panels::panels_menu(ui, editor));
                     ui.separator();
                     menu_item(ui, keymap, "Center Views on Selection", Action::CenterViews2D, &mut chosen);
                     menu_item(ui, keymap, "Center 3D Views on Selection", Action::CenterView3D, &mut chosen);
@@ -1240,7 +1243,7 @@ impl MalletApp {
             return;
         }
         let screen = ctx.screen_rect();
-        let lift = screen.bottom() - self.status_bar_top + 4.0;
+        let lift = screen.bottom() - self.bottom_bars_top + 4.0;
         egui::Area::new(Id::new("key_hints"))
             .order(egui::Order::Foreground)
             .interactable(false)
@@ -1305,7 +1308,7 @@ impl MalletApp {
                 });
             });
         });
-        self.status_bar_top = panel.response.rect.top();
+        self.bottom_bars_top = panel.response.rect.top();
     }
 
     fn viewports(&mut self, ui: &mut egui::Ui, editor: &mut Editor, frame: &eframe::Frame) {
@@ -2828,12 +2831,12 @@ impl MalletApp {
         self.update_title(ctx, editor);
         self.presence.set(presence_status(editor));
         self.menu_bar(ctx, editor);
+        self.status_bar(ctx, editor);
         self.toolbar(ctx, editor);
         self.tab_strip(ctx, editor);
-        self.status_bar(ctx, editor);
         self.key_hints(ctx, editor);
-        self.tool_palette(ctx, editor);
         self.side_panel(ctx, editor);
+        self.tool_palette(ctx, editor);
         self.quit_dialog(ctx, editor);
         self.close_dialog(ctx, editor);
         self.recovery_window(ctx, editor);
