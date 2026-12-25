@@ -494,9 +494,11 @@ and `spot_at` gives the spot for the point where a grip is let go. A floating ba
 side it was last docked on, which is where a version of Mallet without floating bars shows
 it. `grip` draws the grip and handles that drag and its right-click menu. `background_menu`
 opens the same menu from an empty part of the bar or panel. `panels_menu` holds the View >
-Panels entries: the spots of each bar, the places of each pane of the object panel, and
-Reset Panels. Reset Panels puts the bars back where they started, and every pane back in the
-right dock, unfolded, at the starting width. `PanelPlace` in `config.rs` is one place.
+Panels entries: the spots of each bar, the places of each part of the object panel, the
+places of each dockable dialog under Dialogs, and Reset Panels. Reset Panels puts the bars
+back where they started and every part of the object panel back in the right dock, unfolded,
+at the starting width, and gives every dialog its own window again. `PanelPlace` in
+`config.rs` is one place.
 `PanelOptions` in `InterfaceOptions::panels` keeps each panel's place, and
 `toolbar_floating` and `tool_palette_floating` say whether those two float. Its accessors
 (`toolbar()`, `tabs()` and `tool_palette()`) fall back to the starting place when the saved
@@ -507,65 +509,137 @@ a floating bar. A bar let go to float leaves its position in egui's temporary da
 `panels::take_float_at` reads it for the window's first frame.
 
 `MalletApp::frame` draws the menu bar, the status bar, the toolbar, the map tabs, the key
-hints, the docks and the tool palette in that order, all before the viewports.
-`MalletApp::docks` draws the two docks and each floating group. The status bar comes before
-the toolbar and the map tabs, so it stays lowest when either sits at the bottom. The tool
-palette comes after the docks, so on a shared side it sits next to the viewports.
+hints, the docks and the tool palette in that order, then the dialogs, all before the
+viewports. `finish_docks` runs after the dialogs and before the viewports, so it sees the
+windows they drew. `MalletApp::docks` draws the bottom dock first, then the two side docks
+and each floating group. The bottom dock comes before the side docks, so it spans the whole
+width of the window and the side docks stand on it. The status bar comes before the toolbar
+and the map tabs, so it stays lowest when either sits at the bottom. The tool palette comes
+after the docks, so on a shared side it sits next to the viewports.
 `MalletApp::bottom_bars_top` is the top edge of the bars along the bottom, which the key
 hints sit above.
 
 The panes of the object panel are the `DockPane` values: Selection, Texture, Transform, New
-objects and VisGroups. `DockLayout` in `dock_layout.rs` says where each one is, and it is
-kept in `InterfaceOptions::docks`. Its `left` and `right` fields hold the groups of the two
-docks from top to bottom, `floating` holds the groups that float in windows of their own,
-and `hidden` holds the panes that are not shown. A `TabGroup` is one or more panes that
-share a place as tabs. Its `id` names the group, and `shown` is the index of the tab on
-show. `DockSide` is `Left` or `Right`, and `PanePlace` is `Docked(DockSide)`, `Floating` or
-`Hidden`. Mallet starts with each pane in a group of its own in the right dock. `left_width`
-and `right_width` hold the widths of the docks, kept within `SIDE_PANEL_WIDTHS` in
-`config.rs`. A pane name from a newer version reads as `DockPane::Unknown`, so settings from
-that version still open. The operations are `tab_into`, `stack`, `float`, `hide`,
-`show_tab`, `put` for the menus, `reset`, and `width` and `set_width`.
+objects and VisGroups. The tool dialogs are panes too, with a variant each for the sixteen
+in `DockPane::DIALOGS`; `DockPane::ALL` still holds the five parts. `is_dialog` tells a
+dialog from a part. `is_wide` marks Compile and the browsers, which dock only along the
+bottom. `fills` marks the panes whose contents fill their room: the wide ones, Object
+Properties, Entity Report and Map Logic. `min_width`, `places` and `docks_at` give the least
+width a pane needs, the places it can be put and whether a dock can take it. `DockLayout` in
+`dock_layout.rs` says where each one is, and it is kept in `InterfaceOptions::docks`. Its
+`left`, `right` and `bottom` fields hold the groups of the three docks, `floating` holds the
+groups that float in windows of their own, and `hidden` holds the parts that are not shown.
+A `TabGroup` is one or more panes that share a place as tabs. Its `id` names the group, and
+`shown` is the index of the tab on show. `DockSide` is `Left`, `Right` or `Bottom`:
+`DockSide::SIDES` lists the two side docks and `DockSide::ALL` all three. `PanePlace` is
+`Docked(DockSide)`, `Floating` or `Hidden`. A dialog in no group has its own window:
+`place_of` gives it `Floating`, and it is never in `hidden`. Mallet starts with each part of
+the object panel in a group of its own in the right dock, and with every dialog in its own
+window. `left_width` and `right_width` hold the widths of the side docks, kept within
+`SIDE_PANEL_WIDTHS` in `config.rs`. `bottom_height` holds the height of the bottom dock,
+kept within `BOTTOM_HEIGHTS`, and `heights` holds the box heights of the dialogs that fill
+their room in a side dock, kept within `PANE_HEIGHTS`. A pane name from a newer version
+reads as `DockPane::Unknown`, so settings from that version still open. The operations are
+`tab_into`, `tab_before`, `stack`, `float`, `hide`, `show_tab`, `put` for the menus,
+`reset`, `size` and `set_size` for a dock's size, and `height` and `set_height` for a
+dialog's box.
 
-`sanitized` puts a layout into a state Mallet can show. Every known pane ends up in exactly
-one place, empty groups go, every group gets a number of its own, and the widths come within
-range. A pane the layout does not mention gets a group of its own at the bottom of the right
-dock. Group numbers are never given out twice. `next_id` only grows, `reset` keeps it, and a
-number names a floating group's window and keys whether a docked group is folded. So a new
-floating window never takes over the place an old one was left in. Settings from before the
-panes were split are read once by `InterfaceOptions::upgrade`, which also runs `sanitized`.
-`side_panel_width` sets the width of both docks. `PanelOptions::object_panel` moves every
-group to the left dock for `PanelPlace::Left`, or hides every pane for `PanelPlace::Hidden`.
-Neither is written again. New places are new fields, so a version of Mallet from before
-still reads the settings file.
+`sanitized` puts a layout into a state Mallet can show. Every part of the object panel ends
+up in exactly one place, and every pane is in at most one group. Empty groups go, every
+group gets a number of its own, and the sizes come within range, including `bottom_height`
+and `heights`. A part of the object panel the layout does not mention gets a group of its
+own at the bottom of the right dock. For dialogs, it drops one from a side dock it is too
+wide for, and it keeps only dialogs in `heights`. A dialog in no group stays in its own
+window: `sanitized` never puts it in a dock, and it is never listed in `hidden`. Group
+numbers are never given out twice. `next_id` only grows, `reset` keeps it, and a number
+names a floating group's window and keys whether a docked group is folded. So a new floating
+window never takes over the place an old one was left in. Settings from before the panes
+were split are read once by `InterfaceOptions::upgrade`, which also runs `sanitized`.
+`side_panel_width` sets the width of both side docks. `PanelOptions::object_panel` moves
+every group to the left dock for `PanelPlace::Left`, or hides every part of the object panel
+for `PanelPlace::Hidden`. Neither is written again. New places are new fields, so a version
+of Mallet from before still reads the settings file.
 
-`app/docks.rs` draws the docks. `MalletApp::docks` draws a `SidePanel` for each dock that
-has a group, and an `egui::Window` without a title bar for each floating group, all from a
-copy of the layout. `docked_group` draws a group in a dock, with egui's `CollapsingState`
-for its fold arrow. `floating_group` draws a group in a window of its own, with a button
-that hides the pane on show and that pane in a scroll area below its names. `pane_names`
-draws a group's names: one name for a group with a single pane, or a tab for each. A click
-on a name shows that pane's tab, or folds a docked group whose pane is on show already. A
-right-click opens the menu of places. Each name's interaction id is its pane under the
-`dock_tab` tag, so a drag survives the row being laid out anew. While the docks are drawn, a
-`DockFrame` collects the `DrawnGroup`s (their rectangles, the rectangles of their names and
-their layers), the rectangles of the docks, the pane being dragged and the `DockChange`s
-asked for. A `DockChange` shows a pane's tab, puts a pane in a place picked from a menu, or
-folds a group. `finish_docks` makes those changes once everything is drawn, and then handles
-the drag.
+`app/docks.rs` draws the docks. `MalletApp::docks` draws the bottom dock first, a
+`TopBottomPanel` whose groups sit side by side in `ui.columns`, and only while it holds a
+pane on show. Then it draws a `SidePanel` for each side dock that holds one, and an
+`egui::Window` without a title bar for each floating group, all from a copy of the layout.
+Each dock draws the groups that `shown_groups` finds, which are the groups with a pane on
+show: a part of the object panel, or a dialog that is open. `stacked_group` draws a group of
+a side dock, with egui's `CollapsingState` for its fold arrow and the pane in front under
+its names. `boxed_group` draws a group that fills its room, in the bottom dock or in a
+floating window: its names, and under them the pane in front. A part of the object panel is
+drawn in a scroll area, and a dialog reserves its room with `dialogs::reserve`. A floating
+part also gets a cross that hides it. `floating_group` draws a floating group in a window of
+its own through `boxed_group`. `stacked_dialog` reserves a dialog's room in a side dock: a
+box of the height `heights` gives it when it fills its room, with an edge under it that
+drags that height, and otherwise as much room as its contents last took. `pane_names` draws
+a group's names: one name for a group with a single pane, or a tab for each. A click on a
+name shows that pane's tab, or in a side dock folds the group when its pane is in front
+already. A right-click opens the menu of places. A dialog's name ends in a cross that closes
+it, except Leak's. Each name's interaction id is its pane under the `dock_tab` tag, so a
+drag survives the row being laid out anew. The side docks' scroll areas ignore the wheel
+while the pointer is over a dialog's room (`dialogs::pointer_over_slot`), so the dialog's
+own lists scroll. While the docks are drawn, a `DockFrame` collects the `DrawnGroup`s (their
+rectangles, the rectangles of their names and their layers), the rectangles of the docks,
+the pane being dragged and the `DockChange`s asked for, and it is kept in
+`MalletApp::dock_frame` for `finish_docks`. A `DockChange` shows a pane's tab, puts a pane
+in a place picked from a menu or from the cross of a floating part, folds a group, or, as
+`DockChange::Close`, closes a dialog from the cross on its tab.
 
 Letting go of a dragged pane is resolved by `drop_at` in `app/docks.rs`, which is separate
 from the viewports' `Drop` in `app/viewport_move.rs`. The result is a `Drop::Tab`, a
-`Drop::Stack` or a `Drop::Float`. A floating group counts only where its window is on top,
-as `Context::layer_id_at` says, and a dock only where nothing floats over it. `draw_drop`
-shows what letting go would do while the drag lasts. On release, the layout changes and the
-settings are saved. On a `Drop::Float`, `finish_docks` sets the `float_at` field of
-`MalletApp`, which `floating_group` uses as the new window's `default_pos`. A dock scrolls
-when its groups are taller than the window. `dock_edge` drags a dock's width from the edge
-that turns to the viewports, and a double-click returns it to the starting width. `docks`
-caps a dock at 0.6 of the window's width, or at 0.3 each when both docks are on show, and
-never below the narrowest width a dock can have. Rows in a pane's contents wrap, and their
-labels truncate, so no row forces a dock wider than the width the user chose.
+`Drop::Stack` or a `Drop::Float`. A `Drop::Tab` names the pane that the dragged one goes
+before, or the end of the group when there is none. For a pane dragged by its name, a
+floating group counts only where its window is on top, as `Context::layer_id_at` says, and a
+dock only where nothing floats over it. A pane too wide for a side dock is not taken by one.
+A dialog dragged by the title bar of its own window (`DraggedPane::window`) is taken only by
+a row of names or an edge band of the viewports, so that moving a window across a dock does
+not dock it, and the window's own layer is looked through. `draw_drop` shows what letting go
+would do while the drag lasts. `finish_docks` runs after the dialogs, from the `DockFrame`
+kept in `MalletApp::dock_frame`, because a window's drag is only known once its dialog has
+drawn it. It brings a docked dialog that has just opened to the front of its group and
+unfolds that group, applies the `DockChange`s, and then resolves the drag. On release, the
+layout changes and the settings are saved. On a `Drop::Float` for a part, `finish_docks`
+sets the `float_at` field of `MalletApp`, which `floating_group` uses as the new window's
+`default_pos`. For a dialog it calls `dialogs::float_at`, so the dialog's own window opens
+there. A window dragged by its title bar that is let go anywhere else has only moved. A side
+dock scrolls when its groups are taller than the window. `dock_edge` drags a dock's size
+from the edge that turns to the viewports, and a double-click on that edge returns the dock
+to its starting size. The bottom dock's height is capped at 0.6 of the window's height
+(`TALLEST_BOTTOM`). A side dock's width is capped at 0.6 of the window's width, or at 0.3
+each when both side docks are on show, and never goes below the narrowest width a dock can
+have. It is at least as wide as the widest `min_width` of the panes in front in it, up to
+that cap. Rows in a pane's contents wrap, and their labels truncate, so no row forces a dock
+wider than the width the user chose; only a dialog's `min_width` can.
+
+`app/dialogs.rs` decides where a dockable dialog is drawn. Each dockable dialog calls
+`dialogs::show(ctx, pane, title, open, configure, add_contents)` in place of
+`egui::Window::new(title)`: `configure` sets the window up, and `open` is the flag its cross
+clears. In no group, `show` shows that window as before, at the position it was left unless
+`dialogs::float_at` gives one, and it notes in `Hosts` when the window is dragged. In a
+group, `show` draws the contents into the `Slot` the docks kept for the dialog: a `Ui` made
+by `egui::Ui::new` on the dock's layer, clipped to the room that can be seen. It returns the
+room as the response's rectangle, which the browsers use to route their keys. Without a
+slot, because the tab is behind another or its group is folded, the contents are left out
+and `None` comes back. `show` also clears `open` when the cross of the dialog's tab was
+clicked. Every dialog function still runs exactly once a frame from `MalletApp::frame`,
+docked or not, so what it does around its window goes on: Propper follows its job, Compile
+routes its tab, and the browsers stop a sound and free their preview when they close. The
+docks are drawn before the dialogs, so the two tell each other what they know through
+`Hosts`, which is kept in egui's temporary data (`with_hosts`). The docks call
+`dialogs::begin` to say which dialogs are in a group, and `dialogs::reserve` to keep a
+`Slot` for one. `dialogs::is_open` tells whether a dialog called `show` in this frame or the
+one before, which is how the docks know it is open. `dialogs::natural_height` gives how tall
+a dialog's contents were, and `dialogs::close` asks a docked dialog to close, as its
+window's cross would. `dialogs::float_at` says where a dialog's own window goes after it is
+dragged out of a dock. `dialogs::take_news` gives the dialogs that have just opened and the
+window being dragged, and it asks for another frame when a dock kept room for a dialog that
+has closed. The converted call sites are `properties.rs`, `texture_tool.rs` (Face Edit
+only), `entity_report.rs`, `problems_window.rs`, `logic_window.rs`, `cordon_window.rs`,
+`leak_panel.rs`, `visgroups.rs` (Edit VisGroups only), `propper_window.rs` (Propper only),
+`compile_window.rs` and the six browser files: `texture_browser.rs`, `model_browser.rs`,
+`sound_browser.rs`, `soundscape_browser.rs`, `sky_browser.rs` and `instance_browser.rs`.
 
 `ViewportLayout` in `editor/layout.rs` says which viewports are on show and where. Its
 `modes` hold what each of the four slots shows, also while the slot is closed. Its `panes`

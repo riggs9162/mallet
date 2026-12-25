@@ -212,18 +212,51 @@ tabs: click a tab to show its part, and drag a tab along the row to change the o
 onto the upper or lower half of a docked part, it stands on its own above or below it. Dropped
 onto the empty space of a dock, it goes to the bottom of that dock. Dropped onto the left or
 right edge of the viewports, it starts the dock on that side, or joins the bottom of it. Dropped
-anywhere else, it floats over the window in a window of its own, placed where it was let go.
-While the name is dragged, the place it would take is marked: a line where a tab or part would
-go, a band at the edge of the viewports, or the outline of a floating window.
+onto the bottom edge of the viewports, it goes into the bottom dock. Dropped anywhere else, it
+floats over the window in a window of its own, placed where it was let go. While the name is
+dragged, the place it would take is marked: a line where a tab or part would go, a band at the
+edge of the viewports, or the outline of a floating window.
 
 A floating window can hold several parts as tabs too: drop another part's name on it. Drag its
 empty space to move it, and its corner to resize it. It scrolls when it is short. The cross in
-its corner hides the part on show. Right-click a part's name for a menu of Left, Right, Floating
-and Hidden. View > Panels lists the same for every part, and is where a hidden part is brought
-back. Mallet Options > Interface > Panels has the same choices. Each dock has a width of its own,
-set by dragging the edge that faces the viewports. Double-click that edge for the starting width.
-One dock can take up to 0.6 of the window's width. With both docks on show, each can take up to
-0.3, so the viewports always keep room.
+its corner hides the part on show. Right-click a part's name for a menu of Left, Right, Bottom,
+Floating and Hidden. View > Panels lists the same for every part, and is where a hidden part is
+brought back. Mallet Options > Interface > Panels has the same choices. Each side dock has a
+width of its own, set by dragging the edge that faces the viewports. Double-click that edge for
+the starting width. One side dock can take up to 0.6 of the window's width. With both side docks
+on show, each can take up to 0.3, so the viewports always keep room.
+
+Sixteen tool dialogs can be docked: Object Properties, Face Edit, Entity Report, Check for
+Problems, Map Logic, Cordons, Leak, Edit VisGroups, Propper, Compile, and the six browsers
+(Textures, Models, Sounds, Soundscapes, Skies and Instances). Until a dialog is docked it is its
+own window, as before, in the place and at the size it was left. To dock one, drag its window by
+the title bar and let go on the names of a group (parts or dialogs that share one place as tabs),
+where it becomes a tab, or on an edge of the viewports, where it starts or joins the dock on that
+side. Let go anywhere else and the window has only moved. View > Panels > Dialogs lists every
+dockable dialog with the places it can take (Left, Right, Bottom or Own window), and the same
+menu opens on a right-click of a docked dialog's name.
+
+A docked dialog takes room only while it is open. Opening it, from its menu entry, shortcut or
+button as before, shows it in its dock and brings its tab to the front, unfolding a folded group.
+Closing it, with the cross on its tab or the way it always closed, frees the room again, and it
+stays docked for the next time it is opened. Its name can be dragged like a part's name: onto
+another group's names it becomes a tab there, between groups it stands on its own, onto an edge
+of the viewports it starts or joins the dock on that side, and anywhere else it gets its own
+window again, at that spot. Dialogs and parts mix freely in a group: Object Properties can be a
+tab beside Selection, for example. In a side dock, Object Properties, Entity Report and Map Logic
+get a box of their own height; drag the edge under the box to make it taller or shorter. The
+other dialogs take the room their contents need.
+
+The window has a third dock, along its bottom, between the viewports and the bars at the bottom
+of the window. It spans the whole width, with the side docks standing on it, and is shown only
+while it holds something open. Its groups sit side by side, each with its names on top and its
+pane below. To put a part or a dialog there, drag its name or title bar to the bottom edge of the
+viewports. A name dropped on the left or right half of a group already there stands beside that
+group. Drag the top edge of the bottom dock to change its height, up to 0.6 of the window's
+height, or double-click the edge for the starting height. Compile and the browsers lay out their
+contents in columns and need the width, so they dock only along the bottom, or as a tab of a
+floating group. Dialogs that are not among the sixteen stay ordinary dialogs, such as Transform,
+Paste Special, Run Map, Mallet Options and About.
 
 The label in each viewport's corner opens its menu of view types, which also has Split Right,
 Split Down, Maximize (Restore Views while one is maximized) and Close Viewport. Split Right and
@@ -261,15 +294,16 @@ has Toolbar, Map Tabs, Tool Palette and each part of the object panel, and Malle
 Interface > Panels has the same choices. Floating is listed beside the other places for the
 toolbar and the tool palette. A hidden bar or part comes back from either one. View > Panels >
 Reset Panels puts every part back in the right dock, unfolded, at the starting width, and the bars
-back where they started. When the tool palette and a dock are on the same side, the palette sits
-next to the viewports and the dock at the window's edge. With the map tabs hidden, Ctrl+Tab still
-switches maps. With the tool palette hidden, its tools keep their keys and their entries in the
-Tools menu.
+back where they started. It also gives every dialog its own window again. When the tool palette
+and a dock are on the same side, the palette sits next to the viewports and the dock at the
+window's edge. With the map tabs hidden, Ctrl+Tab still switches maps. With the tool palette
+hidden, its tools keep their keys and their entries in the Tools menu.
 
 Mallet remembers which part is where, which tab is on show wherever parts share a place, the dock
-widths and where each floating window was left, with its size. Settings from an earlier version
-that had the whole object panel on one side, or hidden, or a custom width, keep that: all five
-parts start on that side, or hidden, at that width.
+widths, the bottom dock's height, the heights of the boxes in a side dock, and where each
+floating window was left, with its size. It also remembers which dialogs are docked and where.
+Settings from an earlier version that had the whole object panel on one side, or hidden, or a
+custom width, keep that: all five parts start on that side, or hidden, at that width.
 
 The Discord button at the right end of the menu bar, or Help > Join the Discord, opens the
 invite to Mallet's Discord server in your browser, where you can ask questions, share maps
@@ -419,6 +453,7 @@ These follow Hammer++'s default keybindings.
 | Click a viewport's label | Open its menu: switch that viewport between 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and the 2D Top, Front and Side views, or split, maximize or close it |
 | Drag a viewport's label onto another viewport | Swap places with it when dropped in the middle, or dock against the edge it is near when dropped near one |
 | Drag the name of a part of the object panel | Onto another part's name: share its place as a tab. Between parts or onto a dock: stand on its own there. Anywhere else: float in a window of its own |
+| Drag a tool dialog by its title bar | Onto the names of a dock group: become a tab there. Onto an edge of the viewports: start or join the dock on that side. Anywhere else: the window only moves |
 | W A S D, R / F | Fly the 3D camera forward, back and sideways along its view, and R / F straight up and down. It speeds up to the camera speed and stops the moment the keys are let go. A key pressed with Ctrl or Alt, such as the S of Ctrl+S, does not move it until released |
 | Arrow keys over the 3D view | Turn the camera left and right and look up and down |
 | Alt (in mouselook) | Crouch: fly at a third of the camera speed. Alt with W A S D moves instead of starting a shortcut |
@@ -1376,9 +1411,9 @@ Options and the rest), and their sizes, are remembered between runs in
 `%APPDATA%\Mallet\data` on Windows or `~/.local/share/mallet` on Linux. Set
 `MALLET_PROFILE` to keep a separate layout, as test copies do.
 The viewport layout, each viewport's view type, the places of the toolbar, map tabs and tool
-palette, the places of the object panel's parts, their tabs and the dock widths are remembered
-in the settings (`config.json`). A floating window's position and size are
-kept with the other window positions.
+palette, the places of the object panel's parts and the docked dialogs, their tabs, and the dock
+widths and heights are remembered in the settings (`config.json`). A floating window's position
+and size are kept with the other window positions.
 
 ## Automation
 
@@ -1388,7 +1423,8 @@ map, compile it and take screenshots. Mallet Options > Automation changes the po
 it off. The included `.mcp.json` registers it for MCP clients, and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists its tools. `set_settings` can arrange the
 window: the viewports with `{"interface": {"viewports": {...}}}`, the parts of the object panel
-with `{"interface": {"docks": {...}}}`, and the bars with `{"interface": {"panels": {...}}}`,
+and the dialogs with `{"interface": {"docks": {...}}}`, where the docks include `bottom` and
+dialogs are named in a group's `tabs`, and the bars with `{"interface": {"panels": {...}}}`,
 where `"toolbar_floating": true` or `"tool_palette_floating": true` lets one float.
 
 A connected program works in its own view by default: its own tab, camera, 2D views, grid,

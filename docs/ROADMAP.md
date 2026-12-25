@@ -94,7 +94,8 @@ The tools a mapper reaches for every few minutes.
 - [x] Autosize Views (Ctrl+A) puts every line between the viewports back in the middle. Hammer
 - [x] Split, close, swap and dock viewports from their labels, and pick a layout of one to four views from View > Viewport Layout. Each viewport's view type is remembered. Mallet
 - [x] Move the toolbar, map tabs and tool palette to another side of the window or hide them, and let the toolbar and tool palette float over it. Mallet
-- [x] An object panel made of parts that tab together, stack in a dock on either side of the window, float in windows of their own or hide. Mallet
+- [x] An object panel made of parts that tab together, stack in a dock on the left, on the right or along the bottom of the window, float in windows of their own or hide. Mallet
+- [x] Dockable tool dialogs: Object Properties, Face Edit, the reports, Map Logic, Cordons, Propper, Compile and the browsers join the docks as tabs or on their own, and go back to their own windows. Mallet
 - [x] An object panel with folding sections that scrolls, wraps and shortens long labels when narrow, and keeps the width it is dragged to. H++
 - [x] F2 to F5 switch the active viewport's type; Tab cycles 2D views. Hammer
 - [x] Preset zoom levels 1 to 9 in 2D, and Ctrl with the mouse wheel zooming every 2D view. Hammer
