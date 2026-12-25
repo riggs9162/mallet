@@ -1287,8 +1287,13 @@ impl Scene {
     /// instance's, picked and selected as the instance, and lit and casting shadows
     /// like the map's own brushes and props. The lights it holds shine in the lighting
     /// preview, moving with the instance when it is dragged.
+    ///
+    /// The decals of `vmf`, the map the scene was built from, then land on the walls the
+    /// instances placed as they do on the map's own, as in the compiled map, where
+    /// instances are part of the world.
     pub fn add_instances(
         &mut self,
+        vmf: &Vmf,
         placed: Placed,
         models: &ModelCache,
         game_data: Option<&GameData>,
@@ -1298,6 +1303,7 @@ impl Scene {
         if placed.instances.is_empty() {
             return;
         }
+        let own = self.meshes.len();
         let colors: HashMap<u32, Color32> = self
             .meshes
             .iter()
@@ -1316,8 +1322,47 @@ impl Scene {
                 self.meshes.push(mesh);
             }
         }
+        self.land_decals_on_instances(vmf, game_data, decals, own);
         self.merge_instance_lighting();
         self.sounds.merge(&self.instance_sounds);
+    }
+
+    /// Cuts the pictures of the map's own decals again where an instance gives them
+    /// walls to land on. The meshes from `own` on are what the instances placed; the
+    /// decals were cut before those were there.
+    fn land_decals_on_instances(&mut self, vmf: &Vmf, game_data: Option<&GameData>, sizes: &DecalSizes, own: usize) {
+        let mut walls: HashMap<Owner, Bounds> = HashMap::new();
+        for mesh in self.meshes[own..].iter().filter(|mesh| decal_targets(mesh).next().is_some()) {
+            if let Some(owner) = mesh.owner {
+                walls.entry(owner).or_insert(Bounds::EMPTY).add_bounds(&mesh.bounds);
+            }
+        }
+        if walls.is_empty() {
+            return;
+        }
+        let near: Vec<(usize, &Entity)> = self.meshes[..own]
+            .iter()
+            .enumerate()
+            .filter(|(_, mesh)| mesh.decal)
+            .filter_map(|(at, mesh)| {
+                let Some(Owner::Entity(id)) = mesh.owner else {
+                    return None;
+                };
+                let entity = vmf.entity_by_id(id).filter(|entity| is_decal(entity))?;
+                let (origin, reach) = decal_reach(entity, sizes)?;
+                walls
+                    .values()
+                    .any(|bounds| within(bounds, origin, reach))
+                    .then_some((at, entity))
+            })
+            .collect();
+        let cut = map_many(&near, |(_, entity)| picture_mesh(entity, &self.meshes, None, game_data, sizes));
+        let mut step = PatchStep::default();
+        for ((at, _), picture) in near.iter().zip(cut) {
+            if picture.is_some() {
+                self.put(Some(*at), picture, &mut step);
+            }
+        }
     }
 
     /// Builds what one instance places, each part as a map of its own, and returns its
@@ -2371,11 +2416,12 @@ impl Scene {
             .collect()
     }
 
-    /// The brush face nearest to a point and no further than `reach` from it, passing
-    /// over tool faces: its side id, the face's point nearest to the given one, and its
-    /// outward normal.
+    /// The brush face of the map itself nearest to a point and no further than `reach`
+    /// from it, passing over tool faces: its side id, the face's point nearest to the
+    /// given one, and its outward normal.
     pub fn nearest_face(&self, point: DVec3, reach: f64) -> Option<(u32, DVec3, DVec3)> {
-        nearest_face(&self.meshes, point, reach)
+        let (face, nearest) = nearest_target(&self.meshes, point, reach, true)?;
+        Some((face.side?, nearest, face.normal))
     }
 
     /// The brush face of the map itself that a ray hits first, with its mesh, seeing
@@ -3350,7 +3396,11 @@ fn picture_mesh(
         let pieces = by_side.map_or_else(Vec::new, |by_side| overlay_pieces(entity, brushes, by_side));
         (entity.get("material"), overlay::Overlay::of(entity), pieces)
     } else {
-        let (placed, pieces) = decal_pieces(entity, brushes, sizes);
+        let placed = entity
+            .origin()
+            .zip(entity.get("texture"))
+            .map(|(origin, material)| decal_pieces(origin, material, brushes, sizes));
+        let (placed, pieces) = placed.map_or((None, Vec::new()), |(placed, pieces)| (Some(placed), pieces));
         (entity.get("texture"), placed, pieces)
     };
     let material = material.filter(|name| !name.trim().is_empty())?;
@@ -3391,17 +3441,22 @@ fn overlay_pieces(entity: &Entity, brushes: &[WireMesh], by_side: &HashMap<u32, 
     pieces
 }
 
-/// Where a decal lands and its pieces: on the brush face nearest to it within
-/// [`overlay::DECAL_REACH`], and on the faces that lie in the same plane. Tool faces
-/// are passed over, as the game's trace passes through most of them.
-fn decal_pieces(entity: &Entity, brushes: &[WireMesh], sizes: &DecalSizes) -> (Option<overlay::Overlay>, Vec<Piece>) {
-    let (Some(origin), Some(material)) = (entity.origin(), entity.get("texture")) else {
-        return (None, Vec::new());
-    };
+/// Where a decal with the texture `material` at `origin` lands and its pieces: on the
+/// brush face nearest to it within [`overlay::DECAL_REACH`], the map's own or one an
+/// instance places, and on the faces that lie in the same plane. Tool faces are passed
+/// over, as the game's trace passes through most of them. A decal that reaches no face
+/// has no pieces and lies flat where it is.
+fn decal_pieces(
+    origin: DVec3,
+    material: &str,
+    brushes: &[WireMesh],
+    sizes: &DecalSizes,
+) -> (overlay::Overlay, Vec<Piece>) {
     let size = decal_size(material, sizes);
-    let Some((_, point, normal)) = nearest_face(brushes, origin, overlay::DECAL_REACH) else {
-        return (Some(overlay::Overlay::on_surface(origin, DVec3::Z, size)), Vec::new());
+    let Some((face, point)) = nearest_target(brushes, origin, overlay::DECAL_REACH, false) else {
+        return (overlay::Overlay::on_surface(origin, DVec3::Z, size), Vec::new());
     };
+    let normal = face.normal;
     let placed = overlay::Overlay::on_surface(point, normal, size);
     let texture = overlay::UPRIGHT_TEXTURE;
     let mut pieces = Vec::new();
@@ -3419,7 +3474,7 @@ fn decal_pieces(entity: &Entity, brushes: &[WireMesh], sizes: &DecalSizes) -> (O
             placed.pieces_on(&texture, &face.vertices, face.normal, &mut pieces);
         }
     }
-    (Some(placed), pieces)
+    (placed, pieces)
 }
 
 /// The mesh of a brush. A brush with displacements shows only them, as VBSP leaves its
@@ -3517,27 +3572,34 @@ fn reaches(mesh: &WireMesh, point: DVec3, reach: f64) -> bool {
     point.cmpge(mesh.bounds.min - reach).all() && point.cmple(mesh.bounds.max + reach).all()
 }
 
-/// The face among `meshes` nearest to `point` and within `reach` of it, as
-/// [`Scene::nearest_face`] gives it. Between faces just as near, as at the corner of a
-/// brush, the one that faces the point most squarely wins.
-fn nearest_face(meshes: &[WireMesh], point: DVec3, reach: f64) -> Option<(u32, DVec3, DVec3)> {
+/// The face among `meshes` that a decal can land on nearest to `point` and within
+/// `reach` of it, with its point nearest to the given one. With `map_only`, the faces
+/// instances place do not count, as for an overlay, which lists its faces by side id.
+/// Between faces just as near, as at the corner of a brush, the one that faces the point
+/// most squarely wins.
+fn nearest_target(meshes: &[WireMesh], point: DVec3, reach: f64, map_only: bool) -> Option<(&SceneFace, DVec3)> {
     meshes
         .iter()
-        .filter(|mesh| !mesh.decal && reaches(mesh, point, reach))
+        .filter(|mesh| !(map_only && mesh.instanced) && reaches(mesh, point, reach))
         .flat_map(decal_targets)
         .filter_map(|face| {
             let (distance, nearest) = overlay::nearest_on_polygon(point, &face.vertices, face.normal)?;
             let facing = face.normal.dot((point - nearest).normalize_or_zero());
-            (distance <= reach).then_some((distance - facing * FACING_BONUS, face.side?, nearest, face.normal))
+            (distance <= reach).then_some((distance - facing * FACING_BONUS, face, nearest))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, side, nearest, normal)| (side, nearest, normal))
+        .map(|(_, face, nearest)| (face, nearest))
 }
 
-/// The faces of a brush a decal can land on: all but tool faces.
+/// The faces of a mesh a decal can land on: a brush's, whether the map's own or one an
+/// instance places, all but tool faces. Pictures, ropes, props and the boxes of point
+/// entities carry none.
 fn decal_targets(mesh: &WireMesh) -> impl Iterator<Item = &SceneFace> {
-    mesh.faces.iter().filter(|face| {
-        face.side.is_some()
+    let brush = !mesh.decal && mesh.model.is_none();
+    mesh.faces.iter().filter(move |face| {
+        let of_brush = face.side.is_some() || (mesh.instanced && face.material.is_some());
+        brush
+            && of_brush
             && !face
                 .material
                 .as_deref()
@@ -4020,7 +4082,7 @@ mod tests {
         let mut models = ModelCache::default();
         models.expect("fence.mdl".to_owned(), 1);
         let mut scene = Scene::build(&vmf, &models, None, &DecalSizes::new());
-        scene.add_instances(placed, &models, None, &DecalSizes::new());
+        scene.add_instances(&vmf, placed, &models, None, &DecalSizes::new());
         scene.mark_selected(&BTreeSet::from([Owner::Entity(7)]));
         assert!(scene.awaits_models());
         assert!(!scene.show_models(&models), "nothing has arrived yet");
@@ -4051,7 +4113,7 @@ mod tests {
         }
         let (vmf, placed) = fence_map();
         let mut built = Scene::build(&vmf, &models, None, &DecalSizes::new());
-        built.add_instances(placed, &models, None, &DecalSizes::new());
+        built.add_instances(&vmf, placed, &models, None, &DecalSizes::new());
         for (streamed, built) in scene.meshes.iter().zip(&built.meshes) {
             assert_eq!(streamed.edges, built.edges, "the prop is as if its model had been there");
             assert_eq!(streamed.color, built.color);
@@ -4070,6 +4132,64 @@ mod tests {
         assert!(!scene.awaits_models());
         assert_eq!(scene.meshes[0].faces.len(), 6);
         assert!(scene.meshes[0].model.is_none());
+    }
+
+    /// A map whose only entity is a decal at 4 0 32, and an instance that places a wall
+    /// whose face at x = 0 looks at the decal.
+    fn decal_by_an_instance_wall() -> (Vmf, Placed) {
+        let mut decal = Entity::default();
+        decal.set("id", "9");
+        decal.set("classname", "infodecal");
+        decal.set("texture", "decals/decal_posters001a");
+        decal.set("origin", "4 0 32");
+        let mut vmf = Vmf::new_map();
+        vmf.items.push(mallet_vmf::TopLevel::Entity(decal));
+        let mut part = Vmf::new_map();
+        let world = part.world().and_then(Entity::id).expect("a new map has a world");
+        let mut ids = mallet_vmf::IdAllocator::for_map(&part);
+        let (min, max) = (DVec3::new(-16.0, -128.0, 0.0), DVec3::new(0.0, 128.0, 128.0));
+        let solid = mallet_vmf::build::box_solid(min, max, "brick/brickwall001a", &mut ids)
+            .expect("the wall has volume");
+        let add = mallet_vmf::edit::Edit::AddSolid {
+            entity: world,
+            index: None,
+            solid,
+        };
+        add.apply(&mut part).expect("the wall joins the part's world");
+        let placed = Placed {
+            instances: vec![PlacedInstance {
+                entity: 50,
+                parts: vec![part],
+                files: Vec::new(),
+            }],
+            problems: Vec::new(),
+        };
+        (vmf, placed)
+    }
+
+    #[test]
+    fn a_map_decal_lands_on_a_wall_an_instance_places() {
+        let (vmf, placed) = decal_by_an_instance_wall();
+        let (models, sizes) = (ModelCache::default(), DecalSizes::new());
+        let mut scene = Scene::build(&vmf, &models, None, &sizes);
+        let picture = |scene: &Scene| scene.meshes.iter().find(|mesh| mesh.decal).map(|mesh| mesh.faces.clone());
+        assert!(
+            picture(&scene).is_some_and(|faces| faces.is_empty()),
+            "the map alone gives the decal no wall"
+        );
+        scene.add_instances(&vmf, placed, &models, None, &sizes);
+        let faces = picture(&scene).expect("the decal keeps its picture");
+        assert!(!faces.is_empty(), "the instance's wall takes the decal");
+        for face in &faces {
+            assert_eq!(face.normal, DVec3::X);
+            assert!(face.vertices.iter().all(|vertex| vertex.x.abs() < 1e-9));
+        }
+        let decal = DVec3::new(4.0, 0.0, 32.0);
+        assert_eq!(
+            scene.nearest_face(decal, overlay::DECAL_REACH),
+            None,
+            "an overlay cannot list the face of an instance"
+        );
     }
 
     #[test]

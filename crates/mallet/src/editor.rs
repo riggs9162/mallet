@@ -1392,7 +1392,13 @@ impl Editor {
             self.game_data.as_deref(),
             &self.decal_sizes,
         );
-        scene.add_instances(placed, &self.models, self.game_data.as_deref(), &self.decal_sizes);
+        scene.add_instances(
+            &document.vmf,
+            placed,
+            &self.models,
+            self.game_data.as_deref(),
+            &self.decal_sizes,
+        );
         scene.instances_read = self.instances.generation();
         scene
     }
@@ -1404,7 +1410,7 @@ impl Editor {
         self.ensure_models(vmf.entities().chain(placed.entities()));
         self.ensure_decal_sizes(vmf.entities().chain(placed.entities()));
         let mut scene = Scene::build(vmf, &self.models, self.game_data.as_deref(), &self.decal_sizes);
-        scene.add_instances(placed, &self.models, self.game_data.as_deref(), &self.decal_sizes);
+        scene.add_instances(vmf, placed, &self.models, self.game_data.as_deref(), &self.decal_sizes);
         scene.instances_read = self.instances.generation();
         scene
     }
