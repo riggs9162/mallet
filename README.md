@@ -265,9 +265,11 @@ question shows in its dock when it is asked, and its room is freed when it is an
 docked for the next time. It is answered with its own buttons (OK, Cancel, Save and so on) as
 before, and Enter and Escape work as they did. While it waits for an answer it stays in front of
 its group: another tab of the group cannot be shown instead, and the group cannot be folded, so a
-question is never lost behind another tab. If a group holds several open questions, the most
-pressing one is in front: Unsaved changes on exit first, then Unsaved changes on close, then
-Restore unsaved maps, then the others. Of the others, the one whose tab was clicked is in front.
+question is never lost behind another tab. If another window lies over the place of a docked
+question, the question is asked in its own window instead, so it is never asked out of sight. If
+a group holds several open questions, the most pressing one is in front: Unsaved changes on exit
+first, then Unsaved changes on close, then Restore unsaved maps, then the others. Of the others,
+the one whose tab was clicked is in front.
 
 The window has a third dock, along its bottom, between the viewports and the bars at the bottom
 of the window. It spans the whole width, with the side docks standing on it, and is shown only

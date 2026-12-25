@@ -606,32 +606,32 @@ or, as `DockChange::Close`, closes a dialog from the cross on its tab.
 Letting go of a dragged pane is resolved by `drop_at` in `app/docks.rs`, which is separate
 from the viewports' `Drop` in `app/viewport_move.rs`. The result is a `Drop::Tab`, a
 `Drop::Stack` or a `Drop::Float`. A `Drop::Tab` names the pane that the dragged one goes
-before, or the end of the group when there is none. For a pane dragged by its name, a
-floating group counts only where its window is on top, as `Context::layer_id_at` says, and a
-dock only where nothing floats over it. A pane too wide for a side dock is not taken by one.
-A dialog dragged by the title bar of its own window (`DraggedPane::window`) is taken only by
-a row of names or an edge band of the viewports, so that moving a window across a dock does
-not dock it, and the window's own layer is looked through. `draw_drop` shows what letting go
-would do while the drag lasts. `finish_docks` runs after the dialogs, from the `DockFrame`
-kept in `MalletApp::dock_frame`, because a window's drag is only known once its dialog has
-drawn it. It brings a docked dialog that has just opened to the front of its group, unless
-an open question presses more. It unfolds that group, applies the `DockChange`s, and then
-resolves the drag. On release, the layout changes and the settings are saved. On a
-`Drop::Float` for a part, `finish_docks` sets the `float_at` field of `MalletApp`, which
-`floating_group` uses as the new window's `default_pos`. For a dialog it calls
-`dialogs::float_at`, so the dialog's own window opens there. A window dragged by its title
-bar that is let go anywhere else has only moved. A side dock scrolls when its groups are
-taller than the window. `dock_edge` drags a dock's size from the edge that turns to the
-viewports, and a double-click on that edge returns the dock to its starting size. The bottom
-dock's height is capped at 0.6 of the window's height (`TALLEST_BOTTOM`). A side dock's
-width is capped at 0.6 of the window's width, or at 0.3 each when both side docks are on
-show, and never goes below the narrowest width a dock can have. It is at least as wide as
-the widest of `min_width` and `dialogs::needed_width` of the panes in front in it, up to
-that cap. For a form whose rows do not wrap, Mallet learns `needed_width` when the contents
-would be cut off, and widens the dock to fit them. A dock the user made wider can always be
-made narrower again. Rows in a pane's contents wrap, and their labels truncate, so only a
-row that does not wrap, or a `min_width`, can force a dock wider than the width the user
-chose.
+before, or the end of the group when there is none; the names are read row by row, as they
+wrap. For a pane dragged by its name, a floating group counts only where its window is on
+top, as `Context::layer_id_at` says, and a dock only where nothing floats over it. A pane
+too wide for a side dock is not taken by one. A dialog dragged by the title bar of its own
+window (`DraggedPane::window`) is taken only by a row of names or an edge band of the
+viewports, so that moving a window across a dock does not dock it, and the window's own
+layer is looked through. `draw_drop` shows what letting go would do while the drag lasts.
+`finish_docks` runs after the dialogs, from the `DockFrame` kept in `MalletApp::dock_frame`,
+because a window's drag is only known once its dialog has drawn it. It brings a docked
+dialog that has just opened to the front of its group, unless an open question presses more.
+It unfolds that group, applies the `DockChange`s, and then resolves the drag. On release,
+the layout changes and the settings are saved. On a `Drop::Float` for a part, `finish_docks`
+sets the `float_at` field of `MalletApp`, which `floating_group` uses as the new window's
+`default_pos`. For a dialog it calls `dialogs::float_at`, so the dialog's own window opens
+there. A window dragged by its title bar that is let go anywhere else has only moved. A side
+dock scrolls when its groups are taller than the window. `dock_edge` drags a dock's size
+from the edge that turns to the viewports, and a double-click on that edge returns the dock
+to its starting size. The bottom dock's height is capped at 0.6 of the window's height
+(`TALLEST_BOTTOM`). A side dock's width is capped at 0.6 of the window's width, or at 0.3
+each when both side docks are on show, and never goes below the narrowest width a dock can
+have. It is at least as wide as the widest of `min_width` and `dialogs::needed_width` of the
+panes in front in it, up to that cap. For a form whose rows do not wrap, Mallet learns
+`needed_width` when the contents would be cut off, and widens the dock to fit them. A dock
+the user made wider can always be made narrower again. Rows in a pane's contents wrap, and
+their labels truncate, so only a row that does not wrap, or a `min_width`, can force a dock
+wider than the width the user chose.
 
 `app/dialogs.rs` decides where a dockable dialog is drawn. Each dockable dialog calls
 `dialogs::show(ctx, pane, title, open, configure, add_contents)` in place of
@@ -646,7 +646,9 @@ group, `show` draws the contents into the `Slot` the docks kept for the dialog: 
 by `egui::Ui::new` on the dock's layer, clipped to the room that can be seen. It returns the
 room as the response's rectangle, which the browsers use to route their keys. Without a
 slot, because the tab is behind another or its group is folded, the contents are left out
-and `None` comes back. `show` also clears `open` when the cross of the dialog's tab was
+and `None` comes back. A docked question whose room lies under a window, which `is_covered`
+reads from `Context::layer_id_at`, is shown in its own window for as long, so it is never
+asked out of sight. `show` also clears `open` when the cross of the dialog's tab was
 clicked. For a dialog that takes the room it needs in a side dock, `show_docked` notes how
 far its contents reached past the room. The `needed` map in `Hosts` keeps the dock width at
 which they would fit, which is the dock's width plus what was lacking, and
