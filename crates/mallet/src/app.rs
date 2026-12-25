@@ -63,6 +63,7 @@ use eframe::egui_wgpu;
 use crate::branding;
 use crate::canvas::{Canvas, PainterCanvas};
 use crate::config::{self, Config};
+use crate::decals::OverlayClick;
 use crate::document::MapFormat;
 use crate::editor::{self, Editor, PasteCursor, SelectMode, Tool, ViewMode, WindowShot, VIEWPORT_GAP};
 use crate::gizmo::{Change as GizmoChange, Gizmo, GizmoDrag, Part as GizmoPart};
@@ -1491,7 +1492,16 @@ impl MalletApp {
                         pick(editor, Some(owner), pointer.modifiers);
                     }
                 }
-                Tool::Overlay => editor.overlay_tool_click(origin, direction, pointer.modifiers.ctrl),
+                Tool::Overlay => {
+                    let click = if pointer.modifiers.ctrl {
+                        OverlayClick::ToggleFace
+                    } else if pointer.modifiers.shift {
+                        OverlayClick::Select
+                    } else {
+                        OverlayClick::Place
+                    };
+                    editor.overlay_tool_click(origin, direction, click);
+                }
                 Tool::Decal => editor.decal_tool_click(origin, direction),
                 Tool::Block | Tool::Camera | Tool::Magnify | Tool::Cordon => {}
             }

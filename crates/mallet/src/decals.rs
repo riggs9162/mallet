@@ -10,9 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use glam::{DMat4, DVec2, DVec3};
 use mallet_vmf::edit::Edit;
-use mallet_vmf::geometry::Bounds;
 use mallet_vmf::overlay::{
-    follow_keys, Overlay, DECAL_CLASS, OVERLAY_CLASS, OVERLAY_TEXEL_SIZE, UPRIGHT_TEXTURE, UPRIGHT_TEXTURE_KEYS,
+    follow_keys, Overlay, DECAL_CLASS, OVERLAY_CLASS, OVERLAY_TEXEL_SIZE, UPRIGHT_TEXTURE_KEYS,
 };
 use mallet_vmf::transform::TextureLock;
 
@@ -32,6 +31,48 @@ pub enum CornerDrag {
     Rectangle,
     /// Only the dragged corner moves, as in Hammer.
     Free,
+}
+
+/// A place on a brush face where the Overlay tool can put an overlay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlaySpot {
+    /// The face's side id.
+    pub side: u32,
+    /// The face's outward normal.
+    pub normal: DVec3,
+    /// A corner of the face, which with the normal gives the plane it lies in.
+    pub anchor: DVec3,
+    /// Where the cursor's ray met the face.
+    pub point: DVec3,
+}
+
+impl OverlaySpot {
+    /// A point pushed straight onto the face's plane.
+    fn on_plane(&self, point: DVec3) -> DVec3 {
+        point - self.normal * self.normal.dot(point - self.anchor)
+    }
+}
+
+/// What the Overlay tool points at along a ray.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OverlayAim {
+    /// The node of an overlay, by entity id, which a click selects.
+    Node(u32),
+    /// A brush face, where a click places an overlay.
+    Face(OverlaySpot),
+    /// Neither.
+    Nothing,
+}
+
+/// What a click of the Overlay tool does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayClick {
+    /// Places a new overlay, or selects the overlay whose node is clicked.
+    Place,
+    /// Selects the overlay whose picture is clicked.
+    Select,
+    /// Adds the clicked face to the selected overlay, or takes it off it.
+    ToggleFace,
 }
 
 impl Editor {
@@ -136,22 +177,34 @@ impl Editor {
         if material.is_empty() {
             return Err("choose a material for the overlay first".to_owned());
         }
-        let face = self
+        let (normal, anchor) = self
             .scene
-            .meshes
-            .iter()
-            .flat_map(|mesh| &mesh.faces)
-            .find(|face| face.side == Some(side))
+            .face_plane(side)
             .ok_or_else(|| format!("no brush face has side id {side}"))?;
-        let (normal, anchor) = (face.normal, face.vertices[0]);
         let size = match size {
             Some(size) if size.min_element() > 0.0 => size,
             Some(_) => return Err("the overlay's size must be larger than zero".to_owned()),
             None => self.overlay_size(material),
         };
         let on_face = point - normal * normal.dot(point - anchor);
-        let placed = Overlay::on_surface(on_face, normal, size);
-        let sides = self.overlay_sides(&placed, side);
+        self.place_overlay(side, &Overlay::on_surface(on_face, normal, size), material)
+    }
+
+    /// Places an `info_overlay` with `material` and the quad `placed` on the brush face
+    /// with side id `side`, and selects it. Its `sides` list that face and every face in
+    /// the same plane that the picture reaches. Undoable. Returns the new entity's id.
+    pub fn place_overlay(&mut self, side: u32, placed: &Overlay, material: &str) -> Result<u32, String> {
+        let material = material.trim();
+        if material.is_empty() {
+            return Err("choose a material for the overlay first".to_owned());
+        }
+        let (normal, anchor) = self
+            .scene
+            .face_plane(side)
+            .ok_or_else(|| format!("no brush face has side id {side}"))?;
+        let mut sides = vec![side];
+        let (reached, _) = self.scene.picture_on_plane(placed, normal, anchor);
+        sides.extend(reached.into_iter().filter(|other| *other != side));
         let listed = sides.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
         let mut keys: Vec<(String, String)> = [("material", material), ("sides", listed.as_str())]
             .into_iter()
@@ -166,31 +219,40 @@ impl Editor {
         Ok(id)
     }
 
-    /// The faces a new overlay lists: `side` first, then the other faces in its plane
-    /// that part of the picture lands on.
-    fn overlay_sides(&self, placed: &Overlay, side: u32) -> Vec<u32> {
-        let mut around = Bounds::EMPTY;
-        for corner in placed.world_corners() {
-            around.add_point(corner);
+    /// The brush face a ray hits first, as a place for the Overlay tool to put an overlay.
+    pub fn overlay_spot(&self, origin: DVec3, direction: DVec3) -> Option<OverlaySpot> {
+        let hit = self.scene.surface_on_map(origin, direction)?;
+        Some(OverlaySpot {
+            side: hit.face.side?,
+            normal: hit.face.normal,
+            anchor: *hit.face.vertices.first()?,
+            point: hit.point,
+        })
+    }
+
+    /// The quad of the overlay a click on `spot` places: the current material at its
+    /// texture's size, centred on the click rounded to whole units.
+    pub fn clicked_overlay(&mut self, spot: &OverlaySpot) -> Overlay {
+        let material = self.material.clone();
+        let size = self.overlay_size(&material);
+        Overlay::on_surface(spot.on_plane(spot.point.round()) + DVec3::ZERO, spot.normal, size)
+    }
+
+    /// What the Overlay tool points at along a ray: the node of an overlay when the ray
+    /// enters one before it meets a brush, and otherwise the brush face it meets first.
+    pub fn overlay_aim(&self, origin: DVec3, direction: DVec3) -> OverlayAim {
+        let spot = self.overlay_spot(origin, direction);
+        let length = direction.length_squared();
+        let reach = spot.map_or(f64::INFINITY, |spot| (spot.point - origin).dot(direction) / length);
+        let is_overlay = |id: u32| {
+            self.entity(id)
+                .is_some_and(|entity| entity.classname().eq_ignore_ascii_case(OVERLAY_CLASS))
+        };
+        match (self.scene.picture_node_hit(origin, direction, is_overlay), spot) {
+            (Some((id, distance)), _) if distance <= reach => OverlayAim::Node(id),
+            (_, Some(spot)) => OverlayAim::Face(spot),
+            _ => OverlayAim::Nothing,
         }
-        let mut sides = vec![side];
-        for candidate in self.scene.faces_in_plane(side, &around) {
-            let reached = self
-                .scene
-                .meshes
-                .iter()
-                .flat_map(|mesh| &mesh.faces)
-                .find(|face| face.side == Some(candidate))
-                .is_some_and(|face| {
-                    let mut pieces = Vec::new();
-                    placed.pieces_on(&UPRIGHT_TEXTURE, &face.vertices, face.normal, &mut pieces);
-                    !pieces.is_empty()
-                });
-            if reached && !sides.contains(&candidate) {
-                sides.push(candidate);
-            }
-        }
-        sides
     }
 
     /// Places an `infodecal` with `material` at `point`, which should lie on a brush
@@ -207,27 +269,37 @@ impl Editor {
         Ok(id)
     }
 
-    /// A click of the Overlay tool along a ray. An overlay under it is selected. On a
-    /// bare brush face, Ctrl adds that face to the one selected overlay or takes it off
-    /// it, and a plain click places a new overlay with the current material, centred on
-    /// the click rounded to whole units.
-    pub fn overlay_tool_click(&mut self, origin: DVec3, direction: DVec3, ctrl: bool) {
-        if !ctrl && self.select_class_under(origin, direction, OVERLAY_CLASS) {
-            return;
-        }
-        let Some((hit, normal)) = self.scene.surface_face(origin, direction) else {
-            self.message = "Click on a brush face to place an overlay".to_owned();
-            return;
-        };
-        let result = match (ctrl, self.handled_overlay()) {
-            (true, Some((entity, _))) => self.toggle_overlay_face(entity, hit.side),
-            (true, None) => Err("select one overlay to add faces to it or take them off".to_owned()),
-            (false, _) => {
-                let rounded = hit.point.round();
-                let on_face = rounded - normal * normal.dot(rounded - hit.point);
-                let material = self.material.clone();
-                self.create_overlay(hit.side, on_face, &material, None).map(drop)
+    /// A click of the Overlay tool along a ray. A plain click on an overlay's node selects
+    /// that overlay; anywhere else on a brush face it places a new overlay with the
+    /// current material, centred on the click rounded to whole units, also on top of the
+    /// overlays already there. [`OverlayClick::Select`] selects the overlay whose picture
+    /// is under the ray, and [`OverlayClick::ToggleFace`] adds the face under it to the one
+    /// selected overlay or takes it off it.
+    pub fn overlay_tool_click(&mut self, origin: DVec3, direction: DVec3, click: OverlayClick) {
+        let result = match click {
+            OverlayClick::Select => {
+                if !self.select_class_under(origin, direction, OVERLAY_CLASS) {
+                    self.message = "No overlay is under the cursor".to_owned();
+                }
+                return;
             }
+            OverlayClick::ToggleFace => match (self.overlay_spot(origin, direction), self.handled_overlay()) {
+                (None, _) => Err("Click on a brush face to add it to the overlay or take it off".to_owned()),
+                (Some(_), None) => Err("select one overlay to add faces to it or take them off".to_owned()),
+                (Some(spot), Some((entity, _))) => self.toggle_overlay_face(entity, spot.side),
+            },
+            OverlayClick::Place => match self.overlay_aim(origin, direction) {
+                OverlayAim::Node(node) => {
+                    self.select([Owner::Entity(node)], SelectMode::Replace);
+                    return;
+                }
+                OverlayAim::Face(spot) => {
+                    let placed = self.clicked_overlay(&spot);
+                    let material = self.material.clone();
+                    self.place_overlay(spot.side, &placed, &material).map(drop)
+                }
+                OverlayAim::Nothing => Err("Click on a brush face to place an overlay".to_owned()),
+            },
         };
         if let Err(error) = result {
             self.message = error;

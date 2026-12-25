@@ -2319,35 +2319,81 @@ impl Scene {
         nearest_face(&self.meshes, point, reach)
     }
 
-    /// The brush faces that lie in the plane of the face with side id `side` and touch
-    /// the box `around`, that face included, so a picture placed there can run on over
-    /// the neighbouring brushes of the same wall.
-    pub fn faces_in_plane(&self, side: u32, around: &Bounds) -> Vec<u32> {
-        let Some(base) = self
+    /// The brush face of the map itself that a ray hits first, with its mesh, seeing
+    /// through what [`Scene::surface_face`] sees through.
+    pub fn surface_on_map(&self, origin: DVec3, direction: DVec3) -> Option<SurfaceHit<'_>> {
+        self.first_surface(origin, direction, false, |_| true)
+    }
+
+    /// The overlay or decal whose node a ray enters first among those `wanted` lets
+    /// count, by entity id, and how far along the ray that is. The node is the entity's
+    /// own box, as against the picture it puts on brush faces.
+    pub fn picture_node_hit(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        wanted: impl Fn(u32) -> bool,
+    ) -> Option<(u32, f64)> {
+        let pictured: HashSet<Owner> = self
             .meshes
+            .iter()
+            .filter(|mesh| mesh.decal)
+            .filter_map(|mesh| mesh.owner)
+            .collect();
+        self.meshes
+            .iter()
+            .filter(|mesh| !mesh.decal)
+            .filter_map(|mesh| {
+                let owner = mesh.owner.filter(|owner| pictured.contains(owner))?;
+                let Owner::Entity(id) = owner else {
+                    return None;
+                };
+                let distance = ray_convex(origin, direction, &mesh.planes)?;
+                wanted(id).then_some((id, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// The outward normal of the brush face with side id `side` and one of its corners,
+    /// which together give the plane it lies in.
+    pub fn face_plane(&self, side: u32) -> Option<(DVec3, DVec3)> {
+        self.meshes
             .iter()
             .flat_map(|mesh| &mesh.faces)
             .find(|face| face.side == Some(side))
-        else {
-            return Vec::new();
-        };
-        let Some(&anchor) = base.vertices.first() else {
-            return vec![side];
-        };
+            .and_then(|face| Some((face.normal, *face.vertices.first()?)))
+    }
+
+    /// Where the picture `placed` lands on the wall through `anchor` that faces `normal`:
+    /// the side ids of the brush faces in that plane it reaches, and its pieces on them.
+    /// A picture put on one face runs on over the neighbouring brushes of the same wall.
+    pub fn picture_on_plane(&self, placed: &overlay::Overlay, normal: DVec3, anchor: DVec3) -> (Vec<u32>, Vec<Piece>) {
+        let mut around = Bounds::EMPTY;
+        for corner in placed.world_corners() {
+            around.add_point(corner);
+        }
         let touches = |bounds: &Bounds| bounds.min.cmple(around.max).all() && bounds.max.cmpge(around.min).all();
-        self.meshes
-            .iter()
-            .filter(|mesh| !mesh.decal && touches(&mesh.bounds))
-            .flat_map(|mesh| &mesh.faces)
-            .filter(|face| {
-                face.normal.dot(base.normal) > DECAL_SAME_FACING
-                    && face
-                        .vertices
-                        .first()
-                        .is_some_and(|vertex| (*vertex - anchor).dot(base.normal).abs() < mallet_vmf::geometry::EPSILON)
-            })
-            .filter_map(|face| face.side)
-            .collect()
+        let in_plane = |face: &&SceneFace| {
+            face.normal.dot(normal) > DECAL_SAME_FACING
+                && face
+                    .vertices
+                    .first()
+                    .is_some_and(|vertex| (*vertex - anchor).dot(normal).abs() < mallet_vmf::geometry::EPSILON)
+        };
+        let (mut sides, mut pieces) = (Vec::new(), Vec::new());
+        for mesh in self.meshes.iter().filter(|mesh| !mesh.decal && touches(&mesh.bounds)) {
+            for face in mesh.faces.iter().filter(in_plane) {
+                let Some(side) = face.side else {
+                    continue;
+                };
+                let before = pieces.len();
+                placed.pieces_on(&overlay::UPRIGHT_TEXTURE, &face.vertices, face.normal, &mut pieces);
+                if pieces.len() > before && !sides.contains(&side) {
+                    sides.push(side);
+                }
+            }
+        }
+        (sides, pieces)
     }
 
     /// Every owner whose centre cross lies inside the rectangle between two corners in a
