@@ -116,9 +116,9 @@ impl MalletApp {
             AfterSave::RunMap => editor.run_map(),
         };
         match started {
-            Ok(()) => {
+            Ok(id) => {
                 editor.compile_open = true;
-                self.compile.tab = super::compile_window::Tab::Output;
+                self.compile.follow(id, editor);
             }
             Err(error) => editor.message = error,
         }

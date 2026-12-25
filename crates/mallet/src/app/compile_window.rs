@@ -13,7 +13,7 @@ use glam::DVec3;
 use super::MalletApp;
 use crate::compile::runner::{JobState, LineKind, Severity, StepStatus};
 use crate::compile::{
-    default_presets, plan_step, Build, Context, OptionSpec, Outcome, Preset, Step, StepKind, VARIABLES,
+    default_presets, plan_step, Build, CompileJob, Context, OptionSpec, Outcome, Preset, Step, StepKind, VARIABLES,
 };
 use crate::config::{self, ToolKind};
 use crate::dock_layout::DockPane;
@@ -33,6 +33,7 @@ pub(super) enum Tab {
     Steps,
     Output,
     Problems,
+    Queue,
 }
 
 /// What the compile window remembers between frames.
@@ -47,8 +48,31 @@ pub(super) struct CompileWindowState {
     problems_only: bool,
     /// Show only the output of one step, picked from the strip above the log.
     only_step: Option<usize>,
+    /// The compile picked on the Queue tab to look at, or `None` for the running or latest.
+    shown: Option<u64>,
+    /// The compile the window showed last frame, to drop the choice of a step with it.
+    viewed: Option<u64>,
     /// Whether the window was open last frame, to pick the last preset when it opens.
     was_open: bool,
+}
+
+impl CompileWindowState {
+    /// Brings a compile that just failed up with its problems. Once the next compile has
+    /// started, the failed one stays on show until another is picked.
+    pub(super) fn show_problems_of(&mut self, id: u64, editor: &Editor) {
+        self.tab = Tab::Problems;
+        self.shown = editor.compiles.current().is_some_and(|job| job.id() != id).then_some(id);
+    }
+
+    /// Follows a compile that was just asked for: its output, or its place in the queue.
+    pub(super) fn follow(&mut self, id: u64, editor: &Editor) {
+        if editor.compiles.place(id).is_some() {
+            self.tab = Tab::Queue;
+        } else {
+            self.tab = Tab::Output;
+            self.shown = None;
+        }
+    }
 }
 
 impl Default for CompileWindowState {
@@ -61,6 +85,8 @@ impl Default for CompileWindowState {
             follow: true,
             problems_only: false,
             only_step: None,
+            shown: None,
+            viewed: None,
             was_open: false,
         }
     }
@@ -76,6 +102,16 @@ enum Command {
     GoTo(DVec3),
     GoToLeak,
     ClearLeak,
+    /// Show another compile's output and problems.
+    Show(u64),
+    /// Follow the running or latest compile again.
+    ShowCurrent,
+    /// Take a waiting compile out of the queue.
+    Remove(u64),
+    /// Move a waiting compile one place forward, or back.
+    Shift(u64, bool),
+    ClearQueue,
+    ClearFinished,
     /// Back to Hammer's normal Run Map dialog.
     Normal,
 }
@@ -85,8 +121,12 @@ enum Command {
 struct Facts {
     context: Result<Context, String>,
     tools: Vec<(ToolKind, Option<PathBuf>)>,
+    /// The compile the window shows.
     job: Option<Arc<Mutex<JobState>>>,
+    /// The name of the running or latest compile's map, when the window shows another one.
+    current_elsewhere: Option<String>,
     running: bool,
+    queue: Vec<QueueRow>,
     /// Whether the compiled map is the one being edited, whose leak line the views show.
     job_here: bool,
     has_leak: bool,
@@ -95,7 +135,79 @@ struct Facts {
     untitled: bool,
 }
 
+/// One compile on the Queue tab.
+struct QueueRow {
+    id: u64,
+    title: String,
+    file: PathBuf,
+    preset: String,
+    state: RowState,
+}
+
+enum RowState {
+    /// Waits for its turn, at this place in the queue.
+    Waiting(usize),
+    Running {
+        progress: f32,
+        elapsed: Duration,
+    },
+    Ended {
+        outcome: Outcome,
+        errors: usize,
+        warnings: usize,
+        elapsed: Duration,
+    },
+}
+
+/// Every compile for the Queue tab: the running one, the waiting ones in order, then the
+/// ones that ended, latest first.
+fn queue_rows(editor: &Editor) -> Vec<QueueRow> {
+    let row = |job: &CompileJob| {
+        let state = job.lock();
+        QueueRow {
+            id: job.id(),
+            title: state.title(),
+            file: state.file.clone(),
+            preset: state.preset.clone(),
+            state: match state.outcome.clone() {
+                None => RowState::Running {
+                    progress: state.progress(),
+                    elapsed: state.elapsed(),
+                },
+                Some(outcome) => RowState::Ended {
+                    outcome,
+                    errors: state.errors(),
+                    warnings: state.warnings(),
+                    elapsed: state.elapsed(),
+                },
+            },
+        }
+    };
+    let waiting = editor.compiles.waiting().enumerate().map(|(index, waiting)| QueueRow {
+        id: waiting.id,
+        title: waiting.request.title(),
+        file: waiting.request.file.clone(),
+        preset: waiting.request.preset.clone(),
+        state: RowState::Waiting(index + 1),
+    });
+    let mut rows: Vec<QueueRow> = waiting.collect();
+    if let Some(current) = editor.compiles.current().map(row) {
+        let at = if editor.compile_running() { 0 } else { rows.len() };
+        rows.insert(at, current);
+    }
+    rows.extend(editor.compiles.finished().map(row));
+    rows
+}
+
 impl Facts {
+    /// How many compiles wait for their turn.
+    fn waiting(&self) -> usize {
+        self.queue
+            .iter()
+            .filter(|row| matches!(row.state, RowState::Waiting(_)))
+            .count()
+    }
+
     fn tool(&self, kind: ToolKind) -> Option<PathBuf> {
         self.tools
             .iter()
@@ -128,6 +240,7 @@ impl MalletApp {
             self.compile.tab = match tab.as_str() {
                 "output" => Tab::Output,
                 "problems" => Tab::Problems,
+                "queue" => Tab::Queue,
                 _ => Tab::Steps,
             };
         }
@@ -144,18 +257,26 @@ impl MalletApp {
         }
         let state = &mut self.compile;
         state.preset = state.preset.min(editor.compile_presets.len() - 1);
-        let job_here = editor
-            .compile_job
-            .as_ref()
-            .is_none_or(|job| editor.is_open_map(&job.lock().file));
+        let current = editor.compiles.current();
+        let shown = state.shown.and_then(|id| editor.compiles.job(id)).or(current);
+        let viewed = shown.map(CompileJob::id);
+        if state.viewed != viewed {
+            state.viewed = viewed;
+            state.only_step = None;
+        }
+        let job_here = shown.is_none_or(|job| editor.is_open_map(&job.lock().file));
         let facts = Facts {
             context: editor.compile_context(),
             tools: ToolKind::ALL
                 .into_iter()
                 .map(|tool| (tool, editor.tool_path(tool)))
                 .collect(),
-            job: editor.compile_job.as_ref().map(|job| job.shared()),
+            job: shown.map(CompileJob::shared),
+            current_elsewhere: current
+                .filter(|job| Some(job.id()) != viewed)
+                .map(|job| job.lock().title()),
             running: editor.compile_running(),
+            queue: queue_rows(editor),
             job_here,
             has_leak: job_here && editor.pointfile.is_some(),
             map_title: editor
@@ -195,6 +316,7 @@ impl MalletApp {
                     }
                     Tab::Output => output_tab(ui, state, &facts),
                     Tab::Problems => problems_tab(ui, &facts, &mut commands),
+                    Tab::Queue => queue_tab(ui, &facts, &mut commands),
                 }
             },
         );
@@ -207,14 +329,14 @@ impl MalletApp {
         for command in commands {
             match command {
                 Command::Compile(preset) => match super::compile_or_ask(editor, &preset) {
-                    Ok(()) => self.compile.tab = Tab::Output,
+                    Ok(id) => self.compile.follow(id, editor),
                     Err(error) => editor.message = error,
                 },
                 Command::SaveAsThenCompile(preset) => {
                     super::save_as_dialog(editor);
                     if !editor.is_untitled() {
                         match editor.start_compile(&preset) {
-                            Ok(()) => self.compile.tab = Tab::Output,
+                            Ok(id) => self.compile.follow(id, editor),
                             Err(error) => editor.message = error,
                         }
                     }
@@ -256,6 +378,19 @@ impl MalletApp {
                     }
                 }
                 Command::ClearLeak => editor.clear_pointfile(),
+                Command::Show(id) => {
+                    self.compile.shown = Some(id);
+                    self.compile.tab = Tab::Output;
+                }
+                Command::ShowCurrent => self.compile.shown = None,
+                Command::Remove(id) => {
+                    editor.compiles.remove(id);
+                }
+                Command::Shift(id, forward) => editor.compiles.shift(id, forward),
+                Command::ClearQueue => {
+                    editor.compiles.clear_waiting();
+                }
+                Command::ClearFinished => editor.compiles.clear_finished(),
                 Command::Normal => self.run_map_normal(editor),
             }
         }
@@ -443,10 +578,14 @@ fn header(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let preset = editor.compile_presets[state.preset].name.clone();
-            let ready =
-                !facts.running && (facts.context.is_ok() || (facts.untitled && editor.document.is_some()));
+            let ready = facts.context.is_ok() || (facts.untitled && editor.document.is_some());
+            let label = if facts.running {
+                format!("{} Add to Queue", icon::QUEUE)
+            } else {
+                format!("{} Compile", icon::PLAY)
+            };
             let button = egui::Button::new(
-                RichText::new(format!("{} Compile", icon::PLAY))
+                RichText::new(label)
                     .size(15.0)
                     .color(Color32::WHITE),
             )
@@ -454,12 +593,14 @@ fn header(
             .min_size(egui::vec2(110.0, 28.0));
             let response = ui.add_enabled(ready, button);
             let response = match &facts.context {
-                Ok(_) => response
-                    .on_hover_text(format!(
-                        "Compile {} with \"{preset}\" (F9 opens this window, Shift+F9 compiles again)",
-                        facts.map_title
-                    ))
-                    .on_disabled_hover_text("A compile is already running"),
+                Ok(_) if facts.running => response.on_hover_text(format!(
+                    "Compile {} with \"{preset}\" once the compiles before it have ended",
+                    facts.map_title
+                )),
+                Ok(_) => response.on_hover_text(format!(
+                    "Compile {} with \"{preset}\" (F9 opens this window, Shift+F9 compiles again)",
+                    facts.map_title
+                )),
                 Err(error) => response.on_hover_text(error).on_disabled_hover_text(error),
             };
             if response.clicked() {
@@ -478,8 +619,8 @@ fn header(
     }
 }
 
-/// The map the running or last compile is of, with its preset, progress and Cancel. It
-/// stays on that map whichever tab is being edited.
+/// The map the compile on show is of, with its preset, progress and Cancel. It stays on that
+/// map whichever tab is being edited.
 fn job_banner(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
     let Some(job) = &facts.job else { return };
     let job = job.lock().unwrap_or_else(PoisonError::into_inner);
@@ -507,6 +648,19 @@ fn job_banner(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
                     );
                 } else {
                     ui.label(RichText::new(clock(job.elapsed())).color(MUTED));
+                }
+                if let Some(current) = &facts.current_elsewhere {
+                    if ui
+                        .button(if facts.running {
+                            format!("{} Now compiling {}", icon::HAMMER, short(current))
+                        } else {
+                            format!("{} Latest: {}", icon::ARROW_U_UP_LEFT, short(current))
+                        })
+                        .on_hover_text("Go back to the running or latest compile")
+                        .clicked()
+                    {
+                        commands.push(Command::ShowCurrent);
+                    }
                 }
             });
         });
@@ -551,6 +705,11 @@ fn tabs(ui: &mut egui::Ui, state: &mut CompileWindowState, facts: &Facts) {
             RichText::new(format!("{} Problems", icon::WARNING_CIRCLE))
         };
         ui.selectable_value(&mut state.tab, Tab::Problems, problems);
+        let queue = match facts.waiting() {
+            0 => format!("{} Queue", icon::QUEUE),
+            waiting => format!("{} Queue ({waiting} waiting)", icon::QUEUE),
+        };
+        ui.selectable_value(&mut state.tab, Tab::Queue, queue);
     });
 }
 
@@ -1093,7 +1252,7 @@ Click to show only this step's output.",
         .inner_margin(6.0)
         .show(ui, |ui| {
             egui::ScrollArea::both()
-                .id_salt("compile_log")
+                .id_salt(("compile_log", state.viewed))
                 .auto_shrink([false, false])
                 .stick_to_bottom(state.follow)
                 .show_rows(ui, row_height, lines.len(), |ui, rows| {
@@ -1193,6 +1352,133 @@ fn problems_tab(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
                     }
                 });
         });
+}
+
+/// The running compile, the ones that wait, which can be reordered and taken out, and the
+/// ones that ended, whose output can be brought back.
+fn queue_tab(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
+    let waiting = facts.waiting();
+    let ended = facts
+        .queue
+        .iter()
+        .filter(|row| matches!(row.state, RowState::Ended { .. }))
+        .count();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(waiting > 0, egui::Button::new(format!("{} Clear Queue", icon::TRASH)))
+            .on_hover_text("Take out every compile that waits. The running one goes on.")
+            .clicked()
+        {
+            commands.push(Command::ClearQueue);
+        }
+        if ui
+            .add_enabled(ended > 1, egui::Button::new(format!("{} Clear Finished", icon::BROOM)))
+            .on_hover_text("Forget the compiles that ended before the latest one")
+            .clicked()
+        {
+            commands.push(Command::ClearFinished);
+        }
+    });
+    ui.add_space(4.0);
+    if waiting == 0 {
+        ui.label(
+            RichText::new(
+                "Nothing is waiting. Compile a map while another one is compiling and it waits here for its turn.",
+            )
+            .color(MUTED),
+        );
+        ui.add_space(4.0);
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("compile_queue")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Grid::new("compile_queue_rows")
+                .num_columns(4)
+                .striped(true)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    for row in &facts.queue {
+                        queue_row(ui, row, waiting, commands);
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+/// One compile on the Queue tab: its map, preset, how it stands and its buttons.
+fn queue_row(ui: &mut egui::Ui, row: &QueueRow, waiting: usize, commands: &mut Vec<Command>) {
+    let (glyph, color, status) = match &row.state {
+        RowState::Waiting(1) => (icon::CLOCK, MUTED, "Next".to_owned()),
+        RowState::Waiting(place) => (icon::CLOCK, MUTED, format!("Number {place}")),
+        RowState::Running { progress, elapsed } => {
+            let (glyph, verb, color) = outcome_look(None);
+            let percent = progress * 100.0;
+            (glyph, color, format!("{verb}, {percent:.0}%, {}", clock(*elapsed)))
+        }
+        RowState::Ended {
+            outcome,
+            errors,
+            warnings,
+            elapsed,
+        } => {
+            let (glyph, verb, color) = outcome_look(Some(outcome));
+            let found = format!("{}, {}", count(*errors, "error"), count(*warnings, "warning"));
+            (glyph, color, format!("{verb} in {}, {found}", clock(*elapsed)))
+        }
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(glyph).color(color));
+        ui.label(RichText::new(short(&row.title)).strong())
+            .on_hover_text(row.file.display().to_string());
+    });
+    ui.label(RichText::new(short(&row.preset)).color(MUTED));
+    ui.horizontal(|ui| queue_row_buttons(ui, row, waiting, commands));
+    ui.label(RichText::new(status).color(color));
+}
+
+/// The buttons of a compile on the Queue tab: Show and Cancel once it has started, moving it
+/// and taking it out while it waits.
+fn queue_row_buttons(ui: &mut egui::Ui, row: &QueueRow, waiting: usize, commands: &mut Vec<Command>) {
+    let RowState::Waiting(place) = row.state else {
+        if ui
+            .small_button(format!("{} Show", icon::TERMINAL_WINDOW))
+            .on_hover_text("Show this compile's output and problems")
+            .clicked()
+        {
+            commands.push(Command::Show(row.id));
+        }
+        if matches!(row.state, RowState::Running { .. })
+            && ui
+                .small_button(format!("{} Cancel", icon::STOP))
+                .on_hover_text("Stop this compile. The next one in the queue then starts.")
+                .clicked()
+        {
+            commands.push(Command::Cancel);
+        }
+        return;
+    };
+    if ui
+        .add_enabled(place > 1, egui::Button::new(icon::ARROW_UP).small())
+        .on_hover_text("Compile it earlier")
+        .clicked()
+    {
+        commands.push(Command::Shift(row.id, true));
+    }
+    if ui
+        .add_enabled(place < waiting, egui::Button::new(icon::ARROW_DOWN).small())
+        .on_hover_text("Compile it later")
+        .clicked()
+    {
+        commands.push(Command::Shift(row.id, false));
+    }
+    if ui
+        .small_button(icon::X)
+        .on_hover_text("Take it out of the queue")
+        .clicked()
+    {
+        commands.push(Command::Remove(row.id));
+    }
 }
 
 /// Says that the compiled map leaks when another map is being edited, whose views cannot

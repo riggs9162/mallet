@@ -3109,7 +3109,7 @@ fn presence_status(editor: &Editor) -> Option<Status> {
         Some(_) => "Editing a map".to_owned(),
         None => "No map open".to_owned(),
     };
-    let compiling = editor.compile_job.as_ref().is_some_and(|job| job.is_running());
+    let compiling = editor.compile_running();
     let open = editor.tabs().len();
     let state = if compiling {
         "Compiling".to_owned()
@@ -3261,7 +3261,7 @@ fn models_status(ui: &mut egui::Ui, editor: &Editor) {
 
 /// A small progress readout of the running or last compile, in the status bar.
 fn compile_status(ui: &mut egui::Ui, editor: &Editor) {
-    let Some(job) = &editor.compile_job else { return };
+    let Some(job) = editor.compiles.current() else { return };
     let job = job.lock();
     let text = match &job.outcome {
         None => {
@@ -3275,7 +3275,11 @@ fn compile_status(ui: &mut egui::Ui, editor: &Editor) {
                     .desired_width(90.0)
                     .desired_height(12.0),
             );
-            format!("Compiling {}: {step} {:.0}%", job.title(), job.progress() * 100.0)
+            let waiting = match editor.compiles.waiting().len() {
+                0 => String::new(),
+                waiting => format!(", {waiting} waiting"),
+            };
+            format!("Compiling {}: {step} {:.0}%{waiting}", job.title(), job.progress() * 100.0)
         }
         Some(crate::compile::Outcome::Succeeded) => format!("Compiled {}", job.title()),
         Some(crate::compile::Outcome::Failed(_)) => format!("Compile of {} failed", job.title()),
@@ -3311,11 +3315,12 @@ fn call_tool(shared: &Mutex<Editor>, ctx: &egui::Context, name: &str, arguments:
             .get("wait_seconds")
             .and_then(serde_json::Value::as_f64)
             .unwrap_or(0.0);
-        if wait > 0.0 {
-            wait_for_compile(shared, Duration::from_secs_f64(wait.min(3600.0)));
-            let mut editor = editor::lock(shared);
-            editor.poll_compile();
-            outcome.result = mcp::ToolResult::json(&tools::compile_status_json(&editor, 40));
+        if let Some(id) = tools::asked_compile(&outcome.result).filter(|_| wait > 0.0) {
+            wait_for_compile(shared, ctx, id, Duration::from_secs_f64(wait.min(3600.0)));
+            outcome.result = match tools::compile_status_json(&editor::lock(shared), Some(id), 40) {
+                Ok(status) => mcp::ToolResult::json(&status),
+                Err(message) => mcp::ToolResult::error(message),
+            };
         }
     }
     if name == "send_input" && !outcome.result.is_error {
@@ -3368,16 +3373,12 @@ fn wait_for_picture(shared: &Mutex<Editor>, deadline: Instant) -> bool {
     false
 }
 
-/// Waits, without holding the editor, until the compile ends or the time is up.
-fn wait_for_compile(shared: &Mutex<Editor>, limit: Duration) {
-    let Some(job) = editor::lock(shared).compile_job.as_ref().map(|job| job.shared()) else {
-        return;
-    };
+/// Waits, without holding the editor in between, until a compile has had its turn and the
+/// window has dealt with its end, or the time is up.
+fn wait_for_compile(shared: &Mutex<Editor>, ctx: &egui::Context, id: u64, limit: Duration) {
     let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if job.lock().is_ok_and(|state| !state.is_running()) {
-            return;
-        }
+    while Instant::now() < deadline && editor::lock(shared).compiles.is_pending(id) {
+        ctx.request_repaint();
         thread::sleep(Duration::from_millis(100));
     }
 }
@@ -4437,8 +4438,8 @@ fn save_map(editor: &mut Editor) {
 
 /// Compiles the open map with a preset. When that saves the map first and would replace a
 /// version of its file that another program wrote, the window asks about that instead and
-/// compiles after the answer.
-fn compile_or_ask(editor: &mut Editor, preset: &str) -> Result<(), String> {
+/// compiles after the answer. Returns the compile's id.
+fn compile_or_ask(editor: &mut Editor, preset: &str) -> Result<u64, String> {
     if editor.compile_saves_first() && editor.ask_before_saving_over(AfterSave::Compile(preset.to_owned())) {
         return Err("The map's file has changed on disk; answer the question to go on".to_owned());
     }

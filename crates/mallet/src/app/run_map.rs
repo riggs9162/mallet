@@ -36,6 +36,11 @@ impl MalletApp {
         let mut ok = false;
         let mut cancel = false;
         let mut expert = false;
+        let running = editor
+            .compiles
+            .current()
+            .filter(|job| job.is_running())
+            .map(|job| job.lock().title());
         let options = &mut editor.config.compile.run_map;
         super::dialogs::show(
             ctx,
@@ -82,6 +87,13 @@ impl MalletApp {
                         .small()
                         .weak(),
                 );
+                if let Some(running) = &running {
+                    ui.label(
+                        RichText::new(format!("{running} is compiling, so this map joins the compile queue."))
+                            .small()
+                            .weak(),
+                    );
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     expert = ui
@@ -117,9 +129,9 @@ impl MalletApp {
                 return;
             }
             match editor.run_map() {
-                Ok(()) => {
+                Ok(id) => {
                     editor.compile_open = true;
-                    self.compile.tab = super::compile_window::Tab::Output;
+                    self.compile.follow(id, editor);
                 }
                 Err(error) => editor.message = error,
             }

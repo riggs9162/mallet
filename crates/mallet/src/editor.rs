@@ -27,7 +27,7 @@ use mallet_content::{default_fgd, fgd_folders, GameData, GameFs, Materials};
 use mallet_content::model::ModelDetails;
 
 use crate::canvas::PixmapCanvas;
-use crate::compile::{CompileJob, Preset};
+use crate::compile::{CompileQueue, Preset};
 use crate::config::Config;
 use crate::content_watch::ContentWatch;
 use crate::document::Document;
@@ -606,8 +606,8 @@ pub struct Editor {
     pub config: Config,
     /// Compile presets, edited in the compile window.
     pub compile_presets: Vec<Preset>,
-    /// The running or last compile.
-    pub compile_job: Option<CompileJob>,
+    /// The running compile, the ones waiting for their turn and the ones that ended.
+    pub compiles: CompileQueue,
     /// Propper's built files and its run of the model compiler.
     pub propper: PropperState,
     /// Whether the compile window is showing.
@@ -802,7 +802,7 @@ impl Default for Editor {
             properties_tab: None,
             config: Config::default(),
             compile_presets: crate::compile::load_presets(),
-            compile_job: None,
+            compiles: CompileQueue::default(),
             propper: PropperState::default(),
             compile_open: false,
             compile_tab: None,

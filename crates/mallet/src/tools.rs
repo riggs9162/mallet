@@ -953,10 +953,11 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "compile_map",
-            "Save the open map and compile it with a preset (default: the one used last). Returns at once with \
-             the plan, or waits up to wait_seconds for the compile to finish and returns its result. Check on a \
-             running compile with compile_status. As with save_map, a file another program changed is only \
-             replaced with overwrite set to true.",
+            "Save the open map and compile it with a preset (default: the one used last). While another compile \
+             runs, the map waits in the queue for its turn (state \"waiting\", with its place). Returns at once \
+             with the plan and the compile's id, or waits up to wait_seconds for that compile to finish and \
+             returns its result. Check on it with compile_status and its id. As with save_map, a \
+             file another program changed is only replaced with overwrite set to true.",
             json!({
                 "preset": { "type": "string" },
                 "overwrite": { "type": "boolean", "description": "Save even over a version of the map's file that another program wrote, which is lost." },
@@ -966,18 +967,32 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "compile_status",
-            "The running or last compile: each step's status and time, progress, errors and warnings with the \
-             brush or position they name, whether the map leaked, and the last lines of output.",
-            json!({ "lines": { "type": "integer", "minimum": 0, "description": "Output lines to include; default 40." } }),
+            "The running or last compile, or the one with an id: its map, each step's status and time, progress, \
+             errors and warnings with the brush or position they name, whether the map leaked, and the last lines \
+             of output. Also lists the compiles waiting in the queue and the ones that ended before.",
+            json!({
+                "id": { "type": "integer", "minimum": 1, "description": "The compile's id, from compile_map." },
+                "lines": { "type": "integer", "minimum": 0, "description": "Output lines to include; default 40." }
+            }),
             &[],
         ),
-        tool("cancel_compile", "Stop the running compile.", json!({}), &[]),
+        tool(
+            "cancel_compile",
+            "Stop the running compile; the next one in the queue then starts. With id, stop that compile or take \
+             it out of the queue. With all, stop the running one and empty the queue. The user's compiles are in \
+             the same queue, so give the id of your own.",
+            json!({
+                "id": { "type": "integer", "minimum": 1, "description": "The compile's id, from compile_map." },
+                "all": { "type": "boolean" }
+            }),
+            &[],
+        ),
         tool(
             "show_compile",
             "Open or close the compile window (F9), optionally on a tab.",
             json!({
                 "open": { "type": "boolean" },
-                "tab": { "type": "string", "enum": ["steps", "output", "problems"] }
+                "tab": { "type": "string", "enum": ["steps", "output", "problems", "queue"] }
             }),
             &[],
         ),
@@ -2111,26 +2126,27 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 .map(str::to_owned)
                 .unwrap_or_else(|| editor.config.compile.last_preset.clone());
             let overwrite = optional_flag(args, "overwrite")? == Some(true);
-            if editor.compile_saves_first() && !editor.compile_running() {
+            if editor.compile_saves_first() {
                 if overwrite {
                     editor.save_over(None)?;
                 } else {
                     refuse_saving_over(editor, None)?;
                 }
             }
-            editor.start_compile(&preset)?;
-            Ok(ToolResult::json(&compile_status_json(editor, 10)))
+            let id = editor.start_compile(&preset)?;
+            Ok(ToolResult::json(&compile_status_json(editor, Some(id), 10)?))
         }
         "compile_status" => {
             editor.poll_compile();
             let lines = optional_number(args, "lines")?.unwrap_or(40.0) as usize;
-            Ok(ToolResult::json(&compile_status_json(editor, lines)))
+            let id = optional_number(args, "id")?.map(|id| id as u64);
+            Ok(ToolResult::json(&compile_status_json(editor, id, lines)?))
         }
-        "cancel_compile" => Ok(ToolResult::text(if editor.cancel_compile() {
-            "Cancelling the compile."
-        } else {
-            "No compile is running."
-        })),
+        "cancel_compile" => {
+            let id = optional_number(args, "id")?.map(|id| id as u64);
+            let all = optional_flag(args, "all")? == Some(true);
+            cancel_compile(editor, id, all).map(ToolResult::text)
+        }
         "show_compile" => {
             editor.compile_open = args.get("open").and_then(Value::as_bool).unwrap_or(true);
             editor.compile_tab = optional_string(args, "tab")?.map(str::to_owned);
@@ -2430,8 +2446,14 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             Ok(ToolResult::text("The portals are hidden."))
         }
         "check_for_leaks" => {
-            editor.start_leak_check()?;
-            Ok(ToolResult::text("Checking the map for leaks. Read compile_status until it ends."))
+            let id = editor.start_leak_check()?;
+            Ok(ToolResult::text(match editor.compiles.place(id) {
+                None => format!("Checking the map for leaks. Read compile_status with id {id} until it ends."),
+                Some(_) => format!(
+                    "Another compile is running, so the leak check is next. Read compile_status with id {id} \
+                     until it ends."
+                ),
+            }))
         }
         "clear_pointfile" => {
             editor.clear_pointfile();
@@ -3868,18 +3890,98 @@ fn merge(target: &mut Value, changes: &Value) {
     }
 }
 
-/// The running or last compile, for `compile_map` and `compile_status`.
-pub fn compile_status_json(editor: &Editor, lines: usize) -> Value {
-    let Some(job) = &editor.compile_job else {
-        return json!({ "state": "none", "message": "Nothing has been compiled yet." });
+/// The id of the compile a `compile_map` result is about.
+pub fn asked_compile(result: &ToolResult) -> Option<u64> {
+    let Some(Content::Text(text)) = result.content.first() else {
+        return None;
     };
-    let job = job.lock();
-    let (state, error) = match &job.outcome {
+    serde_json::from_str::<Value>(text).ok()?.get("id")?.as_u64()
+}
+
+/// Stops the running compile, the one with an id, or every compile that runs or waits.
+fn cancel_compile(editor: &mut Editor, id: Option<u64>, all: bool) -> Result<String, String> {
+    if all {
+        let waiting = editor.compiles.clear_waiting();
+        let running = if editor.cancel_compile() { "Cancelling the running compile" } else { "No compile is running" };
+        return Ok(format!("{running}; took {waiting} out of the queue."));
+    }
+    let Some(id) = id else {
+        return Ok(if editor.cancel_compile() { "Cancelling the compile." } else { "No compile is running." }.to_owned());
+    };
+    if editor.compiles.remove(id) {
+        return Ok(format!("Took compile {id} out of the queue."));
+    }
+    let running = editor.compiles.job(id).ok_or_else(|| format!("there is no compile with id {id}"))?.is_running();
+    if running {
+        editor.cancel_compile();
+        Ok(format!("Cancelling compile {id}."))
+    } else {
+        Ok(format!("Compile {id} has already ended."))
+    }
+}
+
+/// How a compile stands in one word, and why it failed.
+fn compile_state(outcome: Option<&Outcome>) -> (&'static str, Option<&str>) {
+    match outcome {
         None => ("running", None),
         Some(Outcome::Succeeded) => ("succeeded", None),
-        Some(Outcome::Failed(error)) => ("failed", Some(error.clone())),
+        Some(Outcome::Failed(error)) => ("failed", Some(error)),
         Some(Outcome::Cancelled) => ("cancelled", None),
+    }
+}
+
+/// A compile for `compile_map` and `compile_status`: the one with an id, or the running or
+/// last one, with the rest of the queue.
+pub fn compile_status_json(editor: &Editor, id: Option<u64>, lines: usize) -> Result<Value, String> {
+    let queue: Vec<Value> = editor
+        .compiles
+        .waiting()
+        .map(|waiting| {
+            json!({
+                "id": waiting.id,
+                "map": waiting.request.map,
+                "file": waiting.request.file,
+                "preset": waiting.request.preset,
+            })
+        })
+        .collect();
+    let finished: Vec<Value> = editor
+        .compiles
+        .finished()
+        .map(|job| {
+            let state = job.lock();
+            json!({
+                "id": job.id(),
+                "map": state.map,
+                "preset": state.preset,
+                "state": compile_state(state.outcome.as_ref()).0,
+                "errors": state.errors(),
+                "warnings": state.warnings(),
+            })
+        })
+        .collect();
+    if let Some((id, place)) = id.and_then(|id| Some((id, editor.compiles.place(id)?))) {
+        let waiting = &queue[place - 1];
+        return Ok(json!({
+            "id": id,
+            "state": "waiting",
+            "place": place,
+            "map": waiting["map"],
+            "preset": waiting["preset"],
+            "running": editor.compiles.current().map(|job| job.lock().map.clone()),
+            "queue": queue,
+        }));
+    }
+    let job = match id {
+        Some(id) => Some(editor.compiles.job(id).ok_or_else(|| format!("there is no compile with id {id}"))?),
+        None => editor.compiles.current(),
     };
+    let Some(job) = job else {
+        return Ok(json!({ "state": "none", "message": "Nothing has been compiled yet." }));
+    };
+    let id = job.id();
+    let job = job.lock();
+    let (state, error) = compile_state(job.outcome.as_ref());
     let steps: Vec<Value> = job
         .steps
         .iter()
@@ -3913,10 +4015,12 @@ pub fn compile_status_json(editor: &Editor, lines: usize) -> Value {
         .skip(job.lines.len().saturating_sub(lines))
         .map(|line| line.text.as_str())
         .collect();
-    json!({
+    Ok(json!({
+        "id": id,
         "state": state,
         "error": error,
         "map": job.map,
+        "file": job.file,
         "preset": job.preset,
         "seconds": (job.elapsed().as_secs_f64() * 10.0).round() / 10.0,
         "progress": (job.progress() * 100.0).round() / 100.0,
@@ -3927,7 +4031,9 @@ pub fn compile_status_json(editor: &Editor, lines: usize) -> Value {
         "leaked": job.leaked,
         "leak_line_shown": editor.pointfile.is_some(),
         "output": tail,
-    })
+        "queue": queue,
+        "finished": finished,
+    }))
 }
 
 /// Folders whose materials are not meant for brushes.

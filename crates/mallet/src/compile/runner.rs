@@ -16,6 +16,8 @@ use std::time::{Duration, Instant, SystemTime};
 use glam::DVec3;
 
 use super::pack::{self, Note, PackJob};
+use crate::document::write_file;
+
 use super::{bsp_info, Action, CommandLine, PlannedStep, StepKind};
 
 /// How many of the last lines of a program whose output is left out of the log are kept,
@@ -112,6 +114,10 @@ pub struct CompileRequest {
     pub map: String,
     pub preset: String,
     pub steps: Vec<PlannedStep>,
+    /// The VMF to write before the first step and the file it goes to, for a map the
+    /// compilers read a copy of. It is kept here until then, as a running compile of the
+    /// same map may still read the file.
+    pub copy: Option<(PathBuf, Vec<u8>)>,
     /// Where VBSP writes the leak line.
     pub pointfile: PathBuf,
     /// Run the programs below normal priority.
@@ -122,6 +128,19 @@ pub struct CompileRequest {
     pub notes: Vec<(String, Option<DVec3>)>,
     /// Variables every program the steps run is given.
     pub environment: Vec<(String, PathBuf)>,
+}
+
+impl CompileRequest {
+    /// The map's file name, as its tab shows it.
+    pub fn title(&self) -> String {
+        title(&self.file, &self.map)
+    }
+}
+
+/// The file name of a map, or its bare name when its path has none.
+fn title(file: &Path, map: &str) -> String {
+    file.file_name()
+        .map_or_else(|| map.to_owned(), |name| name.to_string_lossy().into_owned())
 }
 
 /// Everything about a compile, shared between the runner and the window.
@@ -160,9 +179,7 @@ impl JobState {
 
     /// The map's file name, as its tab shows it.
     pub fn title(&self) -> String {
-        self.file
-            .file_name()
-            .map_or_else(|| self.map.clone(), |name| name.to_string_lossy().into_owned())
+        title(&self.file, &self.map)
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -260,18 +277,21 @@ impl JobState {
 
 /// A running or finished compile.
 pub struct CompileJob {
+    id: u64,
     state: Arc<Mutex<JobState>>,
     cancel: Arc<AtomicBool>,
 }
 
 impl CompileJob {
-    /// Starts running a compile's steps on a background thread.
-    pub fn start(request: CompileRequest) -> Self {
+    /// Starts running a compile's steps on a background thread. `id` is its id in the
+    /// [`super::CompileQueue`].
+    pub fn start(id: u64, request: CompileRequest) -> Self {
         let CompileRequest {
             file,
             map,
             preset,
             steps,
+            copy,
             pointfile,
             low_priority,
             max_lines,
@@ -323,16 +343,20 @@ impl CompileJob {
         let (shared, cancelled) = (Arc::clone(&state), Arc::clone(&cancel));
         thread::Builder::new()
             .name("compile".to_owned())
-            .spawn(move || run(&shared, &cancelled, &steps, low_priority, &environment))
+            .spawn(move || run(&shared, &cancelled, copy, &steps, low_priority, &environment))
             .expect("the compile thread starts");
-        Self { state, cancel }
+        Self { id, state, cancel }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     pub fn lock(&self) -> MutexGuard<'_, JobState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The shared state, for waiting on the compile without holding the editor.
+    /// The shared state, for drawing the compile while the editor is changed.
     pub fn shared(&self) -> Arc<Mutex<JobState>> {
         Arc::clone(&self.state)
     }
@@ -351,9 +375,20 @@ fn lock(state: &Mutex<JobState>) -> MutexGuard<'_, JobState> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Writes the VMF the compilers read, when that is not the map's own file.
+fn write_copy(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).map_err(|error| format!("could not create {}: {error}", folder.display()))?;
+    }
+    write_file(path, bytes, false)
+        .map(drop)
+        .map_err(|error| format!("could not write {} for the compilers: {error}", path.display()))
+}
+
 fn run(
     state: &Mutex<JobState>,
     cancel: &AtomicBool,
+    copy_first: Option<(PathBuf, Vec<u8>)>,
     steps: &[PlannedStep],
     low_priority: bool,
     environment: &[(String, PathBuf)],
@@ -364,9 +399,20 @@ fn run(
         .collect();
     let started_at = lock(state).started_at;
     let pointfile = lock(state).pointfile.clone();
-    let mut failure: Option<String> = None;
+    let mut failure = copy_first.and_then(|(path, bytes)| write_copy(&path, &bytes).err());
+    if let Some(error) = &failure {
+        let mut state = lock(state);
+        state.push(None, LineKind::Error, error.clone());
+        state.problems.push(Problem {
+            step: 0,
+            severity: Severity::Error,
+            text: error.clone(),
+            brush: None,
+            position: None,
+        });
+    }
     for (index, step) in steps.iter().enumerate() {
-        if cancel.load(Ordering::SeqCst) {
+        if failure.is_some() || cancel.load(Ordering::SeqCst) {
             break;
         }
         if let Action::Skip(reason) = &step.action {
@@ -980,11 +1026,12 @@ mod tests {
             step("second", "exit 3"),
             step("third", "echo never"),
         ];
-        let job = CompileJob::start(CompileRequest {
+        let job = CompileJob::start(1, CompileRequest {
             file: PathBuf::from("test.vmf"),
             map: "test".to_owned(),
             preset: "p".to_owned(),
             steps,
+            copy: None,
             pointfile: PathBuf::from("none.lin"),
             low_priority: false,
             max_lines: 1000,

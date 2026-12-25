@@ -456,28 +456,28 @@ impl MalletApp {
                 }
                 if running {
                     let (progress, map) = editor
-                        .compile_job
-                        .as_ref()
+                        .compiles
+                        .current()
                         .map(|job| job.lock())
                         .map(|job| (job.progress(), job.title()))
                         .unwrap_or_default();
                     ui.add(egui::ProgressBar::new(progress).desired_width(60.0).desired_height(10.0))
-                        .on_hover_text(format!("Compiling {map}"));
+                        .on_hover_text(match editor.compiles.waiting().len() {
+                            0 => format!("Compiling {map}"),
+                            waiting => format!("Compiling {map}, {waiting} waiting"),
+                        });
+                }
+                let preset = editor.config.compile.last_preset.clone();
+                let (glyph, hint) = if running {
+                    (icon::QUEUE, format!("Queue this map to compile with \"{preset}\""))
                 } else {
-                    let preset = editor.config.compile.last_preset.clone();
-                    if self
-                        .icon_button(
-                            ui,
-                            icon::PLAY,
-                            &format!("Compile again with \"{preset}\""),
-                            Some(Action::CompileAgain),
-                            false,
-                            TOOLBAR_ICON_SIZE,
-                        )
-                        .clicked()
-                    {
-                        chosen = Some(Action::CompileAgain);
-                    }
+                    (icon::PLAY, format!("Compile again with \"{preset}\""))
+                };
+                if self
+                    .icon_button(ui, glyph, &hint, Some(Action::CompileAgain), false, TOOLBAR_ICON_SIZE)
+                    .clicked()
+                {
+                    chosen = Some(Action::CompileAgain);
                 }
                 if self
                     .icon_button(
@@ -894,9 +894,8 @@ impl MalletApp {
                 if editor.is_untitled() {
                     editor.message = "Save the map first, then check it for leaks".to_owned();
                 } else {
-                    match editor.start_leak_check() {
-                        Ok(()) => editor.message = "Checking the map for leaks".to_owned(),
-                        Err(error) => editor.message = format!("Could not check for leaks: {error}"),
+                    if let Err(error) = editor.start_leak_check() {
+                        editor.message = format!("Could not check for leaks: {error}");
                     }
                 }
             }
@@ -907,7 +906,7 @@ impl MalletApp {
                     editor.message = "Save the map first, then compile it".to_owned();
                 } else {
                     match super::compile_or_ask(editor, &preset) {
-                        Ok(()) => self.compile.tab = super::compile_window::Tab::Output,
+                        Ok(id) => self.compile.follow(id, editor),
                         Err(error) => {
                             self.open_compile_window(editor);
                             editor.message = error;
@@ -930,7 +929,7 @@ impl MalletApp {
         }
         if matches!(finished.outcome, crate::compile::Outcome::Failed(_)) && !finished.leak_shown {
             editor.compile_open = true;
-            self.compile.tab = super::compile_window::Tab::Problems;
+            self.compile.show_problems_of(finished.id, editor);
         }
     }
 

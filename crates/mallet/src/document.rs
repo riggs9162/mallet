@@ -273,20 +273,18 @@ impl Document {
         write_file(path, &bytes, false)
     }
 
-    /// Writes the VMF a compile reads to `path`: the map as it is now, cut down to its
-    /// cordon when that is switched on (see [`mallet_vmf::cordon::cordoned`]). When the
+    /// The bytes of the VMF a compile reads from `path`: the map as it is now, cut down to
+    /// its cordon when that is switched on (see [`mallet_vmf::cordon::cordoned`]). When the
     /// copy goes into a folder below the map's, its instances name their maps from there
     /// (see [`with_instances_from`]), since VBSP looks for them beside the VMF it reads.
-    pub fn export_for_compile(&self, path: &Path) -> Result<(), DocumentError> {
+    pub fn compile_copy(&self, path: &Path) -> Vec<u8> {
         let cut = mallet_vmf::cordon::cordoned(&self.vmf, mallet_vmf::cordon::DEFAULT_MATERIAL);
         let map_folder = self.path.as_deref().and_then(Path::parent);
         let cut = match (map_folder, path.parent()) {
             (Some(map_folder), Some(copy_folder)) => with_instances_from(cut, map_folder, copy_folder),
             _ => cut,
         };
-        let bytes = encode(&cut, self.encoding, MapFormat::Vmf);
-        write_file(path, &bytes, false)?;
-        Ok(())
+        encode(&cut, self.encoding, MapFormat::Vmf)
     }
 
     /// Whether a cordon is in effect, so a compile takes only part of the map.
@@ -426,7 +424,7 @@ fn encode(vmf: &Vmf, encoding: TextEncoding, format: MapFormat) -> Vec<u8> {
 ///
 /// Returns the version it wrote. Its time is read from the temporary file, as renaming
 /// keeps it, so a write by another program right after the rename is not taken for this one.
-fn write_file(path: &Path, bytes: &[u8], durable: bool) -> Result<Option<FileVersion>, DocumentError> {
+pub fn write_file(path: &Path, bytes: &[u8], durable: bool) -> Result<Option<FileVersion>, DocumentError> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let temporary = PathBuf::from(temporary);

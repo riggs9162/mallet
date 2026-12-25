@@ -1,5 +1,5 @@
-//! The editor's side of compiling: picking the programs, saving the map, starting and
-//! cancelling the job, and reacting when it ends (log file, leak line).
+//! The editor's side of compiling: picking the programs, saving the map, queueing and
+//! cancelling compiles, and reacting when one ends (log file, leak line, the next one).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use glam::DVec3;
 
-use super::{plan, save_presets, CompileJob, CompileRequest, Context, Outcome, Preset, Step, StepKind};
+use super::{plan, save_presets, CompileRequest, Context, Outcome, Preset, Step, StepKind};
 use crate::config::{self, ToolKind};
 use crate::document::{Document, MapFormat};
 use crate::editor::Editor;
@@ -54,6 +54,7 @@ fn leak_check_vmf(vmf: &Path) -> PathBuf {
 
 /// A compile that has just ended, as [`Editor::poll_compile`] reports it once.
 pub struct FinishedCompile {
+    pub id: u64,
     pub outcome: Outcome,
     /// Whether the Leak panel shows what a leak check found, so the compile window need not.
     pub leak_shown: bool,
@@ -144,11 +145,12 @@ impl Editor {
     }
 
     pub fn compile_running(&self) -> bool {
-        self.compile_job.as_ref().is_some_and(CompileJob::is_running)
+        self.compiles.is_running()
     }
 
-    /// Saves the map if needed and starts compiling it with a preset.
-    pub fn start_compile(&mut self, preset_name: &str) -> Result<(), String> {
+    /// Saves the map if needed and compiles it with a preset, once the compiles asked for
+    /// before it have ended. Returns the compile's id in [`Editor::compiles`].
+    pub fn start_compile(&mut self, preset_name: &str) -> Result<u64, String> {
         let preset = self
             .preset(preset_name)
             .cloned()
@@ -160,21 +162,13 @@ impl Editor {
     /// when the map leaks. It reads a copy of the map as it is now, saved or not, written
     /// beside the VMF the compilers read so instances are found the same way, and leaves
     /// that VMF's BSP alone. The preset used last lends its VBSP step, and stays the one
-    /// Compile Again uses.
-    pub fn start_leak_check(&mut self) -> Result<(), String> {
-        if self.compile_running() {
-            return Err("a compile is already running".to_owned());
-        }
+    /// Compile Again uses. As it is so quick, it goes ahead of the compiles that wait.
+    pub fn start_leak_check(&mut self) -> Result<u64, String> {
         let real = self.compile_context()?;
         let copy = leak_check_vmf(&real.vmf);
-        if let Some(folder) = copy.parent() {
-            fs::create_dir_all(folder).map_err(|error| format!("could not create {}: {error}", folder.display()))?;
-        }
         let document = self.document.as_ref().ok_or("no map is open")?;
         let file = document.path.clone().unwrap_or_else(|| real.vmf.clone());
-        document
-            .export_for_compile(&copy)
-            .map_err(|error| format!("could not write {} for VBSP: {error}", copy.display()))?;
+        let bytes = document.compile_copy(&copy);
         let vbsp = leak_check_step(
             self.compile_presets
                 .iter()
@@ -192,19 +186,38 @@ impl Editor {
         };
         let steps = plan(&preset, &context, &|tool| self.tool_path(tool))?;
         let notes = self.leak_check_notes();
-        self.compile_job = Some(CompileJob::start(CompileRequest {
+        let request = CompileRequest {
             file,
             map: real.map_name(),
             preset: preset.name,
             steps,
             pointfile: copy.with_extension("lin"),
+            copy: Some((copy, bytes)),
             low_priority: self.config.compile.low_priority,
             max_lines: self.config.compile.line_limit(),
             notes,
             environment: self.compile_environment(),
-        }));
-        self.message = format!("Checking {} for leaks", real.map_name());
-        Ok(())
+        };
+        Ok(self.queue_compile(request, true, format!("Checking {} for leaks", real.map_name())))
+    }
+
+    /// Puts a compile in the queue, which starts it at once when nothing else is running.
+    /// `started` is the status line for that; a compile that has to wait says so instead.
+    fn queue_compile(&mut self, request: CompileRequest, first: bool, started: String) -> u64 {
+        let (title, preset) = (request.title(), request.preset.clone());
+        let id = self.compiles.add(request, first);
+        self.start_next_compile();
+        self.message = match self.compiles.place(id) {
+            None => started,
+            Some(1) => format!("Queued {title} with {preset}: it is next"),
+            Some(place) => format!("Queued {title} with {preset}: number {place} in the queue"),
+        };
+        id
+    }
+
+    /// Starts the next compile that waits, when none is running. Returns its map's name.
+    fn start_next_compile(&mut self) -> Option<String> {
+        self.compiles.start_next().map(|job| job.lock().title())
     }
 
     /// Whether the map in `file` is the one being edited.
@@ -251,17 +264,15 @@ impl Editor {
         dirty && self.config.compile.save_before && !self.is_untitled()
     }
 
-    /// Starts compiling with a preset; `remember` makes it the one Compile Again uses.
-    fn start_compile_with(&mut self, preset: &Preset, remember: bool) -> Result<(), String> {
-        if self.compile_running() {
-            return Err("a compile is already running".to_owned());
-        }
+    /// Queues a compile with a preset; `remember` makes it the one Compile Again uses. All
+    /// it needs from the map is taken now, so its tab may be closed before its turn. Only a
+    /// map the compilers read directly is read from its file when the turn comes.
+    fn start_compile_with(&mut self, preset: &Preset, remember: bool) -> Result<u64, String> {
         if self.compile_saves_first() {
             self.save(None)?;
         }
         let context = self.compile_context()?;
         let steps = plan(&preset, &context, &|tool| self.tool_path(tool))?;
-        self.write_compile_copy(&context)?;
         let pointfile = context.vmf.with_extension("lin");
         let notes = if preset
             .steps
@@ -272,53 +283,48 @@ impl Editor {
         } else {
             Vec::new()
         };
-        self.clear_pointfile();
+        if !self.compile_running() {
+            self.clear_pointfile();
+        }
         let file = self
             .document
             .as_ref()
             .and_then(|document| document.path.clone())
             .unwrap_or_else(|| context.vmf.clone());
-        self.compile_job = Some(CompileJob::start(CompileRequest {
+        let request = CompileRequest {
             file,
             map: context.map_name(),
             preset: preset.name.clone(),
             steps,
+            copy: self.compile_copy(&context),
             pointfile,
             low_priority: self.config.compile.low_priority,
             max_lines: self.config.compile.line_limit(),
             notes,
             environment: self.compile_environment(),
-        }));
+        };
         if remember && self.config.compile.last_preset != preset.name {
             self.config.compile.last_preset = preset.name.clone();
             let _ = self.config.save();
         }
         let cordoned = self.document.as_ref().is_some_and(Document::cordoned);
-        self.message = format!(
+        let started = format!(
             "Compiling {} with {}{}",
             context.map_name(),
             preset.name,
             if cordoned { ", inside the cordons only" } else { "" }
         );
-        Ok(())
+        Ok(self.queue_compile(request, false, started))
     }
 
-    /// Writes the VMF the compilers read, when that is not the map's own file: for a
+    /// The VMF the compilers read and its file, when that is not the map's own: for a
     /// `.mallet` map, and for a map with a cordon in effect, which is cut down to its
     /// cordons. The copy is of the map as it is now, saved or not.
-    fn write_compile_copy(&self, context: &Context) -> Result<(), String> {
-        let Some(document) = &self.document else {
-            return Ok(());
-        };
-        if document.format() != MapFormat::Mallet && !document.cordoned() {
-            return Ok(());
-        }
-        if let Some(folder) = context.vmf.parent() {
-            fs::create_dir_all(folder).map_err(|error| format!("could not create {}: {error}", folder.display()))?;
-        }
-        document
-            .export_for_compile(&context.vmf)
-            .map_err(|error| format!("could not write {} for the compilers: {error}", context.vmf.display()))
+    fn compile_copy(&self, context: &Context) -> Option<(PathBuf, Vec<u8>)> {
+        self.document
+            .as_ref()
+            .filter(|document| document.format() == MapFormat::Mallet || document.cordoned())
+            .map(|document| (context.vmf.clone(), document.compile_copy(&context.vmf)))
     }
 
     /// Problems VBSP's leak check will have, found before compiling: it needs a point
@@ -355,21 +361,24 @@ impl Editor {
         }
     }
 
+    /// Stops the running compile. The compiles that wait still get their turn.
     pub fn cancel_compile(&mut self) -> bool {
-        match &self.compile_job {
-            Some(job) if job.is_running() => {
-                job.cancel();
-                self.message = "Cancelling the compile".to_owned();
-                true
-            }
-            _ => false,
-        }
+        let Some(job) = self.compiles.current().filter(|job| job.is_running()) else {
+            return false;
+        };
+        job.cancel();
+        let title = job.lock().title();
+        self.message = format!("Cancelling the compile of {title}");
+        true
     }
 
-    /// Reacts once to a compile that has just ended: writes its log, shows the leak line
-    /// and reports the outcome. Returns the outcome the first time it is seen.
+    /// Reacts once to a compile that has just ended: writes its log, shows the leak line,
+    /// reports the outcome and starts the next compile that waits. A compile that failed or
+    /// was cancelled does not hold up the ones after it. Returns the outcome the first time
+    /// it is seen.
     pub fn poll_compile(&mut self) -> Option<FinishedCompile> {
-        let job = self.compile_job.as_ref()?;
+        let job = self.compiles.current()?;
+        let id = job.id();
         let (outcome, leaked, pointfile, log, file, map, errors, warnings, seconds, leak_check) = {
             let mut state = job.lock();
             if state.handled {
@@ -411,7 +420,7 @@ impl Editor {
         };
         job.lock().pointfile = pointfile.clone();
         let here = self.is_open_map(&file);
-        if here && leak_check && !leaked && matches!(outcome, Outcome::Succeeded) {
+        if here && !leaked && matches!(outcome, Outcome::Succeeded) {
             self.clear_pointfile();
         }
         self.message = match &outcome {
@@ -432,7 +441,11 @@ impl Editor {
             self.show_leak(points, Some(pointfile), true);
             self.message = format!("{}. {}", outcome_message.trim_end_matches('.'), self.message);
         }
+        if let Some(next) = self.start_next_compile() {
+            self.message = format!("{}. Now compiling {next}", self.message.trim_end_matches('.'));
+        }
         Some(FinishedCompile {
+            id,
             outcome,
             leak_shown: leak_check && leaked && here && self.pointfile.is_some(),
         })

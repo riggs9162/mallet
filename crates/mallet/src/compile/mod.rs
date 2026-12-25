@@ -5,6 +5,7 @@
 
 pub mod bsp_info;
 pub mod pack;
+pub mod queue;
 mod run_map;
 pub mod runner;
 mod session;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{self, ToolKind};
 
+pub use queue::CompileQueue;
 pub use run_map::{RunBsp, RunMapOptions, RunPass};
 pub use runner::{CompileJob, CompileRequest, Outcome, Severity, StepStatus};
 pub use session::COMPILE_FOLDER;

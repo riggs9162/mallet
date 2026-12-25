@@ -96,8 +96,8 @@ impl RunMapOptions {
 
 impl Editor {
     /// Compiles with the Run Map dialog's choices: they become the "Run Map" preset,
-    /// saved with the others, and the compile starts.
-    pub fn run_map(&mut self) -> Result<(), String> {
+    /// saved with the others, and the compile starts or joins the queue. Returns its id.
+    pub fn run_map(&mut self) -> Result<u64, String> {
         let preset = self.config.compile.run_map.preset();
         match self.compile_presets.iter_mut().find(|existing| existing.name == RUN_MAP_PRESET) {
             Some(existing) => *existing = preset,
