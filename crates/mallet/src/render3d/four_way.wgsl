@@ -14,6 +14,7 @@
 // 7: $detailblendfactor2 to 4; w: 1 when texture 4 multiplies
 
 @group(1) @binding(7) var fourth_layer: texture_2d<f32>;
+@group(1) @binding(8) var second_bump_texture: texture_2d<f32>;
 
 // The brightness of a colour, as the game's shaders weigh it.
 const LUMINANCE: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
@@ -25,11 +26,15 @@ struct Picture {
     detail: f32,
     // How much of what lies below them textures 2, 3 and 4 of a four-texture mix cover.
     shares: vec3<f32>,
+    // Whether normal maps shape the light, and the tilt they give the surface, seen with
+    // its own normal along z.
+    bumped: bool,
+    tilt: vec3<f32>,
 };
 
 // The picture of a material that does not mix four textures.
 fn plain_picture(color: vec4<f32>) -> Picture {
-    return Picture(color, material.detail.z, vec3<f32>(0.0));
+    return Picture(color, material.detail.z, vec3<f32>(0.0), false, vec3<f32>(0.0, 0.0, 1.0));
 }
 
 // How far `value` is from the start of a range to its end, eased at both. The start may be
@@ -75,4 +80,34 @@ fn four_way(first: vec4<f32>, second: vec4<f32>, third: vec4<f32>, fourth: vec4<
 // A number each texture has its own of, mixed as the textures cover each other.
 fn layered(first: f32, others: vec3<f32>, shares: vec3<f32>) -> f32 {
     return mix(mix(mix(first, others.x, shares.x), others.y, shares.y), others.z, shares.z);
+}
+
+// The three ways the engine bakes light from for surfaces with a normal map.
+const BUMP_BASIS: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>(0.81649658, 0.0, 0.57735026),
+    vec3<f32>(-0.40824829, 0.70710677, 0.57735026),
+    vec3<f32>(-0.40824829, -0.70710677, 0.57735026),
+);
+
+// The tilt that gives a surface the light the game gives one with this normal, both seen
+// with the surface's own normal along z. The game does not light the normal itself: it
+// mixes three lightmaps, one for each way of BUMP_BASIS, by how far the normal leans
+// towards it, scaled so that a flat surface gets its plain light. For light from any side
+// that is the light on the mixed ways, longer than 1 where they lean.
+fn lightmap_tilt(normal: vec3<f32>) -> vec3<f32> {
+    let leans = clamp(normal * BUMP_BASIS, vec3<f32>(0.0), vec3<f32>(1.0));
+    let shares = leans * leans;
+    let total = max(shares.x + shares.y + shares.z, 0.000001);
+    return BUMP_BASIS * (shares * (1.7320508 / total));
+}
+
+// The tilt of a four-texture mix's normal maps, `first` and `second` as their textures
+// hold them. Textures without one of their own flatten what shows through them.
+fn four_way_tilt(first: vec3<f32>, second: vec3<f32>, shares: vec3<f32>) -> vec3<f32> {
+    var shape = first * 2.0 - 1.0;
+    if (material.four_way[5].w > 0.5) {
+        shape = normalize(mix(shape, second * 2.0 - 1.0, shares.x));
+    }
+    let strength = layered(1.0, material.four_way[6].xyz, shares);
+    return lightmap_tilt(normalize(mix(vec3<f32>(0.0, 0.0, 1.0), shape, strength)));
 }

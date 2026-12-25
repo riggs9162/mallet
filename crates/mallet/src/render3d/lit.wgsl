@@ -150,6 +150,7 @@ const FLAG_TWO_TEXTURES: u32 = 2048u;
 const FLAG_GLOW_FRESNEL: u32 = 4096u;
 const FLAG_BLEND_MODULATE: u32 = 8192u;
 const FLAG_HALF_LAMBERT: u32 = 16384u;
+const FLAG_FOUR_WAY_BUMPED: u32 = 32768u;
 
 const MASK_TEXTURE: u32 = 1u;
 const MASK_INVERSE_BASE_ALPHA: u32 = 2u;
@@ -604,12 +605,12 @@ fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool, g
     return total;
 }
 
-// A normal tilted by a bump map's pixel, with the surface's tangents worked out from
-// how its place and its texture coordinates change across the screen: models carry no
-// tangents of their own here. The screen counts its rows downwards, so on a surface that
-// faces the camera these changes turn the other way round than its normal, and the
-// tangents with them.
-fn bumped(normal: vec3<f32>, tilt: vec3<f32>, world_x: vec3<f32>, world_y: vec3<f32>, uv_x: vec2<f32>, uv_y: vec2<f32>) -> vec3<f32> {
+// A direction given from a surface, z along its normal and x and y along its texture's
+// coordinates, turned into the world. The surface's tangents are worked out from how its
+// place and its texture coordinates change across the screen: models carry no tangents
+// of their own here. The screen counts its rows downwards, so on a surface that faces the
+// camera these changes turn the other way round than its normal, and the tangents with them.
+fn tilted(normal: vec3<f32>, tilt: vec3<f32>, world_x: vec3<f32>, world_y: vec3<f32>, uv_x: vec2<f32>, uv_y: vec2<f32>) -> vec3<f32> {
     let across = cross(world_y, normal);
     let along = cross(normal, world_x);
     let tangent = across * uv_x.x + along * uv_y.x;
@@ -620,7 +621,7 @@ fn bumped(normal: vec3<f32>, tilt: vec3<f32>, world_x: vec3<f32>, world_y: vec3<
     }
     let mirrored = dot(cross(world_x, world_y), normal) < 0.0;
     let scale = select(1.0, -1.0, mirrored) * inverseSqrt(longest);
-    return normalize(tangent * (scale * tilt.x) + bitangent * (scale * tilt.y) + normal * tilt.z);
+    return tangent * (scale * tilt.x) + bitangent * (scale * tilt.y) + normal * tilt.z;
 }
 
 // The engine's Fresnel term with three ranges: how much of a highlight shows by the
@@ -830,7 +831,14 @@ fn fs_lit_four_way(input: LitOut, @builtin(front_facing) front: bool) -> @locati
     let second = textureSample(gloss_texture, face_sampler, input.uv * material.four_way[4].xy);
     let third = textureSample(glow_mask_texture, face_sampler, input.uv * material.four_way[4].zw);
     let fourth = textureSample(fourth_layer, face_sampler, input.uv * material.four_way[3].zw);
-    return lit_color(input, front, four_way(first, second, third, fourth, input.weights));
+    var picture = four_way(first, second, third, fourth, input.weights);
+    let first_bump = textureSample(bump_texture, face_sampler, input.uv).xyz;
+    let second_bump = textureSample(second_bump_texture, face_sampler, input.uv * material.four_way[4].xy).xyz;
+    if ((u32(material.alpha.z) & FLAG_FOUR_WAY_BUMPED) != 0u) {
+        picture.bumped = true;
+        picture.tilt = four_way_tilt(first_bump, second_bump, picture.shares);
+    }
+    return lit_color(input, front, picture);
 }
 
 // The colour of a face or a prop that shows `picture`, with the light on it.
@@ -866,7 +874,7 @@ fn lit_color(input: LitOut, front: bool, picture: Picture) -> vec4<f32> {
         var facing = 1.0;
         if (shiny) {
             if ((flags & FLAG_BUMPED) != 0u && (flags & FLAG_BASE_ALPHA_MASK) == 0u) {
-                normal = bumped(normal, bump_texel.xyz * 2.0 - 1.0, world_x, world_y, uv_x, uv_y);
+                normal = normalize(tilted(normal, bump_texel.xyz * 2.0 - 1.0, world_x, world_y, uv_x, uv_y));
             }
             let toward_eye = normalize(frame.eye.xyz - input.world);
             facing = dot(normal, toward_eye);
@@ -875,9 +883,12 @@ fn lit_color(input: LitOut, front: bool, picture: Picture) -> vec4<f32> {
             gloss.exponent = select(1.0 + 149.0 * gloss_texel.r, material.phong.x, material.phong.x >= 0.0);
             gloss.rim_exponent = material.phong.z;
         }
+        if (picture.bumped) {
+            normal = tilted(normal, picture.tilt, world_x, world_y, uv_x, uv_y);
+        }
         let lightmap = baked(input.face, input.world);
         var lit = gather(input.world, normal, input.model > 0.5, lightmap.w > 0.5, gloss);
-        let bounced = bounced_light(select(NO_FACE, input.face, input.model < 0.5), input.world, normal);
+        let bounced = bounced_light(select(NO_FACE, input.face, input.model < 0.5), input.world, normalize(normal));
         lit.around = lit.around + lightmap.rgb + bounced;
         color = base * (lit.diffuse + lightmap.rgb + bounced);
         if ((flags & FLAG_SELF_ILLUM) != 0u && (frame.options.x & 2u) != 0u) {
