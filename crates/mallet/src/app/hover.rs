@@ -62,13 +62,15 @@ impl Aim {
     }
 }
 
-/// What the mouse was over when it was last asked, and the outlines worked out for it.
+/// What is known of the place the mouse was last at, each part worked out when it is
+/// first asked for.
 pub(super) struct Hovered {
     aim: Aim,
-    owner: Option<Owner>,
-    /// The lines around what a click would select, once they have been asked for.
+    /// The object a click would pick, or `None` inside when there is none.
+    owner: Option<Option<Owner>>,
+    /// The lines around what a click would select.
     object: Option<Vec<[DVec3; 2]>>,
-    /// The lines around the face the texture tool would pick, once asked for.
+    /// The lines around the face the texture tool would pick.
     face: Option<Vec<[DVec3; 2]>>,
 }
 
@@ -87,15 +89,14 @@ fn stroke_edges(painter: &egui::Painter, camera: &Camera3D, rect: Rect, edges: &
 }
 
 impl MalletApp {
-    /// What is known of the place the mouse is at in a 3D view, worked out again when
+    /// What is known of the place the mouse is at in a 3D view, started over when
     /// anything that decides it has changed.
-    fn hovered_at(&mut self, slot: usize, rect: Rect, at: Pos2, editor: &Editor) -> &mut Hovered {
+    fn hovered_at(&mut self, slot: usize, at: Pos2, editor: &Editor) -> &mut Hovered {
         let aim = Aim::new(slot, at, editor);
         if self.hovered.as_ref().is_none_or(|hovered| hovered.aim != aim) {
-            let (origin, direction) = editor.camera.build_ray(rect, at);
             self.hovered = Some(Hovered {
                 aim,
-                owner: editor.pick_ray_in(slot, origin, direction),
+                owner: None,
                 object: None,
                 face: None,
             });
@@ -105,7 +106,11 @@ impl MalletApp {
 
     /// The object a click at `at` in a 3D view would pick.
     pub(super) fn hovered_owner(&mut self, slot: usize, rect: Rect, at: Pos2, editor: &Editor) -> Option<Owner> {
-        self.hovered_at(slot, rect, at, editor).owner
+        let hovered = self.hovered_at(slot, at, editor);
+        *hovered.owner.get_or_insert_with(|| {
+            let (origin, direction) = editor.camera.build_ray(rect, at);
+            editor.pick_ray_in(slot, origin, direction)
+        })
     }
 
     /// Whether the mouse rests in a 3D view with nothing pressed or dragged, so that what
@@ -138,19 +143,22 @@ impl MalletApp {
         let Some(at) = aim.filter(|_| shown) else {
             return;
         };
+        let (origin, direction) = editor.camera.build_ray(rect, at);
         match editor.tool {
             Tool::Select | Tool::Vertex => {
-                let hovered = self.hovered_at(slot, rect, at, editor);
-                let Some(owner) = hovered.owner.filter(|owner| !editor.selection.contains(owner)) else {
+                let owner = self.hovered_owner(slot, rect, at, editor);
+                let Some(owner) = owner.filter(|owner| !editor.selection.contains(owner)) else {
                     return;
                 };
-                let edges = hovered.object.get_or_insert_with(|| editor.click_outline(owner));
+                let hovered = self.hovered_at(slot, at, editor);
+                let edges = hovered
+                    .object
+                    .get_or_insert_with(|| editor.click_outline(slot, owner, origin, direction));
                 stroke_edges(painter, &editor.camera, rect, edges);
             }
             Tool::Texture => {
-                let hovered = self.hovered_at(slot, rect, at, editor);
+                let hovered = self.hovered_at(slot, at, editor);
                 let edges = hovered.face.get_or_insert_with(|| {
-                    let (origin, direction) = editor.camera.build_ray(rect, at);
                     editor
                         .pick_face_in(slot, origin, direction)
                         .map(|hit| editor.face_outline(hit.solid, hit.side))

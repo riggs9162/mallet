@@ -4,8 +4,9 @@
 //! what the mouse rests on, whether the gizmo shows and in which mode, whether a block or
 //! a paste is waiting. [`tool_hints`] works it out from a [`HintState`] alone, so the
 //! wording can be tested without a window, and the most useful hint comes first, since a
-//! narrow view only has room for the first few. Keys are named as the key map has them,
-//! so a hint never names a key that was bound to something else.
+//! narrow view only has room for the first few. Keys that can be bound are named as the
+//! key map has them, so a hint never names a key that was bound to something else. Escape
+//! and the mouse buttons are fixed and named as they are.
 
 use eframe::egui::{self, Color32, Rect, Response};
 
@@ -75,6 +76,18 @@ pub(super) enum Over {
     Unselected,
 }
 
+/// How far the Clip tool has got.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ClipStage<'a> {
+    /// The clip plane is set by three points, on faces in the 3D view too, and not by a
+    /// line in a 2D view.
+    pub three_point: bool,
+    /// How many of the three points stand.
+    pub points: usize,
+    /// Which side of the cut is kept, in words.
+    pub keep: &'a str,
+}
+
 /// Everything the hint line depends on.
 pub(super) struct HintState<'a> {
     pub tool: Tool,
@@ -84,7 +97,8 @@ pub(super) struct HintState<'a> {
     pub placing: bool,
     pub doing: Doing,
     pub over: Over,
-    /// The mode of the gizmo, when it shows on the selection.
+    /// The mode of the gizmo, when it is switched on and something is selected for it to
+    /// stand on, wherever it is on screen.
     pub gizmo: Option<GizmoMode>,
     /// How many objects are selected.
     pub selected: usize,
@@ -99,8 +113,7 @@ pub(super) struct HintState<'a> {
     pub texture_mode: TextureMode,
     /// The texture tool paints displacements instead of picking faces.
     pub sculpting: bool,
-    /// What the Clip tool says about itself, which already follows its stage.
-    pub clip: &'a str,
+    pub clip: ClipStage<'a>,
     pub keys: &'a KeyMap,
 }
 
@@ -151,8 +164,9 @@ fn doing_hints(state: &HintState) -> Option<Vec<Hint>> {
     })
 }
 
-/// The hints for a part of the gizmo under the mouse.
-fn gizmo_hints(state: &HintState, part: GizmoPart, mode: GizmoMode) -> Vec<Hint> {
+/// The hints for a part of the gizmo under the mouse. Shift held as a drag starts drags a
+/// copy, whatever the part.
+fn gizmo_hints(part: GizmoPart, mode: GizmoMode) -> Vec<Hint> {
     match (part, mode) {
         (GizmoPart::Center, GizmoMode::Move) => vec![
             hint("Drag", "set the selection down on a surface"),
@@ -167,7 +181,7 @@ fn gizmo_hints(state: &HintState, part: GizmoPart, mode: GizmoMode) -> Vec<Hint>
                 hint("Click", "move mode"),
             ]
         }
-        (GizmoPart::Ring(_), _) => vec![hint("Drag", "turn around this axis"), rotation_shift(state)],
+        (GizmoPart::Ring(_), _) => vec![hint("Drag", "turn around this axis"), pair(COPY)],
         (GizmoPart::Plane(_), _) => vec![hint("Drag", "move across this plane"), pair(COPY), pair(OFF_GRID)],
         (GizmoPart::Axis(_), GizmoMode::Scale) => {
             vec![hint("Drag", "stretch along this axis"), pair(COPY), pair(OFF_GRID)]
@@ -181,9 +195,12 @@ fn gizmo_hints(state: &HintState, part: GizmoPart, mode: GizmoMode) -> Vec<Hint>
 fn select_hints(state: &HintState) -> Vec<Hint> {
     let keys = state.keys;
     match (state.over, state.gizmo) {
-        (Over::Gizmo(part), Some(mode)) => gizmo_hints(state, part, mode),
+        (Over::Gizmo(part), Some(mode)) => gizmo_hints(part, mode),
         (Over::Selected { brush }, gizmo) => {
             let mut hints = Vec::new();
+            if gizmo.is_none() {
+                hints.extend(key_hint(keys, Action::ToggleGizmo, "show the gizmo to move it"));
+            }
             if state.selected > 1 {
                 hints.push(hint("Click", "select only this"));
             } else if gizmo.is_some() {
@@ -194,9 +211,6 @@ fn select_hints(state: &HintState) -> Vec<Hint> {
             }
             hints.push(hint("Ctrl+click", "take it off the selection"));
             hints.push(hint("Hold the button", "step to what is behind"));
-            if gizmo.is_none() {
-                hints.extend(key_hint(keys, Action::ToggleGizmo, "show the gizmo"));
-            }
             hints
         }
         (Over::Unselected, _) => vec![
@@ -219,12 +233,13 @@ fn select_hints(state: &HintState) -> Vec<Hint> {
             hints
         }
         (Over::Nothing | Over::Gizmo(_), None) if state.selected > 0 => {
-            let mut hints = vec![hint("Click", "select something else")];
+            let mut hints = Vec::new();
             hints.extend(key_hint(
                 keys,
                 Action::ToggleGizmo,
                 "show the gizmo to move the selection",
             ));
+            hints.push(hint("Click", "select something else"));
             hints.extend(key_hint(keys, Action::DropToFloor, "drop to the floor"));
             hints.push(hint("Drag empty space", "box select"));
             hints
@@ -273,6 +288,58 @@ fn texture_hints(state: &HintState) -> Vec<Hint> {
     hints
 }
 
+/// The hints for the Clip tool, which follow how far the clip has got.
+fn clip_hints(state: &HintState) -> Vec<Hint> {
+    let (keys, clip) = (state.keys, state.clip);
+    if state.selected == 0 {
+        return vec![
+            remark("Select the brushes to cut with the Selection tool first"),
+            pair(LOOK),
+        ];
+    }
+    let side = format!("keep another side (now {})", clip.keep);
+    let placing = clip.three_point && clip.points < 3;
+    let mut hints = Vec::new();
+    if placing {
+        let which = format!("place clip point {} of 3", clip.points + 1);
+        hints.push(hint("Click a surface", which));
+        hints.extend(key_hint(keys, Action::ClipTool, &side));
+    } else {
+        if !clip.three_point {
+            hints.push(remark("Drag a line across the selection in a 2D view"));
+        }
+        let switch = match keys.label(Action::ClipTool) {
+            label if label.is_empty() => "Click".to_owned(),
+            label => format!("Click or {label}"),
+        };
+        hints.push(hint(switch, side));
+    }
+    hints.extend(key_hint(keys, Action::CreateBlock, "clip"));
+    let other = if clip.three_point {
+        "two-point mode"
+    } else {
+        "three-point mode"
+    };
+    hints.extend(key_hint(keys, Action::ClipThreePoint, other));
+    hints
+}
+
+/// What a click does in mouselook, where it acts on what the crosshair is on. `None`
+/// for tools that do nothing with a click in a 3D view.
+fn crosshair_click(state: &HintState) -> Option<Hint> {
+    let does = match state.tool {
+        Tool::Select => "select what the crosshair is on".to_owned(),
+        Tool::Entity if !state.entity_class.is_empty() => {
+            format!("place {} where the crosshair is", state.entity_class)
+        }
+        Tool::Texture | Tool::Clip | Tool::Vertex | Tool::Overlay | Tool::Decal => {
+            "use the tool on what the crosshair is on".to_owned()
+        }
+        Tool::Entity | Tool::Block | Tool::Camera | Tool::Magnify | Tool::Cordon => return None,
+    };
+    Some(hint("Click", does))
+}
+
 /// The hints a 3D view shows for `state`, the most useful first. Never empty.
 pub(super) fn tool_hints(state: &HintState) -> Vec<Hint> {
     let keys = state.keys;
@@ -294,10 +361,8 @@ pub(super) fn tool_hints(state: &HintState) -> Vec<Hint> {
         ]
         .map(|action| keys.label(action))
         .join(" ");
-        let mut hints = vec![
-            remark("Mouselook"),
-            hint("Click", "use the tool on what the crosshair is on"),
-        ];
+        let mut hints = vec![remark("Mouselook")];
+        hints.extend(crosshair_click(state));
         if !fly.trim().is_empty() {
             hints.push(hint(fly, "fly"));
         }
@@ -326,14 +391,7 @@ pub(super) fn tool_hints(state: &HintState) -> Vec<Hint> {
             pair(LOOK),
         ],
         Tool::Texture => texture_hints(state),
-        Tool::Clip => {
-            let text = state.clip.strip_prefix("Clipping tool: ").unwrap_or(state.clip);
-            let mut text = text.to_owned();
-            if let Some(first) = text.get(..1) {
-                text.replace_range(..1, &first.to_uppercase());
-            }
-            vec![remark(text)]
-        }
+        Tool::Clip => clip_hints(state),
         Tool::Vertex if state.selected == 0 => {
             vec![hint("Click an object", "select it to edit its corners"), pair(LOOK)]
         }
@@ -450,18 +508,14 @@ impl MalletApp {
         } else {
             Over::Nothing
         };
-        let clip = if editor.tool == Tool::Clip {
-            editor.clip_tool_hint()
-        } else {
-            String::new()
-        };
+        let shown = editor.tool == Tool::Select && editor.config.transform.gizmo && !editor.selection.is_empty();
         tool_hints(&HintState {
             tool: editor.tool,
             looking,
             placing,
             doing,
             over,
-            gizmo: self.gizmo_for(slot, rect, editor).map(|gizmo| gizmo.mode),
+            gizmo: shown.then_some(editor.config.transform.gizmo_mode),
             selected: editor.selection.len(),
             local_axes: editor.config.transform.gizmo_space == GizmoSpace::Local,
             snap_rotation: editor.config.transform.snap_rotation,
@@ -469,7 +523,11 @@ impl MalletApp {
             entity_class: &editor.entity_class,
             texture_mode: editor.texture_mode,
             sculpting: editor.displacement.painting(),
-            clip: &clip,
+            clip: ClipStage {
+                three_point: editor.clipper.three_point,
+                points: editor.clipper.points.len(),
+                keep: editor.clipper.keep.label(),
+            },
             keys: &self.keymap,
         })
     }
@@ -543,7 +601,11 @@ mod tests {
             entity_class: "prop_static",
             texture_mode: TextureMode::LiftSelect,
             sculpting: false,
-            clip: "Clipping tool: select the brushes to cut with the selection tool first",
+            clip: ClipStage {
+                three_point: false,
+                points: 0,
+                keep: "the front half",
+            },
             keys,
         }
     }
@@ -589,7 +651,7 @@ mod tests {
         state.selected = 1;
         let resting = text(&tool_hints(&state));
         assert!(resting.contains("Shift+drag a face push or pull it"), "{resting}");
-        assert!(resting.contains("X show the gizmo"), "{resting}");
+        assert!(resting.starts_with("X show the gizmo to move it"), "{resting}");
         state.gizmo = Some(GizmoMode::Move);
         state.over = Over::Gizmo(GizmoPart::Center);
         assert!(text(&tool_hints(&state)).starts_with("Drag set the selection down on a surface"));
@@ -625,7 +687,46 @@ mod tests {
     #[test]
     fn the_clip_tool_says_what_stage_it_is_at() {
         let keys = KeyMap::hammer_plus_plus_defaults();
-        let hints = tool_hints(&state(&keys, Tool::Clip));
-        assert_eq!(text(&hints), " Select the brushes to cut with the selection tool first");
+        let mut state = state(&keys, Tool::Clip);
+        assert!(text(&tool_hints(&state)).starts_with(" Select the brushes to cut"));
+        state.selected = 1;
+        let line = text(&tool_hints(&state));
+        assert!(
+            line.starts_with(" Drag a line across the selection in a 2D view"),
+            "{line}"
+        );
+        assert!(
+            line.contains("Click or Shift+X keep another side (now the front half)"),
+            "{line}"
+        );
+        assert!(line.contains("Enter clip"), "{line}");
+        state.clip.three_point = true;
+        state.clip.points = 1;
+        assert!(text(&tool_hints(&state)).starts_with("Click a surface place clip point 2 of 3"));
+        state.clip.points = 3;
+        assert!(text(&tool_hints(&state)).starts_with("Click or Shift+X keep another side"));
+    }
+
+    #[test]
+    fn mouselook_names_a_click_only_for_tools_that_have_one() {
+        let keys = KeyMap::hammer_plus_plus_defaults();
+        let mut state = state(&keys, Tool::Select);
+        state.looking = true;
+        assert!(text(&tool_hints(&state)).contains("Click select what the crosshair is on"));
+        state.tool = Tool::Block;
+        assert!(!text(&tool_hints(&state)).contains("Click"));
+    }
+
+    #[test]
+    fn a_ring_names_shift_for_what_it_does_as_a_drag_starts() {
+        let keys = KeyMap::hammer_plus_plus_defaults();
+        let mut state = state(&keys, Tool::Select);
+        state.selected = 1;
+        state.gizmo = Some(GizmoMode::Rotate);
+        state.over = Over::Gizmo(GizmoPart::Ring(2));
+        assert_eq!(
+            text(&tool_hints(&state)),
+            "Drag turn around this axis | Shift+drag a copy"
+        );
     }
 }

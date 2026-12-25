@@ -2096,6 +2096,29 @@ impl Scene {
         self.pick_ray_through(origin, direction, models, solids, false, sight)
     }
 
+    /// The mesh a ray meets first among those `wanted` lets count, where `sight` says the
+    /// 3D view draws it, met as [`Scene::pick_ray_seen`] meets it: a prop counts by its
+    /// box only when the ray meets nothing at all.
+    pub fn first_mesh_seen(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        models: &ModelCache,
+        sight: &Sight,
+        wanted: impl Fn(&WireMesh) -> bool,
+    ) -> Option<&WireMesh> {
+        fn nearest<'a>(hits: impl Iterator<Item = (&'a WireMesh, f64)>) -> Option<&'a WireMesh> {
+            hits.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(mesh, _)| mesh)
+        }
+        let counted = || self.meshes.iter().filter(|mesh| !mesh.decal && wanted(mesh));
+        nearest(counted().filter_map(|mesh| Some((mesh, seen_hit(mesh, origin, direction, models, sight)?)))).or_else(
+            || {
+                let boxed = counted().filter(|mesh| mesh.model.is_some() && sight.sees_model(mesh));
+                nearest(boxed.filter_map(|mesh| Some((mesh, ray_box(origin, direction, &mesh.bounds)?))))
+            },
+        )
+    }
+
     /// [`Scene::pick_ray`] that also picks overlays and decals by their pictures, as the
     /// Overlay and Decal tools do to select one already placed.
     pub fn pick_ray_pictures(&self, origin: DVec3, direction: DVec3, models: &ModelCache) -> Option<Owner> {
