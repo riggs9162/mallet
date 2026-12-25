@@ -898,13 +898,17 @@ fn editor_definitions() -> Value {
              window's viewports: a part is a slot number from 0 to 3, or a list of columns or rows, the share \
              the first part takes, and the two parts. Slots left out are closed. \
              {\"interface\": {\"docks\": {\"left\": [{\"tabs\": [\"selection\", \"texture\"]}]}}} arranges the parts of \
-             the object panel (selection, texture, transform, new_objects, visgroups) and the tool dialogs \
+             the object panel (selection, texture, transform, new_objects, visgroups) and the dialogs \
              (properties, face_edit, entity_report, problems, logic, cordons, leak, edit_visgroups, propper, \
-             compile, textures, models, sounds, soundscapes, skies, instances): each dock, left, right and \
-             bottom, is a list of groups, the tabs of a group share its place, floating lists the groups in \
-             windows of their own and hidden the parts of the object panel not shown; pass all five lists \
-             together. A dialog in no list has its own window, and compile and the browsers only go in bottom \
-             or floating. A docked dialog shows while it is open. \
+             compile, textures, models, sounds, soundscapes, skies, instances, options, transform_dialog, \
+             paste_special, replace_textures, map_information, atlas_preview, update, about, run_map, \
+             go_to_brush, go_to_coordinates, make_hollow, arch, merge_brushes, merge_vertices, \
+             move_to_visgroup, tie_to_entity, close_unsaved, quit_unsaved, recovery): each dock, left, right \
+             and bottom, is a list of groups, the tabs of a group share its place, floating lists the groups \
+             in windows of their own and hidden the parts of the object panel not shown; pass all five lists \
+             together. A dialog in no list has its own window, and compile, options and the browsers only go \
+             in bottom or floating. A docked dialog shows while it is open, and a question that waits for an \
+             answer comes to the front of its group. \
              {\"interface\": {\"panels\": {\"toolbar\": \"bottom\", \"tool_palette_floating\": true}}} moves the bars.",
             json!({ "settings": { "type": "object" } }),
             &["settings"],
