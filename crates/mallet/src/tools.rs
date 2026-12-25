@@ -1359,12 +1359,19 @@ fn editor_definitions() -> Value {
         tool("redo", "Redo the last undone edit.", json!({}), &[]),
         tool(
             "set_grid",
-            "Set the 2D grid size in world units, and turn snapping to the grid (Hammer's Snap to Grid, \
-             Shift+W) and drawing it in the 2D views (Show Grid, Shift+R) on or off.",
+            "Set the grid size in world units, and turn snapping to the grid (Hammer's Snap to Grid, \
+             Shift+W), drawing it in the 2D views (Show Grid, Shift+R) and drawing it on brush faces in the 3D \
+             views (Show 3D Grid, P) on or off. The 3D grid shows in screenshots of the camera, so switch it off \
+             again before taking pictures of how a map looks.",
             json!({
                 "size": { "type": "number", "description": "A power of two from 1 to 512." },
                 "snap": { "type": "boolean", "description": "Whether drags and new points snap to the grid." },
-                "show": { "type": "boolean", "description": "Whether the 2D views draw the grid." }
+                "show": { "type": "boolean", "description": "Whether the 2D views draw the grid." },
+                "show_3d": {
+                    "type": "boolean",
+                    "description": "Whether the 3D views draw the grid on brush faces, in the textured, shaded and \
+                                    lighting views."
+                }
             }),
             &[],
         ),
@@ -3016,8 +3023,9 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             let size = optional_number(args, "size")?;
             let snap = args.get("snap").and_then(Value::as_bool);
             let show = args.get("show").and_then(Value::as_bool);
-            if size.is_none() && snap.is_none() && show.is_none() {
-                return Err("give \"size\", \"snap\" or \"show\"".to_owned());
+            let show_3d = args.get("show_3d").and_then(Value::as_bool);
+            if size.is_none() && snap.is_none() && show.is_none() && show_3d.is_none() {
+                return Err("give \"size\", \"snap\", \"show\" or \"show_3d\"".to_owned());
             }
             if let Some(size) = size {
                 let valid =
@@ -3035,11 +3043,15 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             if let Some(show) = show {
                 editor.show_grid = show;
             }
+            if let Some(show_3d) = show_3d {
+                editor.show_grid_3d = show_3d;
+            }
             Ok(ToolResult::text(format!(
-                "Grid is now {}, snapping {}, {}.",
+                "Grid is now {}, snapping {}, {} in the 2D views and {} on faces in the 3D views.",
                 editor.grid,
                 if editor.snap_to_grid { "on" } else { "off" },
-                if editor.show_grid { "shown" } else { "hidden" }
+                if editor.show_grid { "shown" } else { "hidden" },
+                if editor.show_grid_3d { "shown" } else { "hidden" }
             )))
         }
         "set_cordon" => {
@@ -3213,6 +3225,7 @@ fn status_json(editor: &Editor) -> Value {
         "grid": editor.grid,
         "snap_to_grid": editor.snap_to_grid,
         "show_grid": editor.show_grid,
+        "show_grid_3d": editor.show_grid_3d,
         "game_dir": editor.game_dir().map(|dir| dir.display().to_string()),
         "textured_3d": editor.gpu.is_some(),
         "gpu": editor.gpu_info,
