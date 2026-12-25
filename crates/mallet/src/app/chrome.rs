@@ -14,6 +14,7 @@ use mallet_vmf::primitive::Shape;
 use super::panels::{self, Panel};
 use super::{run, save_map, MalletApp};
 use crate::config::PanelPlace;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, PickMode, Tool};
 use crate::keymap::Action;
 use crate::transform::{GizmoMode, HandleMode};
@@ -801,11 +802,13 @@ impl MalletApp {
             return;
         };
         let mut answer = None;
-        egui::Window::new("Unsaved changes")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::CloseUnsaved,
+            "Unsaved changes",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 ui.label(format!("Save changes to {} before closing it?", tab.title));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -815,7 +818,8 @@ impl MalletApp {
                         }
                     }
                 });
-            });
+            },
+        );
         match answer {
             Some("Save") => {
                 self.closing = None;

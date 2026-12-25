@@ -64,7 +64,9 @@ enum GroupPlace {
 }
 
 /// A group as it is drawn: its panes that are on show, which are the parts of the object
-/// panel and the dialogs that are open, and the one in front.
+/// panel and the dialogs that are open, and the one in front. A question that waits for
+/// an answer is in front whichever tab was picked: the one that presses most, and of
+/// several that press alike the one that was picked.
 struct Shown<'a> {
     group: &'a TabGroup,
     tabs: Vec<DockPane>,
@@ -83,7 +85,12 @@ fn shown_groups<'a>(ctx: &egui::Context, groups: &'a [TabGroup]) -> Vec<Shown<'a
                 .filter(|pane| !pane.is_dialog() || dialogs::is_open(ctx, *pane))
                 .collect();
             let picked = group.shown_pane().filter(|pane| tabs.contains(pane));
-            let front = picked.or(tabs.first().copied())?;
+            let pressing = tabs.iter().map(|pane| pane.urgency()).max().filter(|urgency| *urgency > 0);
+            let question = pressing.and_then(|urgency| {
+                let asks = |pane: &DockPane| pane.urgency() == urgency;
+                picked.filter(asks).or(tabs.iter().copied().find(asks))
+            });
+            let front = question.or(picked).or(tabs.first().copied())?;
             Some(Shown { group, tabs, front })
         })
         .collect()
@@ -197,14 +204,21 @@ impl MalletApp {
         let share = if sides.len() == 2 { WIDEST_OF_TWO } else { WIDEST_ALONE };
         let widest = (screen.width() * share).max(*SIDE_PANEL_WIDTHS.start());
         for (side, groups) in &sides {
-            let needed = groups.iter().map(|shown| shown.front.min_width()).fold(0.0, f32::max);
+            let needed = groups
+                .iter()
+                .map(|shown| shown.front.min_width().max(dialogs::needed_width(ctx, shown.front)))
+                .fold(0.0, f32::max);
+            let width = layout.size(*side).max(needed).min(widest);
+            for shown in groups {
+                dialogs::dock_width(ctx, shown.front, width);
+            }
             let panel = match side {
                 DockSide::Left => egui::SidePanel::left("dock_left"),
                 _ => egui::SidePanel::right("dock_right"),
             };
             let shown = panel
                 .resizable(false)
-                .exact_width(layout.size(*side).max(needed).min(widest))
+                .exact_width(width)
                 .show(ctx, |ui| {
                     dock_edge(ui, editor, *side, widest);
                     egui::ScrollArea::vertical()
@@ -228,7 +242,7 @@ impl MalletApp {
     }
 
     /// A group of a side dock: its names with the arrow that folds it away, and under
-    /// them the pane in front.
+    /// them the pane in front. A group whose pane in front is a question cannot be folded.
     fn stacked_group(
         &mut self,
         ui: &mut egui::Ui,
@@ -242,7 +256,11 @@ impl MalletApp {
         let place = GroupPlace::Docked(side);
         let pane = shown.front;
         let mut tabs = Vec::new();
-        let (_, header, body) = CollapsingState::load_with_default_open(ui.ctx(), fold_id(shown.group.id), true)
+        let mut fold = CollapsingState::load_with_default_open(ui.ctx(), fold_id(shown.group.id), true);
+        if pane.is_question() {
+            fold.set_open(true);
+        }
+        let (_, header, body) = fold
             .show_header(ui, |ui| pane_names(ui, shown, place, layout, frame, &mut tabs))
             .body(|ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;
@@ -544,6 +562,22 @@ fn glyph(pane: DockPane) -> &'static str {
 }
 
 /// The names of a group's panes on show, in a row: the one name of a group with a single
+        DockPane::Options => icon::GEAR,
+        DockPane::TransformDialog => icon::ARROWS_OUT_CARDINAL,
+        DockPane::PasteSpecial => icon::CLIPBOARD_TEXT,
+        DockPane::ReplaceTextures => icon::SWAP,
+        DockPane::MapInformation | DockPane::About => icon::INFO,
+        DockPane::AtlasPreview => icon::IMAGE,
+        DockPane::Update => icon::ARROW_CIRCLE_UP,
+        DockPane::RunMap => icon::PLAY,
+        DockPane::GoToBrush | DockPane::GoToCoordinates => icon::MAP_PIN,
+        DockPane::MakeHollow => icon::CUBE_TRANSPARENT,
+        DockPane::Arch => icon::BRIDGE,
+        DockPane::MergeBrushes | DockPane::MergeVertices => icon::ARROWS_MERGE,
+        DockPane::MoveToVisgroup => icon::STACK,
+        DockPane::TieToEntity => icon::LINK,
+        DockPane::CloseUnsaved | DockPane::QuitUnsaved => icon::FLOPPY_DISK,
+        DockPane::Recovery => icon::ARROW_COUNTER_CLOCKWISE,
 /// pane, or a tab for each. A click shows a pane's tab, or folds a group of a side dock
 /// whose pane is in front already; a drag moves the pane; a right-click opens the menu of
 /// its places. A dialog's name ends in a cross that closes the dialog. Where each name was
@@ -574,7 +608,7 @@ fn pane_names(
         } else {
             ui.visuals().text_color()
         };
-        let closes = pane.is_dialog() && pane != DockPane::Leak;
+        let closes = pane.has_cross();
         let cross = if closes { CROSS_WIDTH } else { 0.0 };
         let text = format!("{}  {}", glyph(pane), pane.label());
         let galley = ui.painter().layout_no_wrap(text, font.clone(), color);

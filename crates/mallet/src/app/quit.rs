@@ -3,9 +3,10 @@
 //! keep working. Nothing is thrown away before the window really closes, so cancelling at
 //! any question leaves every map as it was, apart from the ones that were just saved.
 
-use eframe::egui::{self, Vec2, ViewportCommand};
+use eframe::egui::{self, ViewportCommand};
 
 use super::{save_map, MalletApp};
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, TabInfo};
 
 /// The questions asked while Mallet is closing.
@@ -60,12 +61,13 @@ impl MalletApp {
             let _ = editor.switch_tab(index);
         }
         let mut answer = None;
-        let question = egui::Window::new("Unsaved changes")
-            .id(egui::Id::new("quit_unsaved_changes"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        let question = super::dialogs::show(
+            ctx,
+            DockPane::QuitUnsaved,
+            "Unsaved changes",
+            None,
+            |window| window.id(egui::Id::new("quit_unsaved_changes")).collapsible(false).resizable(false),
+            |ui| {
                 ui.label(format!("Save changes to {} before Mallet closes?", tab.title));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -75,7 +77,8 @@ impl MalletApp {
                         }
                     }
                 });
-            });
+            },
+        );
         if let Some(question) = question {
             ctx.move_to_top(question.response.layer_id);
         }

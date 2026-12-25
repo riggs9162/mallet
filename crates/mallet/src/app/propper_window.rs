@@ -204,16 +204,19 @@ impl MalletApp {
         }
         let mut keep = true;
         if let Some((texture, caption)) = &self.propper.picture {
-            egui::Window::new("Atlas preview")
-                .open(&mut keep)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
+            super::dialogs::show(
+                ctx,
+                DockPane::AtlasPreview,
+                "Atlas preview",
+                Some(&mut keep),
+                |window| window.collapsible(false).resizable(false),
+                |ui| {
                     let size = texture.size_vec2();
                     let shown = size * (PREVIEW_SIDE / size.max_elem()).min(1.0);
                     ui.image((texture.id(), shown));
                     ui.label(caption.as_str());
-                });
+                },
+            );
         }
         if !keep {
             self.propper.picture = None;

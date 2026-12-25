@@ -7,6 +7,7 @@ use mallet_vmf::geometry::Bounds;
 use mallet_vmf::primitive::{Arch, MAX_SIDES, MIN_SIDES};
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, MergeFailure, MergeMode, DEFAULT_HOLLOW_WIDTH};
 
 /// The Make Hollow dialog's state: whether it shows, and the wall width, kept between
@@ -58,11 +59,13 @@ impl MalletApp {
         let Some(question) = self.merge.question.clone() else { return };
         let mut chosen = None;
         let mut cancel = false;
-        egui::Window::new("Merge Brushes")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::MergeBrushes,
+            "Merge Brushes",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 ui.set_max_width(380.0);
                 ui.label(question.as_str());
                 ui.add_space(6.0);
@@ -83,7 +86,8 @@ impl MalletApp {
                     }
                     cancel = ui.button("Cancel").clicked();
                 });
-            });
+            },
+        );
         let opened = std::mem::take(&mut self.merge.opened);
         let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
         if enter && !opened && chosen.is_none() {
@@ -117,11 +121,13 @@ impl MalletApp {
         }
         let mut ok = false;
         let mut cancel = false;
-        egui::Window::new("Make Hollow")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::MakeHollow,
+            "Make Hollow",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 ui.label("Wall width; a negative width builds the walls outside the brush:");
                 let field = ui.add(egui::DragValue::new(&mut self.hollow.width).speed(1.0).range(-4096.0..=4096.0));
                 if std::mem::take(&mut self.hollow.focus) {
@@ -132,7 +138,8 @@ impl MalletApp {
                     ok = ui.button("OK").clicked();
                     cancel = ui.button("Cancel").clicked();
                 });
-            });
+            },
+        );
         let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
         if ok || enter {
             self.hollow.open = false;
@@ -165,11 +172,13 @@ impl MalletApp {
         let mut ok = false;
         let mut cancel = false;
         let arch = &mut self.arch.settings;
-        egui::Window::new("Arch Properties")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::Arch,
+            "Arch Properties",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 ui.horizontal(|ui| {
                     arch_preview(ui, arch, &bounds);
                     ui.vertical(|ui| {
@@ -204,7 +213,8 @@ impl MalletApp {
                         });
                     });
                 });
-            });
+            },
+        );
         let typing = ctx.wants_keyboard_input() || std::mem::take(&mut self.arch.opened);
         let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
         if ok || (enter && !typing) {

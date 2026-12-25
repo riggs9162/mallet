@@ -13,6 +13,7 @@ use egui_phosphor::regular as icon;
 use super::compile_window::open_folder;
 use super::MalletApp;
 use crate::config;
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 use crate::keymap::KeyMap;
 use form::{confirm_button, muted, Form};
@@ -250,15 +251,21 @@ impl MalletApp {
         let mcp_url = self.mcp_url.clone();
         let mut open = true;
         let mut commands = Vec::new();
-        egui::Window::new(format!("{} Mallet Options", icon::GEAR))
-            .id(egui::Id::new("mallet_options"))
-            .open(&mut open)
-            .default_size([940.0, 640.0])
-            .min_width(720.0)
-            .min_height(420.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::Options,
+            format!("{} Mallet Options", icon::GEAR),
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("mallet_options"))
+                    .default_size([940.0, 640.0])
+                    .min_width(720.0)
+                    .min_height(420.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 egui::TopBottomPanel::bottom("options_footer")
                     .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
                     .show_inside(ui, footer);
@@ -277,7 +284,8 @@ impl MalletApp {
                         };
                         content_area(ui, state, editor, page);
                     });
-            });
+            },
+        );
         if !open {
             editor.options_open = false;
         }

@@ -4,6 +4,7 @@
 use eframe::egui;
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, DEFAULT_SOLID_ENTITY};
 use crate::keymap::Action;
 
@@ -43,11 +44,13 @@ impl MalletApp {
         let Some(prompt) = &self.tie_prompt else { return };
         let mut answer = None;
         let mut cancel = false;
-        egui::Window::new("Tie to Entity")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::TieToEntity,
+            "Tie to Entity",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 ui.label(format!(
                     "The selection already holds a {} (entity {}).",
                     prompt.classname, prompt.entity
@@ -65,7 +68,8 @@ impl MalletApp {
                         cancel = true;
                     }
                 });
-            });
+            },
+        );
         if cancel {
             self.tie_prompt = None;
         }

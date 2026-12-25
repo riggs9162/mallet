@@ -232,16 +232,17 @@ impl MalletApp {
         };
         let mut ok = false;
         let mut cancel = false;
-        let focus = std::mem::take(&mut dialog.focus);
         let rows = &editor.visgroups.user;
         if dialog.target.is_some_and(|id| !rows.iter().any(|row| row.id == id)) {
             dialog.target = None;
         }
-        egui::Window::new("Move Selection to VisGroup")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::MoveToVisgroup,
+            "Move Selection to VisGroup",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 let current = dialog
                     .target
                     .and_then(|id| rows.iter().find(|row| row.id == id))
@@ -267,7 +268,7 @@ impl MalletApp {
                                 .hint_text("VisGroup")
                                 .desired_width(180.0),
                         );
-                        if focus {
+                        if std::mem::take(&mut dialog.focus) {
                             field.request_focus();
                         }
                         entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -280,7 +281,8 @@ impl MalletApp {
                     ok = ui.button("OK").clicked() || entered;
                     cancel = ui.button("Cancel").clicked();
                 });
-            });
+            },
+        );
         if ok {
             let result = match dialog.target {
                 Some(id) => editor.selection_to_visgroup(id, dialog.options).map(|_| id),

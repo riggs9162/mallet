@@ -14,6 +14,7 @@ use eframe::egui::{self, RichText, ViewportCommand};
 use egui_phosphor::regular as icon;
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 use crate::update::{self, InstallEvent, Release};
 
@@ -308,14 +309,13 @@ impl MalletApp {
         let mut skip = None;
         let mut later = false;
         let mut retry = false;
-        egui::Window::new("Update Mallet")
-            .id(egui::Id::new("update_mallet"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(460.0)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::Update,
+            "Update Mallet",
+            Some(&mut open),
+            |window| window.id(egui::Id::new("update_mallet")).collapsible(false).resizable(false).default_width(460.0),
+            |ui| {
                 ui.set_width(460.0);
                 let available = Updates::available(editor).cloned();
                 egui::Grid::new("update_versions")
@@ -447,7 +447,8 @@ impl MalletApp {
                         later = true;
                     }
                 });
-            });
+            },
+        );
         if let Some(release) = install {
             self.start_update_install(ctx, release);
         }

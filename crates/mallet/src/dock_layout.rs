@@ -2,8 +2,9 @@
 //! dialogs.
 //!
 //! The object panel is made of parts: Selection, Texture, Transform, New objects and
-//! VisGroups. The tool dialogs, such as Object Properties, Entity Report and the browsers,
-//! are panes too. A [`DockLayout`] says where each pane is. The window has a dock on its
+//! VisGroups. The dialogs are panes too: the tool dialogs, such as Object Properties,
+//! Entity Report and the browsers, and the questions and forms, such as Make Hollow, Paste
+//! Special and Mallet Options. A [`DockLayout`] says where each pane is. The window has a dock on its
 //! left, one on its right and one along its bottom, and each dock is a row of
 //! [`TabGroup`]s: from top to bottom at the sides, from left to right along the bottom. A
 //! group holds one pane, or several that share its place as tabs. A group can also float
@@ -55,6 +56,26 @@ pub enum DockPane {
     Soundscapes,
     Skies,
     Instances,
+    GoToBrush,
+    GoToCoordinates,
+    MapInformation,
+    MergeBrushes,
+    MakeHollow,
+    Arch,
+    MoveToVisgroup,
+    AtlasPreview,
+    CloseUnsaved,
+    Update,
+    Recovery,
+    QuitUnsaved,
+    PasteSpecial,
+    TieToEntity,
+    About,
+    ReplaceTextures,
+    RunMap,
+    TransformDialog,
+    MergeVertices,
+    Options,
     /// A pane this version does not have, read from settings a newer one wrote. It is
     /// dropped as the settings load, so they still open.
     #[serde(other)]
@@ -71,8 +92,9 @@ impl DockPane {
         Self::Visgroups,
     ];
 
-    /// The tool dialogs that can be docked, in the order menus list them.
-    pub const DIALOGS: [DockPane; 16] = [
+    /// The dialogs, all of which can be docked, in the order menus list them: the tool
+    /// dialogs first, then the ones that inform or take a few settings, then the questions.
+    pub const DIALOGS: [DockPane; 36] = [
         Self::Properties,
         Self::FaceEdit,
         Self::EntityReport,
@@ -89,6 +111,26 @@ impl DockPane {
         Self::Soundscapes,
         Self::Skies,
         Self::Instances,
+        Self::Options,
+        Self::TransformDialog,
+        Self::PasteSpecial,
+        Self::ReplaceTextures,
+        Self::MapInformation,
+        Self::AtlasPreview,
+        Self::Update,
+        Self::About,
+        Self::RunMap,
+        Self::GoToBrush,
+        Self::GoToCoordinates,
+        Self::MakeHollow,
+        Self::Arch,
+        Self::MergeBrushes,
+        Self::MergeVertices,
+        Self::MoveToVisgroup,
+        Self::TieToEntity,
+        Self::CloseUnsaved,
+        Self::QuitUnsaved,
+        Self::Recovery,
     ];
 
     /// The pane's name on its tab and in menus.
@@ -115,29 +157,106 @@ impl DockPane {
             Self::Soundscapes => "Soundscapes",
             Self::Skies => "Skies",
             Self::Instances => "Instances",
+            Self::GoToBrush => "Go to Brush Number",
+            Self::GoToCoordinates => "Go to Coordinates",
+            Self::MapInformation => "Map Information",
+            Self::MergeBrushes => "Merge Brushes",
+            Self::MakeHollow => "Make Hollow",
+            Self::Arch => "Arch Properties",
+            Self::MoveToVisgroup => "Move Selection to VisGroup",
+            Self::AtlasPreview => "Atlas preview",
+            Self::CloseUnsaved => "Unsaved changes on close",
+            Self::Update => "Update Mallet",
+            Self::Recovery => "Restore unsaved maps",
+            Self::QuitUnsaved => "Unsaved changes on exit",
+            Self::PasteSpecial => "Paste Special",
+            Self::TieToEntity => "Tie to Entity",
+            Self::About => "About Mallet",
+            Self::ReplaceTextures => "Replace Textures",
+            Self::RunMap => "Run Map",
+            Self::TransformDialog => "Transform Dialog",
+            Self::MergeVertices => "Merge vertices",
+            Self::Options => "Mallet Options",
             Self::Unknown => "",
         }
     }
 
-    /// Whether the pane is a tool dialog rather than a part of the object panel.
+    /// Whether the pane is a dialog rather than a part of the object panel.
     pub fn is_dialog(self) -> bool {
         Self::DIALOGS.contains(&self)
     }
 
-    /// Whether the pane needs more width than a side dock has, so it docks only along the
-    /// bottom of the window: Compile and the browsers, which lay their contents out in
-    /// columns.
-    pub fn is_wide(self) -> bool {
+    /// Whether the pane is one of the six browsers, whose title says what a pick is for.
+    pub fn is_browser(self) -> bool {
         matches!(
             self,
-            Self::Compile
-                | Self::Textures
-                | Self::Models
-                | Self::Sounds
-                | Self::Soundscapes
-                | Self::Skies
-                | Self::Instances
+            Self::Textures | Self::Models | Self::Sounds | Self::Soundscapes | Self::Skies | Self::Instances
         )
+    }
+
+    /// Whether the pane needs more width than a side dock has, so it docks only along the
+    /// bottom of the window: Compile, Mallet Options and the browsers, which lay their
+    /// contents out in columns.
+    pub fn is_wide(self) -> bool {
+        self.is_browser() || matches!(self, Self::Compile | Self::Options)
+    }
+
+    /// Whether the dialog's window has a cross that closes it, which its tab then has
+    /// too. The others close through their own buttons, or with what they show.
+    pub fn has_cross(self) -> bool {
+        self.is_browser()
+            || matches!(
+                self,
+                Self::Properties
+                    | Self::FaceEdit
+                    | Self::EntityReport
+                    | Self::Problems
+                    | Self::Logic
+                    | Self::Cordons
+                    | Self::EditVisgroups
+                    | Self::Propper
+                    | Self::Compile
+                    | Self::MapInformation
+                    | Self::AtlasPreview
+                    | Self::Update
+                    | Self::PasteSpecial
+                    | Self::About
+                    | Self::ReplaceTextures
+                    | Self::TransformDialog
+                    | Self::Options
+            )
+    }
+
+    /// Whether the dialog is a question that waits for an answer, such as Make Hollow or
+    /// the one about unsaved changes. While one is open it stays in front of its group,
+    /// so it cannot be lost behind another tab.
+    pub fn is_question(self) -> bool {
+        self.is_dialog() && !self.has_cross() && self != Self::Leak
+    }
+
+    /// How much a question presses, which decides the one in front when a group holds
+    /// several open ones: quitting first, then closing a tab, then the maps to restore,
+    /// then the rest. Nothing else presses at all.
+    pub fn urgency(self) -> u8 {
+        match self {
+            Self::QuitUnsaved => 4,
+            Self::CloseUnsaved => 3,
+            Self::Recovery => 2,
+            _ => u8::from(self.is_question()),
+        }
+    }
+
+    /// Whether the dialog's own window opens in the middle of the Mallet window each
+    /// time, as the questions do. It can be dragged from there, which is how it is docked.
+    pub fn opens_centred(self) -> bool {
+        self.is_question() || matches!(self, Self::Update | Self::About)
+    }
+
+    /// The dialogs as the Panels menu lists them, a submenu for each kind: the tool
+    /// dialogs, the ones that inform or take a few settings, and the questions.
+    pub fn dialog_menus() -> [(&'static str, &'static [DockPane]); 3] {
+        const DIALOGS: &[DockPane; 36] = &DockPane::DIALOGS;
+        [("Tool dialogs", &DIALOGS[..16]), ("Other dialogs", &DIALOGS[16..24]), ("Questions", &DIALOGS[24..])]
     }
 
     /// Whether the pane's contents fill whatever room they are given, as a resizable
@@ -148,7 +267,8 @@ impl DockPane {
     }
 
     /// The least width the pane's contents need, in points. A side dock showing the pane
-    /// is at least this wide.
+    /// is at least this wide. The parts of the object panel and the small dialogs have
+    /// none: their rows wrap, and a row that does not is measured when it is cut off.
     pub fn min_width(self) -> f32 {
         match self {
             Self::Logic => 530.0,
@@ -812,6 +932,41 @@ mod tests {
         assert!(fixed.left.is_empty() && fixed.hidden.is_empty());
         layout.reset();
         assert!(layout.bottom.is_empty() && layout.heights.is_empty());
+    }
+
+    #[test]
+    fn every_dialog_docks_and_questions_have_no_cross() {
+        let mut names: Vec<String> = DockPane::DIALOGS
+            .iter()
+            .map(|pane| serde_json::to_string(pane).unwrap())
+            .collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), DockPane::DIALOGS.len(), "every dialog has a name of its own");
+        for pane in DockPane::DIALOGS {
+            assert!(pane.is_dialog() && !pane.label().is_empty());
+            assert_eq!(pane.docks_at(DockSide::Left), !pane.is_wide(), "{}", pane.label());
+            assert!(!(pane.is_question() && pane.has_cross()));
+        }
+        let questions = DockPane::DIALOGS.into_iter().filter(|pane| pane.is_question()).count();
+        assert_eq!(questions, 12);
+        let [(_, tools), (_, others), (_, asked)] = DockPane::dialog_menus();
+        assert_eq!(tools.len() + others.len() + asked.len(), DockPane::DIALOGS.len());
+        assert!(asked.iter().all(|pane| pane.is_question()));
+        assert!(!tools.iter().chain(others).any(|pane| pane.is_question() && *pane != DockPane::Leak));
+        assert!(DockPane::QuitUnsaved.urgency() > DockPane::CloseUnsaved.urgency());
+        assert!(DockPane::Recovery.urgency() > DockPane::MakeHollow.urgency());
+        assert_eq!(DockPane::Options.urgency(), 0);
+        assert!(DockPane::About.opens_centred() && !DockPane::PasteSpecial.opens_centred());
+        assert!(!DockPane::Leak.is_question() && !DockPane::Leak.has_cross());
+        assert!(DockPane::Options.is_wide() && !DockPane::Selection.is_dialog());
+
+        let mut layout = DockLayout::default();
+        assert!(layout.stack(DockPane::MakeHollow, DockSide::Left, None));
+        assert!(layout.stack(DockPane::Options, DockSide::Bottom, None));
+        assert_eq!(layout.place_of(DockPane::TransformDialog), PanePlace::Floating);
+        assert_eq!(layout.place_of(DockPane::Transform), PanePlace::Docked(DockSide::Right));
+        assert_eq!(layout.clone().sanitized(), layout);
     }
 
     #[test]

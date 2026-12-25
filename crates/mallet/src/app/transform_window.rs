@@ -6,6 +6,7 @@ use egui_phosphor::regular as icon;
 use glam::DVec3;
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 use crate::transform::Pivot;
 
@@ -80,13 +81,19 @@ impl MalletApp {
         let mut open = true;
         let mut apply = false;
         let mut close = false;
-        egui::Window::new(format!("{} Transform", icon::ARROWS_OUT_CARDINAL))
-            .id(egui::Id::new("transform_dialog"))
-            .open(&mut open)
-            .resizable(false)
-            .collapsible(false)
-            .default_pos(ctx.screen_rect().center() - egui::vec2(150.0, 120.0))
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::TransformDialog,
+            format!("{} Transform", icon::ARROWS_OUT_CARDINAL),
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("transform_dialog"))
+                    .resizable(false)
+                    .collapsible(false)
+                    .default_pos(ctx.screen_rect().center() - egui::vec2(150.0, 120.0))
+            },
+            |ui| {
                 ui.horizontal(|ui| {
                     for mode in Mode::ALL {
                         if ui.selectable_label(state.mode == mode, mode.label()).clicked() && state.mode != mode {
@@ -141,7 +148,8 @@ impl MalletApp {
                         ui.label(RichText::new("Select something first").color(Color32::GRAY));
                     }
                 });
-            });
+            },
+        );
         if apply && state.values != state.mode.identity() {
             let values = DVec3::from_array(state.values);
             let pivot = match state.around {

@@ -5,6 +5,7 @@ use eframe::egui::{self, RichText};
 use glam::DVec3;
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 
 /// Which of the small dialogs show, and what is typed into them.
@@ -49,15 +50,17 @@ impl MalletApp {
         let Some(text) = &mut self.map_dialogs.brush else { return };
         let mut ok = false;
         let mut cancel = false;
-        let focus = std::mem::take(&mut self.map_dialogs.focus);
-        egui::Window::new("Go to Brush Number")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        let focus = &mut self.map_dialogs.focus;
+        super::dialogs::show(
+            ctx,
+            DockPane::GoToBrush,
+            "Go to Brush Number",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 ui.label("Brush number:");
                 let field = ui.add(egui::TextEdit::singleline(text).desired_width(120.0));
-                if focus {
+                if std::mem::take(focus) {
                     field.request_focus();
                 }
                 let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -66,7 +69,8 @@ impl MalletApp {
                     ok = ui.button("OK").clicked() || entered;
                     cancel = ui.button("Cancel").clicked();
                 });
-            });
+            },
+        );
         if ok {
             let result = text
                 .trim()
@@ -86,17 +90,19 @@ impl MalletApp {
         let Some(point) = &mut self.map_dialogs.point else { return };
         let mut ok = false;
         let mut cancel = false;
-        let focus = std::mem::take(&mut self.map_dialogs.focus);
-        egui::Window::new("Go to Coordinates")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        let focus = &mut self.map_dialogs.focus;
+        super::dialogs::show(
+            ctx,
+            DockPane::GoToCoordinates,
+            "Go to Coordinates",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 ui.horizontal(|ui| {
                     for (index, (label, value)) in ["X", "Y", "Z"].into_iter().zip(point.iter_mut()).enumerate() {
                         ui.label(label);
                         let field = ui.add(egui::DragValue::new(value).speed(8.0));
-                        if focus && index == 0 {
+                        if index == 0 && std::mem::take(focus) {
                             field.request_focus();
                         }
                     }
@@ -106,7 +112,8 @@ impl MalletApp {
                     ok = ui.button("OK").clicked();
                     cancel = ui.button("Cancel").clicked();
                 });
-            });
+            },
+        );
         if ok {
             let [x, y, z] = *point;
             editor.go_to_point(DVec3::new(x, y, z));
@@ -122,12 +129,13 @@ impl MalletApp {
         }
         let info = editor.map_information();
         let mut open = true;
-        egui::Window::new("Map Information")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_width(320.0)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::MapInformation,
+            "Map Information",
+            Some(&mut open),
+            |window| window.collapsible(false).resizable(true).default_width(320.0),
+            |ui| {
                 egui::Grid::new("map_information").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
                     for (label, count) in [
                         ("Solids", info.solids),
@@ -148,7 +156,8 @@ impl MalletApp {
                         ui.label(texture);
                     }
                 });
-            });
+            },
+        );
         self.map_dialogs.information = open;
     }
 }

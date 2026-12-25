@@ -60,6 +60,11 @@ struct Hosts {
     seen: BTreeMap<DockPane, u64>,
     /// How tall the contents of each dialog that takes the room it needs last were.
     natural: BTreeMap<DockPane, f32>,
+    /// How wide the side dock showing each dialog is in this frame.
+    dock_widths: BTreeMap<DockPane, f32>,
+    /// How wide a side dock has to be for each such dialog's contents to fit, learnt when
+    /// they did not.
+    needed: BTreeMap<DockPane, f32>,
     /// Dialogs whose tab's cross was clicked, until they have closed themselves.
     closing: Vec<DockPane>,
     /// Dialogs that opened since the docks last asked.
@@ -80,6 +85,7 @@ pub(super) fn begin(ctx: &egui::Context, grouped: Vec<DockPane>) {
     with_hosts(ctx, |hosts| {
         hosts.grouped = grouped;
         hosts.slots.clear();
+        hosts.dock_widths.clear();
     });
 }
 
@@ -110,6 +116,21 @@ pub(super) fn reserve(ctx: &egui::Context, pane: DockPane, slot: Slot) {
 /// a dock.
 pub(super) fn natural_height(ctx: &egui::Context, pane: DockPane) -> Option<f32> {
     with_hosts(ctx, |hosts| hosts.natural.get(&pane).copied())
+}
+
+/// How wide a side dock has to be for a dialog's contents to fit, or nothing while they
+/// have never been cut off. It is learnt only from contents that reached past their room,
+/// such as a row of fields that does not wrap, so a dock that was made wider can always be
+/// made narrower again.
+pub(super) fn needed_width(ctx: &egui::Context, pane: DockPane) -> f32 {
+    with_hosts(ctx, |hosts| hosts.needed.get(&pane).copied().unwrap_or(0.0))
+}
+
+/// Says how wide the side dock is that shows a dialog in front in this frame.
+pub(super) fn dock_width(ctx: &egui::Context, pane: DockPane, width: f32) {
+    with_hosts(ctx, |hosts| {
+        hosts.dock_widths.insert(pane, width);
+    });
 }
 
 /// Asks a docked dialog to close, as the cross of its own window would.
@@ -150,7 +171,8 @@ pub(super) fn take_news(ctx: &egui::Context) -> (Vec<DockPane>, Option<DraggedWi
 /// Shows a dialog where the dock layout has it.
 ///
 /// In no group, it is `egui::Window::new(title)` as `configure` sets it up, with `open`
-/// as the flag its cross clears, and the result is what `egui::Window::show` gives. In a
+/// as the flag its cross clears, and the result is what `egui::Window::show` gives. A
+/// dialog that opens centred is put in the middle of the Mallet window when it opens. In a
 /// group, the contents are drawn into the room the docks kept and the result's rectangle
 /// is that room; `None` comes back, and the contents are not drawn, while the dialog's
 /// tab is not on show. `open` is also cleared when the cross of the dialog's tab was
@@ -199,6 +221,13 @@ pub(super) fn show<'open, R>(
         Some(open) => window.open(open),
         None => window,
     };
+    let window = if pane.opens_centred() {
+        let middle = ctx.screen_rect().center();
+        let window = window.pivot(egui::Align2::CENTER_CENTER).default_pos(middle);
+        if was_open { window } else { window.current_pos(middle) }
+    } else {
+        window
+    };
     let window = match float_at {
         Some(at) => window.current_pos(at),
         None => window,
@@ -234,7 +263,7 @@ fn show_docked<R>(
     let mut ui = egui::Ui::new(ctx.clone(), Id::new(("docked_dialog", pane)), builder);
     ui.set_clip_rect(slot.rect.intersect(slot.clip));
     let response = ui.interact(slot.rect, ui.id().with("room"), Sense::hover());
-    if pane.is_wide() && pane != DockPane::Compile {
+    if pane.is_browser() {
         ui.label(egui::RichText::new(title.text()).small().weak());
     }
     let inner = if slot.scroll {
@@ -246,9 +275,14 @@ fn show_docked<R>(
         add_contents(&mut ui)
     };
     if !pane.fills() {
+        let lacking = ui.min_rect().width() - room.width();
         let height = ui.min_rect().height() + MARGIN.y * 2.0;
         with_hosts(ctx, |hosts| {
             hosts.natural.insert(pane, height);
+            if let (false, true, Some(dock)) = (slot.scroll, lacking > 0.5, hosts.dock_widths.get(&pane).copied()) {
+                let needed = hosts.needed.entry(pane).or_insert(0.0);
+                *needed = needed.max(dock + lacking);
+            }
         });
     }
     InnerResponse::new(Some(inner), response)

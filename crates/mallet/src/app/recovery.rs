@@ -4,12 +4,13 @@
 
 use std::time::SystemTime;
 
-use eframe::egui::{self, Color32, RichText, Vec2};
+use eframe::egui::{self, Color32, RichText};
 use egui_phosphor::regular as icon;
 
 use super::compile_window::open_folder;
 use super::{count, MalletApp};
 use crate::autosave::{self, LeftMap, Unfinished};
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 
 const MUTED: Color32 = Color32::from_gray(140);
@@ -66,11 +67,13 @@ impl MalletApp {
             return;
         };
         let mut restore = None;
-        egui::Window::new("Restore unsaved maps")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::Recovery,
+            "Restore unsaved maps",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 ui.set_width(WIDTH);
                 ui.label(
                     "Mallet did not shut down correctly the last time it was used. These maps had unsaved \
@@ -118,7 +121,8 @@ impl MalletApp {
                         }
                     }
                 });
-            });
+            },
+        );
         let Some(restore) = restore else {
             return;
         };

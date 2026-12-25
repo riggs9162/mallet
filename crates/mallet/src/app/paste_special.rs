@@ -6,6 +6,7 @@ use egui_phosphor::regular as icon;
 use glam::DVec3;
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, PasteOptions, MAX_COPIES};
 
 /// Three number fields for X, Y and Z on one grid row.
@@ -30,13 +31,19 @@ impl MalletApp {
         let mut open = true;
         let mut paste = false;
         let mut close = false;
-        egui::Window::new(format!("{} Paste Special", icon::CLIPBOARD_TEXT))
-            .id(egui::Id::new("paste_special_dialog"))
-            .open(&mut open)
-            .resizable(false)
-            .collapsible(false)
-            .default_pos(ctx.screen_rect().center() - egui::vec2(170.0, 150.0))
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::PasteSpecial,
+            format!("{} Paste Special", icon::CLIPBOARD_TEXT),
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("paste_special_dialog"))
+                    .resizable(false)
+                    .collapsible(false)
+                    .default_pos(ctx.screen_rect().center() - egui::vec2(170.0, 150.0))
+            },
+            |ui| {
                 let count = editor.clipboard.len();
                 let noun = if count == 1 { "object" } else { "objects" };
                 ui.label(RichText::new(format!("{count} {noun} on the clipboard")).color(Color32::GRAY));
@@ -85,7 +92,8 @@ impl MalletApp {
                         *options = PasteOptions::default();
                     }
                 });
-            });
+            },
+        );
         if paste {
             let options = if editor.clipboard.pivot.is_some() {
                 options.clone()

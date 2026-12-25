@@ -71,6 +71,7 @@ use crate::branding;
 use crate::canvas::{Canvas, PainterCanvas};
 use crate::config::{self, Config};
 use crate::decals::{DecalClick, OverlayClick};
+use crate::dock_layout::DockPane;
 use crate::document::MapFormat;
 use crate::editor::{self, Edge, Editor, LayoutPreset, PasteCursor, SelectMode, SplitAxis, Tool, ViewMode, WindowShot, SLOTS};
 use crate::gizmo::{Change as GizmoChange, Gizmo, GizmoDrag, Part as GizmoPart};
@@ -1199,12 +1200,13 @@ impl MalletApp {
         }
         let logo = self.logo.get_or_insert_with(|| branding::logo_texture(ctx)).id();
         let mut open = true;
-        egui::Window::new("About Mallet")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        dialogs::show(
+            ctx,
+            DockPane::About,
+            "About Mallet",
+            Some(&mut open),
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(8.0);
                     ui.add(egui::Image::new((logo, egui::Vec2::splat(112.0))));
@@ -1246,7 +1248,8 @@ impl MalletApp {
                         ui.end_row();
                     });
                 ui.add_space(6.0);
-            });
+            },
+        );
         if !open {
             editor.about_open = false;
         }

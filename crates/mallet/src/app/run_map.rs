@@ -6,6 +6,7 @@ use eframe::egui::{self, RichText};
 
 use super::{save_as_dialog, MalletApp};
 use crate::compile::{RunBsp, RunPass};
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 
 impl MalletApp {
@@ -36,11 +37,13 @@ impl MalletApp {
         let mut cancel = false;
         let mut expert = false;
         let options = &mut editor.config.compile.run_map;
-        egui::Window::new("Run Map")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::RunMap,
+            "Run Map",
+            None,
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 egui::Grid::new("run_map").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     ui.label("Run BSP:");
                     ui.horizontal(|ui| {
@@ -90,7 +93,8 @@ impl MalletApp {
                         ok = ui.button("OK").clicked();
                     });
                 });
-            });
+            },
+        );
         if expert {
             self.run_map_open = false;
             editor.config.compile.expert = true;

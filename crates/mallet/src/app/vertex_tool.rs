@@ -7,6 +7,7 @@ use glam::{DVec2, DVec3};
 
 use super::{pick, pick_tolerance, snap, MalletApp, PointerState};
 use crate::canvas::Canvas;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, Tool};
 use crate::view2d::View2D;
 use crate::view3d::Camera3D;
@@ -215,12 +216,13 @@ impl MalletApp {
             return;
         }
         let mut answer = None;
-        egui::Window::new("Merge vertices")
-            .id(egui::Id::new("vertex_merge"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::MergeVertices,
+            "Merge vertices",
+            None,
+            |window| window.id(egui::Id::new("vertex_merge")).collapsible(false).resizable(false),
+            |ui| {
                 ui.label("Some vertices were dragged onto other vertices.");
                 ui.label("Merge them into one?");
                 ui.add_space(6.0);
@@ -232,7 +234,8 @@ impl MalletApp {
                         answer = Some(false);
                     }
                 });
-            });
+            },
+        );
         let keys = ctx.input(|input| {
             (
                 input.key_pressed(egui::Key::Enter),

@@ -146,12 +146,13 @@ impl MalletApp {
         let mut open = true;
         let mut browse = None;
         let mut finished = false;
-        egui::Window::new(format!("{} Replace Textures", icon::SWAP))
-            .id(egui::Id::new("replace_textures"))
-            .open(&mut open)
-            .resizable(false)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::ReplaceTextures,
+            format!("{} Replace Textures", icon::SWAP),
+            Some(&mut open),
+            |window| window.id(egui::Id::new("replace_textures")).resizable(false).collapsible(false),
+            |ui| {
                 let state = &mut self.face_edit;
                 ui.horizontal_top(|ui| {
                     for (label, text, preview, pick) in [
@@ -228,7 +229,8 @@ impl MalletApp {
                         finished = true;
                     }
                 });
-            });
+            },
+        );
         if let Some(pick) = browse {
             self.open_texture_browser(editor, pick);
         }
