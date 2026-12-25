@@ -38,8 +38,8 @@ use crate::lighting::{load_texture_lights, TextureLights};
 use crate::model_loading::{self, LoadedModel, ModelCache, ModelLoads};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{
-    decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, FaceHit, ModelWires, Overlay,
-    Owner, Scene, Seen2D, Sight, WireMesh,
+    decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, FaceHit, Landing, ModelWires,
+    Overlay, Owner, Scene, Seen2D, Sight, WireMesh,
 };
 use crate::view2d::{Axis2D, View2D};
 use crate::view3d::Camera3D;
@@ -2198,6 +2198,22 @@ impl Editor {
         Ok(id)
     }
 
+    /// A click along a ray from the 3D view in `slot` with the Entity tool: makes an
+    /// entity of the chosen class where the ray lands, on whole units, on whatever that
+    /// view shows there, as [`Editor::landing_in`] finds it. Zero is added to the point
+    /// so that no coordinate is written as `-0`.
+    pub fn entity_tool_click(&mut self, slot: usize, origin: DVec3, direction: DVec3) {
+        let Some(landing) = self.landing_in(slot, origin, direction, |_| true) else {
+            self.message = "Click on a surface to place the entity".to_owned();
+            return;
+        };
+        let classname = self.entity_class.clone();
+        let keys = self.entity_tool_keys();
+        if let Err(error) = self.create_entity(&classname, landing.point.round() + DVec3::ZERO, &keys) {
+            self.message = error;
+        }
+    }
+
     /// Creates a point entity at `origin` with an id, the class, its FGD defaults (or zero
     /// angles without game data) and any extra keys, and selects it. Undoable. Returns the new entity's id.
     pub fn create_entity(&mut self, classname: &str, origin: DVec3, keys: &[(String, String)]) -> Result<u32, String> {
@@ -3142,6 +3158,21 @@ impl Editor {
         self.with_sight(slot, |sight| self.scene.pick_face_seen(origin, direction, &self.models, sight))
     }
 
+    /// What a ray from the 3D view in `slot` lands on first among what that view draws
+    /// and `wanted` lets count, as [`Scene::landing`] finds it: a brush face, a prop,
+    /// what an instance places or the box of another entity.
+    pub fn landing_in(
+        &self,
+        slot: usize,
+        origin: DVec3,
+        direction: DVec3,
+        wanted: impl Fn(&WireMesh) -> bool,
+    ) -> Option<Landing> {
+        self.with_sight(slot, |sight| {
+            self.scene.landing(origin, direction, &self.models, sight, wanted)
+        })
+    }
+
     /// What the 3D views draw besides the map as the game shows it, from the toolbar's
     /// toggles.
     pub fn view_filter(&self) -> ViewFilter {
@@ -3398,6 +3429,42 @@ mod pick_mode_tests {
         assert_eq!(editor.pick_mode, PickMode::Solids);
         editor.cycle_pick_mode();
         assert_eq!(editor.pick_mode, PickMode::Groups);
+    }
+}
+
+#[cfg(test)]
+mod landing_tests {
+    use super::*;
+
+    fn editor_with_floor() -> Editor {
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor
+            .create_block(DVec3::new(-256.0, -256.0, -16.0), DVec3::new(256.0, 256.0, 0.0))
+            .unwrap();
+        editor
+    }
+
+    #[test]
+    fn the_entity_tool_places_on_the_floor_or_on_an_entity_under_the_click() {
+        let mut editor = editor_with_floor();
+        editor.entity_class = "info_target".to_owned();
+        let placed = |editor: &Editor| -> Vec<DVec3> {
+            let vmf = &editor.document.as_ref().unwrap().vmf;
+            vmf.entities().filter_map(Entity::origin).collect()
+        };
+
+        editor.entity_tool_click(0, DVec3::new(31.6, -0.2, 512.0), DVec3::NEG_Z);
+        assert_eq!(placed(&editor), [DVec3::new(32.0, 0.0, 0.0)]);
+        let vmf = &editor.document.as_ref().unwrap().vmf;
+        assert_eq!(vmf.entities().next().unwrap().get("origin"), Some("32 0 0"));
+
+        editor.entity_tool_click(0, DVec3::new(34.0, 2.0, 512.0), DVec3::NEG_Z);
+        assert_eq!(placed(&editor), [DVec3::new(32.0, 0.0, 0.0), DVec3::new(34.0, 2.0, 8.0)]);
+
+        editor.entity_tool_click(0, DVec3::new(34.0, 2.0, 512.0), DVec3::Z);
+        assert_eq!(placed(&editor).len(), 2);
+        assert_eq!(editor.message, "Click on a surface to place the entity");
     }
 }
 

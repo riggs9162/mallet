@@ -269,18 +269,14 @@ impl Editor {
     }
 
     /// Where the cursor points for a paste: its point in a 2D view, or in a 3D view
-    /// whatever that view shows under it, as [`Scene::landing`] finds it: a brush face, a
-    /// prop, what an instance places or the box of another entity. `behind_selection`
-    /// looks through the selected objects.
-    ///
-    /// [`Scene::landing`]: crate::scene::Scene::landing
+    /// whatever that view shows under it, as [`Editor::landing_in`] finds it: a brush
+    /// face, a prop, what an instance places or the box of another entity.
+    /// `behind_selection` looks through the selected objects.
     fn cursor_paste_point(&self, behind_selection: bool) -> Option<PasteAt> {
         match self.paste_cursor? {
             PasteCursor::View { axis, point } => Some(PasteAt::View { axis, point }),
             PasteCursor::Ray { slot, origin, direction } => {
-                let landing = self.with_sight(slot, |sight| {
-                    self.scene.landing(origin, direction, &self.models, sight, behind_selection)
-                })?;
+                let landing = self.landing_in(slot, origin, direction, |mesh| !(behind_selection && mesh.selected))?;
                 Some(PasteAt::Surface {
                     point: landing.point,
                     normal: resting_normal(&landing),

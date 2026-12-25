@@ -1548,17 +1548,7 @@ impl MalletApp {
                     editor.remember_click(editor::SelectionClick::Ray(slot, origin, direction), hit);
                     pick(editor, hit, pointer.modifiers);
                 }
-                Tool::Entity => match editor.scene.surface_hit(origin, direction) {
-                    Some(point) => {
-                        // Adding zero turns -0 into 0, so the origin is never written as "-0".
-                        let classname = editor.entity_class.clone();
-                        let keys = editor.entity_tool_keys();
-                        if let Err(error) = editor.create_entity(&classname, point.round() + DVec3::ZERO, &keys) {
-                            editor.message = error;
-                        }
-                    }
-                    None => editor.message = "Click on a brush face to place the entity".to_owned(),
-                },
+                Tool::Entity => editor.entity_tool_click(slot, origin, direction),
                 Tool::Texture => {
                     let hit = editor.pick_face_in(slot, origin, direction);
                     editor.texture_click(hit, pointer.modifiers);

@@ -2378,25 +2378,26 @@ impl Scene {
         })
     }
 
-    /// What a ray lands on first of everything that stands in the map and `sight` sees,
-    /// as a click there picks it: a brush face, those instances place included, a prop
-    /// where the ray meets its model's triangles, or the box of any other point entity.
-    /// A prop whose model has not loaded counts by its box. Overlays and decals are seen
-    /// through, pictures and nodes alike, and so is the selection when `skip_selected` is
-    /// set, for objects shown somewhere other than where they are.
+    /// What a ray lands on first of everything that stands in the map, `sight` sees and
+    /// `wanted` lets count, as a click there picks it: a brush face, those instances
+    /// place included, a prop where the ray meets its model's triangles, or the box of
+    /// any other point entity. A prop whose model has not loaded counts by its box.
+    /// Overlays and decals are seen through, pictures and nodes alike. `wanted` leaves
+    /// out what the ray should pass through, such as objects that are being placed and
+    /// are shown somewhere other than where they are.
     pub fn landing(
         &self,
         origin: DVec3,
         direction: DVec3,
         models: &ModelCache,
         sight: &Sight,
-        skip_selected: bool,
+        wanted: impl Fn(&WireMesh) -> bool,
     ) -> Option<Landing> {
         let pictured = self.pictured();
         let (distance, normal, brush) = self
             .meshes
             .iter()
-            .filter(|mesh| !mesh.decal && !(skip_selected && mesh.selected))
+            .filter(|mesh| !mesh.decal && wanted(mesh))
             .filter(|mesh| !mesh.owner.is_some_and(|owner| pictured.contains(&owner)))
             .filter_map(|mesh| landing_on(mesh, origin, direction, models, sight))
             .min_by(|a, b| a.0.total_cmp(&b.0))?;
