@@ -11,7 +11,9 @@
 //! the button still steps the selection to the next object behind it along the same ray
 //! every half second. A drag that starts on an object moves nothing, so a stray press
 //! and drag cannot shove geometry across the map: in a 3D view only the gizmo's handles
-//! move the selection, and the gizmo is hidden until it is switched on. Letting go of a
+//! move the selection, and the gizmo is hidden until it is switched on. The one drag that
+//! does change a brush needs Shift held as it starts, on a face of a brush that was
+//! already selected: it pushes or pulls that face (see `face_push`). Letting go of a
 //! press on an object that was already selected, without moving, selects only that object
 //! when others were selected with it, and otherwise switches a shown gizmo between moving
 //! and scaling. A press on empty space draws a rubber band instead, and letting go selects
@@ -253,7 +255,8 @@ impl MalletApp {
 
     /// Runs the Selection tool's left button in a 3D view for one frame, outside
     /// mouselook and off the gizmo: picking, stepping through stacked objects, dragging
-    /// the rubber band. A drag from an object ends the press and moves nothing.
+    /// the rubber band. A drag from an object ends the press and moves nothing, unless
+    /// Shift was held on a brush that was already selected, which starts a face push.
     pub(super) fn select_3d(
         &mut self,
         slot: usize,
@@ -276,6 +279,7 @@ impl MalletApp {
             .is_some_and(|position| position.distance(press.origin()) > DRAG_THRESHOLD_PIXELS);
         match press {
             Press3D::Object {
+                origin,
                 hits,
                 index,
                 was_selected,
@@ -298,7 +302,12 @@ impl MalletApp {
                     }
                     self.press_3d = None;
                 } else if moved {
+                    let pushes = *was_selected && !*cycled && modifiers.shift && !modifiers.ctrl;
+                    let origin = *origin;
                     self.press_3d = None;
+                    if pushes {
+                        self.begin_face_push(slot, rect, origin, editor);
+                    }
                 } else if hits.len() > 1 && now >= *next_cycle {
                     let previous = hits[*index].0;
                     *index = (*index + 1) % hits.len();

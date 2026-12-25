@@ -54,6 +54,7 @@ mod carve;
 mod clipboard;
 mod cordon;
 mod displacements;
+mod face_push;
 mod groups;
 mod hollow;
 mod layout;
@@ -75,6 +76,7 @@ use self::selection_history::SelectionHistory;
 pub use agent::{AgentView, HistoryMark};
 pub use autosave::{AutosaveState, Rescued};
 pub use brush_entities::DEFAULT_SOLID_ENTITY;
+pub use face_push::{FacePush, PushRefusal};
 pub use displacements::{
     displacement_count, effect_label, AxisChoice, DisplacementMode, DisplacementTool, DEFAULT_ALPHA,
     DEFAULT_DISTANCE, DEFAULT_POWER, DEFAULT_RADIUS, MAX_SMOOTH_PASSES,

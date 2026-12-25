@@ -13,6 +13,7 @@ mod decal_tools;
 mod displacement_tool;
 mod entity_report;
 mod entity_tools;
+mod face_push;
 pub(crate) use compile_window::count;
 mod cordon_window;
 mod leak_panel;
@@ -384,6 +385,10 @@ pub struct MalletApp {
     vertex_drag: Option<vertex_tool::VertexPointer>,
     /// The Block tool's drag in a 3D view in progress, if any.
     block_drag: Option<block_tool::BlockDrag>,
+    /// The Selection tool's push or pull of a brush face in a 3D view in progress, if any.
+    face_push: Option<face_push::PushDrag>,
+    /// The faces a push would move under the mouse, remembered while the mouse stays put.
+    push_hover: Option<face_push::PushHover>,
     /// The overlay corner being dragged with the Overlay tool.
     overlay_drag: Option<decal_tools::CornerPointer>,
     /// The new overlay being dragged to size with the Overlay tool.
@@ -516,6 +521,8 @@ impl MalletApp {
             context_menu: context_menu::ContextMenuState::default(),
             vertex_drag: None,
             block_drag: None,
+            face_push: None,
+            push_hover: None,
             overlay_drag: None,
             overlay_sizing: None,
             picture_shown: false,
@@ -652,11 +659,13 @@ impl MalletApp {
     }
 
     /// Escape: cancels whatever the mouse is in the middle of in the viewports. A live move
-    /// is undone, and presses, rubber bands and previewed transforms are dropped.
+    /// or a face push is undone, and presses, rubber bands and previewed transforms are
+    /// dropped.
     fn cancel_drags(&mut self, editor: &mut Editor) {
         if let Some(live) = self.live_move.take() {
             live.cancel(editor);
         }
+        self.cancel_face_push(editor);
         self.press_3d = None;
         self.press_2d = None;
         self.gizmo_press = None;
@@ -1485,9 +1494,11 @@ impl MalletApp {
         let busy = picking || positioning || originating || placing;
         let painting = !busy && self.paint_displacements_3d(slot, rect, response, editor, pointer);
         let live = self.live_move_3d(slot, rect, editor, pointer);
+        let pushing = self.face_push_3d(slot, rect, response, editor, pointer);
         let gizmo_hot = !busy
             && !self.paint_selecting(slot)
             && (live
+                || pushing
                 || self.use_gizmo(slot, rect, response, editor, pointer)
                 || self.vertex_tool_3d(slot, rect, response, editor, pointer)
                 || self.block_tool_3d(slot, rect, response, editor, pointer)
@@ -1649,6 +1660,7 @@ impl MalletApp {
                     self.draw_gizmo(&painter, slot, rect, response, editor);
                     self.draw_select_3d(&painter, slot, rect, editor, pointer);
                     self.draw_block_3d(&painter, slot, rect, response, editor);
+                    self.draw_face_push_3d(&painter, slot, rect, response, editor, pointer);
                 }
                 vertex_tool::draw_vertex_3d(&painter, &editor.camera, rect, editor);
                 displacement_tool::draw_brush(
