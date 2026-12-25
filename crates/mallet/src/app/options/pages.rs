@@ -1147,7 +1147,7 @@ pub(super) fn colors(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
         form.toggle(
             ui,
             "A colour for each kind",
-            "Off, everything selected glows in the colour of Selection in the 3D view, as in Hammer++.",
+            "Off, everything selected glows in the colour of Selection in the 3D view, as in Hammer++. On, each kind glows in its colour below.",
             &mut colors.glow_by_kind,
         );
         let by_kind = colors.glow_by_kind;
