@@ -9,6 +9,8 @@ use glam::{DVec3, Vec3};
 use mallet_content::{MaterialLoader, Texture};
 use mallet_vmf::light::SkyPaint;
 
+use crate::srgb;
+
 /// The suffixes of a skybox's six images, in the order [`SkyImages::faces`] keeps them.
 pub const SUFFIXES: [&str; 6] = ["rt", "lf", "bk", "ft", "up", "dn"];
 /// The sky name that shows Garry's Mod's painted sky rather than skybox images.
@@ -245,28 +247,13 @@ fn bilinear(image: &Texture, u: f32, v: f32) -> Vec3 {
     let texel = |x: u32, y: u32| {
         let at = ((y * width + x) * 4) as usize;
         match image.rgba.get(at..at + 3) {
-            Some(&[r, g, b]) => Vec3::new(decode(r), decode(g), decode(b)),
+            Some(&[r, g, b]) => Vec3::new(srgb::to_linear(r), srgb::to_linear(g), srgb::to_linear(b)),
             _ => Vec3::ONE,
         }
     };
     let top = texel(x0, y0).lerp(texel(x1, y0), fx);
     let bottom = texel(x0, y1).lerp(texel(x1, y1), fx);
     top.lerp(bottom, fy)
-}
-
-/// An sRGB channel in linear light.
-fn decode(channel: u8) -> f32 {
-    static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        std::array::from_fn(|index| {
-            let value = index as f32 / 255.0;
-            if value <= 0.04045 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        })
-    })[usize::from(channel)]
 }
 
 /// A linear channel as sRGB, clamped to what a pixel holds.
@@ -276,12 +263,7 @@ fn encode(linear: f32) -> u8 {
     let table = TABLE.get_or_init(|| {
         (0..=STEPS)
             .map(|index| {
-                let value = index as f32 / STEPS as f32;
-                let encoded = if value <= 0.003_130_8 {
-                    value * 12.92
-                } else {
-                    1.055 * value.powf(1.0 / 2.4) - 0.055
-                };
+                let encoded = srgb::from_linear(index as f32 / STEPS as f32);
                 (encoded * 255.0).round().clamp(0.0, 255.0) as u8
             })
             .collect()

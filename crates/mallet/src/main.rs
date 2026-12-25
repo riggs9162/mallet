@@ -58,6 +58,7 @@ mod sheet;
 mod shell;
 mod sky_render;
 mod sound;
+mod srgb;
 mod style;
 mod tools;
 mod transform;
