@@ -367,7 +367,7 @@ fn editor_definitions() -> Value {
                 "bake_decals": { "type": "boolean", "description": "Bake the overlays and decals lying on the model's brushes into it, selected or not: painted into the atlas, or drawn just above the faces without one. Default true." },
                 "subdivide": { "type": "boolean", "description": "Split triangles until no edge is longer than subdivide_size, so large faces get vertices for per-vertex lighting and small ones stay as they are." },
                 "subdivide_size": { "type": "number", "description": "The longest edge kept, in units; default 64." },
-                "atlas": { "type": "boolean", "description": "Bake every material of the model into one texture with texture coordinates of its own, so it takes one draw call and VRAD can light it with a lightmap. Leaves out levels of detail and skins." },
+                "atlas": { "type": "boolean", "description": "Bake every material of the model into one texture with texture coordinates of its own, so it takes one draw call and VRAD can light it with a lightmap. Displacements that blend two or four textures are baked in mixed; without an atlas they show their first texture alone. Leaves out levels of detail and skins." },
                 "atlas_width": { "type": "integer", "description": "A power of two; default 1024." },
                 "atlas_height": { "type": "integer", "description": "A power of two; default 1024." },
                 "atlas_format": { "type": "string", "enum": ["dxt1", "dxt5", "rgb888", "rgba8888"], "description": "dxt5 and rgba8888 keep alpha. Default dxt1." },
@@ -392,7 +392,8 @@ fn editor_definitions() -> Value {
             "export_selection",
             "Export Selection: write the selected brushes, displacements and prop models as a glTF 2.0 file for \
              a modelling program or another engine, as one mesh with a primitive per material, textured as the \
-             3D view shows it. A path ending .glb gives one binary file; .gltf gives text with a .bin and a \
+             3D view shows it, except that displacements that blend textures come with their first one \
+             alone. A path ending .glb gives one binary file; .gltf gives text with a .bin and a \
              folder of PNG textures beside it. Y is up in the file. Textures are written unless textures is \
              false, units are scaled to metres (0.01905 a unit) unless metres is false, and origin says where \
              the model's origin is: \"center\", the middle of the geometry's box (the default), \"base\", the \

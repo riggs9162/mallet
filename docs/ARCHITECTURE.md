@@ -1237,6 +1237,18 @@ changes, never for selection changes or camera moves:
   weight reaches. The first texture is always `$basetexture`, even with a `%tooltexture`, as
   the mix reads its brightness. In the lighting preview `lightmap_tilt` turns the mixed
   normal into the one whose plain light equals the engine's mix of three bumped lightmaps.
+  `FourWayMix::mixed` is the same formula on the processor, for Propper's atlas; a change to
+  one belongs in the other.
+- Propper's atlas (`editor/propper/atlas.rs`) paints displacements from the textures
+  themselves. Two-texture blends fade by the vertex alpha between the colours as they are
+  stored. A material with a `FourWayMix` is mixed by `Surface::weights` instead, in linear
+  light with the exact sRGB curve (`srgb.rs`), as graphics cards read it. Each of its textures
+  is read at the coordinates its `$textureN_uvscale` gives and from a mip level picked for its
+  own size and scale. Those levels come from the texture's file and are not made from the
+  largest one, as averaging stored colours darkens them, and the mix goes by brightness.
+  Without an atlas a model gets the material with its shader renamed, and
+  `convert_material` drops the keys of the other textures, which a model's shader does not
+  read. `gltf_export.rs` writes the first texture alone for every blend.
 - `Refract` materials without a base texture are given a flat picture of their
   `$refracttint` and blended faintly, and are no longer taken for water. `Modulate`
   materials become alpha blends as `DecalModulate` ones do, with white as the clear colour
@@ -1845,8 +1857,8 @@ Tools:
 | `get_selection`, `select`, `clear_selection` | Read or change the selection: by ids, by class, material and box, the user's selection in the window (`user_selection`), or everything at once; a large selection comes back as ranges of ids |
 | `trace_line` | The first brush face each of some lines meets, passing through tool brushes: for finding floors and walls and checking lines of sight |
 | `move_selection`, `clone_selection`, `delete_selection` | Undoable selection edits; moves keep textures locked |
-| `propper` | Turn the selection into compiled models as Hammer++'s Propper++ does: one per group or brush entity, with a QC, reference and collision SMDs and model versions of brush materials, compiled by StudioMDL and put in the map in place of the geometry, which goes to the hidden Propper VisGroup; `compile` false only writes the files, `skins` adds skins, `keep_lods` keeps the props' levels of detail `atlas` bakes the materials into one texture with its own texture coordinates `ao` bakes ambient occlusion onto it, `bake_decals` takes along the overlays and decals on the brushes `subdivide` splits edges longer than `subdivide_size` and `origin_point` puts the model's origin at a point of the map |
-| `export_selection` | Write the selected brushes, displacements and prop models, with the overlays and decals on those brushes unless `decals` is false, as glTF (`.glb`, or `.gltf` with a `.bin` and PNG textures), one primitive per material, Y up, in metres unless `metres` is false, with `origin` at the geometry's `center` (the default), its `base` or the `map` origin |
+| `propper` | Turn the selection into compiled models as Hammer++'s Propper++ does: one per group or brush entity, with a QC, reference and collision SMDs and model versions of brush materials, compiled by StudioMDL and put in the map in place of the geometry, which goes to the hidden Propper VisGroup; `compile` false only writes the files, `skins` adds skins, `keep_lods` keeps the props' levels of detail `atlas` bakes the materials, displacement blends of two and four textures included, into one texture with its own texture coordinates `ao` bakes ambient occlusion onto it, `bake_decals` takes along the overlays and decals on the brushes `subdivide` splits edges longer than `subdivide_size` and `origin_point` puts the model's origin at a point of the map |
+| `export_selection` | Write the selected brushes, displacements and prop models, with the overlays and decals on those brushes unless `decals` is false, as glTF (`.glb`, or `.gltf` with a `.bin` and PNG textures), one primitive per material, displacement blends with their first texture alone, Y up, in metres unless `metres` is false, with `origin` at the geometry's `center` (the default), its `base` or the `map` origin |
 | `copy_selection`, `cut_selection`, `paste` | Hammer's clipboard, shared by every tab; `paste` takes Paste Special's copies, offset, rotation, naming and grouping options |
 | `resize_selection` | Stretch the selection to a new bounding box, like dragging its handles |
 | `transform_selection` | Scale, rotate and move the selection in one step around its centre, the pivot, the origin or a point |

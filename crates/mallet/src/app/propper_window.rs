@@ -509,7 +509,7 @@ fn atlas(ui: &mut egui::Ui, options: &mut PropperOptions, ready: bool) -> bool {
     let title = if options.atlas { "Lightmap Atlas (on)" } else { "Lightmap Atlas" };
     egui::CollapsingHeader::new(title).id_salt("propper atlas").show(ui, |ui| {
         ui.checkbox(&mut options.atlas, "Generate atlas").on_hover_text(
-            "Bakes every material of the model into one texture with texture coordinates of its own, so the model              takes one draw call and can be lit with a lightmap. Displacement blends and tints are baked in; bump              maps and Phong are left out.",
+            "Bakes every material of the model into one texture with texture coordinates of its own, so the model              takes one draw call and can be lit with a lightmap. Displacement blends and tints are baked in; bump              maps, Phong and detail patterns are left out.",
         );
         ui.add_enabled_ui(options.atlas, |ui| {
             let side = |ui: &mut egui::Ui, label: &str, value: &mut u32| {
