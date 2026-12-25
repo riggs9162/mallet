@@ -128,6 +128,77 @@ impl BoxHandle {
         }
         resized
     }
+
+    /// The handles of a box with where they are on screen, leaving out those behind the
+    /// camera.
+    fn on_screen(bounds: &Bounds, camera: &Camera3D, rect: Rect) -> Vec<(BoxHandle, Pos2)> {
+        BoxHandle::all()
+            .filter_map(|handle| Some((handle, camera.project(rect, handle.position(bounds))?)))
+            .collect()
+    }
+
+    /// The handle of a box nearest a screen point, within reach of it.
+    pub fn at(bounds: &Bounds, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<BoxHandle> {
+        let reach = HANDLE_HALF_SIZE + HANDLE_GRAB_PIXELS;
+        Self::on_screen(bounds, camera, rect)
+            .into_iter()
+            .map(|(handle, at)| (handle, (at - pointer).abs().max_elem()))
+            .filter(|(_, distance)| *distance <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(handle, _)| handle)
+    }
+
+    /// Draws the handles of a box over a 3D view, with the hovered or dragged one
+    /// highlighted.
+    pub fn draw_all(painter: &egui::Painter, camera: &Camera3D, rect: Rect, bounds: &Bounds, hot: Option<BoxHandle>) {
+        for (handle, at) in Self::on_screen(bounds, camera, rect) {
+            let fill = if hot == Some(handle) {
+                HOT_COLOR
+            } else {
+                crate::style::current().handles
+            };
+            painter.rect(
+                Rect::from_center_size(at, egui::Vec2::splat(HANDLE_HALF_SIZE * 2.0)),
+                0.0,
+                fill,
+                Stroke::new(1.0_f32, Color32::from_black_alpha(160)),
+                egui::StrokeKind::Outside,
+            );
+        }
+    }
+}
+
+/// A drag of one resize handle of a box in a 3D view.
+#[derive(Clone, Copy, Debug)]
+pub struct BoxDrag {
+    pub handle: BoxHandle,
+    /// The box when the drag started.
+    bounds: Bounds,
+    /// Where the press carried the handle to, which later positions are measured from.
+    start_point: DVec3,
+}
+
+impl BoxDrag {
+    /// Starts dragging a handle of `bounds` from a press at `pointer`. `None` when the
+    /// handle cannot be dragged from this angle.
+    pub fn begin(handle: BoxHandle, bounds: Bounds, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<Self> {
+        let (origin, direction) = camera.build_ray(rect, pointer);
+        let start_point = handle.follow(handle.position(&bounds), camera.forward(), origin, direction)?;
+        Some(Self {
+            handle,
+            bounds,
+            start_point,
+        })
+    }
+
+    /// The box with the mouse at `pointer`, its moved faces snapped to the grid. `None`
+    /// when the mouse ray cannot be followed from this angle.
+    pub fn resized(&self, camera: &Camera3D, rect: Rect, pointer: Pos2, grid: f64) -> Option<Bounds> {
+        let (origin, direction) = camera.build_ray(rect, pointer);
+        let position = self.handle.position(&self.bounds);
+        let point = self.handle.follow(position, camera.forward(), origin, direction)?;
+        Some(self.handle.resize(&self.bounds, point - self.start_point, grid))
+    }
 }
 
 /// The gizmo as placed for one frame of one 3D view.
@@ -192,26 +263,9 @@ impl Gizmo {
         self
     }
 
-    /// The resize handles with where they are on screen, leaving out those behind the
-    /// camera.
-    fn box_handles(&self, camera: &Camera3D, rect: Rect) -> Vec<(BoxHandle, Pos2)> {
-        let Some(bounds) = self.bounds else {
-            return Vec::new();
-        };
-        BoxHandle::all()
-            .filter_map(|handle| Some((handle, camera.project(rect, handle.position(&bounds))?)))
-            .collect()
-    }
-
     /// The resize handle nearest a screen point, within reach of it.
     fn box_hit(&self, camera: &Camera3D, rect: Rect, pointer: Pos2) -> Option<Part> {
-        let reach = HANDLE_HALF_SIZE + HANDLE_GRAB_PIXELS;
-        self.box_handles(camera, rect)
-            .into_iter()
-            .map(|(handle, at)| (handle, (at - pointer).abs().max_elem()))
-            .filter(|(_, distance)| *distance <= reach)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(handle, _)| Part::Box(handle))
+        BoxHandle::at(&self.bounds?, camera, rect, pointer).map(Part::Box)
     }
 
     fn tip(&self, axis: usize) -> DVec3 {
@@ -315,19 +369,12 @@ impl Gizmo {
 
     /// Draws the gizmo, with the hovered or dragged part highlighted.
     pub fn draw(&self, painter: &egui::Painter, camera: &Camera3D, rect: Rect, hot: Option<Part>) {
-        for (handle, at) in self.box_handles(camera, rect) {
-            let fill = if hot == Some(Part::Box(handle)) {
-                HOT_COLOR
-            } else {
-                crate::style::current().handles
+        if let Some(bounds) = &self.bounds {
+            let hot_handle = match hot {
+                Some(Part::Box(handle)) => Some(handle),
+                _ => None,
             };
-            painter.rect(
-                Rect::from_center_size(at, egui::Vec2::splat(HANDLE_HALF_SIZE * 2.0)),
-                0.0,
-                fill,
-                Stroke::new(1.0_f32, Color32::from_black_alpha(160)),
-                egui::StrokeKind::Outside,
-            );
+            BoxHandle::draw_all(painter, camera, rect, bounds, hot_handle);
         }
         let Some(center) = camera.project(rect, self.center) else {
             return;
@@ -499,10 +546,7 @@ impl GizmoDrag {
     ) -> Option<Self> {
         let (origin, direction) = camera.build_ray(rect, pointer);
         let (start_along, start_point) = match (gizmo.mode, part) {
-            (_, Part::Box(handle)) => {
-                let position = handle.position(&bounds);
-                (0.0, handle.follow(position, camera.forward(), origin, direction)?)
-            }
+            (_, Part::Box(handle)) => (0.0, BoxDrag::begin(handle, bounds, camera, rect, pointer)?.start_point),
             (GizmoMode::Move, _) | (GizmoMode::Rotate, Part::Center) => return None,
             (_, Part::Axis(axis)) => (along_axis(gizmo.center, AXES[axis], origin, direction)?, DVec3::ZERO),
             _ => (0.0, DVec3::ZERO),
@@ -543,9 +587,12 @@ impl GizmoDrag {
         let center = self.gizmo.center;
         match (self.gizmo.mode, self.part) {
             (_, Part::Box(handle)) => {
-                let position = handle.position(&self.bounds);
-                let point = handle.follow(position, camera.forward(), origin, direction)?;
-                Some(Change::Resize(handle.resize(&self.bounds, point - self.start_point, grid)))
+                let drag = BoxDrag {
+                    handle,
+                    bounds: self.bounds,
+                    start_point: self.start_point,
+                };
+                drag.resized(camera, rect, pointer, grid).map(Change::Resize)
             }
             (GizmoMode::Rotate, Part::Ring(axis)) => {
                 let middle = camera.project(rect, center)?;
