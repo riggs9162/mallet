@@ -185,6 +185,9 @@ fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
 @group(1) @binding(6) var glow_mask_texture: texture_2d<f32>;
 @group(2) @binding(0) var<uniform> frame: Frame;
 @group(2) @binding(1) var<storage, read> lights: array<Light>;
+// The light grid's cells. x: where the cell's lights start in `indices`; y: how many
+// there are, and above the low 16 bits how many of them, the first ones, are not baked
+// into luxels.
 @group(2) @binding(2) var<storage, read> cells: array<vec2<u32>>;
 @group(2) @binding(3) var<storage, read> indices: array<u32>;
 @group(2) @binding(4) var<storage, read> shadow_matrices: array<mat4x4<f32>>;
@@ -235,7 +238,8 @@ struct ModelIn {
 };
 
 struct LitOut {
-    @builtin(position) clip: vec4<f32>,
+    // Worked out the same way by the depth pre-pass, to the last bit.
+    @invariant @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) tint: vec4<f32>,
     @location(2) highlight: f32,
@@ -290,6 +294,34 @@ fn vs_lit_model(input: ModelIn) -> LitOut {
     out.face = NO_FACE;
     out.weights = vec4<f32>(0.0);
     return out;
+}
+
+// The camera's depth pre-pass: where an opaque face or prop is, worked out exactly as
+// the lit pass works it out, so that pass shades only the nearest surface of each pixel.
+@vertex
+fn vs_depth_face(@location(0) position: vec3<f32>) -> @invariant @builtin(position) vec4<f32> {
+    return view.view_proj * vec4<f32>(position, 1.0);
+}
+
+struct DepthModelIn {
+    @location(0) position: vec3<f32>,
+    @location(3) column0: vec4<f32>,
+    @location(4) column1: vec4<f32>,
+    @location(5) column2: vec4<f32>,
+    @location(6) column3: vec4<f32>,
+};
+
+@vertex
+fn vs_depth_model(input: DepthModelIn) -> @invariant @builtin(position) vec4<f32> {
+    let model = mat4x4<f32>(input.column0, input.column1, input.column2, input.column3);
+    let world = model * vec4<f32>(input.position, 1.0);
+    return view.view_proj * world;
+}
+
+// The pre-pass writes depth alone.
+@fragment
+fn fs_depth() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
 }
 
 fn falloff(light: Light, distance: f32) -> f32 {
@@ -605,13 +637,10 @@ fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool, g
         }
         total = add_light(total, shine_all(light, world, normal, model, gloss));
     }
-    let range = cells[cell_index(world)];
-    for (var index = 0u; index < range.y; index = index + 1u) {
-        let light = lights[indices[range.x + index]];
-        if (lightmapped && light.routing.z > 0.5) {
-            continue;
-        }
-        total = add_light(total, shine_all(light, world, normal, model, gloss));
+    let cell = cells[cell_index(world)];
+    let count = select(cell.y & 0xffffu, cell.y >> 16u, lightmapped);
+    for (var index = 0u; index < count; index = index + 1u) {
+        total = add_light(total, shine_all(lights[indices[cell.x + index]], world, normal, model, gloss));
     }
     return total;
 }

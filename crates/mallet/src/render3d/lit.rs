@@ -254,12 +254,20 @@ struct PreviewLight {
     key: u64,
 }
 
+/// Where a cell's count of lights keeps how many of them are not baked into luxels,
+/// above the count of all its lights. A cell lists at most 256 lights.
+const CELL_LIVE_SHIFT: u32 = 16;
+
 /// Lights sorted into world-space cells, each listing the lights that reach it.
 #[derive(Default)]
 struct Grid {
     origin: Vec3,
     cell: f32,
     size: [u32; 3],
+    /// For each cell, where its lights start in `indices` and how many there are; the
+    /// lights that are not baked into luxels come first, and their number is in the
+    /// count from [`CELL_LIVE_SHIFT`] up, so a face that shows its luxels adds up only
+    /// those.
     cells: Vec<[u32; 2]>,
     indices: Vec<u32>,
     busiest: usize,
@@ -1170,6 +1178,10 @@ pub(super) struct LitState {
     translucent: FacePipelines,
     model: wgpu::RenderPipeline,
     translucent_model: wgpu::RenderPipeline,
+    /// Draw opaque faces and props into the camera's depth buffer alone, ahead of the
+    /// lit pass.
+    depth_face: wgpu::RenderPipeline,
+    depth_model: wgpu::RenderPipeline,
     /// Draw shadow casters into full shadow maps, and into the small ones of the atlas.
     layer_casters: CasterPipelines,
     tile_casters: CasterPipelines,
@@ -1201,8 +1213,10 @@ pub(super) struct LitState {
     cookie_names: Vec<String>,
     cookie_loading: Loading<Vec<String>>,
     group: Option<wgpu::BindGroup>,
-    /// What the gathered lights were made from, and what the light grid was sorted from;
-    /// a dragged light changes the first but not the second, as it lights everywhere.
+    /// What the gathered lights were made from, and the lights the grid was sorted from:
+    /// where they are, how bright, how far they reach and which are baked. An edit that
+    /// leaves the lights alone changes the first but not the second, and so does a
+    /// dragged light, which lights everywhere.
     lights_key: Option<u64>,
     grid_key: Option<u64>,
     prepared: Vec<PreviewLight>,
@@ -1601,11 +1615,31 @@ impl LitState {
             ..Default::default()
         });
         Self {
-            face: faces(Depth::Test),
+            face: faces(Depth::Overdraw),
             overdraw: faces(Depth::Overdraw),
             translucent: faces(Depth::Translucent),
-            model: models(Depth::Test),
+            model: models(Depth::Overdraw),
             translucent_model: models(Depth::Translucent),
+            depth_face: pipeline(
+                device,
+                &solid_layout,
+                &shader,
+                ("vs_depth_face", "fs_depth"),
+                &face_buffers,
+                wgpu::PrimitiveTopology::TriangleList,
+                Depth::Mask,
+                true,
+            ),
+            depth_model: pipeline(
+                device,
+                &solid_layout,
+                &shader,
+                ("vs_depth_model", "fs_depth"),
+                &model_buffers,
+                wgpu::PrimitiveTopology::TriangleList,
+                Depth::Mask,
+                false,
+            ),
             layer_casters: casters(SHADOW_FORMAT),
             tile_casters: casters(ATLAS_FORMAT),
             sky_cut,
@@ -2023,7 +2057,7 @@ impl LitState {
         }
         let moving = moving_entities(scene, overlay);
         let seconds = self.started.elapsed().as_secs_f64();
-        let grid_key = signature(|hasher| {
+        let gather_key = signature(|hasher| {
             (scene.geometry_generation, surface_key).hash(hasher);
             let mut moving: Vec<u32> = moving.iter().copied().collect();
             moving.sort_unstable();
@@ -2041,7 +2075,7 @@ impl LitState {
                 .hash(hasher);
         });
         let lights_key = signature(|hasher| {
-            grid_key.hash(hasher);
+            gather_key.hash(hasher);
             format!("{:?}", overlay.transform).hash(hasher);
         });
         if self.lights_key != Some(lights_key) {
@@ -2049,6 +2083,17 @@ impl LitState {
             self.everywhere = self.prepared.iter().take_while(|light| light.everywhere).count();
             self.lights_key = Some(lights_key);
         }
+        let grid_key = signature(|hasher| {
+            for light in &self.prepared[self.everywhere..] {
+                (light.key, bakes(light, options)).hash(hasher);
+                light.color.to_array().map(f64::to_bits).hash(hasher);
+                format!("{:?}", light.light.falloff).hash(hasher);
+            }
+            for corner in [scene.bounds.min, scene.bounds.max] {
+                corner.to_array().map(f64::to_bits).hash(hasher);
+            }
+            (self.everywhere, options.light_cutoff().to_bits(), options.lights_per_spot()).hash(hasher);
+        });
         if self.grid_key != Some(grid_key) {
             self.grid = build_grid(
                 &scene.bounds,
@@ -2056,6 +2101,7 @@ impl LitState {
                 self.everywhere,
                 options.light_cutoff(),
                 options.lights_per_spot(),
+                &|light| bakes(light, options),
             );
             let mut replaced = self.cells.write(device, queue, bytemuck::cast_slice(&self.grid.cells));
             replaced |= self
@@ -2716,13 +2762,7 @@ impl LitState {
         self.prepared
             .iter()
             .enumerate()
-            .filter(|(_, light)| {
-                let source = &light.light;
-                !light.everywhere
-                    && source.kind != LightKind::Projected
-                    && source.receivers != Receivers::Models
-                    && !(options.animate && source.pattern.is_some())
-            })
+            .filter(|(_, light)| bakes(light, options))
             .map(|(index, _)| index)
             .collect()
     }
@@ -3161,26 +3201,56 @@ impl LitState {
             return;
         };
         pass.set_bind_group(2, group, &[]);
+        let mut chunks = Vec::new();
         if let Some(faces) = &renderer.faces {
-            let mut set = None;
             stats.chunks = faces.opaque.chunks.len();
             for (mesh, skipped) in renderer.opaque_faces() {
-                for chunk in mesh.chunks.iter().filter(|chunk| {
-                    skipped.is_none_or(|cells| !cells.contains(&chunk.cell))
-                        && box_visible(planes, chunk.min, chunk.max)
-                        && !occluded.contains(&chunk.cell)
-                }) {
-                    pass.set_vertex_buffer(0, mesh.buffer_of(chunk).slice(..));
-                    stats.chunks_drawn += 1;
-                    stats.triangles_drawn += chunk.triangles;
-                    for (key, range) in &chunk.batches {
-                        if hidden(key) {
-                            continue;
-                        }
-                        self.face.set_for(pass, renderer.texture_for(key), &mut set);
-                        pass.draw(range.clone(), 0..1);
-                    }
+                chunks.extend(
+                    mesh.chunks
+                        .iter()
+                        .filter(|chunk| {
+                            skipped.is_none_or(|cells| !cells.contains(&chunk.cell))
+                                && box_visible(planes, chunk.min, chunk.max)
+                                && !occluded.contains(&chunk.cell)
+                        })
+                        .map(|chunk| (mesh, chunk)),
+                );
+            }
+        }
+        let solid = |key: &str| !hidden(key) && fills_depth(renderer.texture_for(key).alpha);
+        pass.set_pipeline(&self.depth_face);
+        for (mesh, chunk) in &chunks {
+            pass.set_vertex_buffer(0, mesh.buffer_of(chunk).slice(..));
+            for range in joined(chunk.batches.iter().filter(|(key, _)| solid(key)).map(|(_, range)| range)) {
+                pass.draw(range, 0..1);
+            }
+        }
+        if let Some((buffer, ranges)) = instances {
+            pass.set_pipeline(&self.depth_model);
+            pass.set_vertex_buffer(1, buffer.slice(..));
+            for (key, instance_range) in ranges {
+                let Some(Some(model)) = renderer.gpu_models.get(key) else {
+                    continue;
+                };
+                pass.set_vertex_buffer(0, model.vertices.slice(..));
+                pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let meshes = model.meshes.iter().filter(|(material, _)| solid(material));
+                for range in joined(meshes.map(|(_, range)| range)) {
+                    pass.draw_indexed(range, 0, instance_range.clone());
                 }
+            }
+        }
+        let mut set = None;
+        for (mesh, chunk) in &chunks {
+            pass.set_vertex_buffer(0, mesh.buffer_of(chunk).slice(..));
+            stats.chunks_drawn += 1;
+            stats.triangles_drawn += chunk.triangles;
+            for (key, range) in &chunk.batches {
+                if hidden(key) {
+                    continue;
+                }
+                self.face.set_for(pass, renderer.texture_for(key), &mut set);
+                pass.draw(range.clone(), 0..1);
             }
         }
         if let Some((buffer, ranges)) = instances {
@@ -3939,7 +4009,15 @@ fn patch_points(points: &[DVec3], normal: DVec3) -> Vec<DVec3> {
 
 /// Sorts the lights from `first` on into world cells: a cell lists every light that
 /// reaches its nearest corner brighter than `threshold`, the brightest `cap` of them.
-fn build_grid(bounds: &Bounds, lights: &[PreviewLight], first: usize, threshold: f64, cap: usize) -> Grid {
+/// The lights that `baked` says are baked into luxels come last in each list.
+fn build_grid(
+    bounds: &Bounds,
+    lights: &[PreviewLight],
+    first: usize,
+    threshold: f64,
+    cap: usize,
+    baked: &dyn Fn(&PreviewLight) -> bool,
+) -> Grid {
     let (low, high) = if bounds.is_empty() {
         (DVec3::splat(-64.0), DVec3::splat(64.0))
     } else {
@@ -3989,7 +4067,11 @@ fn build_grid(bounds: &Bounds, lights: &[PreviewLight], first: usize, threshold:
             list.truncate(cap);
         }
         grid.busiest = grid.busiest.max(list.len());
-        grid.cells.push([grid.indices.len() as u32, list.len() as u32]);
+        let is_baked = |(_, index): &(f32, u32)| baked(&lights[*index as usize]);
+        list.sort_by_key(is_baked);
+        let live = list.iter().take_while(|entry| !is_baked(entry)).count();
+        grid.cells
+            .push([grid.indices.len() as u32, list.len() as u32 | (live as u32) << CELL_LIVE_SHIFT]);
         grid.indices.extend(list.into_iter().map(|(_, index)| index));
     }
     grid
@@ -4294,6 +4376,40 @@ fn draw_casters(
 /// Whether a texture's faces block light: all but sky, tool and translucent ones.
 fn blocks(texture: &GpuTexture) -> bool {
     !matches!(texture.surface, Surface::Sky | Surface::Tool) && !texture.alpha.see_through()
+}
+
+/// Whether a light's share of a face's light is baked into the face's luxels: every light
+/// but those every pixel adds up, projected textures, lights for models alone and, while
+/// appearances play, the lights that have one.
+fn bakes(light: &PreviewLight, options: &LightingOptions) -> bool {
+    let source = &light.light;
+    !light.everywhere
+        && source.kind != LightKind::Projected
+        && source.receivers != Receivers::Models
+        && !(options.animate && source.pattern.is_some())
+}
+
+/// Whether every pixel of a face with this alpha mode hides what is behind it, so the
+/// depth pre-pass can draw it without looking at its texture: not a face that is
+/// see-through or has pixels cut out.
+fn fills_depth(alpha: AlphaMode) -> bool {
+    match alpha {
+        AlphaMode::Opaque => true,
+        AlphaMode::Test(reference) => reference <= 0.0,
+        AlphaMode::Blend(_) | AlphaMode::Add { .. } => false,
+    }
+}
+
+/// Ranges that follow each other without a gap, joined into one, so they take one draw.
+fn joined<'a>(ranges: impl Iterator<Item = &'a Range<u32>>) -> Vec<Range<u32>> {
+    let mut joined: Vec<Range<u32>> = Vec::new();
+    for range in ranges {
+        match joined.last_mut() {
+            Some(last) if last.end == range.start => last.end = range.end,
+            _ => joined.push(range.clone()),
+        }
+    }
+    joined
 }
 
 /// Draws one whole shadow map layer from `matrix`. With a `cut`, a light that does not
@@ -4788,4 +4904,90 @@ fn glow_pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lamp of the preview that reaches 300 units, as bright as `brightness`.
+    fn lamp(origin: DVec3, brightness: f64, key: u64) -> PreviewLight {
+        PreviewLight {
+            light: Light {
+                entity: None,
+                classname: "light".to_owned(),
+                kind: LightKind::Point,
+                origin,
+                direction: DVec3::NEG_Z,
+                ldr: DVec3::splat(brightness),
+                hdr: DVec3::splat(brightness),
+                falloff: Falloff::Radius { radius: 300.0 },
+                cone: None,
+                pattern: None,
+                starts_dark: false,
+                shadows: true,
+                dynamic: false,
+                projection: None,
+                spread: 0.0,
+                receivers: Receivers::All,
+            },
+            color: DVec3::splat(brightness),
+            reach: 300.0,
+            everywhere: false,
+            casts: true,
+            key,
+        }
+    }
+
+    /// The lights a cell lists, and how many of them are not baked into luxels.
+    fn listed(grid: &Grid, cell: usize) -> (&[u32], u32) {
+        let [start, count] = grid.cells[cell];
+        let all = count & ((1 << CELL_LIVE_SHIFT) - 1);
+        (&grid.indices[start as usize..(start + all) as usize], count >> CELL_LIVE_SHIFT)
+    }
+
+    #[test]
+    fn a_cell_lists_the_lights_that_are_not_baked_first() {
+        let bounds = Bounds {
+            min: DVec3::ZERO,
+            max: DVec3::splat(256.0),
+        };
+        let middle = DVec3::splat(128.0);
+        let lights = [
+            lamp(middle, 1.0, 1),
+            lamp(middle, 0.9, 2),
+            lamp(middle, 0.8, 3),
+            lamp(middle, 0.7, 4),
+        ];
+        let baked = |light: &PreviewLight| light.key % 2 == 0;
+        let grid = build_grid(&bounds, &lights, 0, 0.004, 64, &baked);
+        assert_eq!(grid.busiest, 4);
+        let nearest = grid.cells.len() / 2;
+        assert_eq!(listed(&grid, nearest), (&[0, 2, 1, 3][..], 2));
+
+        let capped = build_grid(&bounds, &lights, 0, 0.004, 3, &baked);
+        assert_eq!(listed(&capped, nearest), (&[0, 2, 1][..], 2), "the three brightest are kept");
+
+        let later = build_grid(&bounds, &lights, 1, 0.004, 64, &baked);
+        assert_eq!(listed(&later, nearest), (&[2, 1, 3][..], 1), "the first light is added up everywhere");
+    }
+
+    #[test]
+    fn ranges_that_touch_are_drawn_as_one() {
+        let ranges = [0..3, 3..6, 9..12, 12..15, 20..21];
+        assert_eq!(joined(ranges.iter()), [0..6, 9..15, 20..21]);
+        assert!(joined([].iter()).is_empty());
+    }
+
+    #[test]
+    fn only_faces_without_holes_fill_the_depth_pass() {
+        assert!(fills_depth(AlphaMode::Opaque));
+        assert!(fills_depth(AlphaMode::Test(0.0)));
+        assert!(!fills_depth(AlphaMode::Test(0.5)));
+        assert!(!fills_depth(AlphaMode::Blend(1.0)));
+        assert!(!fills_depth(AlphaMode::Add {
+            opacity: 1.0,
+            texture_alpha: false
+        }));
+    }
 }
