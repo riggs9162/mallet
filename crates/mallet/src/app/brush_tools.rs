@@ -153,7 +153,7 @@ impl MalletApp {
                 self.arch.opened = true;
             }
             Some(_) => {}
-            None => editor.message = "Drag out the arch's box in a 2D view first".to_owned(),
+            None => editor.message = "Drag out the arch's box in a view first".to_owned(),
         }
     }
 
