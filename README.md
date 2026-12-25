@@ -748,7 +748,9 @@ things land; sloped faces and displacements get the grid projected onto them alo
 they face most, and a turned brush still shows the world's grid. Each kind of line fades out
 when its cells get too small on screen; props, the boxes of point entities and the 3D skybox
 get no lines, the wireframe view shows none, and the setting is saved in the map file as
-Hammer saves it, so each map keeps its own choice.
+Hammer saves it, so each map keeps its own choice. Sky brushes are brush faces like any
+other and show the lines too. In the lighting view the brushes inside the 3D skybox's own
+room show none.
 
 In the 3D view the selection tool can show a transform gizmo at the centre of the selection,
 as in Hammer++. The gizmo starts hidden: press X, or use View > 3D Transform Gizmo or the
