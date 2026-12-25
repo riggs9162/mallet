@@ -7,7 +7,7 @@
 <p align="center">A Hammer-style level editor for Source engine VMF maps, written in Rust.</p>
 
 Mallet opens and saves VMF files without losing anything, has its own faster `.mallet`
-map format, and shows maps in Hammer's four-viewport layout, with textured brushes and prop models in 3D. It has Hammer's
+map format, and shows maps in Hammer's four-viewport layout, which you can rearrange, with textured brushes and prop models in 3D. It has Hammer's
 Selection, Block and Entity tools with scale, rotate and skew handles and a Hammer++-style
 3D transform gizmo, Overlay and Decal tools that show posters, stains and graffiti where the
 game will, Object Properties driven by the game's FGD, map tabs,
@@ -188,25 +188,59 @@ on Windows and `~/.config/Mallet/autosave` on Linux unless you choose another.
 
 ## Layout
 
-The window follows Hammer++: menus with an icon toolbar underneath, browser-style map
+The window follows Hammer++ at first: menus with an icon toolbar underneath, browser-style map
 tabs, the tool palette on the left, the four viewports, and an object panel on the right.
 Tools that are not built yet are shown greyed out. Each tab is its own map with its own
 views, camera, selection and undo history; a dot marks unsaved changes.
 
-Drag the lines between the viewports to resize them, or the point where the lines cross
-to move both at once; double-click a line to put it back in the middle. Drag the object
-panel's left edge to make it wider or narrower, and double-click the edge for its starting
-width. Mallet remembers both the next time it starts.
+Drag a line between two viewports to resize them. Two lines that continue each other across a
+third line move together, and dragging the point where they cross that line moves all three.
+Hold Shift to move only the line under the pointer. A line dragged on its own to within a few
+pixels of the line it could continue joins that line again. Double-click a line or a crossing
+point to put it back in the middle. Autosize Views (Ctrl+A, View > Viewport Layout > Autosize
+Views) puts every line back in the middle at once.
 
 The object panel has folding sections: Selection (the selection mode and the size and
 centre of what is selected), Texture, Transform, New objects (the Block and Entity tools)
 and VisGroups. It scrolls when it is taller than the window; when it is narrow, its rows
 wrap and long labels end in an ellipsis, with the whole text shown when you point at them.
 
-The label in each viewport's corner opens its menu of view types, and in a 3D view the
-camera and sun buttons beside it open the camera and lighting preview settings. Their
-drop-downs can be changed without the settings closing, and clicks on these buttons and
-menus never select what is behind them.
+The label in each viewport's corner opens its menu of view types, which also has Split Right,
+Split Down, Maximize (Restore Views while one is maximized) and Close Viewport. Split Right and
+Split Down cut the viewport in two and open a closed viewport in the new half; when its view type
+is on show already, it shows one that is not. There are four viewports at most, so with all four
+on show there is nothing left to split. Close Viewport gives the viewport's room to its
+neighbour, and the last viewport cannot be closed. In a 3D view the camera and sun buttons beside it open the camera and lighting preview
+settings. Their drop-downs can be changed without the settings closing, and clicks on these
+buttons and menus never select what is behind them.
+
+Drag a viewport's label onto another viewport to move it. Dropped in the middle, the two
+viewports change places. Dropped near an edge, in its outer quarter, the dragged viewport docks
+against that edge and the other viewport keeps the rest of its room. The place it would take is
+tinted while the label is dragged.
+
+View > Viewport Layout lists ready-made layouts: Four Views; Three Views, Large Left; Three
+Views, Large Top; Two Views Side by Side; Two Views Stacked; and One View. The active viewport,
+the one the mouse was over last, takes the first and largest place. The same submenu has Split
+Active View Right, Split Active View Down, Close Active View, Autosize Views and Reset Viewport
+Layout, which brings Hammer's four views back. Mallet remembers the layout and each viewport's
+view type the next time it starts.
+
+The toolbar and the map tabs can sit along the top or the bottom of the window, or be hidden.
+The tool palette and the object panel can sit on the left or the right side, or be hidden. The
+menu bar and the status bar always stay where they are. To move or hide one, drag its grip, the
+six dots at the start of a bar or at the top of a panel, to the other side of the window. The
+edge of the viewport area lights up where it will go. Or right-click the grip, or an empty part
+of the bar or panel, for a menu of its places. View > Panels has Toolbar, Map Tabs, Tool Palette
+and Object Panel, and Mallet Options > Interface > Panels has the same choices. A hidden bar or
+panel comes back from either one. View > Panels > Reset Panels puts all four back where they
+started and gives the object panel its starting width.
+
+Drag the object panel's edge that faces the viewports to make it wider or narrower, and
+double-click that edge for its starting width. When the tool palette and the object panel are on
+the same side, the palette sits next to the viewports and the object panel at the window's edge.
+With the map tabs hidden, Ctrl+Tab still switches maps. With the tool palette hidden, its tools
+keep their keys and their entries in the Tools menu.
 
 The Discord button at the right end of the menu bar, or Help > Join the Discord, opens the
 invite to Mallet's Discord server in your browser, where you can ask questions, share maps
@@ -336,7 +370,8 @@ These follow Hammer++'s default keybindings.
 | Shift+W | Snap to Grid on or off (Map > Snap to Grid). Hold Alt while dragging to move freely of the grid for one drag |
 | Shift+R | Show or hide the grid in the 2D views (Map > Show Grid). As in Hammer, the grid stops at the map border at ±16384 units, which every view outlines in its own colour, so you can see where the compilers stop accepting brushes. In the 3D view, brushes and props in front of the border hide it. Options > Viewports can hide it in either kind of view, draw it over everything in 3D, or let the grid run past it |
 | Ctrl+E / Ctrl+R (or Ctrl+Shift+E) | Centre the 2D views / the 3D view on the selection, or on the whole map with nothing selected |
-| Shift+Z | Maximize the viewport under the mouse, or bring the four views back (View > Maximize Active View) |
+| Shift+Z | Maximize the viewport under the mouse, or bring the other views back (View > Maximize Active View) |
+| Ctrl+A | Autosize Views: put every line between the viewports back in the middle (View > Viewport Layout) |
 | F2 / F3 / F4 / F5 / Shift+F5 / Ctrl+F5 | Show the top, side or front 2D view, the 3D textured view, the 3D shaded textured view or the lighting preview in the viewport under the mouse; Tab switches a 2D viewport to the next 2D view |
 | 1 to 9 and 0 over a 2D view | Preset zooms: 5 is one pixel per unit, each key below halves it and each above doubles it |
 | 1 / 2 over the 3D view | Draw less / more of the map, like Hammer's far clipping plane |
@@ -350,7 +385,8 @@ These follow Hammer++'s default keybindings.
 | Hold the right button in the 3D view | Mouselook while held: once the mouse moves, the cursor hides and stays in the view, a crosshair shows in the middle, and letting go puts the cursor back. A right-click that does not move still opens the menu or applies a texture |
 | Space + right drag in the 3D view | Slide the camera across its view, with the drag |
 | Z | Toggle mouselook in the 3D view (Escape leaves it); the cursor stays in the view and returns afterwards. Switching to another window, such as with Alt+Tab, ends mouselook and frees the cursor there. Clicks and right-clicks act on what the crosshair points at, so you can select objects and faces and apply textures while flying |
-| Click a viewport's label | Switch that viewport between 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and the 2D Top, Front and Side views |
+| Click a viewport's label | Open its menu: switch that viewport between 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and the 2D Top, Front and Side views, or split, maximize or close it |
+| Drag a viewport's label onto another viewport | Swap places with it when dropped in the middle, or dock against the edge it is near when dropped near one |
 | W A S D, R / F | Fly the 3D camera forward, back and sideways along its view, and R / F straight up and down. It speeds up to the camera speed and stops the moment the keys are let go. A key pressed with Ctrl or Alt, such as the S of Ctrl+S, does not move it until released |
 | Arrow keys over the 3D view | Turn the camera left and right and look up and down |
 | Alt (in mouselook) | Crouch: fly at a third of the camera speed. Alt with W A S D moves instead of starting a shortcut |
@@ -1256,7 +1292,8 @@ by action or by key.
 - **Texture browser**: scrolling, thumbnail size, loading threads and how many
   thumbnails stay in memory.
 - **Interface**: the size of menus, panels and text, vertical sync, the Christmas
-  decorations, whether your Discord profile shows the map you are editing (Rich Presence,
+  decorations, where the toolbar, map tabs, tool palette and object panel sit or whether
+  they are hidden, whether your Discord profile shows the map you are editing (Rich Presence,
   on by default), and whether Mallet checks for newer releases by itself (see
   [Updates](#updates)). Christmas decorations are snow falling over the window and a
   garland of lights along the top of the viewports. They show from 1 December to
@@ -1286,6 +1323,8 @@ Where you leave the main window and every panel (Face Edit, the texture browser,
 Options and the rest), and their sizes, are remembered between runs in
 `%APPDATA%\Mallet\data` on Windows or `~/.local/share/mallet` on Linux. Set
 `MALLET_PROFILE` to keep a separate layout, as test copies do.
+The viewport layout, each viewport's view type and the places of the toolbar, map tabs,
+tool palette and object panel are remembered in the settings (`config.json`).
 
 ## Automation
 
@@ -1297,14 +1336,16 @@ it off. The included `.mcp.json` registers it for MCP clients, and
 
 A connected program works in its own view by default: its own tab, camera, 2D views, grid,
 selection and tools. Its changes show in your viewports straight away and undo with Ctrl+Z,
-while your camera, selection and tab stay where you left them. Turn off "Connected programs
-work in their own view" in the same panel to let it drive the window itself, for example to test
-tools with `send_input`.
+while your camera, selection and tab stay where you left them. In its own view a connected
+program always has the four standard views (camera, top, front and side), whatever viewports the
+window shows. Turn off "Connected programs work in their own view" in the same panel to let it
+drive the window itself, for example to test tools with `send_input`.
 
 A program in its own view can still see your side: what you have selected and where your
 camera and 2D views look (`get_user_view`), take your selection over to work on it (`select`
 with `user_selection`), and take a picture of your view (`screenshot` with `view: "user"`),
-so you can select something and ask it to change "this".
+so you can select something and ask it to change "this". With `viewport: "all"`, that
+picture is laid out as you arranged the viewports, without any you closed.
 
 A picture of a large map never holds the window up for long. When its models
 or textures are still loading or the lighting preview is still working out its light after about

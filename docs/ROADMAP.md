@@ -87,8 +87,10 @@ The tools a mapper reaches for every few minutes.
 - [ ] Microgrid sizes 0.125, 0.25 and 0.5, and a custom grid size (View > Set Grid Size). H++
 - [ ] 3D grid on brush faces (P). Hammer, overhauled in H++
 - [x] Maximise and restore a viewport (Shift+Z). Hammer
-- [x] Resizable viewports: drag the lines between them or the point where they cross; double-click a line to centre it. The layout is remembered. Hammer
-- [ ] Autosize 4 Views (Ctrl+A). Double-clicking the intersection of the view dividers already centres both. Hammer
+- [x] Resizable viewports: drag any line between them, or the point where they cross; double-click a line to centre it. The layout is remembered. Hammer
+- [x] Autosize Views (Ctrl+A) puts every line between the viewports back in the middle. Hammer
+- [x] Split, close, swap and dock viewports from their labels, and pick a layout of one to four views from View > Viewport Layout. Each viewport's view type is remembered. Mallet
+- [x] Move the toolbar, map tabs, tool palette and object panel to the other side of the window, or hide them. Mallet
 - [x] An object panel with folding sections that scrolls, wraps and shortens long labels when narrow, and keeps the width it is dragged to. H++
 - [x] F2 to F5 switch the active viewport's type; Tab cycles 2D views. Hammer
 - [x] Preset zoom levels 1 to 9 in 2D, and Ctrl with the mouse wheel zooming every 2D view. Hammer
@@ -291,7 +293,7 @@ left. See the [README](../README.md) for how each one works.
 
 - Lossless VMF loading and saving, the `.mallet` format, map tabs, recent maps and Windows file types.
 - Games of the Alien Swarm engine branch, such as Lambda Wars: their packed content, their models, the FGD their `gameinfo.txt` names, and compilers borrowed from Alien Swarm.
-- Hammer's four-viewport layout with 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and 2D Top, Front and Side views.
+- Hammer's four-viewport layout as the starting layout, with 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and 2D Top, Front and Side views.
 - Selection, Block, Entity and Texture Application tools; scale, rotate and skew handles; the Hammer++ 3D gizmo and pivot.
 - Overlay (Shift+O) and Decal (Shift+D) tools, with overlays and decals drawn on their faces in 3D and outlined in 2D.
 - Transform dialog, Snap Selected to Grid (and individually), Flip Objects, Align Objects, texture lock and texture scale lock, arrow-key nudging.

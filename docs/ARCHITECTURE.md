@@ -407,22 +407,97 @@ session marker makes the next start offer the autosave copies. Setting
 
 ## Window layout
 
-The chrome around the viewports lives in `app/chrome.rs`, laid out like Hammer++: an icon
-toolbar (Phosphor icons) under the menus, the tab strip, the tool palette on the left and
-the object panel on the right. Keyboard shortcuts are ignored while a text field has
-focus.
+The chrome around the viewports lives in `app/chrome.rs`, laid out like Hammer++ by
+default: an icon toolbar (Phosphor icons) under the menus, the tab strip, the tool palette
+on the left and the object panel on the right. Keyboard shortcuts are ignored while a text
+field has focus.
+
+The toolbar and the map tabs can sit along the top or the bottom of the window. The tool
+palette and the object panel can sit along its left or right side. Any of the four can be
+hidden. The menu bar and the status bar always stay where they are. `app/panels.rs` makes
+the four movable. Each has a grip, the six dots at the start of a bar or at the top of a
+panel. Dragging the grip to the other side of the window moves it, and the edge of the
+viewport area lights up where it will go. `grip` draws the grip and handles that drag and
+its right-click menu. `background_menu` opens the same menu from an empty part of the bar
+or panel. `panels_menu` holds the View > Panels entries, which bring a hidden panel back,
+and Reset Panels, which also restores the object panel's starting width. `PanelPlace` in
+`config.rs` is one place, and `PanelOptions` in `InterfaceOptions::panels` keeps each
+panel's place. Its accessors (`toolbar()`, `tabs()`, `tool_palette()` and
+`object_panel()`) fall back to the starting place when the saved place is not one that
+panel can take. Mallet Options > Interface > Panels offers the same places. `bar_panel`
+and `side_panel_at` in `app/chrome.rs` return the egui panel for a place, or `None` while
+the panel is hidden.
+
+`MalletApp::frame` draws the menu bar, the status bar, the toolbar, the map tabs, the key
+hints, the object panel and the tool palette in that order, all before the viewports. The
+status bar comes before the toolbar and the map tabs, so it stays lowest when either sits
+at the bottom. The tool palette comes after the object panel, so on a shared side it sits
+next to the viewports. `MalletApp::bottom_bars_top` is the top edge of the bars along the
+bottom, which the key hints sit above.
 
 The object panel is a fixed-width `SidePanel` whose width belongs to
 `InterfaceOptions::side_panel_width` in the config rather than to egui's stored panel
-state: `side_panel_edge` drags it and saves it when the drag ends. Its sections sit in a
-vertical scroll area, rows use `horizontal_wrapped` and labels truncate, so no row can
-force the panel wider than the width the user chose.
+state. `side_panel_edge(ui, editor, on_left)` drags that width from the edge that turns to
+the viewports: the left edge when the panel is on the right, the right edge when it is on
+the left. The width is saved when the drag ends, and a double-click returns it to the
+starting width. Its sections sit in a vertical scroll area, rows use `horizontal_wrapped`
+and labels truncate, so no row can force the panel wider than the width the user chose.
 
-`InterfaceOptions::viewport_split` holds where the four viewports meet, as shares of the
-viewport area. `editor::quad_rects` lays the viewports out around `split_point`, which
-keeps every viewport at least `MIN_VIEWPORT_SIZE` across, and `app/splitters.rs` adds the
-drag handles on the lines and the crossing after the viewports, so they sit on top of
-them. The line handles stop short of the crossing so the crossing handle always wins.
+`ViewportLayout` in `editor/layout.rs` says which viewports are on show and where. Its
+`modes` hold what each of the four slots shows, also while the slot is closed. Its `panes`
+hold a `Pane` tree: a `Pane` is either a `Slot` or a `Split` with an axis
+(`SplitAxis::Columns` for two parts side by side, `SplitAxis::Rows` for two one above the
+other), the share of the area the first part takes, and its two parts. A slot in no part
+of the tree is closed. `ViewportLayout::default()` is Hammer's four views: the camera
+top-left, the top view top-right, the front view bottom-left and the side view
+bottom-right, meeting in the middle. `rects` and `splitters` turn the tree into viewport
+rectangles and drag lines for an area. Each line keeps every viewport at least
+`MIN_VIEWPORT_SIZE` across when there is room. `sanitized` falls back to the four views
+for a tree that names a slot twice or names a slot that does not exist, and it keeps every
+share between 0.05 and 0.95.
+
+`Editor::layout` is the layout in use. Each frame `viewports` in `app.rs` passes the
+viewport area to `Editor::set_viewport_area`, which calls `place_viewports`. That fills
+`viewport_rects` with a rectangle for each slot on show. A closed slot has none, and while
+a viewport is maximized, only that one has a rectangle. `slot_rect(slot)` returns the
+rectangle as an `Option`. The `Editor` methods `split_viewport`, `close_viewport`,
+`swap_viewports`, `dock_viewport`, `arrange_viewports` and `even_out_viewports` call the
+`ViewportLayout` operations `split`, `close`, `swap`, `dock`, `arrange` and `even_out`.
+When one of them makes a change, it calls `changed_layout`, which places the viewports
+again and saves the layout. `reset_viewports` puts back `ViewportLayout::default()`, and
+Ctrl+A (`Action::AutosizeViews`) calls `even_out_viewports`.
+
+`Editor::save_layout` copies the layout into `InterfaceOptions::viewports` and saves the
+settings, so Mallet starts with the same layout next time. It does nothing while a tool
+call runs in the agent's own view. `set_settings` sets `Editor::adopt_saved_layout` when
+the saved layout changes, and `viewports` takes the saved layout over at its next frame.
+In the settings a slot is its number and a division is a list (`SavedPane`), so
+`set_settings` replaces the whole tree. Settings written by an older version hold
+`InterfaceOptions::viewport_split`, the point where the four viewports met.
+`InterfaceOptions::upgrade` turns that into a layout once, when the settings are loaded,
+and it is not written again. It also makes sure the saved layout can be shown.
+
+`app/splitters.rs` adds the drag handles over the viewports, so they sit on top of them.
+`viewport_splitters` builds a handle for each piece of a line and one for each point where
+lines cross, from `ViewportLayout::splitters`. Each handle's id is its division and piece,
+so a line keeps its handle when a crossing at its end comes or goes. A line's handles stop
+short of a crossing, so the crossing handle always wins. `continuation` finds the lines
+that continue a line, and `crossings` finds the points where two such lines cross a third.
+Two lines that continue each other across a third, as the level lines of Hammer's four
+views do, move together, and the point where they cross the third line moves all three.
+The lines a drag moves are kept from its press to its release, and each move goes through
+`ViewportLayout::set_line`. Holding Shift moves only the line under the pointer. A line
+dragged on its own to within a few pixels of the line it could continue joins that line
+again. Double-clicking a line or a crossing puts it back in the middle with
+`ViewportLayout::set_share`, and a drag saves the layout when it ends.
+
+Dragging a viewport's label onto another viewport moves it. `app/viewport_move.rs` has
+`drop_at`, which says whether a drop swaps the two viewports (`Drop::Swap`) or docks the
+dragged one against an edge of the other (`Drop::Dock`), and `draw_drop`, which tints the
+place the dragged viewport would take. `viewport_menu` in `app.rs` returns a
+`LayoutChange` (split, close, maximize, swap or dock) for the label's menu and for a drag.
+`viewports` applies that change once every viewport of the frame is drawn, so no viewport
+is drawn where it has just left.
 
 The buttons drawn over a viewport (its view type label and the camera and sun buttons)
 sense drags as well as clicks; a click-only widget would leave the press-and-drag to the
@@ -1232,16 +1307,18 @@ SourceCubemap, on `PATH` and in the usual install folders.
 ## Drawing
 
 Each of the four viewport slots shows a `ViewMode`: 3D Textured, 3D Shaded Textured, 3D
-Wireframe, 3D Lighting Preview, or the 2D Top, Front or Side view, switched by clicking the
-slot's label. The two textured modes share their pipelines: the view uniform carries how
-strongly `facing_shade` in `render3d.wgsl` darkens faces by their normal, which is zero for
-3D Textured and `view.shade_strength` for 3D Shaded Textured. `MalletApp::pace_frame` holds
-each frame back to the frame rate limit (`view.fps_limit`) before the editor is locked, so
-tool calls do not wait with it. 3D slots share the one
+Wireframe, 3D Lighting Preview, or the 2D Top, Front or Side view, switched by clicking
+the slot's label. A slot the layout has closed is not drawn, and it keeps its view type
+for when it is shown again. The two textured modes share their pipelines: the view uniform
+carries how strongly `facing_shade` in `render3d.wgsl` darkens faces by their normal,
+which is zero for 3D Textured and `view.shade_strength` for 3D Shaded Textured.
+`MalletApp::pace_frame` holds each frame back to the frame rate limit (`view.fps_limit`)
+before the editor is locked, so tool calls do not wait with it. 3D slots share the one
 camera; 2D slots showing the same view share its pan and zoom. MCP tools name viewports
-`camera`, `top`, `front` and `side` and act on the first slot showing that view.
+`camera`, `top`, `front` and `side` and act on the first slot showing that view, which
+means the first one on show.
 
-All four viewports are drawn by `Renderer3D` with wgpu, using the device eframe already
+The viewports on show are drawn by `Renderer3D` with wgpu, using the device eframe already
 created, into their own offscreen images. The window shows those images through egui, and
 MCP screenshots read the same images back, so they match and work while the window is
 minimized. egui only draws the light overlays on top: labels, handle squares, the marquee
@@ -1468,8 +1545,8 @@ changes, never for selection changes or camera moves:
   nothing out of the 3D view. Every real draw of a camera slot records what was hidden
   (`Seen3D`).
   `Editor::refresh_seen_2d`, run before the viewports are drawn, has
-  `Renderer3D::seen_mask` give one answer per scene mesh for the first 3D view of the
-  layout: in the camera's frustum and, while the record is of this scene and the slot is
+  `Renderer3D::seen_mask` give one answer per scene mesh for the first 3D view on
+  show: in the camera's frustum and, while the record is of this scene and the slot is
   being shown, not in a hidden chunk or cell. Selected and ownerless meshes always count. The answers
   go in `Scene::only_2d` (`Seen2D`), which `Scene::meshes_2d` filters by, and everything
   2D reads meshes through that: the edge buffer (`update_seen_edges`, a buffer of its
@@ -1846,7 +1923,11 @@ tab, camera, 2D views, viewport layout, grid, selection, face selection, overlay
 clipper, vertex tool state and clipboard. Afterwards the user's state is swapped back,
 selections are trimmed of objects the agent deleted, and the agent's status line and
 system clipboard text are dropped. The maps and their undo history are shared, so the
-agent's edits show in the window at once and Ctrl+Z can undo them.
+agent's edits show in the window at once and Ctrl+Z can undo them. The agent's own view
+starts with the four standard views (camera, top, front and side in slots 0 to 3),
+whatever viewports the window shows. `AgentTools` in `editor/agent.rs` holds the agent's
+own `layout` and `maximized`, and `swap_agent_tools` swaps both with the editor's and
+calls `place_viewports`.
 
 Tabs carry lasting ids, so the agent keeps its tab while the user opens, closes or
 switches tabs. In this mode `new_map` and `open_map` open a tab behind the window's,
@@ -1859,7 +1940,8 @@ opens in the window.
 
 The agent can read the user's side without driving the window. `get_user_view`
 (`tools/user_view.rs`) is answered before the swap, so it reports the window's tab and map,
-the user's selection and face selection, tool, grid, camera and 2D views, and `same_tab`.
+the user's selection and face selection, tool, grid, camera and 2D views, the viewport
+slots on show (`viewports_on_show`), and `same_tab`.
 `select` with `user_selection` has its arguments rewritten before the swap to add the
 user's selected ids, and is refused unless the agent's tab is the window's, since ids belong
 to one map. `screenshot` with `view: "user"` also runs outside the swap and so renders the
@@ -1910,7 +1992,7 @@ Tools:
 | `export_map` | Write a copy of the map in either format without switching to it |
 | `reload_map` | Read the open map's file again in place, after another program wrote it; unsaved changes need `discard` |
 | `insert_map` | Paste every brush and entity of another map file into the open map as one undo step, with its VisGroups matched by name |
-| `get_user_view` | What the user has in the window while the agent works in its own view: the tab and map, selected objects and faces, tool, grid, camera and 2D views |
+| `get_user_view` | What the user has in the window while the agent works in its own view: the tab and map, selected objects and faces, tool, grid, camera and 2D views, and the viewport slots on show |
 | `list_tabs`, `switch_tab`, `close_tab` | Work with the open map tabs; closing unsaved work needs `discard`, and `list_tabs` names the autosaved copy of a tab with unsaved changes |
 | `list_entities`, `get_entity` | Browse entities, filtered by classname, targetname, key values (`*` stands for any text), a box and the selection, with extra keys on request, or counted by class |
 | `list_solids` | Brushes with the box around each, their entity and their materials, filtered by entity, material, box and selection |
@@ -1945,7 +2027,7 @@ Tools:
 | `undo`, `redo` | Step the shared history |
 | `set_grid`, `center_views` | Grid size, Snap to Grid and Show Grid, and framing |
 | `set_cordon` | Add, change or remove one of the map's cordons (its name, box and switch), or switch all of them on or off; `get_status` reports the list |
-| `set_viewport_type` | Switch a viewport slot between 3D (textured, wireframe, lighting preview) and 2D types |
+| `set_viewport_type` | Switch a viewport slot between 3D (textured, wireframe, lighting preview) and 2D types. In the agent's own view, the four slots 0 to 3 start as the standard views, whatever the window shows |
 | `list_lights` | The map's lights as the lighting preview reads them, the sky light, fog, sky, texture lights in use, the latest frame's lighting numbers and, optionally, the lighting entity catalogue |
 | `sound_preview` | What the sound preview plays: the soundscape entity in charge, every voice with its volume, distance and the gain of each speaker, the scripts read and the mix's peak level; optionally the map's sound entities, the game's soundscape names and what one soundscape plays; turns the preview on or off, listens to a soundscape by name and reloads the scripts |
 | `show_soundscape_browser` | Open the soundscape browser with a search |
@@ -1955,14 +2037,14 @@ Tools:
 | `list_soundscapes`, `describe_soundscape` | The game's soundscapes, read straight from its scripts on every call, and what one plays line by line, with the sound files the game lacks and the positions the map's entities are missing |
 | `soundscape_at` | Which soundscape a player hears at points of the map, with the nearest soundscape entities and whether each is in range and in sight |
 | `set_camera`, `set_view_2d` | Aim the 3D camera, pan and zoom the 2D views |
-| `screenshot` | PNG of one or all viewports, rendered offscreen at full size or scaled down, from the agent's view or the user's (`view: "user"`), or of the whole window (`window`). Says so when models, textures or light were not ready in time |
+| `screenshot` | PNG of one or all viewports, rendered offscreen at full size or scaled down, from the agent's view or the user's (`view: "user"`), or of the whole window (`window`). With `view: "user"` and `viewport: "all"`, the window's viewports are laid out as the user arranged them, without the ones they closed; asking for a view they closed fails. Says so when models, textures or light were not ready in time |
 | `set_entity_outputs` | Replace an entity's outputs |
 | `add_entity_outputs` | Add outputs to an entity and report what each reaches and anything wrong with it |
 | `list_connections` | Every output in the map, or those of one entity, a filter or with issues only |
 | `describe_entity_class`, `list_entity_classes` | Entity classes from the FGD files |
 | `set_fgds` | Read entity classes from chosen FGD files |
 | `show_properties` | Open or close Object Properties on a tab: keyvalues, outputs, inputs, flags, model or visgroups |
-| `get_settings`, `set_settings` | Read and change Mallet Options, with the programs found for each tool |
+| `get_settings`, `set_settings` | Read and change Mallet Options, with the programs found for each tool. `interface.viewports` and `interface.panels` arrange the window |
 | `list_compile_presets`, `set_compile_preset`, `delete_compile_preset` | Compile presets, with each step's command for the open map |
 | `compile_map` | Save and compile, returning at once or waiting up to `wait_seconds` |
 | `compile_status`, `cancel_compile` | Steps, progress, problems, leak and output of the compile |
