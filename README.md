@@ -227,6 +227,15 @@ compilers remove, Nodraw shows nodraw faces, Sky Textures shows sky faces, and E
 Helpers (Alt+O) shows point entity boxes, editor sprites and the editor models some classes
 show, such as AI nodes.
 
+What is selected stands out in the 3D views by what it is. Brushes, displacements,
+overlays and ropes turn red with a yellow outline. Props keep their colours and glow
+yellow around their shape inside a blue box, as in Hammer++. Entity icons, text and game
+sprites turn red with the same glow around their own shape: an icon's picture and name,
+each letter, or the bright part of a sprite. The glow shows through walls, so a selected
+light or prop behind one can still be found. The wireframe view shows the outlines and
+boxes alone. Mallet Options > Colours sets the outline and glow colour and the prop box
+colour.
+
 Behind everything, where no face covers the view, the 3D views show the 2D skybox
 worldspawn's sky name picks (or Garry's Mod's painted sky), as the void past the map
 looks in Hammer++. Hide the sky textures to see it through the map's sky faces.
@@ -1202,8 +1211,9 @@ by action or by key.
   whether walls make sounds quieter, whether it falls silent while another window is
   active, and whether the 3D view names the soundscape.
 - **Colours**: the background, grid, axis, selection, tool, handle and texture-face
-  colours of the views, Hammer's by default, the colour of the 3D camera in the 2D
-  views and the colour of the map border.
+  colours of the views, Hammer's by default, the colour of the selection's outline and
+  glow in the 3D view and of the boxes around selected props, the colour of the 3D
+  camera in the 2D views and the colour of the map border.
 - **Editing**: the texture new brushes get, the Entity tool's class, how many recent
   textures are listed, texture lock and texture scale lock, the rotation snap step,
   arrow-key nudging and the 3D gizmo.

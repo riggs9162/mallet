@@ -1297,10 +1297,10 @@ changes, never for selection changes or camera moves:
 - Props are instanced: each model is uploaded once, and every frame the props whose
   bounds pass frustum culling are written into one instance buffer of model matrices,
   grouped by model. Opaque meshes draw after the brushes, blended ones after the sorted
-  translucent faces. Selected props are tinted through the instance colour, and a move or
-  resize drag multiplies its transform into their matrices. In the scene a prop is an
-  entity whose box is its model's rotated bounds, so picking, selection and the 2D views
-  treat it like any other entity.
+  translucent faces. What an instance places is tinted through the instance colour, and
+  a move or resize drag multiplies its transform into the selected props' matrices. In
+  the scene a prop is an entity whose box is its model's rotated bounds, so picking,
+  selection and the 2D views treat it like any other entity.
 - What a frame needs of every prop, its box, origin, fade distance, matrix and model,
   is kept side by side in `MeshLists::props` (`PropRow`), made again only when the
   scene's geometry changes. `MeshLists` also lists which meshes are editor icons, game
@@ -1473,7 +1473,12 @@ changes, never for selection changes or camera moves:
 - Selected props are not tinted but glow, as in Hammer++ (`render3d/glow.rs`): they are
   drawn into a one-channel mask the size of the viewport, with cut-out texels left out so
   foliage keeps its shape, and a full-screen pass paints a fading band in the 3D selection
-  colour within three pixels outside the mask.
+  colour within three pixels outside the mask. Selected editor icons, text and game
+  sprites are drawn into the same mask, by their texture's alpha, or for a sprite that
+  adds light by its brightness, so the band follows the icon's picture, each letter or
+  the bright part of the sprite. They keep their red tint, and icons and text get no box
+  in the textured views, where the band shows what is selected; a frame with nothing of
+  the kind selected skips both passes. Smoke is tinted only, as its brush is outlined.
 
 `get_status` reports per-frame timings and how many chunks and triangles the camera drew,
 and View > Net Graph shows the same numbers in the camera view's bottom-right corner.
