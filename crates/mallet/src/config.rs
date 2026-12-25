@@ -868,7 +868,8 @@ impl PanelPlace {
 
 /// Where the bars around the viewports sit. The toolbar and the map tabs go along the top
 /// or the bottom of the window and the tool palette along its left or right side, and any
-/// of them can be hidden. The panes of the object panel have places of their own in
+/// of them can be hidden. The toolbar and the tool palette can float over the window
+/// instead. The panes of the object panel have places of their own in
 /// [`InterfaceOptions::docks`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -876,6 +877,11 @@ pub struct PanelOptions {
     pub toolbar: PanelPlace,
     pub tabs: PanelPlace,
     pub tool_palette: PanelPlace,
+    /// Whether the toolbar floats over the window, wherever [`Self::toolbar`] has it.
+    pub toolbar_floating: bool,
+    /// Whether the tool palette floats over the window, wherever [`Self::tool_palette`]
+    /// has it.
+    pub tool_palette_floating: bool,
     /// Where the whole object panel sat in settings saved before it was split into panes.
     /// It is read once, into [`InterfaceOptions::docks`], and not written again.
     #[serde(skip_serializing)]
@@ -888,6 +894,8 @@ impl Default for PanelOptions {
             toolbar: PanelPlace::Top,
             tabs: PanelPlace::Top,
             tool_palette: PanelPlace::Left,
+            toolbar_floating: false,
+            tool_palette_floating: false,
             object_panel: None,
         }
     }

@@ -21,6 +21,8 @@ use crate::transform::{GizmoMode, HandleMode};
 const TOOLBAR_ICON_SIZE: f32 = 17.0;
 const PALETTE_ICON_SIZE: f32 = 21.0;
 const PALETTE_WIDTH: f32 = 46.0;
+/// How wide the toolbar starts when it floats over the window, in points.
+const FLOATING_TOOLBAR_WIDTH: f32 = 520.0;
 const TEXTURE_PREVIEW_SIZE: f32 = 72.0;
 /// Width of the name column of the object panel's rows, in points.
 const FIELD_NAME_WIDTH: f32 = 54.0;
@@ -100,12 +102,13 @@ impl MalletApp {
     /// Mallet has. It wraps onto a second row when the window is too narrow for one.
     pub(super) fn toolbar(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         let place = editor.config.interface.panels.toolbar();
-        let Some(bar) = bar_panel("toolbar", place) else {
+        let floating = Panel::Toolbar.floats(&editor.config.interface.panels);
+        if place == PanelPlace::Hidden && !floating {
             return;
-        };
+        }
         let area = editor.viewport_area();
         let mut chosen = None;
-        let shown = bar.show(ctx, |ui| {
+        let contents = |ui: &mut egui::Ui| {
             panels::background_menu(ui, Panel::Toolbar, editor);
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
@@ -478,8 +481,20 @@ impl MalletApp {
                 }
             });
             ui.add_space(2.0);
-        });
-        self.note_bar(place, shown.response.rect);
+        };
+        let docked = match bar_panel("toolbar", place).filter(|_| !floating) {
+            Some(bar) => Some(bar.show(ctx, contents).response.rect),
+            None => {
+                floating_bar(ctx, Panel::Toolbar, area)
+                    .resizable([true, false])
+                    .default_width(FLOATING_TOOLBAR_WIDTH)
+                    .show(ctx, contents);
+                None
+            }
+        };
+        if let Some(rect) = docked {
+            self.note_bar(place, rect);
+        }
         if let Some(action) = chosen {
             self.dispatch(action, editor);
         }
@@ -567,14 +582,13 @@ impl MalletApp {
     /// window or hidden.
     pub(super) fn tool_palette(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         let place = editor.config.interface.panels.tool_palette();
-        let Some(side) = side_panel_at("tool_palette", place) else {
+        let floating = Panel::ToolPalette.floats(&editor.config.interface.panels);
+        if place == PanelPlace::Hidden && !floating {
             return;
-        };
+        }
         let area = editor.viewport_area();
         let mut chosen = None;
-        side.resizable(false)
-            .exact_width(PALETTE_WIDTH)
-            .show(ctx, |ui| {
+        let contents = |ui: &mut egui::Ui| {
                 panels::background_menu(ui, Panel::ToolPalette, editor);
                 ui.add_space(2.0);
                 ui.vertical_centered(|ui| {
@@ -608,7 +622,19 @@ impl MalletApp {
                         }
                     }
                 });
-            });
+        };
+        match side_panel_at("tool_palette", place).filter(|_| !floating) {
+            Some(side) => {
+                side.resizable(false).exact_width(PALETTE_WIDTH).show(ctx, contents);
+            }
+            None => {
+                floating_bar(ctx, Panel::ToolPalette, area)
+                    .resizable(false)
+                    .min_width(PALETTE_WIDTH)
+                    .max_width(PALETTE_WIDTH)
+                    .show(ctx, contents);
+            }
+        }
         if let Some(action) = chosen {
             self.dispatch(action, editor);
         }
@@ -904,6 +930,21 @@ impl MalletApp {
             .selected(selected)
             .min_size(Vec2::splat(size + 12.0));
         ui.add(button).on_hover_text(hint)
+    }
+}
+
+/// The window a bar floats in: without a title bar, as the bar's own grip moves it, and
+/// starting in the middle of the viewport `area`. A bar that was just let go of to float
+/// is put where its grip was let go.
+fn floating_bar(ctx: &egui::Context, panel: Panel, area: egui::Rect) -> egui::Window<'static> {
+    let window = egui::Window::new(panel.label())
+        .id(egui::Id::new(("floating_bar", panel)))
+        .title_bar(false)
+        .collapsible(false)
+        .default_pos(area.center() - Vec2::new(FLOATING_TOOLBAR_WIDTH * 0.5, 60.0));
+    match panels::take_float_at(ctx, panel) {
+        Some(at) => window.current_pos(at),
+        None => window,
     }
 }
 
