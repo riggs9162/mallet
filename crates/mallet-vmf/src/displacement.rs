@@ -495,6 +495,39 @@ impl Side {
         }
     }
 
+    /// Where the face's displacement starts, read as [`Displacement::read`] reads it.
+    /// `None` on a plain face.
+    pub fn displacement_start(&self) -> Option<DVec3> {
+        let block = self.dispinfo()?;
+        Some(block.get("startposition").and_then(parse_vec3).unwrap_or_default())
+    }
+
+    /// Puts the start of the face's displacement at `start` and leaves its shape alone,
+    /// for when the corner it starts at has moved. Does nothing on a plain face.
+    pub fn set_displacement_start(&mut self, start: DVec3) {
+        let dispinfo = self.extra.iter_mut().find_map(|item| match item {
+            Item::Block(block) if block.name.eq_ignore_ascii_case(BLOCK) => Some(block),
+            _ => None,
+        });
+        let Some(dispinfo) = dispinfo else {
+            return;
+        };
+        let value = format!(
+            "[{} {} {}]",
+            format_number(start.x),
+            format_number(start.y),
+            format_number(start.z)
+        );
+        let existing = dispinfo.items.iter_mut().find_map(|item| match item {
+            Item::Pair(pair) if pair.key.eq_ignore_ascii_case("startposition") => Some(pair),
+            _ => None,
+        });
+        match existing {
+            Some(pair) => pair.value = value,
+            None => dispinfo.push_pair("startposition", value),
+        }
+    }
+
     /// Raises the lightmap scale of a displaced face with this polygon to the smallest
     /// one its lightmap fits at, as Hammer does, and returns the new scale. A face with no
     /// scale counts as VBSP's default of 16. Returns `None`, changing nothing, for a plain

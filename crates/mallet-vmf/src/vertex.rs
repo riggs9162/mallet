@@ -4,7 +4,8 @@
 //! splitting its faces, and turned back into planes with [`BrushMesh::build`]. Faces that
 //! a move bends out of their plane are cut into triangles, vertices dragged onto each
 //! other become one, and shapes that are no longer convex are refused, so every brush
-//! the tool writes is one VBSP can compile.
+//! the tool writes is one VBSP can compile. A displacement follows the corners of its
+//! face, which has to stay flat and keep four of them.
 
 use std::fmt;
 
@@ -37,6 +38,9 @@ pub struct MeshFace {
     pub side: usize,
     /// Indices into [`BrushMesh::points`].
     pub vertices: Vec<usize>,
+    /// The vertex the side's displacement starts at, when the side has one. The
+    /// displacement's rows are laid out from this corner, so it is followed as it moves.
+    pub start: Option<usize>,
 }
 
 /// A convex brush as shared vertices and the faces between them.
@@ -49,7 +53,7 @@ pub struct BrushMesh {
 /// Why the vertex tool cannot edit a brush or make a shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VertexError {
-    /// The brush has a displacement, whose surface would no longer fit its face.
+    /// A face with a displacement would be bent, split or left without four corners.
     Displacement,
     /// The brush's planes do not enclose a volume.
     InvalidBrush,
@@ -64,7 +68,7 @@ pub enum VertexError {
 impl fmt::Display for VertexError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Displacement => "brushes with displacements cannot be vertex edited",
+            Self::Displacement => "a face with a displacement has to stay flat and keep its four corners",
             Self::InvalidBrush => "the brush is invalid",
             Self::NotConvex => "the brush would not be convex",
             Self::NotOnOneFace => "the two vertices are not on the same face",
@@ -76,15 +80,14 @@ impl fmt::Display for VertexError {
 impl std::error::Error for VertexError {}
 
 impl BrushMesh {
-    /// The vertices and faces of a brush.
+    /// The vertices and faces of a brush. A face with a displacement remembers the corner
+    /// nearest the displacement's start position, the one VBSP lays its rows out from.
     pub fn from_solid(solid: &Solid) -> Result<Self, VertexError> {
-        if solid.sides().any(|side| side.dispinfo().is_some()) {
-            return Err(VertexError::Displacement);
-        }
         let faces = solid_faces(solid);
         if faces.len() < 4 {
             return Err(VertexError::InvalidBrush);
         }
+        let sides: Vec<&Side> = solid.sides().collect();
         let mut points: Vec<DVec3> = Vec::new();
         let mut mesh_faces = Vec::with_capacity(faces.len());
         for face in faces {
@@ -94,9 +97,14 @@ impl BrushMesh {
                 .map(|&vertex| weld_index(&mut points, vertex))
                 .collect();
             if let Some(vertices) = clean_loop(vertices) {
+                let start = sides
+                    .get(face.side)
+                    .and_then(|side| side.displacement_start())
+                    .and_then(|start| nearest_vertex(&points, &vertices, start));
                 mesh_faces.push(MeshFace {
                     side: face.side,
                     vertices,
+                    start,
                 });
             }
         }
@@ -144,7 +152,8 @@ impl BrushMesh {
 
     /// Cuts the face that holds both vertices in two along the line between them, as
     /// Hammer's Split Face does. Both halves keep the face's material; they stay one plane
-    /// until a vertex is moved off it.
+    /// until a vertex is moved off it. A face with a displacement is not split, as neither
+    /// half could keep it.
     pub fn split_face(&self, a: usize, b: usize) -> Result<Self, VertexError> {
         let mut shared = false;
         for (index, face) in self.faces.iter().enumerate() {
@@ -160,6 +169,9 @@ impl BrushMesh {
             if second - first == 1 || (first == 0 && second == count - 1) {
                 continue;
             }
+            if face.start.is_some() {
+                return Err(VertexError::Displacement);
+            }
             let half = |from: usize, to: usize| {
                 let mut vertices = Vec::new();
                 let mut at = from;
@@ -173,6 +185,7 @@ impl BrushMesh {
                 MeshFace {
                     side: face.side,
                     vertices,
+                    start: face.start,
                 }
             };
             let mut mesh = self.clone();
@@ -191,9 +204,11 @@ impl BrushMesh {
     ///
     /// Vertices on top of each other are merged, bent faces are cut into triangles and
     /// faces left in one plane become one side again. Sides keep their texture axes, so
-    /// textures stay where they are in the world. Returns the brush and the mesh as it
-    /// was built, which keeps split faces apart for further editing and numbers its
-    /// faces by the new brush's sides.
+    /// textures stay where they are in the world. A displacement keeps its shape and
+    /// starts at the same corner of its face, wherever that corner is now; the build is
+    /// refused when its face is bent or no longer has four corners. Returns the brush and
+    /// the mesh as it was built, which keeps split faces apart for further editing and
+    /// numbers its faces by the new brush's sides.
     pub fn build(&self, original: &Solid, ids: &mut IdAllocator) -> Result<(Solid, BrushMesh), VertexError> {
         let welded = self.welded();
         if welded.points.len() < 4 {
@@ -231,6 +246,11 @@ impl BrushMesh {
             return Err(VertexError::NotConvex);
         }
         let originals: Vec<&Side> = original.sides().collect();
+        let displaced = originals
+            .iter()
+            .enumerate()
+            .filter(|(index, side)| side.dispinfo().is_some() && self.faces.iter().any(|face| face.side == *index))
+            .count();
         let mut used = vec![false; originals.len()];
         let mut sides = Vec::with_capacity(groups.len());
         for group in &groups {
@@ -247,11 +267,17 @@ impl BrushMesh {
                 .collect();
             side.plane = plane_points(&corners, planes[group[0]].normal).ok_or(VertexError::NotConvex)?;
             drop_precise_vertices(&mut side);
+            if let Some(start) = group.iter().find_map(|&face| mesh.faces[face].start) {
+                side.set_displacement_start(mesh.points[start]);
+            }
             sides.push(side);
         }
         let solid = with_sides(original, sides);
         if !mesh.matches(&solid) {
             return Err(VertexError::NotConvex);
+        }
+        if !displacements_fit(&solid, displaced) {
+            return Err(VertexError::Displacement);
         }
         let mut mesh = mesh;
         for (index, group) in groups.iter().enumerate() {
@@ -278,6 +304,7 @@ impl BrushMesh {
                 Some(MeshFace {
                     side: face.side,
                     vertices,
+                    start: face.start.map(|vertex| remap[vertex]),
                 })
             })
             .collect();
@@ -332,6 +359,7 @@ impl BrushMesh {
                         face.vertices[(start + step) % count],
                         face.vertices[(start + step + 1) % count],
                     ],
+                    start: face.start,
                 })
                 .collect()
         };
@@ -375,6 +403,33 @@ fn weld_index(points: &mut Vec<DVec3>, point: DVec3) -> usize {
             points.len() - 1
         }
     }
+}
+
+/// The one of `vertices` nearest `point`.
+fn nearest_vertex(points: &[DVec3], vertices: &[usize], point: DVec3) -> Option<usize> {
+    vertices.iter().copied().min_by(|&a, &b| {
+        points[a]
+            .distance_squared(point)
+            .total_cmp(&points[b].distance_squared(point))
+    })
+}
+
+/// Whether `solid` has `count` displacements, each on a face with four corners, as VBSP
+/// requires of them.
+fn displacements_fit(solid: &Solid, count: usize) -> bool {
+    let displaced: Vec<bool> = solid.sides().map(|side| side.dispinfo().is_some()).collect();
+    let found = displaced.iter().filter(|&&has_one| has_one).count();
+    if found != count {
+        return false;
+    }
+    if count == 0 {
+        return true;
+    }
+    let whole = solid_faces(solid)
+        .iter()
+        .filter(|face| displaced[face.side] && face.vertices.len() == 4)
+        .count();
+    whole == count
 }
 
 /// A face loop without repeated neighbours, or `None` when fewer than three corners remain.
@@ -467,6 +522,7 @@ fn with_sides(original: &Solid, sides: Vec<Side>) -> Solid {
 mod tests {
     use super::*;
     use crate::build::box_solid;
+    use crate::displacement::{Displacement, Surface};
     use crate::Vmf;
 
     fn cube() -> (Solid, IdAllocator) {
@@ -611,5 +667,124 @@ mod tests {
         let c = vertex(&mesh, DVec3::splat(64.0));
         assert_eq!(mesh.split_face(a, b).unwrap_err(), VertexError::AlreadyJoined);
         assert_eq!(mesh.split_face(a, c).unwrap_err(), VertexError::NotOnOneFace);
+    }
+
+    /// A strip 256 long, 32 wide and 16 high whose top is a displacement that raises
+    /// every vertex by a different amount, so a grid laid out from another corner shows.
+    fn displaced_strip() -> (Solid, IdAllocator) {
+        let mut ids = IdAllocator::for_map(&Vmf::new_map());
+        let mut solid = box_solid(
+            DVec3::ZERO,
+            DVec3::new(256.0, 32.0, 16.0),
+            "DEV/DEV_MEASUREGENERIC01B",
+            &mut ids,
+        )
+        .unwrap();
+        let top = solid_faces(&solid)
+            .into_iter()
+            .find(|face| face.plane.normal.z > 0.5)
+            .unwrap();
+        let mut displacement = Displacement::create(&top.vertices, top.plane.normal, 2).unwrap();
+        for (index, distance) in displacement.distances.iter_mut().enumerate() {
+            *distance = index as f64;
+        }
+        solid
+            .sides_mut()
+            .nth(top.side)
+            .unwrap()
+            .set_displacement(Some(&displacement));
+        (solid, ids)
+    }
+
+    /// The brush's one displacement and the surface it makes.
+    fn displaced(solid: &Solid) -> (Displacement, Surface) {
+        let sides: Vec<&Side> = solid.sides().collect();
+        let face = solid_faces(solid)
+            .into_iter()
+            .find(|face| sides[face.side].dispinfo().is_some())
+            .unwrap();
+        let displacement = sides[face.side].displacement().unwrap();
+        let surface = Surface::new(&displacement, &face.vertices, face.plane.normal).unwrap();
+        (displacement, surface)
+    }
+
+    fn close(a: DVec3, b: DVec3) -> bool {
+        a.distance(b) < 1e-6
+    }
+
+    #[test]
+    fn a_displacement_follows_the_corner_it_starts_at() {
+        let (solid, mut ids) = displaced_strip();
+        let (before, flat) = displaced(&solid);
+        let start = DVec3::new(0.0, 0.0, 16.0);
+        assert_eq!(flat.corners[0], start);
+        let mesh = BrushMesh::from_solid(&solid).unwrap();
+        assert_eq!(mesh.points.len(), 8);
+
+        let offset = DVec3::new(0.0, -48.0, 0.0);
+        let moves = [DVec3::ZERO, start].map(|corner| (vertex(&mesh, corner), corner + offset));
+        let (built, rebuilt) = mesh.moved(&moves).build(&solid, &mut ids).unwrap();
+        let (after, moved) = displaced(&built);
+
+        assert!(close(after.start, start + offset));
+        assert!(close(moved.corners[0], start + offset), "the rows still run from the moved corner");
+        for corner in 1..4 {
+            assert!(close(moved.corners[corner], flat.corners[corner]));
+        }
+        let last = flat.size - 1;
+        assert!(close(moved.positions[0], flat.positions[0] + offset));
+        for index in [flat.index(last, 0), flat.index(last, last), flat.index(0, last)] {
+            assert!(close(moved.positions[index], flat.positions[index]));
+        }
+        assert_eq!(
+            Displacement {
+                start: before.start,
+                ..after
+            },
+            before,
+            "only the start position changes"
+        );
+        assert_eq!(built.sides().filter(|side| side.dispinfo().is_some()).count(), 1);
+
+        let back = [DVec3::ZERO, start].map(|corner| (vertex(&rebuilt, corner + offset), corner));
+        let (restored, _) = rebuilt.moved(&back).build(&built, &mut ids).unwrap();
+        let (again, surface) = displaced(&restored);
+        assert!(close(again.start, start));
+        assert!(surface
+            .positions
+            .iter()
+            .zip(&flat.positions)
+            .all(|(now, then)| close(*now, *then)));
+    }
+
+    #[test]
+    fn a_displaced_face_may_tilt_but_not_bend() {
+        let (solid, mut ids) = displaced_strip();
+        let mesh = BrushMesh::from_solid(&solid).unwrap();
+        let near = DVec3::new(0.0, 0.0, 16.0);
+        let far = DVec3::new(0.0, 32.0, 16.0);
+        let lift = DVec3::new(0.0, 0.0, 16.0);
+
+        let tilted = mesh.moved(&[(vertex(&mesh, near), near + lift), (vertex(&mesh, far), far + lift)]);
+        let (built, _) = tilted.build(&solid, &mut ids).unwrap();
+        let (displacement, surface) = displaced(&built);
+        assert!(close(displacement.start, near + lift));
+        assert!(close(surface.corners[0], near + lift));
+
+        let bent = mesh.moved(&[(vertex(&mesh, near), near + lift)]);
+        assert_eq!(bent.build(&solid, &mut ids).unwrap_err(), VertexError::Displacement);
+    }
+
+    #[test]
+    fn a_displaced_face_keeps_its_four_corners() {
+        let (solid, mut ids) = displaced_strip();
+        let mesh = BrushMesh::from_solid(&solid).unwrap();
+        let a = vertex(&mesh, DVec3::new(0.0, 0.0, 16.0));
+        let b = vertex(&mesh, DVec3::new(256.0, 32.0, 16.0));
+        assert_eq!(mesh.split_face(a, b).unwrap_err(), VertexError::Displacement);
+
+        let onto = [DVec3::new(0.0, 0.0, 0.0), DVec3::new(0.0, 0.0, 16.0)]
+            .map(|corner| (vertex(&mesh, corner), corner + DVec3::new(0.0, 32.0, 0.0)));
+        assert!(mesh.moved(&onto).build(&solid, &mut ids).is_err());
     }
 }
