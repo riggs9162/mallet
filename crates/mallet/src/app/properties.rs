@@ -18,6 +18,7 @@ pub(super) use io::{delay_text, fires, list_header, list_row, status, target_cel
 
 use super::completion::{self, Suggestion};
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, SelectMode, UserGroupRow};
 use crate::scene::{entity_model_key, model_key, Owner};
 
@@ -198,21 +199,28 @@ impl MalletApp {
         let mut browse_sky = false;
         let mut browse_instance = None;
         let mut open_instance = None;
-        egui::Window::new(title)
-            .id(egui::Id::new("object_properties"))
-            .open(&mut open)
-            .default_size([640.0, 680.0])
-            .min_width(460.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::Properties,
+            title,
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("object_properties"))
+                    .default_size([640.0, 680.0])
+                    .min_width(460.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 if snapshot.ids.is_empty() {
                     ui.add_space(12.0);
                     ui.label(RichText::new("Select an entity or brush to see its properties.").color(MUTED));
                     return;
                 }
                 draw(ui, state, &snapshot, &mut changes);
-            });
+            },
+        );
         if !open {
             editor.properties_open = false;
             editor.properties_world = false;

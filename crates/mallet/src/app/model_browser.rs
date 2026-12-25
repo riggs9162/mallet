@@ -24,6 +24,7 @@ use super::asset_browser::{
 };
 use super::MalletApp;
 use crate::config::{ModelBrowserView, ModelKinds, TextureBrowserOptions};
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, Tool};
 use crate::model_render::{self, LoadedModel, Orbit, Picture};
 
@@ -469,16 +470,22 @@ impl MalletApp {
         };
         let mut open = true;
         let mut commands = Vec::new();
-        let window = egui::Window::new(title)
-            .id(egui::Id::new("model_browser"))
-            .open(&mut open)
-            .default_size([1180.0, 740.0])
-            .max_height(ctx.screen_rect().height() - 60.0)
-            .min_width(720.0)
-            .min_height(380.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let window = super::dialogs::show(
+            ctx,
+            DockPane::Models,
+            title,
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("model_browser"))
+                    .default_size([1180.0, 740.0])
+                    .max_height(ctx.screen_rect().height() - 60.0)
+                    .min_width(720.0)
+                    .min_height(380.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 // Panels fill exactly the window, so it never grows to fit its content.
                 egui::TopBottomPanel::top("model_browser_tools").show_inside(ui, |ui| state.toolbar(ui, &used));
                 egui::TopBottomPanel::bottom("model_browser_status")
@@ -513,7 +520,8 @@ impl MalletApp {
                         &mut commands,
                     );
                 });
-            });
+            },
+        );
         state.window = window.map(|window| window.response.rect);
         state.thumbnails.trim(options.cache_size());
         state.save_view(ctx, editor);

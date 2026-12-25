@@ -10,6 +10,7 @@ use egui_phosphor::regular as icon;
 use super::logic_graph::{self, GraphState};
 use super::properties::{delay_text, fires, list_header, list_row, status, target_cell, Cell, INPUT_COLOR, OUTPUT_COLOR};
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, SelectMode};
 use std::sync::Arc;
 
@@ -69,16 +70,23 @@ impl MalletApp {
         let state = &mut self.logic_window;
         let mut open = true;
         let mut click = None;
-        egui::Window::new("Map Logic")
-            .id(egui::Id::new("map_logic"))
-            .open(&mut open)
-            .default_size([760.0, 440.0])
-            .min_width(520.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::Logic,
+            "Map Logic",
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("map_logic"))
+                    .default_size([760.0, 440.0])
+                    .min_width(520.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 click = draw(ui, state, &logic, &selected);
-            });
+            },
+        );
         state.open = open;
         match click {
             Some(Click::Select(ids)) => {

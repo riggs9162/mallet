@@ -191,8 +191,8 @@ pub(super) fn place_entries(ui: &mut egui::Ui, panel: Panel, editor: &mut Editor
     }
 }
 
-/// The View menu's Panels entries: a submenu of places for each bar and for each pane of
-/// the object panel, and a reset.
+/// The View menu's Panels entries: a submenu of places for each bar, for each part of the
+/// object panel and, under Dialogs, for each tool dialog that can be docked, and a reset.
 pub(super) fn panels_menu(ui: &mut egui::Ui, editor: &mut Editor) {
     for panel in Panel::ALL {
         ui.menu_button(panel.label(), |ui| place_entries(ui, panel, editor));
@@ -204,6 +204,13 @@ pub(super) fn panels_menu(ui: &mut egui::Ui, editor: &mut Editor) {
             docks::place_entries(ui, pane, &editor.config.interface.docks, &mut changes);
         });
     }
+    ui.menu_button("Dialogs", |ui| {
+        for pane in DockPane::DIALOGS {
+            ui.menu_button(pane.label(), |ui| {
+                docks::place_entries(ui, pane, &editor.config.interface.docks, &mut changes);
+            });
+        }
+    });
     let mut changed = false;
     for change in changes {
         if let docks::DockChange::Put(pane, place) = change {

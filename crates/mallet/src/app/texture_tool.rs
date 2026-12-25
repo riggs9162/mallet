@@ -18,6 +18,7 @@ use super::chrome::material_preview;
 use super::sheet_ui::{card, folding_card, hint, icon_button, muted, row, segmented, LABEL_WIDTH};
 use super::texture_browser::Pick;
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, Tool};
 use crate::faces::{FaceInfo, FaceValues, ReplaceAction, ReplaceOptions, TextureMode};
 
@@ -75,13 +76,19 @@ impl MalletApp {
         let hotspots = editor.hotspots(&current).len();
         let mut open = true;
         let mut browse = false;
-        egui::Window::new(format!("{} Face Edit Sheet", icon::PAINT_BRUSH))
-            .id(egui::Id::new("face_edit_sheet"))
-            .open(&mut open)
-            .default_pos(ctx.screen_rect().right_top() + egui::vec2(-600.0, 110.0))
-            .auto_sized()
-            .collapsible(true)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::FaceEdit,
+            format!("{} Face Edit Sheet", icon::PAINT_BRUSH),
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("face_edit_sheet"))
+                    .default_pos(ctx.screen_rect().right_top() + egui::vec2(-600.0, 110.0))
+                    .auto_sized()
+                    .collapsible(true)
+            },
+            |ui| {
                 ui.set_width(SHEET_WIDTH);
                 let state = &mut self.face_edit;
                 let tabs = [
@@ -117,7 +124,8 @@ impl MalletApp {
                         super::displacement_tool::displacement_tab(ui, editor, &faces, &mut state.displacement);
                     }
                 });
-            });
+            },
+        );
         if browse {
             self.open_texture_browser(editor, Pick::Current);
         }

@@ -10,6 +10,7 @@ mod completion;
 mod context_menu;
 mod brush_tools;
 mod decal_tools;
+mod dialogs;
 mod displacement_tool;
 mod docks;
 mod entity_report;
@@ -431,6 +432,9 @@ pub struct MalletApp {
     paste_options: editor::PasteOptions,
     /// The modifiers held on their own and when they went down, for the key hints.
     hint_modifiers: Option<(egui::Modifiers, f64)>,
+    /// What the docks drew and were asked in this frame, kept until the dialogs are drawn
+    /// too and [`Self::finish_docks`] acts on it.
+    dock_frame: Option<docks::DockFrame>,
     /// The group of panes that was just let go of over the window to float there, by its
     /// number, and where its window starts.
     float_at: Option<(u32, Pos2)>,
@@ -555,6 +559,7 @@ impl MalletApp {
             sculpt_brush: None,
             paste_options: editor::PasteOptions::default(),
             hint_modifiers: None,
+            dock_frame: None,
             float_at: None,
             bottom_bars_top: 0.0,
             tie_prompt: None,
@@ -2908,6 +2913,7 @@ impl MalletApp {
         self.updates(ctx, editor);
         self.transform_window(ctx, editor);
         self.paste_special_window(ctx, editor);
+        self.finish_docks(ctx, editor);
         if let Some(text) = editor.system_clipboard.take() {
             ctx.copy_text(text);
         }

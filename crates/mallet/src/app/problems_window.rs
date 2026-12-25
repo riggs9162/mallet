@@ -4,6 +4,7 @@
 use eframe::egui::{self, RichText};
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, SelectMode};
 use crate::problems::Problem;
 
@@ -36,12 +37,18 @@ impl MalletApp {
         let mut fix_all = false;
         let mut check_again = false;
         let selected = &mut self.problems.selected;
-        egui::Window::new("Check for Problems")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size([560.0, 320.0])
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::Problems,
+            "Check for Problems",
+            Some(&mut open),
+            |window| {
+                window
+                    .collapsible(false)
+                    .resizable(true)
+                    .default_size([560.0, 320.0])
+            },
+            |ui| {
                 if problems.is_empty() {
                     ui.label("No problems were found.");
                 } else {
@@ -81,7 +88,8 @@ impl MalletApp {
                 if let Some(note) = picked.and_then(Problem::fix_note) {
                     ui.label(RichText::new(note).small().weak());
                 }
-            });
+            },
+        );
         let picked = self.problems.selected.and_then(|index| problems.get(index)).cloned();
         if go_to {
             if let Some(object) = picked.as_ref().and_then(|problem| problem.object) {

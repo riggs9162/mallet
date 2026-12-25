@@ -5,6 +5,7 @@ use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use mallet_vmf::visgroup::AutoGroup;
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, GroupState, MoveOptions, UserGroupRow};
 
 /// Indent of a nested group in the lists, per level.
@@ -311,13 +312,19 @@ impl MalletApp {
         sync_draft(&mut state.draft, picked);
         let mut commands = Vec::new();
         let mut open = true;
-        egui::Window::new("Edit VisGroups")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.screen_rect().center())
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::EditVisgroups,
+            "Edit VisGroups",
+            Some(&mut open),
+            |window| {
+                window
+                    .collapsible(false)
+                    .resizable(false)
+                    .pivot(egui::Align2::CENTER_CENTER)
+                    .default_pos(ctx.screen_rect().center())
+            },
+            |ui| {
                 ui.horizontal_top(|ui| {
                     ui.set_height(EDIT_LIST_HEIGHT);
                     ui.vertical(|ui| {
@@ -383,7 +390,8 @@ impl MalletApp {
                         commands.push(Command::Purge);
                     }
                 });
-            });
+            },
+        );
         self.visgroups.edit_open = open;
         self.run_visgroup_commands(commands, editor);
     }

@@ -14,6 +14,7 @@ use egui_phosphor::regular as icon;
 
 use super::completion::{self, completing_text_edit, Suggestion};
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, SelectMode};
 use crate::scene::Owner;
 use mallet_vmf::Connection;
@@ -155,12 +156,18 @@ impl MalletApp {
             [id] => links(editor, *id),
             _ => None,
         };
-        egui::Window::new("Entity Report")
-            .open(&mut open)
-            .default_size([520.0, 440.0])
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::EntityReport,
+            "Entity Report",
+            Some(&mut open),
+            |window| {
+                window
+                    .default_size([520.0, 440.0])
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 egui::Grid::new("entity_report_filters").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     ui.label("Class");
                     completing_text_edit(
@@ -257,7 +264,8 @@ impl MalletApp {
                         .on_hover_text("Select every entity listed")
                         .clicked();
                 });
-            });
+            },
+        );
         if !open {
             report.open = false;
         }

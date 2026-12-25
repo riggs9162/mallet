@@ -25,6 +25,7 @@ use super::asset_browser::{
 use super::thumbnail_cache::ThumbnailCache;
 use super::MalletApp;
 use crate::config::{TextureBrowserOptions, TextureBrowserView};
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 
 /// Requests waiting to load; older ones are dropped, as they have scrolled out of view.
@@ -216,16 +217,22 @@ impl MalletApp {
         };
         let mut open = true;
         let mut commands = Vec::new();
-        let shown = egui::Window::new(title)
-            .id(egui::Id::new("texture_browser"))
-            .open(&mut open)
-            .default_size([1180.0, 740.0])
-            .max_height(ctx.screen_rect().height() - 60.0)
-            .min_width(720.0)
-            .min_height(380.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let shown = super::dialogs::show(
+            ctx,
+            DockPane::Textures,
+            title,
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("texture_browser"))
+                    .default_size([1180.0, 740.0])
+                    .max_height(ctx.screen_rect().height() - 60.0)
+                    .min_width(720.0)
+                    .min_height(380.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 // Panels fill exactly the window, so it never grows to fit its content.
                 egui::TopBottomPanel::top("texture_browser_tools").show_inside(ui, |ui| state.toolbar(ui, &used));
                 egui::TopBottomPanel::bottom("texture_browser_status").show_inside(ui, |ui| state.status(ui, &names));
@@ -259,7 +266,8 @@ impl MalletApp {
                         &mut commands,
                     );
                 });
-            });
+            },
+        );
         state.window = shown.map(|shown| shown.response.rect);
         state.thumbnails.trim(options.cache_size());
         state.save_view(ctx, editor);

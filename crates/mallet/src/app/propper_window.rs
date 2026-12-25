@@ -6,6 +6,7 @@ use eframe::egui;
 use super::compile_window::open_folder;
 use super::MalletApp;
 use crate::config::ToolKind;
+use crate::dock_layout::DockPane;
 use crate::editor::{AtlasFormat, Editor, PropperOptions, PropperOrigin, PropperSkin, PropperSwap, PROPPER_VISGROUP};
 
 /// Width of the window's text fields.
@@ -80,11 +81,13 @@ impl MalletApp {
         };
         let baking = editor.propper.job.as_ref().and_then(|job| job.progress());
         let status = &self.propper.status;
-        egui::Window::new("Propper")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::Propper,
+            "Propper",
+            Some(&mut open),
+            |window| window.collapsible(false).resizable(false),
+            |ui| {
                 let options = &mut editor.config.propper;
                 match models {
                     0 => ui.label("Select the brushes, displacements and props to turn into a model."),
@@ -176,7 +179,8 @@ impl MalletApp {
                             }
                         });
                 }
-            });
+            },
+        );
         if let Some(command) = command {
             self.propper.status = match run(command, editor) {
                 Ok(status) => status,

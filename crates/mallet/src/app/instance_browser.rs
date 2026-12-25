@@ -19,6 +19,7 @@ use super::asset_browser::{accent, muted, thousands, warning, Search, SearchBox}
 use super::model_browser::Pick;
 use super::soundscape_browser::list_steps;
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, Tool};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{Overlay, Scene};
@@ -260,16 +261,22 @@ impl MalletApp {
         };
         let mut open = true;
         let mut commands = Vec::new();
-        let shown = egui::Window::new(title)
-            .id(egui::Id::new("instance_browser"))
-            .open(&mut open)
-            .default_size([1000.0, 620.0])
-            .max_height(ctx.screen_rect().height() - 60.0)
-            .min_width(640.0)
-            .min_height(340.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let shown = super::dialogs::show(
+            ctx,
+            DockPane::Instances,
+            title,
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("instance_browser"))
+                    .default_size([1000.0, 620.0])
+                    .max_height(ctx.screen_rect().height() - 60.0)
+                    .min_width(640.0)
+                    .min_height(340.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 let Some(folder) = lookup.as_ref().map(|lookup| lookup.folder.as_path()) else {
                     unsaved_state(ui, &mut commands);
                     return;
@@ -284,7 +291,8 @@ impl MalletApp {
                 egui::CentralPanel::default().show_inside(ui, |ui| {
                     state.preview_pane(ui, current.as_deref(), &mut commands, editor, render_state)
                 });
-            });
+            },
+        );
         state.window = shown.map(|shown| shown.response.rect);
         for command in commands {
             match command {

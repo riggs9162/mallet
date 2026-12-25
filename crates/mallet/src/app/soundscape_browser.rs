@@ -15,6 +15,7 @@ use super::asset_browser::{accent, muted, thousands, warning, Search, SearchBox}
 use super::model_browser::Pick;
 use super::MalletApp;
 use crate::config::SoundscapeBrowserView;
+use crate::dock_layout::DockPane;
 use crate::editor::{class_plays_soundscape, Editor, Tool};
 
 const SIDEBAR_WIDTH: f32 = 230.0;
@@ -173,16 +174,22 @@ impl MalletApp {
         } else {
             0
         };
-        let shown = egui::Window::new(title)
-            .id(egui::Id::new("soundscape_browser"))
-            .open(&mut open)
-            .default_size([1040.0, 660.0])
-            .max_height(ctx.screen_rect().height() - 60.0)
-            .min_width(680.0)
-            .min_height(340.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let shown = super::dialogs::show(
+            ctx,
+            DockPane::Soundscapes,
+            title,
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("soundscape_browser"))
+                    .default_size([1040.0, 660.0])
+                    .max_height(ctx.screen_rect().height() - 60.0)
+                    .min_width(680.0)
+                    .min_height(340.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 egui::TopBottomPanel::bottom("soundscape_browser_bar")
                     .show_inside(ui, |ui| state.bottom_bar(ui, editor, &target, &mut commands));
                 egui::SidePanel::left("soundscape_browser_files")
@@ -202,7 +209,8 @@ impl MalletApp {
                     .show_inside(ui, |ui| state.details(ui, editor, &target, &mut commands));
                 egui::CentralPanel::default()
                     .show_inside(ui, |ui| state.list_pane(ui, &used, &target, steps, &mut commands));
-            });
+            },
+        );
         state.window = shown.map(|shown| shown.response.rect);
         if std::mem::take(&mut state.picked) && state.view.listen_on_select {
             if let Some(name) = &state.selected {

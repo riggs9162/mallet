@@ -1,22 +1,32 @@
-//! The docks on the left and right of the window, and the groups floating over it, which
-//! hold the panes of the object panel: Selection, Texture, Transform, New objects and
-//! VisGroups.
+//! The docks on the left, on the right and along the bottom of the window, and the groups
+//! floating over it. They hold the parts of the object panel (Selection, Texture,
+//! Transform, New objects and VisGroups) and the tool dialogs that were docked.
 //!
-//! A dock stacks its groups from top to bottom and scrolls when they are taller than the
-//! window. A group with one pane is drawn as a section that folds away; one with several
-//! shows a tab for each and the pane of the tab that was picked. Dragging a pane's name
-//! moves the pane: onto another group's names to share its place as a tab, between two
-//! groups to stand on its own there, onto the edge of the viewports to start a dock, and
-//! anywhere else to float in a window of its own. What the drag would do is drawn while it
-//! lasts, and it is done when the button is let go, once everything has been drawn.
+//! A side dock stacks its groups from top to bottom and scrolls when they are taller than
+//! the window; the bottom dock sets its groups side by side. A group with one pane shows
+//! its name, and one with several a tab for each and the pane of the tab that was picked.
+//! A group of a side dock folds away with the arrow before its names.
+//!
+//! Dragging a pane's name moves the pane: onto another group's names to share its place
+//! as a tab, between two groups to stand on its own there, onto an edge of the viewports
+//! to start a dock, and anywhere else to float, a part of the object panel in a group of
+//! its own and a dialog in its own window again. A dialog's own window docks the same way
+//! when it is dragged by its title bar and let go on a group's names or an edge of the
+//! viewports; let go anywhere else, it has only moved. What a drag would do is drawn while
+//! it lasts, and it is done when the button is let go, once everything has been drawn.
+//!
+//! A part of the object panel is drawn by the docks themselves. A dialog draws itself,
+//! through `dialogs::show`, into the room its group keeps for it, and takes that room only
+//! while it is open.
 
 use eframe::egui::collapsing_header::CollapsingState;
 use eframe::egui::{self, Color32, CursorIcon, Id, LayerId, Order, Pos2, Rect, Sense, Stroke, StrokeKind};
 use egui_phosphor::regular as icon;
 
+use super::dialogs::{self, Slot};
 use super::MalletApp;
 use crate::config::{DEFAULT_SIDE_PANEL_WIDTH, SIDE_PANEL_WIDTHS};
-use crate::dock_layout::{DockLayout, DockPane, DockSide, PanePlace, TabGroup};
+use crate::dock_layout::{DockLayout, DockPane, DockSide, PanePlace, TabGroup, BOTTOM_HEIGHTS};
 use crate::editor::Editor;
 
 /// How far into a dock the edge it turns to the viewports can be grabbed to resize it, in
@@ -24,13 +34,20 @@ use crate::editor::Editor;
 const EDGE_GRAB: f32 = 5.0;
 /// How far a group's pane is indented under its name, in points.
 const PANE_INDENT: f32 = 6.0;
-/// How wide the band at the edge of the viewports is that starts a dock, in points.
+/// How wide the band at an edge of the viewports is that starts a dock, in points.
 const BAND: f32 = 34.0;
-/// The share of the window's width one dock can take, and each of two.
+/// The share of the window's width one side dock can take, and each of two.
 const WIDEST_ALONE: f32 = 0.6;
 const WIDEST_OF_TWO: f32 = 0.3;
+/// The share of the window's height the bottom dock can take.
+const TALLEST_BOTTOM: f32 = 0.6;
 /// How tall a floating group starts, in points.
 const FLOATING_HEIGHT: f32 = 300.0;
+/// How tall the room of a dialog that takes the room it needs is until it was drawn once,
+/// in points.
+const UNMEASURED_HEIGHT: f32 = 160.0;
+/// How wide the cross on a dialog's tab is, in points.
+const CROSS_WIDTH: f32 = 16.0;
 /// Where under the pointer the corner of a newly floating group goes, so its name stays
 /// in the hand.
 const FLOAT_GRIP: egui::Vec2 = egui::vec2(40.0, 14.0);
@@ -46,6 +63,32 @@ enum GroupPlace {
     Floating,
 }
 
+/// A group as it is drawn: its panes that are on show, which are the parts of the object
+/// panel and the dialogs that are open, and the one in front.
+struct Shown<'a> {
+    group: &'a TabGroup,
+    tabs: Vec<DockPane>,
+    front: DockPane,
+}
+
+/// The groups among `groups` that have a pane on show.
+fn shown_groups<'a>(ctx: &egui::Context, groups: &'a [TabGroup]) -> Vec<Shown<'a>> {
+    groups
+        .iter()
+        .filter_map(|group| {
+            let tabs: Vec<DockPane> = group
+                .tabs
+                .iter()
+                .copied()
+                .filter(|pane| !pane.is_dialog() || dialogs::is_open(ctx, *pane))
+                .collect();
+            let picked = group.shown_pane().filter(|pane| tabs.contains(pane));
+            let front = picked.or(tabs.first().copied())?;
+            Some(Shown { group, tabs, front })
+        })
+        .collect()
+}
+
 /// A group as it was drawn this frame, for finding what a dragged pane is over.
 struct DrawnGroup {
     id: u32,
@@ -54,16 +97,19 @@ struct DrawnGroup {
     rect: Rect,
     /// The row of names, as wide as the group.
     strip: Rect,
-    /// Each name in the row.
-    tabs: Vec<Rect>,
+    /// Each name in the row, with the pane it stands for.
+    tabs: Vec<(DockPane, Rect)>,
     layer: LayerId,
 }
 
-/// A pane whose name is being dragged, or was let go of, this frame.
+/// A pane being dragged, or let go of, this frame: by its name, or a dialog by the title
+/// bar of its own window.
 struct DraggedPane {
     pane: DockPane,
     pointer: Pos2,
     released: bool,
+    /// The layer of the dialog's own window, when that is what is dragged.
+    window: Option<LayerId>,
 }
 
 /// A change to the docks asked for while they were drawn.
@@ -74,11 +120,14 @@ pub(super) enum DockChange {
     Put(DockPane, PanePlace),
     /// Fold a docked group away, or unfold it.
     Fold(u32),
+    /// Close a dialog from the cross on its tab.
+    Close(DockPane),
 }
 
-/// What was drawn and asked for in one frame of the docks.
+/// What was drawn and asked for in one frame of the docks, kept until the dialogs are
+/// drawn too.
 #[derive(Default)]
-struct DockFrame {
+pub(super) struct DockFrame {
     groups: Vec<DrawnGroup>,
     /// Where each dock on show lies.
     docks: Vec<(DockSide, Rect)>,
@@ -89,83 +138,126 @@ struct DockFrame {
 /// What letting go of a dragged pane would do.
 #[derive(Clone, Copy, PartialEq)]
 enum Drop {
-    /// Join a group as a tab, before the tab at `index`.
-    Tab { group: u32, index: usize },
-    /// Stand on its own in a dock, above the group `before` or at the bottom.
+    /// Join a group as a tab, before the tab of `before` or after the last one.
+    Tab { group: u32, before: Option<DockPane> },
+    /// Stand on its own in a dock, before the group `before` or at the end.
     Stack { side: DockSide, before: Option<u32> },
-    /// Float in a window of its own.
+    /// Float: a part of the object panel in a group of its own, a dialog in its own
+    /// window.
     Float,
 }
 
 impl MalletApp {
-    /// Draws the two docks and the floating groups, then does what the user asked of
-    /// them: a tab picked, a group folded, a pane moved from its menu or by a drag.
+    /// Draws the docks and the floating groups. What the user asked of them is done by
+    /// [`Self::finish_docks`], once the dialogs are drawn too.
     pub(super) fn docks(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         let layout = editor.config.interface.docks.clone();
+        let wheel_free = !dialogs::pointer_over_slot(ctx);
+        let grouped = DockPane::DIALOGS
+            .into_iter()
+            .filter(|pane| layout.is_grouped(*pane))
+            .collect();
+        dialogs::begin(ctx, grouped);
         let mut frame = DockFrame::default();
-        let both = DockSide::BOTH.iter().all(|side| !layout.groups(*side).is_empty());
-        let share = if both { WIDEST_OF_TWO } else { WIDEST_ALONE };
-        let widest = (ctx.screen_rect().width() * share).max(*SIDE_PANEL_WIDTHS.start());
-        for side in DockSide::BOTH {
-            let groups = layout.groups(side);
-            if groups.is_empty() {
-                continue;
-            }
+        let screen = ctx.screen_rect();
+
+        let bottom = shown_groups(ctx, &layout.bottom);
+        if !bottom.is_empty() {
+            let tallest = (screen.height() * TALLEST_BOTTOM).max(*BOTTOM_HEIGHTS.start());
+            let shown = egui::TopBottomPanel::bottom("dock_bottom")
+                .resizable(false)
+                .exact_height(layout.size(DockSide::Bottom).min(tallest))
+                .show(ctx, |ui| {
+                    dock_edge(ui, editor, DockSide::Bottom, tallest);
+                    ui.add_space(EDGE_GRAB);
+                    ui.columns(bottom.len(), |columns| {
+                        for (column, shown) in columns.iter_mut().zip(&bottom) {
+                            let place = GroupPlace::Docked(DockSide::Bottom);
+                            let (strip, tabs) = self.boxed_group(column, shown, place, &layout, editor, &mut frame);
+                            let rect = column.max_rect();
+                            frame.groups.push(DrawnGroup {
+                                id: shown.group.id,
+                                place,
+                                rect,
+                                strip: Rect::from_x_y_ranges(rect.x_range(), strip.y_range()),
+                                tabs,
+                                layer: column.layer_id(),
+                            });
+                        }
+                    });
+                });
+            frame.docks.push((DockSide::Bottom, shown.response.rect));
+        }
+
+        let sides: Vec<(DockSide, Vec<Shown<'_>>)> = DockSide::SIDES
+            .into_iter()
+            .map(|side| (side, shown_groups(ctx, layout.groups(side))))
+            .filter(|(_, groups)| !groups.is_empty())
+            .collect();
+        let share = if sides.len() == 2 { WIDEST_OF_TWO } else { WIDEST_ALONE };
+        let widest = (screen.width() * share).max(*SIDE_PANEL_WIDTHS.start());
+        for (side, groups) in &sides {
+            let needed = groups.iter().map(|shown| shown.front.min_width()).fold(0.0, f32::max);
             let panel = match side {
                 DockSide::Left => egui::SidePanel::left("dock_left"),
-                DockSide::Right => egui::SidePanel::right("dock_right"),
+                _ => egui::SidePanel::right("dock_right"),
             };
             let shown = panel
                 .resizable(false)
-                .exact_width(layout.width(side).min(widest))
+                .exact_width(layout.size(*side).max(needed).min(widest))
                 .show(ctx, |ui| {
-                    dock_edge(ui, editor, side, widest);
+                    dock_edge(ui, editor, *side, widest);
                     egui::ScrollArea::vertical()
-                        .id_salt(("dock_scroll", side == DockSide::Left))
+                        .id_salt(("dock_scroll", *side == DockSide::Left))
                         .auto_shrink([false, false])
+                        .enable_scrolling(wheel_free)
                         .show(ui, |ui| {
                             ui.add_space(4.0);
-                            for group in groups {
-                                self.docked_group(ui, group, side, editor, &mut frame);
+                            for shown in groups {
+                                self.stacked_group(ui, shown, *side, &layout, editor, &mut frame);
                             }
                         });
                 });
-            frame.docks.push((side, shown.response.rect));
+            frame.docks.push((*side, shown.response.rect));
         }
-        for group in &layout.floating {
-            self.floating_group(ctx, group, editor, &mut frame);
+
+        for shown in shown_groups(ctx, &layout.floating) {
+            self.floating_group(ctx, &shown, &layout, editor, &mut frame);
         }
-        self.finish_docks(ctx, editor, frame);
+        self.dock_frame = Some(frame);
     }
 
-    /// A group of a dock: its names with the arrow that folds it away, and under them the
-    /// pane on show.
-    fn docked_group(
+    /// A group of a side dock: its names with the arrow that folds it away, and under
+    /// them the pane in front.
+    fn stacked_group(
         &mut self,
         ui: &mut egui::Ui,
-        group: &TabGroup,
+        shown: &Shown<'_>,
         side: DockSide,
+        layout: &DockLayout,
         editor: &mut Editor,
         frame: &mut DockFrame,
     ) {
-        let Some(pane) = group.shown_pane() else {
-            return;
-        };
         ui.spacing_mut().indent = PANE_INDENT;
         let place = GroupPlace::Docked(side);
+        let pane = shown.front;
         let mut tabs = Vec::new();
-        let (_, header, body) = CollapsingState::load_with_default_open(ui.ctx(), fold_id(group.id), true)
-            .show_header(ui, |ui| pane_names(ui, group, place, &editor.config.interface.docks, frame, &mut tabs))
+        let (_, header, body) = CollapsingState::load_with_default_open(ui.ctx(), fold_id(shown.group.id), true)
+            .show_header(ui, |ui| pane_names(ui, shown, place, layout, frame, &mut tabs))
             .body(|ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;
-                self.dock_pane(ui, pane, editor);
+                if pane.is_dialog() {
+                    stacked_dialog(ui, pane, layout, editor);
+                } else {
+                    self.dock_pane(ui, pane, editor);
+                }
             });
         ui.add_space(2.0);
         let across = ui.max_rect().x_range();
         let strip = Rect::from_x_y_ranges(across, header.response.rect.y_range());
         let rect = body.map_or(strip, |body| strip.union(body.response.rect));
         frame.groups.push(DrawnGroup {
-            id: group.id,
+            id: shown.group.id,
             place,
             rect: Rect::from_x_y_ranges(across, rect.y_range()),
             strip,
@@ -174,68 +266,95 @@ impl MalletApp {
         });
     }
 
-    /// A group floating over the window in a window of its own: its names, a button that
-    /// hides the pane on show, and that pane, which scrolls when the window is short.
-    fn floating_group(&mut self, ctx: &egui::Context, group: &TabGroup, editor: &mut Editor, frame: &mut DockFrame) {
-        let Some(pane) = group.shown_pane() else {
-            return;
-        };
+    /// A group that fills the room it is given, in the bottom dock or a floating window:
+    /// its names, and under them the pane in front, which scrolls when it is taller than
+    /// the room. Returns where the names were drawn.
+    fn boxed_group(
+        &mut self,
+        ui: &mut egui::Ui,
+        shown: &Shown<'_>,
+        place: GroupPlace,
+        layout: &DockLayout,
+        editor: &mut Editor,
+        frame: &mut DockFrame,
+    ) -> (Rect, Vec<(DockPane, Rect)>) {
+        let pane = shown.front;
+        let mut tabs = Vec::new();
+        let names = ui.horizontal(|ui| {
+            pane_names(ui, shown, place, layout, frame, &mut tabs);
+            if place == GroupPlace::Floating && !pane.is_dialog() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let cross = egui::Button::new(egui::RichText::new(icon::X).size(12.0)).frame(false);
+                    let hint = format!("Hide {}; View > Panels brings it back", pane.label());
+                    if ui.add(cross).on_hover_text(hint).clicked() {
+                        frame.changes.push(DockChange::Put(pane, PanePlace::Hidden));
+                    }
+                });
+            }
+        });
+        ui.separator();
+        if pane.is_dialog() {
+            let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+            let slot = Slot {
+                rect,
+                clip: ui.clip_rect(),
+                layer: ui.layer_id(),
+                scroll: !pane.fills(),
+            };
+            dialogs::reserve(ui.ctx(), pane, slot);
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt(("boxed_pane", shown.group.id))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    self.dock_pane(ui, pane, editor);
+                });
+        }
+        (names.response.rect, tabs)
+    }
+
+    /// A group floating over the window in a window of its own.
+    fn floating_group(
+        &mut self,
+        ctx: &egui::Context,
+        shown: &Shown<'_>,
+        layout: &DockLayout,
+        editor: &mut Editor,
+        frame: &mut DockFrame,
+    ) {
         let area = editor.viewport_area();
+        let id = shown.group.id;
         let start = match self.float_at {
-            Some((id, at)) if id == group.id => at,
+            Some((group, at)) if group == id => at,
             _ => area.center() - egui::vec2(DEFAULT_SIDE_PANEL_WIDTH, FLOATING_HEIGHT) * 0.5,
         };
-        let shown = egui::Window::new(pane.label())
-            .id(Id::new(("dock_window", group.id)))
+        let window = egui::Window::new(shown.front.label())
+            .id(Id::new(("dock_window", id)))
             .title_bar(false)
             .collapsible(false)
             .resizable(true)
             .default_pos(start)
-            .default_size([DEFAULT_SIDE_PANEL_WIDTH, FLOATING_HEIGHT])
+            .default_size([DEFAULT_SIDE_PANEL_WIDTH.max(shown.front.min_width()), FLOATING_HEIGHT])
             .min_width(*SIDE_PANEL_WIDTHS.start())
             .show(ctx, |ui| {
-                let mut tabs = Vec::new();
-                let names = ui.horizontal(|ui| {
-                    pane_names(
-                        ui,
-                        group,
-                        GroupPlace::Floating,
-                        &editor.config.interface.docks,
-                        frame,
-                        &mut tabs,
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close = egui::Button::new(egui::RichText::new(icon::X).size(12.0)).frame(false);
-                        let hint = format!("Hide {}; View > Panels brings it back", pane.label());
-                        if ui.add(close).on_hover_text(hint).clicked() {
-                            frame.changes.push(DockChange::Put(pane, PanePlace::Hidden));
-                        }
-                    });
-                });
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt("floating_pane")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 5.0;
-                        self.dock_pane(ui, pane, editor);
-                    });
-                (names.response.rect, tabs)
+                let (strip, tabs) = self.boxed_group(ui, shown, GroupPlace::Floating, layout, editor, frame);
+                (strip, tabs, ui.layer_id())
             });
-        let Some(shown) = shown else { return };
-        let Some((names, tabs)) = shown.inner else { return };
-        let rect = shown.response.rect;
+        let Some(window) = window else { return };
+        let Some((strip, tabs, layer)) = window.inner else { return };
+        let rect = window.response.rect;
         frame.groups.push(DrawnGroup {
-            id: group.id,
+            id,
             place: GroupPlace::Floating,
             rect,
-            strip: Rect::from_x_y_ranges(rect.x_range(), names.y_range()),
+            strip: Rect::from_x_y_ranges(rect.x_range(), strip.y_range()),
             tabs,
-            layer: shown.response.layer_id,
+            layer,
         });
     }
 
-    /// Draws a pane.
+    /// Draws a part of the object panel.
     fn dock_pane(&mut self, ui: &mut egui::Ui, pane: DockPane, editor: &mut Editor) {
         match pane {
             DockPane::Selection => super::chrome::selection_section(ui, editor),
@@ -243,21 +362,39 @@ impl MalletApp {
             DockPane::Transform => super::chrome::transform_section(ui, editor),
             DockPane::NewObjects => self.new_objects_section(ui, editor),
             DockPane::Visgroups => self.visgroups_section(ui, editor),
-            DockPane::Unknown => {}
+            _ => {}
         }
     }
 
-    /// Makes the changes asked for while the docks were drawn, draws what a pane being
-    /// dragged would do, and does it once the pane is let go.
-    fn finish_docks(&mut self, ctx: &egui::Context, editor: &mut Editor, frame: DockFrame) {
-        let mut changed = false;
+    /// Does what the user asked of the docks in this frame, once the docks and the dialogs
+    /// are drawn: a tab picked, a group folded, a dialog closed from its tab, a pane moved
+    /// from its menu or by a drag. A docked dialog that has just opened comes to the front
+    /// of its group. What a pane being dragged would do is drawn until it is let go.
+    pub(super) fn finish_docks(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        let Some(frame) = self.dock_frame.take() else {
+            return;
+        };
+        let (opened, window) = dialogs::take_news(ctx);
+        let before = editor.config.interface.docks.clone();
+        for pane in opened {
+            if let Some(group) = editor.config.interface.docks.show_tab(pane) {
+                let mut fold = CollapsingState::load_with_default_open(ctx, fold_id(group), true);
+                if !fold.is_open() {
+                    fold.set_open(true);
+                    fold.store(ctx);
+                }
+                ctx.request_repaint();
+            }
+        }
         for change in frame.changes {
             match change {
                 DockChange::Show(pane) => {
                     editor.config.interface.docks.show_tab(pane);
-                    changed = true;
                 }
-                DockChange::Put(pane, place) => changed |= put_pane(editor, pane, place),
+                DockChange::Put(pane, place) => {
+                    put_pane(editor, pane, place);
+                }
+                DockChange::Close(pane) => dialogs::close(ctx, pane),
                 DockChange::Fold(group) => {
                     let mut fold = CollapsingState::load_with_default_open(ctx, fold_id(group), true);
                     fold.set_open(!fold.is_open());
@@ -266,41 +403,94 @@ impl MalletApp {
                 }
             }
         }
-        if let Some(dragged) = frame.dragged {
+        let window = window.map(|window| DraggedPane {
+            pane: window.pane,
+            pointer: window.pointer,
+            released: window.released,
+            window: Some(window.layer),
+        });
+        if let Some(dragged) = frame.dragged.or(window) {
             let area = editor.viewport_area();
             let layout = &mut editor.config.interface.docks;
-            let drop = drop_at(ctx, &frame.groups, &frame.docks, area, layout, dragged.pointer);
+            let drop = drop_at(ctx, &frame.groups, &frame.docks, area, layout, &dragged);
             if !dragged.released {
                 draw_drop(ctx, &frame.groups, &frame.docks, area, drop, &dragged);
             } else {
-                changed |= match drop {
-                    Drop::Tab { group, index } => layout.tab_into(dragged.pane, group, index),
-                    Drop::Stack { side, before } => layout.stack(dragged.pane, side, before),
-                    Drop::Float => {
-                        let group = layout.float(dragged.pane);
-                        self.float_at = Some((group, dragged.pointer - FLOAT_GRIP));
-                        true
+                match drop {
+                    Drop::Tab { group, before } => {
+                        layout.tab_before(dragged.pane, group, before);
                     }
-                };
+                    Drop::Stack { side, before } => {
+                        layout.stack(dragged.pane, side, before);
+                    }
+                    Drop::Float if dragged.window.is_some() => {}
+                    Drop::Float => match layout.float(dragged.pane) {
+                        Some(group) => self.float_at = Some((group, dragged.pointer - FLOAT_GRIP)),
+                        None => dialogs::float_at(ctx, dragged.pane, dragged.pointer - FLOAT_GRIP),
+                    },
+                }
             }
         }
-        if changed {
+        if editor.config.interface.docks != before {
             editor.save_config();
             ctx.request_repaint();
         }
     }
 }
 
-/// Moves a pane to a place picked from a menu and keeps the docks for the next time
-/// Mallet starts. Returns whether anything changed.
+/// Keeps room in a side dock for the dialog in front of its group: a box of the height
+/// the dialog was given when it fills its room, with an edge under it that drags to
+/// change that height, and otherwise as much room as its contents last took.
+fn stacked_dialog(ui: &mut egui::Ui, pane: DockPane, layout: &DockLayout, editor: &mut Editor) {
+    let ctx = ui.ctx().clone();
+    let height = if pane.fills() {
+        layout.height(pane)
+    } else {
+        dialogs::natural_height(&ctx, pane).unwrap_or(UNMEASURED_HEIGHT)
+    };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+    let slot = Slot {
+        rect,
+        clip: ui.clip_rect(),
+        layer: ui.layer_id(),
+        scroll: false,
+    };
+    dialogs::reserve(&ctx, pane, slot);
+    if !pane.fills() {
+        return;
+    }
+    let (edge, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), EDGE_GRAB), Sense::hover());
+    let response = ui
+        .interact(edge, Id::new(("dock_pane_edge", pane)), Sense::click_and_drag())
+        .on_hover_text("Drag to make this taller or shorter");
+    let docks = &mut editor.config.interface.docks;
+    if response.dragged() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            docks.set_height(pane, pointer.y - rect.top());
+        }
+    }
+    if response.drag_stopped() {
+        editor.save_config();
+    }
+    let hot = response.hovered() || response.dragged();
+    if hot {
+        ctx.set_cursor_icon(CursorIcon::ResizeVertical);
+    }
+    let color = if hot { HOT_COLOR } else { Color32::from_gray(52) };
+    ui.painter().hline(edge.x_range(), edge.center().y, Stroke::new(2.0_f32, color));
+}
+
+/// Moves a pane to a place picked from a menu. Returns whether anything changed.
 pub(super) fn put_pane(editor: &mut Editor, pane: DockPane, place: PanePlace) -> bool {
     let docks = &mut editor.config.interface.docks;
-    if docks.place_of(pane) == place {
+    let before = docks.clone();
+    docks.put(pane, place);
+    if *docks == before {
         return false;
     }
-    docks.put(pane, place);
     editor.message = match place {
         PanePlace::Hidden => format!("{} hidden; View > Panels brings it back", pane.label()),
+        PanePlace::Floating if pane.is_dialog() => format!("{} has its own window again", pane.label()),
         PanePlace::Floating => format!("{} floats over the window", pane.label()),
         PanePlace::Docked(side) => format!("{}: {} dock", pane.label(), side.label().to_lowercase()),
     };
@@ -311,8 +501,10 @@ pub(super) fn put_pane(editor: &mut Editor, pane: DockPane, place: PanePlace) ->
 /// is added to `changes`.
 pub(super) fn place_entries(ui: &mut egui::Ui, pane: DockPane, docks: &DockLayout, changes: &mut Vec<DockChange>) {
     let current = docks.place_of(pane);
-    for place in PanePlace::ALL {
-        if ui.radio(current == place, place.label()).clicked() {
+    for place in pane.places() {
+        let own_window = place == PanePlace::Floating && pane.is_dialog();
+        let ticked = current == place && !(own_window && docks.is_grouped(pane));
+        if ui.radio(ticked, place.label_for(pane)).clicked() {
             changes.push(DockChange::Put(pane, place));
             ui.close_menu();
         }
@@ -331,27 +523,43 @@ fn glyph(pane: DockPane) -> &'static str {
         DockPane::Texture => icon::IMAGE_SQUARE,
         DockPane::Transform => icon::ARROWS_OUT_CARDINAL,
         DockPane::NewObjects => icon::PLUS_SQUARE,
-        DockPane::Visgroups => icon::STACK,
+        DockPane::Visgroups | DockPane::EditVisgroups => icon::STACK,
+        DockPane::Properties => icon::LIST_BULLETS,
+        DockPane::FaceEdit => icon::PAINT_BRUSH,
+        DockPane::EntityReport => icon::LIST_MAGNIFYING_GLASS,
+        DockPane::Problems => icon::WARNING,
+        DockPane::Logic => icon::GRAPH,
+        DockPane::Cordons => icon::BOUNDING_BOX,
+        DockPane::Leak => icon::DROP,
+        DockPane::Propper => icon::CUBE,
+        DockPane::Compile => icon::HAMMER,
+        DockPane::Textures => icon::IMAGES,
+        DockPane::Models => icon::CUBE_FOCUS,
+        DockPane::Sounds => icon::SPEAKER_HIGH,
+        DockPane::Soundscapes => icon::WAVEFORM,
+        DockPane::Skies => icon::CLOUD_SUN,
+        DockPane::Instances => icon::PUZZLE_PIECE,
         DockPane::Unknown => "",
     }
 }
 
-/// The names of a group's panes in a row: the one name of a group with a single pane, or a
-/// tab for each. A click shows a pane's tab, or folds a docked group whose pane is on show
-/// already; a drag moves the pane; a right-click opens the menu of its places. Where each
-/// name was drawn is added to `rects`.
+/// The names of a group's panes on show, in a row: the one name of a group with a single
+/// pane, or a tab for each. A click shows a pane's tab, or folds a group of a side dock
+/// whose pane is in front already; a drag moves the pane; a right-click opens the menu of
+/// its places. A dialog's name ends in a cross that closes the dialog. Where each name was
+/// drawn is added to `rects`.
 ///
 /// Every name answers to the pane it stands for, wherever it is drawn, so a drag is not
 /// lost when the row is laid out anew under it.
 fn pane_names(
     ui: &mut egui::Ui,
-    group: &TabGroup,
+    shown: &Shown<'_>,
     place: GroupPlace,
     docks: &DockLayout,
     frame: &mut DockFrame,
-    rects: &mut Vec<Rect>,
+    rects: &mut Vec<(DockPane, Rect)>,
 ) {
-    let alone = group.tabs.len() == 1;
+    let alone = shown.tabs.len() == 1;
     let padding = if alone {
         egui::Vec2::ZERO
     } else {
@@ -359,26 +567,51 @@ fn pane_names(
     };
     ui.spacing_mut().item_spacing.x = 2.0;
     let font = egui::TextStyle::Body.resolve(ui.style());
-    for pane in group.tabs.iter().copied() {
-        let shown = group.shown_pane() == Some(pane);
-        let color = if shown {
+    for pane in shown.tabs.iter().copied() {
+        let front = pane == shown.front;
+        let color = if front {
             ui.visuals().strong_text_color()
         } else {
             ui.visuals().text_color()
         };
+        let closes = pane.is_dialog() && pane != DockPane::Leak;
+        let cross = if closes { CROSS_WIDTH } else { 0.0 };
         let text = format!("{}  {}", glyph(pane), pane.label());
         let galley = ui.painter().layout_no_wrap(text, font.clone(), color);
-        let (rect, _) = ui.allocate_exact_size(galley.size() + padding * 2.0, Sense::hover());
+        let size = galley.size() + padding * 2.0 + egui::vec2(cross, 0.0);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let response = ui.interact(rect, Id::new(("dock_tab", pane)), Sense::click_and_drag());
-        if !alone && (shown || response.hovered()) {
-            let fill = if shown { SHOWN_TAB } else { HOVERED_TAB };
+        if !alone && (front || response.hovered()) {
+            let fill = if front { SHOWN_TAB } else { HOVERED_TAB };
             ui.painter().rect_filled(rect, 3.0, fill);
         }
         ui.painter().galley(rect.min + padding, galley, color);
-        rects.push(rect);
+        rects.push((pane, rect));
+
+        if closes {
+            let button = Rect::from_min_max(Pos2::new(rect.right() - cross - padding.x * 0.5, rect.top()), rect.max);
+            let close = ui
+                .interact(button, Id::new(("dock_tab_close", pane)), Sense::click())
+                .on_hover_text(format!("Close {}", pane.label()));
+            let tint = if close.hovered() {
+                ui.visuals().strong_text_color()
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            ui.painter().text(
+                button.center(),
+                egui::Align2::CENTER_CENTER,
+                icon::X,
+                egui::FontId::proportional(11.0),
+                tint,
+            );
+            if close.clicked() {
+                frame.changes.push(DockChange::Close(pane));
+            }
+        }
         if response.clicked() {
             frame.changes.push(match place {
-                GroupPlace::Docked(_) if shown => DockChange::Fold(group.id),
+                GroupPlace::Docked(DockSide::Left | DockSide::Right) if front => DockChange::Fold(shown.group.id),
                 _ => DockChange::Show(pane),
             });
         }
@@ -388,6 +621,7 @@ fn pane_names(
                     pane,
                     pointer,
                     released: response.drag_stopped(),
+                    window: None,
                 });
             }
         }
@@ -401,101 +635,142 @@ fn pane_names(
     }
 }
 
-/// The edge a dock turns to the viewports, which drags to set the dock's width, up to
-/// `widest`, and goes back to the starting width on a double-click. The width is saved
+/// The edge a dock turns to the viewports, which drags to set the dock's size, up to
+/// `largest`, and goes back to the starting size on a double-click. The size is saved
 /// once the drag ends.
-fn dock_edge(ui: &mut egui::Ui, editor: &mut Editor, side: DockSide, widest: f32) {
+fn dock_edge(ui: &mut egui::Ui, editor: &mut Editor, side: DockSide, largest: f32) {
     let panel = ui.clip_rect();
-    let (grab, line) = match side {
-        DockSide::Left => (panel.right() - EDGE_GRAB..=panel.right(), panel.right() - 1.0),
-        DockSide::Right => (panel.left()..=panel.left() + EDGE_GRAB, panel.left() + 1.0),
+    let edge = match side {
+        DockSide::Left => Rect::from_x_y_ranges(panel.right() - EDGE_GRAB..=panel.right(), panel.y_range()),
+        DockSide::Right => Rect::from_x_y_ranges(panel.left()..=panel.left() + EDGE_GRAB, panel.y_range()),
+        DockSide::Bottom => Rect::from_x_y_ranges(panel.x_range(), panel.top()..=panel.top() + EDGE_GRAB),
     };
-    let edge = Rect::from_x_y_ranges(grab, panel.y_range());
     let response = ui
         .interact(edge, ui.id().with("dock_edge"), Sense::click_and_drag())
-        .on_hover_text("Drag to resize the dock; double-click for the starting width");
+        .on_hover_text("Drag to resize the dock; double-click for the starting size");
     let docks = &mut editor.config.interface.docks;
     if response.dragged() {
         if let Some(pointer) = response.interact_pointer_pos() {
             let dragged = match side {
                 DockSide::Left => pointer.x - panel.left(),
                 DockSide::Right => panel.right() - pointer.x,
+                DockSide::Bottom => panel.bottom() - pointer.y,
             };
-            docks.set_width(side, dragged.min(widest));
+            docks.set_size(side, dragged.min(largest));
         }
     }
     if response.double_clicked() {
-        docks.set_width(side, DEFAULT_SIDE_PANEL_WIDTH);
+        docks.set_size(side, DockLayout::starting_size(side));
         editor.save_config();
     } else if response.drag_stopped() {
         editor.save_config();
     }
     if response.hovered() || response.dragged() {
-        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        ui.painter().vline(line, panel.y_range(), Stroke::new(2.0_f32, HOT_COLOR));
+        let line = Stroke::new(2.0_f32, HOT_COLOR);
+        match side {
+            DockSide::Left => {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+                ui.painter().vline(panel.right() - 1.0, panel.y_range(), line);
+            }
+            DockSide::Right => {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+                ui.painter().vline(panel.left() + 1.0, panel.y_range(), line);
+            }
+            DockSide::Bottom => {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+                ui.painter().hline(panel.x_range(), panel.top() + 1.0, line);
+            }
+        }
     }
 }
 
-/// What letting go of a pane at `pointer` would do, from where the groups and docks were
-/// drawn. A floating group counts only where it is on top, and a dock only where nothing
-/// floats over it.
+/// The band at an edge of the viewport `area` that starts the dock on `side`.
+fn band(area: Rect, side: DockSide) -> Rect {
+    match side {
+        DockSide::Left => Rect::from_min_max(area.min, Pos2::new(area.min.x + BAND, area.max.y)),
+        DockSide::Right => Rect::from_min_max(Pos2::new(area.max.x - BAND, area.min.y), area.max),
+        DockSide::Bottom => Rect::from_min_max(Pos2::new(area.min.x, area.max.y - BAND), area.max),
+    }
+}
+
+/// What letting go of the dragged pane would do, from where the groups and docks were
+/// drawn.
+///
+/// A pane dragged by its name is taken by whatever it is over: a floating group where
+/// that is on top, and a dock where nothing floats over it. A dialog dragged by the title
+/// bar of its own window is taken only by a row of names or an edge of the viewports, so
+/// that moving a window across a dock does not dock it; its own window, which is on top
+/// under the pointer, is looked through. A pane too wide for a side dock is not taken by
+/// one.
 fn drop_at(
     ctx: &egui::Context,
     groups: &[DrawnGroup],
     docks: &[(DockSide, Rect)],
     area: Rect,
     layout: &DockLayout,
-    pointer: Pos2,
+    dragged: &DraggedPane,
 ) -> Drop {
-    let top = ctx.layer_id_at(pointer);
+    let (pane, pointer) = (dragged.pane, dragged.pointer);
+    let by_name = dragged.window.is_none();
+    let top = ctx.layer_id_at(pointer).filter(|layer| Some(*layer) != dragged.window);
     let uncovered = top.is_none_or(|layer| layer.order == Order::Background);
-    let under = groups.iter().find(|group| {
-        group.rect.contains(pointer)
-            && match group.place {
-                GroupPlace::Floating => top == Some(group.layer),
-                GroupPlace::Docked(_) => uncovered,
-            }
-    });
-    if let Some(group) = under {
-        match group.place {
-            GroupPlace::Docked(side) if !group.strip.contains(pointer) => {
-                let stack = layout.groups(side);
-                let below = stack
-                    .iter()
-                    .position(|other| other.id == group.id)
-                    .and_then(|at| stack.get(at + 1))
-                    .map(|next| next.id);
-                let before = if pointer.y < group.rect.center().y {
-                    Some(group.id)
-                } else {
-                    below
-                };
-                return Drop::Stack { side, before };
-            }
-            _ => {
-                let index = group.tabs.iter().filter(|tab| tab.center().x < pointer.x).count();
-                return Drop::Tab { group: group.id, index };
-            }
+    let over = |group: &&DrawnGroup| group.rect.contains(pointer);
+    let floating = groups
+        .iter()
+        .filter(|group| group.place == GroupPlace::Floating)
+        .find(|group| over(group) && (top == Some(group.layer) || !by_name));
+    let docked = groups
+        .iter()
+        .filter(|group| group.place != GroupPlace::Floating && uncovered)
+        .find(over);
+    if let Some(group) = floating.or(docked) {
+        let side = match group.place {
+            GroupPlace::Docked(side) => Some(side),
+            GroupPlace::Floating => None,
+        };
+        let fits = side.is_none_or(|side| pane.docks_at(side));
+        let on_names = group.strip.contains(pointer);
+        if fits && (on_names || (side.is_none() && by_name)) {
+            let before = group
+                .tabs
+                .iter()
+                .find(|(_, tab)| tab.center().x > pointer.x)
+                .map(|(pane, _)| *pane);
+            return Drop::Tab {
+                group: group.id,
+                before,
+            };
+        }
+        if let (true, true, Some(side)) = (fits, by_name, side) {
+            let row = layout.groups(side);
+            let after = row
+                .iter()
+                .position(|other| other.id == group.id)
+                .and_then(|at| row.get(at + 1))
+                .map(|next| next.id);
+            let first_half = match side {
+                DockSide::Bottom => pointer.x < group.rect.center().x,
+                DockSide::Left | DockSide::Right => pointer.y < group.rect.center().y,
+            };
+            let before = if first_half { Some(group.id) } else { after };
+            return Drop::Stack { side, before };
         }
     }
     if uncovered {
-        if let Some((side, _)) = docks.iter().find(|(_, rect)| rect.contains(pointer)) {
+        let in_dock = docks
+            .iter()
+            .find(|(side, rect)| by_name && rect.contains(pointer) && pane.docks_at(*side));
+        if let Some((side, _)) = in_dock {
             return Drop::Stack {
                 side: *side,
                 before: None,
             };
         }
-        if area.contains(pointer) {
-            let side = if pointer.x < area.left() + BAND {
-                Some(DockSide::Left)
-            } else if pointer.x > area.right() - BAND {
-                Some(DockSide::Right)
-            } else {
-                None
-            };
-            if let Some(side) = side {
-                return Drop::Stack { side, before: None };
-            }
+        let at_edge = DockSide::ALL
+            .into_iter()
+            .find(|side| pane.docks_at(*side) && area.contains(pointer) && band(area, *side).contains(pointer));
+        if let Some(side) = at_edge {
+            return Drop::Stack { side, before: None };
         }
     }
     Drop::Float
@@ -503,7 +778,7 @@ fn drop_at(
 
 /// Draws what letting go of the dragged pane would do: a line where its tab or its group
 /// would go, a band where it would start a dock, or the outline of the window it would
-/// float in.
+/// float in. Nothing is drawn for a dialog's own window that would only move.
 fn draw_drop(
     ctx: &egui::Context,
     groups: &[DrawnGroup],
@@ -512,17 +787,21 @@ fn draw_drop(
     drop: Drop,
     dragged: &DraggedPane,
 ) {
+    if drop == Drop::Float && dragged.window.is_some() {
+        return;
+    }
     let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("dock_drop")));
     let line = Stroke::new(2.0_f32, HOT_COLOR);
     let hint = match drop {
-        Drop::Tab { group, index } => {
+        Drop::Tab { group, before } => {
             let Some(group) = groups.iter().find(|drawn| drawn.id == group) else {
                 return;
             };
             painter.rect_filled(group.strip, 0.0, DROP_FILL);
-            let at = match (group.tabs.get(index), group.tabs.last()) {
-                (Some(tab), _) => tab.left() - 1.0,
-                (None, Some(last)) => last.right() + 1.0,
+            let next = before.and_then(|before| group.tabs.iter().find(|(pane, _)| *pane == before));
+            let at = match (next, group.tabs.last()) {
+                (Some((_, tab)), _) => tab.left() - 1.0,
+                (None, Some((_, last))) => last.right() + 1.0,
                 (None, None) => group.strip.left(),
             };
             painter.vline(at, group.strip.y_range(), line);
@@ -530,21 +809,21 @@ fn draw_drop(
         }
         Drop::Stack { side, before } => {
             let dock = docks.iter().find(|(shown, _)| *shown == side).map(|(_, rect)| *rect);
-            let above = before.and_then(|before| groups.iter().find(|group| group.id == before));
-            let lowest = groups
-                .iter()
-                .filter(|group| group.place == GroupPlace::Docked(side))
-                .map(|group| group.rect.bottom())
-                .reduce(f32::max);
-            match (dock, above.map(|group| group.rect.top()).or(lowest)) {
-                (Some(dock), Some(at)) => {
+            let next = before.and_then(|before| groups.iter().find(|group| group.id == before));
+            let row = || groups.iter().filter(|group| group.place == GroupPlace::Docked(side));
+            match (dock, side) {
+                (Some(dock), DockSide::Bottom) => {
+                    let end = row().map(|group| group.rect.right()).reduce(f32::max);
+                    let at = next.map(|group| group.rect.left()).or(end).unwrap_or(dock.left());
+                    painter.vline(at.clamp(dock.left() + 1.0, dock.right() - 1.0), dock.y_range(), line);
+                }
+                (Some(dock), _) => {
+                    let end = row().map(|group| group.rect.bottom()).reduce(f32::max);
+                    let at = next.map(|group| group.rect.top()).or(end).unwrap_or(dock.top());
                     painter.hline(dock.x_range(), at, line);
                 }
-                _ => {
-                    let band = match side {
-                        DockSide::Left => Rect::from_min_max(area.min, Pos2::new(area.min.x + BAND, area.max.y)),
-                        DockSide::Right => Rect::from_min_max(Pos2::new(area.max.x - BAND, area.min.y), area.max),
-                    };
+                (None, _) => {
+                    let band = band(area, side);
                     painter.rect_filled(band, 0.0, DROP_FILL);
                     painter.rect_stroke(band.shrink(1.0), 0.0, line, StrokeKind::Inside);
                 }
@@ -556,7 +835,11 @@ fn draw_drop(
             let outline = Rect::from_min_size(dragged.pointer - FLOAT_GRIP, size);
             painter.rect_filled(outline, 4.0, DROP_FILL);
             painter.rect_stroke(outline, 4.0, line, StrokeKind::Inside);
-            "Float here"
+            if dragged.pane.is_dialog() {
+                "Give it its own window here"
+            } else {
+                "Float here"
+            }
         }
     };
     let text = format!("{}: {hint}", dragged.pane.label());

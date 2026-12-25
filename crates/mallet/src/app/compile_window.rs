@@ -14,6 +14,7 @@ use super::MalletApp;
 use crate::compile::runner::{JobState, LineKind, Severity, StepStatus};
 use crate::compile::{default_presets, plan_step, Build, Context, OptionSpec, Preset, Step, StepKind, VARIABLES};
 use crate::config::{self, ToolKind};
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, SelectMode};
 use crate::scene::Owner;
 
@@ -156,15 +157,21 @@ impl MalletApp {
         let mut open = true;
         let mut commands = Vec::new();
         let mut changed = false;
-        egui::Window::new(format!("{} Compile", icon::HAMMER))
-            .id(egui::Id::new("compile_window"))
-            .open(&mut open)
-            .default_size([980.0, 640.0])
-            .min_width(720.0)
-            .min_height(420.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        super::dialogs::show(
+            ctx,
+            DockPane::Compile,
+            format!("{} Compile", icon::HAMMER),
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("compile_window"))
+                    .default_size([980.0, 640.0])
+                    .min_width(720.0)
+                    .min_height(420.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 let width = ui.available_width();
                 header(ui, state, editor, &facts, &mut commands, &mut changed);
                 ui.add_space(4.0);
@@ -178,7 +185,8 @@ impl MalletApp {
                     Tab::Output => output_tab(ui, state, &facts),
                     Tab::Problems => problems_tab(ui, &facts, &mut commands),
                 }
-            });
+            },
+        );
         if !open {
             editor.compile_open = false;
         }

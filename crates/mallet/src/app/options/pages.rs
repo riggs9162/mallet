@@ -12,7 +12,7 @@ use crate::app::compile_window::{open_folder, path_field};
 use crate::compile::default_presets;
 use crate::app::panels::Panel;
 use crate::config::{self, ToolKind};
-use crate::dock_layout::{DockPane, PanePlace};
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 use crate::festive::FestiveMode;
 use crate::keymap::KeyMap;
@@ -1610,17 +1610,17 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
         }
         let docks = &mut interface.docks;
         for pane in DockPane::ALL {
-            let help = "Where this part of the object panel is: in the dock on the left or the right of the \
-                        window, floating over it, or hidden. Dragging its name moves it too, onto another \
-                        part's name to share its place as a tab.";
+            let help = "Where this part of the object panel is: in the dock on the left, on the right or along \
+                        the bottom of the window, floating over it, or hidden. Dragging its name moves it \
+                        too, onto another part's name to share its place as a tab.";
             form.row(ui, pane.label(), help, |ui| {
                 let current = docks.place_of(pane);
                 let mut picked = current;
                 egui::ComboBox::from_id_salt(("pane_place", pane))
-                    .selected_text(current.label())
+                    .selected_text(current.label_for(pane))
                     .show_ui(ui, |ui| {
-                        for choice in PanePlace::ALL {
-                            ui.selectable_value(&mut picked, choice, choice.label());
+                        for choice in pane.places() {
+                            ui.selectable_value(&mut picked, choice, choice.label_for(pane));
                         }
                     });
                 if picked != current {

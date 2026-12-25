@@ -16,6 +16,7 @@ use mallet_vmf::light::SkyPaint;
 use super::asset_browser::{accent, muted, thousands, warning, Search, SearchBox};
 use super::soundscape_browser::list_steps;
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 use crate::sky_render::{self, Look, SkyImages, SkyView, PAINTED, SUFFIXES};
 
@@ -137,16 +138,22 @@ impl MalletApp {
         };
         let mut open = true;
         let mut commands = Vec::new();
-        let shown = egui::Window::new(format!("{} Skies: pick the map's 2D skybox", icon::CLOUD_SUN))
-            .id(egui::Id::new("sky_browser"))
-            .open(&mut open)
-            .default_size([1000.0, 620.0])
-            .max_height(ctx.screen_rect().height() - 60.0)
-            .min_width(620.0)
-            .min_height(340.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let shown = super::dialogs::show(
+            ctx,
+            DockPane::Skies,
+            format!("{} Skies: pick the map's 2D skybox", icon::CLOUD_SUN),
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("sky_browser"))
+                    .default_size([1000.0, 620.0])
+                    .max_height(ctx.screen_rect().height() - 60.0)
+                    .min_width(620.0)
+                    .min_height(340.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 egui::TopBottomPanel::bottom("sky_browser_bar")
                     .show_inside(ui, |ui| state.bottom_bar(ui, &mut commands));
                 egui::SidePanel::left("sky_browser_list")
@@ -156,7 +163,8 @@ impl MalletApp {
                     .show_inside(ui, |ui| state.list_pane(ui, &current, steps, &mut commands));
                 egui::CentralPanel::default()
                     .show_inside(ui, |ui| state.preview_pane(ui, editor, &current, &mut commands));
-            });
+            },
+        );
         state.window = shown.map(|shown| shown.response.rect);
         for command in commands {
             match command {

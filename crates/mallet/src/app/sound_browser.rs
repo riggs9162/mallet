@@ -26,6 +26,7 @@ use super::model_browser::Pick;
 use super::soundscape_browser::list_steps;
 use super::MalletApp;
 use crate::config::{SoundBrowserView, SoundKinds};
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, Tool, AMBIENT_CLASS, AMBIENT_SOUND_KEY};
 use crate::sound::{AuditionStatus, SoundLookup};
 
@@ -228,16 +229,22 @@ impl MalletApp {
         if keys {
             state.read_keys(ctx, playing.as_ref(), &mut commands);
         }
-        let window = egui::Window::new(title)
-            .id(egui::Id::new("sound_browser"))
-            .open(&mut open)
-            .default_size([1120.0, 700.0])
-            .max_height(ctx.screen_rect().height() - 60.0)
-            .min_width(720.0)
-            .min_height(360.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let window = super::dialogs::show(
+            ctx,
+            DockPane::Sounds,
+            title,
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("sound_browser"))
+                    .default_size([1120.0, 700.0])
+                    .max_height(ctx.screen_rect().height() - 60.0)
+                    .min_width(720.0)
+                    .min_height(360.0)
+                    .resizable(true)
+                    .collapsible(false)
+            },
+            |ui| {
                 egui::TopBottomPanel::top("sound_browser_tools")
                     .show_inside(ui, |ui| state.toolbar(ui, used.len(), &mut commands));
                 egui::TopBottomPanel::bottom("sound_browser_status")
@@ -271,7 +278,8 @@ impl MalletApp {
                         &mut commands,
                     );
                 });
-            });
+            },
+        );
         state.window = window.map(|window| window.response.rect);
         if std::mem::take(&mut state.picked) && state.view.listen_on_select {
             if let Some(play) = state.play_selected() {

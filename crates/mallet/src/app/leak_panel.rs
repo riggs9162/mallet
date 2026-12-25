@@ -8,6 +8,7 @@ use egui_phosphor::regular as icon;
 use glam::DVec3;
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 use crate::keymap::Action;
 use crate::leak::{point_text, Leak};
@@ -48,13 +49,21 @@ impl MalletApp {
         let stale = editor.leak_stale();
         let mut commands = Vec::new();
         let start = ctx.screen_rect().right_top() + egui::vec2(-PANEL_WIDTH - 24.0, 64.0);
-        egui::Window::new(format!("{} Leak", icon::DROP))
-            .id(egui::Id::new("leak_panel"))
-            .default_pos(start)
-            .default_width(PANEL_WIDTH)
-            .resizable(false)
-            .collapsible(true)
-            .show(ctx, |ui| leak_contents(ui, leak, stale, &mut commands));
+        super::dialogs::show(
+            ctx,
+            DockPane::Leak,
+            format!("{} Leak", icon::DROP),
+            None,
+            |window| {
+                window
+                    .id(egui::Id::new("leak_panel"))
+                    .default_pos(start)
+                    .default_width(PANEL_WIDTH)
+                    .resizable(false)
+                    .collapsible(true)
+            },
+            |ui| leak_contents(ui, leak, stale, &mut commands),
+        );
         for command in commands {
             match command {
                 Command::Action(action) => self.dispatch(action, editor),

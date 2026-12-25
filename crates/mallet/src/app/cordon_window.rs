@@ -7,6 +7,7 @@ use egui_phosphor::regular as icon;
 use mallet_vmf::cordon::{Cordon, Cordons};
 
 use super::MalletApp;
+use crate::dock_layout::DockPane;
 use crate::editor::{Editor, Tool};
 
 const MUTED: Color32 = Color32::from_gray(150);
@@ -52,14 +53,21 @@ impl MalletApp {
         let mut open = true;
         let mut commands = Vec::new();
         let start = ctx.screen_rect().right_top() + egui::vec2(-WINDOW_WIDTH - 24.0, 64.0);
-        egui::Window::new(format!("{} Cordons", icon::BOUNDING_BOX))
-            .id(egui::Id::new("cordons_window"))
-            .open(&mut open)
-            .default_pos(start)
-            .default_width(WINDOW_WIDTH)
-            .resizable(false)
-            .collapsible(true)
-            .show(ctx, |ui| contents(ui, state, &set, picked, editing, &mut commands));
+        super::dialogs::show(
+            ctx,
+            DockPane::Cordons,
+            format!("{} Cordons", icon::BOUNDING_BOX),
+            Some(&mut open),
+            |window| {
+                window
+                    .id(egui::Id::new("cordons_window"))
+                    .default_pos(start)
+                    .default_width(WINDOW_WIDTH)
+                    .resizable(false)
+                    .collapsible(true)
+            },
+            |ui| contents(ui, state, &set, picked, editing, &mut commands),
+        );
         state.open = open;
         for command in commands {
             let done = match command {
