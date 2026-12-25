@@ -225,6 +225,7 @@ struct GpuFrame {
     luxels: [u32; 4],
     bounce_origin: [f32; 4],
     bounce_size: [u32; 4],
+    face_grid: [f32; 4],
 }
 
 /// Bytes in one glow vertex.
@@ -1241,7 +1242,14 @@ impl LitState {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mallet lighting preview shader"),
-            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("lit.wgsl"), include_str!("four_way.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("lit.wgsl"),
+                    include_str!("four_way.wgsl"),
+                    include_str!("face_grid.wgsl")
+                )
+                .into(),
+            ),
         });
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let storage = |binding| wgpu::BindGroupLayoutEntry {
@@ -2916,6 +2924,14 @@ impl LitState {
             buffer,
             props: found.into_iter().map(|(prop, ..)| prop).collect(),
         });
+    }
+
+    /// Sets the grid the frame draws on brush faces: the units between its lines, between
+    /// the highlighted ones and between the major ones, with 0 first for no grid. Called
+    /// after [`Self::prepare`], which writes the rest of the frame without one.
+    pub(super) fn set_face_grid(&self, queue: &wgpu::Queue, [size, highlight, major]: [f32; 3]) {
+        let offset = std::mem::offset_of!(GpuFrame, face_grid) as u64;
+        queue.write_buffer(&self.frame, offset, bytemuck::bytes_of(&[size, highlight, major, 0.0_f32]));
     }
 
     fn frame_data(

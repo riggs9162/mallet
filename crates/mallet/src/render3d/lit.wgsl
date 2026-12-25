@@ -102,6 +102,9 @@ struct Frame {
     bounce_origin: vec4<f32>,
     // xyz: cells of ambient cubes along each axis; w: 1 when bounced light shows.
     bounce_size: vec4<u32>,
+    // The grid drawn on brush faces, as face_grid.wgsl reads it: x the units between its
+    // lines (0 for no grid), y between highlighted lines, z between major lines.
+    face_grid: vec4<f32>,
 };
 
 struct Light {
@@ -213,6 +216,9 @@ struct FaceIn {
     @location(4) alpha: vec2<f32>,
     @location(5) normal: vec3<f32>,
     @location(6) face: u32,
+    // As the textured view's shader reads it. Only one thing is read from it here: a face
+    // whose w is 0 and whose x is not is the untextured box of a point entity.
+    @location(7) water: vec4<f32>,
     // How much of each of four textures is painted here.
     @location(8) weights: vec4<f32>,
 };
@@ -236,13 +242,18 @@ struct LitOut {
     @location(3) alpha: vec2<f32>,
     @location(4) world: vec3<f32>,
     @location(5) normal: vec3<f32>,
-    // 1 for models, 0 for brushes.
+    // 1 for models, 0 for brushes, and ENTITY_BOX for the boxes of point entities, which
+    // are lit as brushes are but get no grid.
     @location(6) model: f32,
     @location(7) @interpolate(flat) face: u32,
     // Where the second texture of a material with two is read.
     @location(8) second_uv: vec2<f32>,
     @location(9) weights: vec4<f32>,
 };
+
+// What LitOut's model is for the box of a point entity: below the half that tells models
+// from brushes, so it counts as a brush everywhere else.
+const ENTITY_BOX: f32 = 0.25;
 
 @vertex
 fn vs_lit_face(input: FaceIn) -> LitOut {
@@ -255,7 +266,7 @@ fn vs_lit_face(input: FaceIn) -> LitOut {
     out.alpha = input.alpha;
     out.world = input.position;
     out.normal = input.normal;
-    out.model = 0.0;
+    out.model = select(0.0, ENTITY_BOX, input.water.w == 0.0 && input.water.x > 0.0);
     out.face = input.face;
     out.weights = input.weights;
     return out;
@@ -910,6 +921,9 @@ fn lit_color(input: LitOut, front: bool, picture: Picture) -> vec4<f32> {
         color = fogged(color, input.world);
     }
     color = mix(color, vec3<f32>(1.0, 0.0, 0.0), input.highlight);
+    if (input.model < ENTITY_BOX * 0.5 && !in_skybox(input.world)) {
+        color = gridded(color, input.world, input.normal, abs(world_x) + abs(world_y), frame.face_grid.xyz);
+    }
     var alpha = input.alpha;
     if ((flags & FLAG_BLEND_MODULATE) != 0u) {
         alpha.y = blend_edge(alpha.y, vec4<f32>(glow_mask, 1.0));

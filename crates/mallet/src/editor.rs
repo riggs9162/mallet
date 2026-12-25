@@ -36,7 +36,7 @@ use crate::instances::{InstanceLibrary, Placed};
 use crate::leak::Leak;
 use crate::lighting::{load_texture_lights, TextureLights};
 use crate::model_loading::{self, LoadedModel, ModelCache, ModelLoads};
-use crate::render3d::{CameraStyle, LightingInput, Renderer3D, ViewFilter};
+use crate::render3d::{CameraStyle, FaceGrid, LightingInput, Renderer3D, ViewFilter};
 use crate::scene::{
     decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, FaceHit, Landing, ModelWires,
     Overlay, Owner, Scene, Seen2D, Sight, WireMesh,
@@ -459,6 +459,9 @@ pub struct MapState {
     /// Whether the document was replaced in the background, so the scene has to be built
     /// again before the tab shows.
     stale: bool,
+    /// Whether the map shows the grid on brush faces in the 3D views, which each map
+    /// saves for itself.
+    show_grid_3d: bool,
 }
 
 /// What a tab shows in the tab strip.
@@ -512,6 +515,9 @@ pub struct Editor {
     pub snap_to_grid: bool,
     /// Whether the 2D views draw the grid, as Hammer's Map > Show Grid.
     pub show_grid: bool,
+    /// Whether the 3D views draw the grid on brush faces, as Hammer's Map > Show 3D Grid.
+    /// Each map keeps its own choice, in its tab and in its file.
+    pub show_grid_3d: bool,
     /// Whether Alt is held, which lets a drag move freely of the grid, as in Hammer.
     pub snap_suspended: bool,
     /// Latest status line, shown at the bottom of the window.
@@ -760,6 +766,7 @@ impl Default for Editor {
             grid: DEFAULT_GRID,
             snap_to_grid: true,
             show_grid: true,
+            show_grid_3d: false,
             snap_suspended: false,
             message: "Open a map with File > Open or drop a .vmf or .mallet onto the window.".to_owned(),
             tool: Tool::Select,
@@ -1096,6 +1103,7 @@ impl Editor {
             visgroups: std::mem::take(&mut self.visgroups),
             selection_history: std::mem::take(&mut self.selection_history),
             stale: false,
+            show_grid_3d: std::mem::take(&mut self.show_grid_3d),
         }
     }
 
@@ -1113,6 +1121,7 @@ impl Editor {
         self.face_selection = map.face_selection;
         self.visgroups = map.visgroups;
         self.selection_history = map.selection_history;
+        self.show_grid_3d = map.show_grid_3d;
         if map.stale || (self.scene.has_instances() && self.scene.instances_read != self.instances.generation()) {
             self.rebuild_scene();
         }
@@ -1143,12 +1152,14 @@ impl Editor {
         let grid = document.vmf.grid_spacing();
         let snap = document.vmf.view_flag("bSnapToGrid");
         let show = document.vmf.view_flag("bShowGrid");
+        let show_3d = document.vmf.view_flag("bShow3DGrid");
         self.set_document(document);
         if let Some(grid) = grid.filter(|grid| (MIN_GRID..=MAX_GRID).contains(grid)) {
             self.grid = grid;
         }
         self.snap_to_grid = snap.unwrap_or(true);
         self.show_grid = show.unwrap_or(true);
+        self.show_grid_3d = show_3d.unwrap_or(false);
         self.frame_map();
         self.refit_on_layout = true;
     }
@@ -1160,6 +1171,7 @@ impl Editor {
         self.camera = Camera3D::new();
         self.snap_to_grid = true;
         self.show_grid = true;
+        self.show_grid_3d = false;
         self.refit_on_layout = false;
         self.message = "New map".to_owned();
     }
@@ -1191,11 +1203,13 @@ impl Editor {
             look: self.camera.look_point(),
         };
         let (grid, snap, show) = (self.grid, self.snap_to_grid, self.show_grid);
+        let show_3d = self.show_grid_3d;
         let document = self.document.as_mut().ok_or("no map is open")?;
         document.vmf.set_active_camera(camera);
         document.vmf.set_grid_spacing(grid);
         document.vmf.set_view_flag("bSnapToGrid", snap);
         document.vmf.set_view_flag("bShowGrid", show);
+        document.vmf.set_view_flag("bShow3DGrid", show_3d);
         Ok(document)
     }
 
@@ -2384,6 +2398,26 @@ impl Editor {
         self.save_config();
     }
 
+    /// The grid the 3D views draw on brush faces: lines at the grid size, with the same
+    /// highlighted and major lines as the 2D views, or none when Show 3D Grid is off.
+    pub fn face_grid(&self) -> FaceGrid {
+        if !self.show_grid_3d {
+            return FaceGrid::default();
+        }
+        let style = crate::style::current();
+        FaceGrid::new(self.grid, style.grid_highlight_every, style.grid_major_every)
+    }
+
+    /// Shows or hides the grid on brush faces in the 3D views.
+    pub fn toggle_grid_3d(&mut self) {
+        self.show_grid_3d = !self.show_grid_3d;
+        self.message = if self.show_grid_3d {
+            format!("3D grid shown: lines every {} units on brush faces", self.grid)
+        } else {
+            "3D grid hidden".to_owned()
+        };
+    }
+
     /// The grid size the 2D views draw, or 0 when Show Grid is off.
     pub fn shown_grid(&self) -> f64 {
         if self.show_grid {
@@ -3256,6 +3290,7 @@ impl Editor {
             occlusion: self.config.view.occlusion_culling,
             brush_cells: self.config.view.occlusion_culling && self.config.view.only_seen_2d,
             shade: (self.config.view.shade_strength() * 100.0).round() as u8,
+            grid: self.face_grid(),
         }
     }
 
@@ -3885,5 +3920,38 @@ mod scene_update_tests {
         assert!(editor.step_history(false).unwrap());
         check(&editor, "undoing the merged face");
         assert_eq!(nodraw(&editor), Some(0));
+    }
+}
+
+#[cfg(test)]
+mod face_grid_tests {
+    use super::*;
+
+    #[test]
+    fn the_3d_grid_starts_hidden_and_follows_the_grid_size() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        assert_eq!(editor.view_filter().grid, FaceGrid::default());
+        editor.grid = 32.0;
+        editor.toggle_grid_3d();
+        let style = crate::style::current();
+        let shown = FaceGrid::new(32.0, style.grid_highlight_every, style.grid_major_every);
+        assert_eq!(editor.view_filter().grid, shown);
+        assert_ne!(shown, FaceGrid::default());
+        editor.toggle_grid_3d();
+        assert_eq!(editor.view_filter().grid, FaceGrid::default());
+    }
+
+    #[test]
+    fn each_map_keeps_its_own_3d_grid() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        editor.toggle_grid_3d();
+        editor.new_tab();
+        assert!(!editor.show_grid_3d);
+        editor.switch_tab(0).unwrap();
+        assert!(editor.show_grid_3d);
+        let vmf = &editor.store_view().unwrap().vmf;
+        assert_eq!(vmf.view_flag("bShow3DGrid"), Some(true));
     }
 }

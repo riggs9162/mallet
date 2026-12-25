@@ -268,6 +268,12 @@ impl MalletApp {
                         editor.show_grid,
                     ),
                     (
+                        icon::PERSPECTIVE,
+                        "Show the grid on brush faces in the 3D views (P)",
+                        Action::ToggleShowGrid3D,
+                        editor.show_grid_3d,
+                    ),
+                    (
                         icon::GRAPH,
                         "Show prop models as a cyan wireframe in the 2D views",
                         Action::ToggleModelWireframes,

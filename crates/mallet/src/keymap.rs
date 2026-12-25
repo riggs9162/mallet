@@ -34,6 +34,9 @@ pub enum Action {
     ToggleHalfGridSnap,
     /// Show or hide the grid in the 2D views, as Hammer's Map > Show Grid does.
     ToggleShowGrid,
+    /// Show or hide the grid on brush faces in the 3D views, as Hammer's Map > Show 3D
+    /// Grid does.
+    ToggleShowGrid3D,
     /// Show the displacement vertices the compiler collapses where a displacement meets a
     /// neighbour of a lower power, as Hammer's Displacement Edge Collapse button does.
     ToggleDisplacementEdgeCollapse,
@@ -404,6 +407,7 @@ impl KeyMap {
                 (Action::GridLarger, Chord::alt(Key::S)),
                 (Action::ToggleSnapToGrid, Chord::shift(Key::W)),
                 (Action::ToggleShowGrid, Chord::shift(Key::R)),
+                (Action::ToggleShowGrid3D, Chord::key(Key::P)),
                 (Action::SelectionTool, Chord::shift(Key::S)),
                 (Action::CameraTool, Chord::shift(Key::C)),
                 (Action::CordonTool, Chord::shift(Key::K)),
@@ -626,5 +630,12 @@ mod tests {
         assert_eq!(Action::CycleGizmoMode.name(), "Cycle gizmo mode");
         assert_eq!(Action::CenterViews2D.name(), "Center views 2D");
         assert_eq!(Action::CenterView3D.name(), "Center view 3D");
+    }
+
+    #[test]
+    fn p_shows_the_3d_grid() {
+        let keymap = KeyMap::hammer_plus_plus_defaults();
+        assert_eq!(keymap.chord(Action::ToggleShowGrid3D), Some(Chord::key(Key::P)));
+        assert_eq!(Action::ToggleShowGrid3D.name(), "Toggle show grid 3D");
     }
 }

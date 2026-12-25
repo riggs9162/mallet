@@ -122,6 +122,58 @@ pub fn wgpu_setup() -> eframe::egui_wgpu::WgpuSetup {
     })
 }
 
+/// The grid drawn on brush faces in the 3D views, laid out as the 2D views' grid is: the
+/// units between its lines, between the highlighted ones and between the major ones.
+/// They are kept in 64ths of a unit, so that a [`ViewFilter`] can be hashed and compared.
+/// A size of 0 draws no grid, and a 0 for one of the other two leaves that kind of line
+/// out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FaceGrid {
+    size: u32,
+    highlight: u32,
+    major: u32,
+}
+
+impl FaceGrid {
+    /// Parts of a unit the spacings are kept in.
+    const PARTS: f64 = 64.0;
+    /// The widest spacing worth drawing, in parts of a unit: twice the map's width.
+    const WIDEST: u64 = 65_536 * 64;
+
+    /// A grid with lines every `size` units, of which those every `highlight_every` and
+    /// every `major_every` units stand out, as [`crate::style::ViewStyle`] has them. Only
+    /// lines of the grid itself stand out: with a grid of 128 and highlights every 64,
+    /// every line is a highlighted one. A `size` that is not above 0 gives no grid.
+    pub fn new(size: f64, highlight_every: u32, major_every: u32) -> Self {
+        if !(size.is_finite() && size > 0.0) {
+            return Self::default();
+        }
+        let size = ((size * Self::PARTS).round() as u64).clamp(1, Self::WIDEST);
+        let shared = |every: u32| {
+            let every = u64::from(every) * Self::PARTS as u64;
+            if every == 0 {
+                return 0;
+            }
+            let (mut a, mut b) = (size, every);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            let spacing = size / a * every;
+            if spacing > Self::WIDEST { 0 } else { spacing as u32 }
+        };
+        Self {
+            size: size as u32,
+            highlight: shared(highlight_every),
+            major: shared(major_every),
+        }
+    }
+
+    /// The three spacings in units, as the shaders read them.
+    fn spacings(self) -> [f32; 3] {
+        [self.size, self.highlight, self.major].map(|parts| (f64::from(parts) / Self::PARTS) as f32)
+    }
+}
+
 /// What the 3D views draw besides the map as the game shows it, as the toolbar's
 /// toggles set it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -152,6 +204,8 @@ pub struct ViewFilter {
     /// How strongly [`CameraStyle::Shaded`] darkens faces that point away from its light,
     /// in hundredths from 0 to 100.
     pub shade: u8,
+    /// The grid drawn on brush faces, as Hammer's 3D grid.
+    pub grid: FaceGrid,
 }
 
 /// One corner of a brush face on the GPU. The shaded textured view shades it by its
@@ -1292,7 +1346,12 @@ impl Renderer3D {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mallet viewport shader"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("render3d.wgsl"), include_str!("render3d/four_way.wgsl")).into(),
+                concat!(
+                    include_str!("render3d.wgsl"),
+                    include_str!("render3d/four_way.wgsl"),
+                    include_str!("render3d/face_grid.wgsl")
+                )
+                .into(),
             ),
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -2094,7 +2153,11 @@ impl Renderer3D {
             }),
         });
         let occlusion_view = self::signature(|hasher| {
-            (style, size, filter, scene.geometry_generation, scene.selection_generation, self.textures_version)
+            let hiding = ViewFilter {
+                grid: FaceGrid::default(),
+                ..filter
+            };
+            (style, size, hiding, scene.geometry_generation, scene.selection_generation, self.textures_version)
                 .hash(hasher);
             matrix.to_cols_array().map(f32::to_bits).hash(hasher);
             let hiding = Overlay {
@@ -2219,6 +2282,7 @@ impl Renderer3D {
                 loader.as_ref(),
                 lighting,
             );
+            state.set_face_grid(&self.queue, filter.grid.spacings());
             for (edge, color) in state.helper_lines(scene, lighting.options) {
                 push_edges(&mut outline, &[edge], None, color);
             }
@@ -2244,7 +2308,7 @@ impl Renderer3D {
         self.queue.write_buffer(
             &target.uniform_buffer,
             0,
-            bytemuck::cast_slice(&view_uniform(matrix, Some(camera.position.as_vec3()), shade)),
+            bytemuck::cast_slice(&view_uniform(matrix, Some(camera.position.as_vec3()), shade, filter.grid)),
         );
         if textured {
             self.sky.prepare(&self.queue, scene, lit && lighting.options.glows);
@@ -2253,7 +2317,7 @@ impl Renderer3D {
             self.queue.write_buffer(
                 &target.skybox_uniform_buffer,
                 0,
-                bytemuck::cast_slice(&view_uniform(view.matrix, Some(view.eye), shade)),
+                bytemuck::cast_slice(&view_uniform(view.matrix, Some(view.eye), shade, FaceGrid::default())),
             );
             let mut pass = begin_pass(&mut encoder, target, &look);
             pass.set_bind_group(0, &target.skybox_uniform_group, &[]);
@@ -3254,7 +3318,7 @@ impl Renderer3D {
         self.queue.write_buffer(
             &target.uniform_buffer,
             0,
-            bytemuck::cast_slice(&view_uniform(matrix, None, 0.0)),
+            bytemuck::cast_slice(&view_uniform(matrix, None, 0.0, FaceGrid::default())),
         );
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("mallet 2d"),
@@ -5067,14 +5131,14 @@ fn displacement_triangles(
 const BOX_SHADE: f32 = 0.8;
 
 /// Floats in the view uniform the textured shaders read: the matrix, the eye, then the
-/// shading.
+/// shading and the grid on faces.
 const VIEW_UNIFORM_LEN: usize = 24;
 
 /// The view uniform: the matrix, then the camera's position with 1 in w when there is a
 /// camera, so water can work out how it is seen. Without one (the 2D views), w is 0.
 /// `shade` is how strongly faces darken as they point away from the light, from 0 for
-/// full brightness to 1.
-fn view_uniform(matrix: Mat4, eye: Option<Vec3>, shade: f32) -> [f32; VIEW_UNIFORM_LEN] {
+/// full brightness to 1, and `grid` is the grid drawn on brush faces.
+fn view_uniform(matrix: Mat4, eye: Option<Vec3>, shade: f32, grid: FaceGrid) -> [f32; VIEW_UNIFORM_LEN] {
     let mut data = [0.0; VIEW_UNIFORM_LEN];
     data[..16].copy_from_slice(&matrix.to_cols_array());
     if let Some(eye) = eye {
@@ -5082,6 +5146,7 @@ fn view_uniform(matrix: Mat4, eye: Option<Vec3>, shade: f32) -> [f32; VIEW_UNIFO
         data[19] = 1.0;
     }
     data[20] = shade;
+    data[21..24].copy_from_slice(&grid.spacings());
     data
 }
 
@@ -5293,6 +5358,31 @@ fn pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_face_grid_keeps_its_spacings_in_units() {
+        assert_eq!(FaceGrid::new(16.0, 64, 1024).spacings(), [16.0, 64.0, 1024.0]);
+        assert_eq!(FaceGrid::new(0.5, 64, 1024).spacings(), [0.5, 64.0, 1024.0]);
+    }
+
+    #[test]
+    fn only_lines_of_the_face_grid_stand_out() {
+        assert_eq!(FaceGrid::new(128.0, 64, 1024).spacings(), [128.0, 128.0, 1024.0]);
+        assert_eq!(FaceGrid::new(48.0, 64, 0).spacings(), [48.0, 192.0, 0.0]);
+    }
+
+    #[test]
+    fn no_size_gives_no_face_grid() {
+        assert_eq!(FaceGrid::new(0.0, 64, 1024), FaceGrid::default());
+        assert_eq!(FaceGrid::new(f64::NAN, 64, 1024), FaceGrid::default());
+        assert_eq!(FaceGrid::default().spacings(), [0.0; 3]);
+    }
+
+    #[test]
+    fn the_view_uniform_carries_the_face_grid_after_the_shading() {
+        let data = view_uniform(Mat4::IDENTITY, None, 0.5, FaceGrid::new(8.0, 64, 1024));
+        assert_eq!(data[20..24], [0.5, 8.0, 64.0, 1024.0]);
+    }
 
     #[test]
     fn lod_level_keeps_full_detail_up_close() {

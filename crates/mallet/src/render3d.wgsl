@@ -5,7 +5,9 @@ struct Uniforms {
     // xyz: the camera's position; w: 1 when there is a camera, 0 for the 2D views.
     eye: vec4<f32>,
     // x: how strongly faces darken as they point away from the light, from 0 for full
-    // brightness to 1.
+    // brightness to 1. yzw: the grid drawn on brush faces, as face_grid.wgsl reads it: the
+    // units between its lines (0 for no grid), between highlighted lines and between major
+    // lines.
     shade: vec4<f32>,
 };
 
@@ -225,6 +227,7 @@ fn fs_face_four_way(input: FaceOut) -> @location(0) vec4<f32> {
 
 // The colour of a face or a prop that shows `picture`.
 fn face_color(input: FaceOut, picture: Picture) -> vec4<f32> {
+    let per_pixel = fwidth(input.world);
     let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
     let modulate = textureSample(modulate_texture, face_sampler, input.uv);
     var alpha = input.alpha;
@@ -246,6 +249,11 @@ fn face_color(input: FaceOut, picture: Picture) -> vec4<f32> {
         rgb = water_shade(input.color.rgb, input.world, input.normal, input.water);
     }
     rgb = mix(rgb, vec3<f32>(1.0, 0.0, 0.0), input.highlight);
+    // Brush faces get the grid. Models have a negative w here, and the boxes of point
+    // entities are the faces that are not water and yet set x.
+    if (input.water.w > 0.0 || (input.water.w == 0.0 && input.water.x == 0.0)) {
+        rgb = gridded(rgb, input.world, input.normal, per_pixel, uniforms.shade.yzw);
+    }
     return pulsed(premultiplied(rgb, base.a, alpha), alpha);
 }
 

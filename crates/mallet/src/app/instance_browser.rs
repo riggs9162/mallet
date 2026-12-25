@@ -1287,6 +1287,7 @@ fn render_preview(
     };
     let filter = ViewFilter {
         occlusion: false,
+        grid: Default::default(),
         ..editor.view_filter()
     };
     let renderer = target

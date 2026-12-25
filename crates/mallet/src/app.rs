@@ -139,6 +139,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::ToggleSnapToGrid,
     Action::ToggleHalfGridSnap,
     Action::ToggleShowGrid,
+    Action::ToggleShowGrid3D,
     Action::ToggleModelWireframes,
     Action::ToggleSeenOnly2D,
     Action::ToggleDisplacements2D,
@@ -822,6 +823,8 @@ impl MalletApp {
                     let half = editor.config.transform.half_grid_snap;
                     menu_toggle(ui, keymap, "Snap to Half Grid", half, Action::ToggleHalfGridSnap, &mut chosen);
                     menu_toggle(ui, keymap, "Show Grid", editor.show_grid, Action::ToggleShowGrid, &mut chosen);
+                    let grid_3d = editor.show_grid_3d;
+                    menu_toggle(ui, keymap, "Show 3D Grid", grid_3d, Action::ToggleShowGrid3D, &mut chosen);
                     let cordoned = editor.cordons().enabled;
                     menu_toggle(ui, keymap, "Cordon", cordoned, Action::ToggleCordon, &mut chosen);
                     menu_item(ui, keymap, "Cordons...", Action::ShowCordons, &mut chosen);
@@ -4007,6 +4010,7 @@ fn run(action: Action, editor: &mut Editor) {
             editor.show_grid = !editor.show_grid;
             editor.message = format!("Grid {}", if editor.show_grid { "shown" } else { "hidden" });
         }
+        Action::ToggleShowGrid3D => editor.toggle_grid_3d(),
         Action::ToggleModelWireframes => {
             let shown = !editor.config.view.model_wireframes;
             editor.config.view.model_wireframes = shown;
