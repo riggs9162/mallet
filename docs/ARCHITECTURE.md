@@ -156,7 +156,7 @@ opposite face of the selection still. The result goes through the same commands 
 
 `app/block_tool.rs` runs the Block tool in the 3D views. A press picks a `WorkPlane`: the
 plane across the world axis that the normal of the brush face under it points most along
-(`Scene::surface_where`, so faces placed by instances count), at the face's own height when
+(`Editor::face_under`, so faces placed by instances count and faces the view hides do not), at the face's own height when
 the face is square to that axis and at the nearest grid line when it slopes, or the level
 plane through the origin when the ray hits no face. The plane stays fixed for the drag.
 Each frame the mouse ray meets it, the two in-plane coordinates snap to `Editor::snap_step`,
@@ -1195,7 +1195,9 @@ for a line dragged in a 2D view, `Face(normal)` for one dragged on a brush face 
 along `ClipLine::toward_viewer` (out of the view, or out of the face), so a line on a floor cuts
 as the same line in the top view does and the front is on the right of the way the line was
 drawn. `app/clip_3d.rs` runs the drag: `Editor::start_clip_line_on_face` takes the face under the
-press with `Scene::surface_where`, as the Block tool does, and keeps its flat normal;
+press with `Editor::face_under`, as the Block tool does, and keeps its flat normal. That lookup
+goes through the view's `Sight` (`Scene::surface_seen`), so hidden tool, nodraw and sky faces let
+the ray through to what shows behind them;
 `Editor::drag_clip_line_on_face` meets the mouse ray with that face's whole plane and holds the
 end while the ray grazes it; `snapped_on_plane` rounds the two coordinates across the normal's
 main axis to `Editor::snap_step` and puts the point back on the plane, which is where the 3D
