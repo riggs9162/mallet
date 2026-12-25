@@ -417,6 +417,9 @@ These follow Hammer++'s default keybindings.
 | Ctrl+Shift+L | Go to Leak: point the camera at the hole the leak line gets out through |
 | Alt+Page Down / Alt+Page Up | Walk the leak line one point out towards the void / back towards the entity |
 | X | Show or hide the 3D transform gizmo |
+| Ctrl+J | Switch the 3D gizmo between the world's axes and the selection's own (local) axes |
+| Drag the centre of the move gizmo (3D) | Carries the selection over whatever the mouse points at in the 3D view (floors, walls, ceilings, props, instances and other entities' boxes) and sets it down there, resting on the surface and kept to the grid along it (Alt moves freely). Over empty space it stays where it is, and the selection never turns to match the surface. The move applies as you drag and is one undo step; hold Shift as the drag starts to drag a copy, and Escape takes the move back |
+| Drag the centre of the rotate gizmo (3D) | In rotate mode the centre is the pivot the rings turn around, and dragging it puts the pivot on whatever the mouse points at, including the selected object's own faces, kept to the grid along the surface (Alt moves freely). Over empty space it stays where it is, Escape puts it back, and a plain click on the centre still switches the mode |
 | Click | In 2D, click a brush's centre × or its outline to select it; in 3D, click it (or aim the crosshair at it in mouselook). Props are hit where their model is, so clicks through gaps reach what is behind; only when nothing else is hit does a prop's box count. In the textured and lighting views a click only hits what the view draws: tool, nodraw and sky faces hidden from the toolbar, hidden helpers and props past their fade distance let the click through to what shows behind them. The wireframe view still hits everything. Entities are selected whole; Ctrl+click adds or removes and Shift+click adds |
 | Hold the left button on an object (3D) | Every half second the selection steps to the next object behind it, under the cursor, so stacked objects can be reached without clicking again |
 | Click a selected object (3D) | Select only that object when others are selected too; otherwise, while the gizmo is shown, switch it between moving and scaling |
@@ -426,7 +429,7 @@ These follow Hammer++'s default keybindings.
 | Drag a white handle | Resize the selection or the pending block from that edge or corner. It also works in the 3D view, on the handles the gizmo puts on the selection's box and on those of the Block tool's pending box |
 | Shift+drag a face of a selected brush (3D) | Push or pull the face. With the Selection tool, hold Shift over a face of a brush that is already selected: the face lights up, washed pale with a white outline and an arrow along the way it goes. Drag, and the face moves along its normal while the brush's other faces stay in their planes, so a box gets longer or shorter and a sloping face slides along its neighbours. A face square to the grid's axes lands on grid lines, so one that was off the grid ends on it; a sloping face moves in steps that carry it one grid step along the axis it faces most, which keeps corners that were on the grid on it, and Alt moves freely. Faces of other selected brushes in the same plane move with it, so a wall built from several brushes stays flush. The face stops before the brush would close up, before one of its faces would vanish, and at the map border. Textures stay where they are, overlays that lie only on the moved faces go with them while texture lock is on, and the whole drag is one undo step; Escape cancels it. While the gizmo is shown, its white handle in the middle of each face takes the drag instead, so grab the face beside it. Brushes with displacements are left alone, and a face you look straight at has to be seen from the side first |
 | Click inside the selection's box (2D) | Switch its handles between scale, rotate (round corner handles) and skew (edge handles). Anywhere inside the box works; the outline or centre cross of an object that is not selected still selects that object |
-| Rotate handles | Drag a corner to turn the selection around the yellow pivot, which you can drag elsewhere; hold Shift to snap to 15°. The pivot starts at the centre of the selection, or at the origin of an entity selected on its own |
+| Rotate handles | Drag a corner to turn the selection around the yellow pivot, which you can drag elsewhere (in the 3D view, by the centre of the rotate gizmo); hold Shift to snap to 15°. The pivot starts at the centre of the selection, or at the origin of an entity selected on its own |
 | Skew handles | Drag an edge along itself to shear the selection; the opposite edge stays put |
 | Arrow keys over a 2D view | Nudge the selection one grid step along the view's axes (Ctrl, or with Snap to Grid off: one unit). Shift nudges a copy and leaves the original. A selection that was wholly in view stays in view |
 | Page Down / Page Up | With the Selection tool, step forward / back through the objects under the last click, wrapping at either end. In 2D, centre crosses come before outlines, smallest first within each. In 3D, the nearest hit comes first |
@@ -715,12 +718,13 @@ displacements turn with their brushes.
 In the 3D view the selection tool can show a transform gizmo at the centre of the selection,
 as in Hammer++. The gizmo starts hidden: press X, or use View > 3D Transform Gizmo or the
 toolbar button, to show it, and X hides it again. In its move mode the arrows move along one
-axis, the squares across a plane and the centre along the floor or a wall facing you, in whole
-grid steps; the selection moves as you drag. In rotate mode the rings turn the selection around
-the pivot (Shift snaps to 15°); in scale mode the cubes stretch one axis by whole grid steps
+axis and the squares across a plane, in whole grid steps. The purple centre carries the selection
+over the surfaces under the mouse and sets it down on them. In rotate mode the rings turn the
+selection around the pivot (Shift snaps to 15°), and dragging the centre moves the pivot onto
+whatever the mouse points at. In scale mode the cubes stretch one axis by whole grid steps
 while the opposite face stays put, and the centre cube scales evenly. In move and scale modes the gizmo also puts white handles on the selection's box in the 3D view, one in the middle of each of the six faces and one on each of the eight corners. Dragging a face handle moves that face along its axis while the opposite face stays put, and dragging a corner resizes the two axes that face the view; moved faces snap to the grid and stop one grid step short of the opposite face, as the 2D handles do. The resize shows live in every view and is one undo step when the mouse button comes up, and holding Shift as the drag starts clones the selection first; handles turn yellow under the mouse, and the gizmo's own parts win where they overlap one. Parts can be grabbed a
 few pixels outside where they are drawn. Click the gizmo's centre, or use the buttons under
-Transform in the side panel, to switch modes. While the gizmo is shown, clicking the only
+Transform in the side panel, to switch modes. Ctrl+J, View > Local Gizmo Axes, the Space buttons (World and Local) under Transform in the side panel, and Mallet Options > Editing > Gizmo axes switch the gizmo between the world's axes and the selection's own axes. In local space the arrows, squares, rings, scale cubes and white handles follow the selection's own axes, and the edge lengths shown in the 3D view are those of its own box, so a wall turned 30 degrees can be moved and stretched along its own length without skewing. Moves along a local axis still go in whole grid steps from where the drag started, and a white handle on a turned box moves its face in whole grid steps too. A point entity's axes come from its angles. A brush has no stored direction, so its axes come from its faces. They are the three directions square to each other that most of its surface faces, which for a turned box are the box's own sides. Several selected objects use local axes only when they all agree, and otherwise the gizmo uses the world's axes. World is the default, and the setting is saved with the other Editing options. While the gizmo is shown, clicking the only
 selected object switches between moving and scaling, and clicking one of several selected
 objects selects just that one. Hold Shift as a drag starts to clone. Dragging an object in the
 3D view never moves it, so a stray click-and-drag cannot shove geometry across the map. With
@@ -732,8 +736,7 @@ Tools > Align Objects lines selected objects up with an edge of the selection in
 view used last. The toolbar's padlock is Hammer's texture lock: textures move and turn
 with their brushes. Texture scale lock, beside it, also stretches them when brushes are
 scaled; without it they keep their scale and stay pinned to the brush's corner. Mallet
-Options > Editing holds both locks, the rotation snap step, arrow-key nudging and the
-gizmo.
+Options > Editing holds both locks, the rotation snap step, arrow-key nudging, the gizmo and its axes.
 
 ## Copying and pasting
 
@@ -1401,7 +1404,8 @@ by action or by key.
   the 3D camera in the 2D views and the colour of the map border.
 - **Editing**: the texture new brushes get, the Entity tool's class, how many recent
   textures are listed, texture lock and texture scale lock, the rotation snap step,
-  arrow-key nudging and the 3D gizmo.
+  arrow-key nudging, the 3D gizmo and whether it follows the world's axes or the
+  selection's own.
 - **Files**: the format new maps are saved in, how many recent maps are kept, autosave
   (how often, how many copies of each map, how much space and which folder), and the
   Windows file types.

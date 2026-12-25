@@ -149,7 +149,7 @@ of the selection (the pivot in rotate mode), hit-tests its parts in screen space
 6-pixel margin, and turns a rotate or scale drag into a matrix: a rotation is the mouse's
 angle around the gizmo's centre on screen, and stretching along an axis holds the
 opposite face of the selection still. The result goes through the same commands as the
-2D handles. In move and scale modes the gizmo also carries `BoxHandle`s: one on the middle of each of the six faces of the selection's bounds and one on each of the eight corners. A face handle follows the mouse ray along its axis, and a corner follows it on the plane across the two axes that face the view, which is the plane perpendicular to the world axis the camera looks along most. `BoxHandle::resize` snaps the way the 2D `Handle::resize` does, the drag previews through `Remap::boxes`, and it ends in `Editor::resize_selection`, the same command the 2D handles use.
+2D handles. The gizmo works along a `frame`, three axes as the columns of a matrix: the world's, or in local space (`GizmoSpace::Local`, Ctrl+J) the selection's own from `Editor::gizmo_axes` in `editor/gizmo_frame.rs`. A point entity gives its `angles`; a brush gives the three directions square to each other that most of its surface faces (`brush_axes`), named by the world axes they are nearest (`named_by_world`); objects that do not agree give the world's. `Editor::selection_extent` measures the selection's box along those axes, and the `BoxHandle`s, the scale cubes and the 3D view's edge labels all use that box, so `Change::Resize` carries a box in the frame's coordinates and `Change::matrix` turns it into a world matrix. `MalletApp::gizmo_box` caches the axes and that box by the scene's selection and geometry generations, so a large selection is measured once per change and not once per frame. In move and scale modes the gizmo also carries `BoxHandle`s: one on the middle of each of the six faces of the selection's bounds and one on each of the eight corners. A face handle follows the mouse ray along its axis, and a corner follows it on the plane across the two axes that face the view, which is the plane perpendicular to the box's axis the camera looks along most. `BoxHandle::resize` snaps the way the 2D `Handle::resize` does, the drag previews through `Remap::boxes`, and it ends in `Editor::resize_selection`, the same command the 2D handles use. On a turned box a face moves in whole grid steps from where it was, since it lies on no grid line, and the drag ends in `Editor::transform_selection` with the matrix from `Change::matrix`.
 
 `app/block_tool.rs` runs the Block tool in the 3D views. A press picks a `WorkPlane`: the
 plane across the world axis that the normal of the brush face under it points most along
@@ -189,9 +189,9 @@ are dragged, and nothing is looked up on frames where there is neither.
 Moves are not previewed but applied as they are dragged. Every move drag, from the gizmo or
 from the selection's body in a 2D view, goes through one `TranslationPlane`
 (`translation_plane.rs`): a plane fixed when the drag
-starts, through the point it started on and spanned by two world axes. A drag of the gizmo's
-centre uses the two axes most square to the view direction, so the mouse ray always meets it
-steeply; a gizmo arrow uses its axis and the other axis most square to the view, with a
+starts, through the point it started on and spanned by two world axes, or in local space by two
+of the gizmo's own axes (`TranslationPlane::along` and `TranslationPlane::across` take the axes).
+A gizmo arrow uses its axis and the other axis most square to the view, with a
 `Constraint` that drops the second; a 2D view uses its own two axes. Each frame the mouse
 ray meets the plane, the two in-plane coordinates of the difference from the start are
 snapped to `Editor::snap_step` (the grid, half of it with half-grid snapping, whole units
@@ -200,6 +200,8 @@ the change since the last frame with `move_selection`. Letting go joins those un
 into one with `History::join_latest`; Escape undoes them. A Shift drag clones first, and
 a clone that ends where it started is taken back. A drag that starts on an object in the
 3D view deliberately moves nothing.
+
+`app/centre_drag.rs` handles a drag of the gizmo's centre. In the move mode it starts a `LiveMove` that carries a `SurfaceFollow` instead of sliding on its plane: each frame `Editor::surface_move` (`editor/seat.rs`) lands a ray on what the view shows that is not selected (`Editor::landing_in`) and returns the whole move since the drag started that sets the selection down there, from a `Seat` taken when the drag started: the box that keeps to the grid and the box that rests on the surface. `Editor::seated_shift` is the one rule for that, shared with the Entity tool's ghost and the pivot: `paste_shift` on the surface, and for something placed by a single point on a slope a second ray straight under the point. The ray does not go through the mouse but through the mouse moved by the distance on screen between the press and the selection's foot (`Seat::foot`, the middle of the side that `Editor::resting_side` finds resting on a surface), so a selection that already stands on a floor does not jump when the drag starts. In the rotate mode the drag is a `GizmoDrag` for which `places_pivot` is true: each frame `Editor::pivot_on_surface` lands the ray on anything, the selection included, and `Editor::set_pivot` takes the point; Escape puts back the pivot kept in `MalletApp::pivot_before`.
 
 Brushes and entities are found by id through `mallet_vmf::index`: a map remembers where
 each one was (`Vmf::entity_by_id`, `solid_by_id`, `solid_with_owner`, `world_solid`),

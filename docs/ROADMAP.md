@@ -107,7 +107,10 @@ The tools a mapper reaches for every few minutes.
 - [x] Magnify tool (Shift+G). Hammer
 - [x] Drag select: with the Selection tool, holding Shift and the left button selects everything the cursor or crosshair passes over, in 2D and 3D (Hammer++ holds Ctrl). H++
 - [ ] Show selected brush numbers alongside the count and dimensions already in the status bar. Hammer
-- [ ] Local or global gizmo space (Ctrl+J), gizmo axis locks, and a box mode for X to cycle to. H++
+- [x] Local or global gizmo space (Ctrl+J): the gizmo's arrows, rings, scale cubes and resize handles follow an entity's angles or the faces of a turned brush. H++
+- [ ] Gizmo axis locks, and a box mode for X to cycle to. H++
+- [x] Drag the move gizmo's centre to set the selection down on the surface under the mouse, on the grid.
+- [x] Drag the rotate gizmo's centre to put the pivot on a surface in the 3D view.
 - [x] X shows and hides the 3D gizmo, which starts hidden; dragging an object in the 3D view never moves it. H++
 - [x] Resize handles on the selection's box in the 3D view: drag a face or a corner, as in the 2D views.
 
