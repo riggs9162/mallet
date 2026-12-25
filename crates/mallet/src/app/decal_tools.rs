@@ -1,6 +1,7 @@
 //! The Overlay tool in the 3D view: the picture shown faded under the cursor before it is
 //! placed, dragging a new overlay to size, and the handles on the corners of the selected
-//! overlay, dragged across the overlay's plane.
+//! overlay, dragged across the overlay's plane. The Decal tool shows its picture under
+//! the cursor the same way.
 
 use eframe::egui::{self, Color32, PointerButton, Pos2, Rect, Response};
 use glam::DVec3;
@@ -8,7 +9,7 @@ use mallet_vmf::overlay::Overlay;
 
 use super::{MalletApp, PointerState};
 use crate::canvas::{Canvas, PainterCanvas};
-use crate::decals::{CornerDrag, OverlayAim, OverlaySpot};
+use crate::decals::{CornerDrag, DecalAim, OverlayAim, OverlaySpot};
 use crate::editor::{Editor, Tool};
 use crate::scene::next_generation;
 use crate::view3d::Camera3D;
@@ -251,6 +252,39 @@ impl MalletApp {
         let placed = editor.clicked_overlay(&spot);
         editor.overlay.picture = Some(editor.overlay_ghost(&spot, &placed, false));
         self.picture_shown = true;
+    }
+
+    /// Shows the decal a click of the Decal tool would place, faded, on the brush face
+    /// under the mouse, or under the crosshair during mouselook. Nothing is shown where
+    /// a click does something else: with Shift held, and on a decal's node, which a
+    /// click selects.
+    pub(super) fn decal_tool_3d(
+        &mut self,
+        rect: Rect,
+        response: &Response,
+        editor: &mut Editor,
+        pointer: &PointerState,
+    ) {
+        if editor.tool != Tool::Decal || pointer.modifiers.shift || pointer.primary_down {
+            return;
+        }
+        let position = if editor.camera.mouse_look() {
+            Some(rect.center())
+        } else {
+            response.hover_pos()
+        };
+        let Some(position) = position.filter(|_| !editor.material.trim().is_empty()) else {
+            return;
+        };
+        let (origin, direction) = editor.camera.build_ray(rect, position);
+        match editor.decal_aim(origin, direction) {
+            DecalAim::Node(_) => response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand),
+            DecalAim::Face(point) => {
+                editor.overlay.picture = Some(editor.decal_ghost(point));
+                self.picture_shown = true;
+            }
+            DecalAim::Nothing => {}
+        }
     }
 }
 

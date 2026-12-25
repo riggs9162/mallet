@@ -2888,6 +2888,24 @@ impl Editor {
         }
     }
 
+    /// Looks up the size of one decal texture, as [`Editor::ensure_decal_sizes`] does for
+    /// the textures of the map's decals, so a decal can be shown with it before the map
+    /// has one.
+    pub(crate) fn ensure_decal_size(&mut self, material: &str) {
+        let key = decal_key(material);
+        if key.is_empty() || self.decal_sizes.contains_key(&key) {
+            return;
+        }
+        let Some(materials) = &mut self.materials else {
+            return;
+        };
+        let size = materials
+            .materials(&[key.as_str()])
+            .pop()
+            .and_then(|material| picture_size(&material, f64::from(material.decal_scale)));
+        self.decal_sizes.insert(key, size);
+    }
+
     /// Looks up the size of every decal texture in the map that has not been seen yet,
     /// so the scene can draw each `infodecal` as large as the game does: the texture's
     /// size times the material's `$decalscale`. Rope textures are looked up as well,

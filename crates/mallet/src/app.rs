@@ -388,7 +388,7 @@ pub struct MalletApp {
     overlay_drag: Option<decal_tools::CornerPointer>,
     /// The new overlay being dragged to size with the Overlay tool.
     overlay_sizing: Option<decal_tools::SizePointer>,
-    /// Whether a 3D view showed the Overlay tool's picture under the cursor this frame.
+    /// Whether a 3D view showed the Overlay or Decal tool's picture under the cursor this frame.
     /// When none did, the picture left from the frame before is taken away.
     picture_shown: bool,
     /// The scene's geometry and selection generations the selected overlay's listed
@@ -1493,6 +1493,9 @@ impl MalletApp {
                 || self.block_tool_3d(slot, rect, response, editor, pointer)
                 || self.overlay_tool_3d(slot, rect, response, editor, pointer)
                 || painting);
+        if !busy {
+            self.decal_tool_3d(rect, response, editor, pointer);
+        }
         let selecting = !busy && self.paint_select_3d(slot, rect, response, editor, pointer, gizmo_hot);
         let texture_painting = !busy && !painting && self.texture_paint_3d(slot, rect, response, editor, pointer);
         if editor.tool == Tool::Select && !busy && !looking && !selecting {

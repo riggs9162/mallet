@@ -3,8 +3,10 @@
 //! The Overlay tool shows the current material faded on the brush face under the cursor,
 //! puts an `info_overlay` there on a click or as large as a drag makes it, lists the
 //! faces of that wall the picture reaches, and gives the selected overlay a handle on
-//! each corner. The Decal tool puts an `infodecal` on the face under the cursor. Overlays
-//! also ride along with the brushes they lie on when those are moved with texture lock.
+//! each corner. The Decal tool shows the current material the same way and puts an
+//! `infodecal` on the face under the cursor, which may be one an instance places.
+//! Overlays also ride along with the brushes they lie on when those are moved with
+//! texture lock.
 
 use std::collections::{HashMap, HashSet};
 
@@ -72,6 +74,11 @@ pub enum OverlayAim {
     Face(OverlaySpot),
     /// Neither.
     Nothing,
+}
+
+/// Where a decal placed at `point` is kept: the point rounded to hundredths of a unit.
+fn decal_origin(point: DVec3) -> DVec3 {
+    (point * 100.0).round() / 100.0 + DVec3::ZERO
 }
 
 /// What the Decal tool points at along a ray.
@@ -369,11 +376,26 @@ impl Editor {
         if material.is_empty() {
             return Err("choose a material for the decal first".to_owned());
         }
-        let point = (point * 100.0).round() / 100.0 + DVec3::ZERO;
         let keys = [("texture".to_owned(), material.to_owned())];
-        let id = self.create_entity(DECAL_CLASS, point, &keys)?;
+        let id = self.create_entity(DECAL_CLASS, decal_origin(point), &keys)?;
         self.message = format!("Placed decal {id}");
         Ok(id)
+    }
+
+    /// The picture a decal with the current material shows when a click places it at
+    /// `point`, for the 3D views to show before the click.
+    pub fn decal_ghost(&mut self, point: DVec3) -> PictureGhost {
+        let material = self.material.clone();
+        self.ensure_decal_size(&material);
+        let (placed, pieces) = self
+            .scene
+            .decal_picture(decal_origin(point), &material, &self.decal_sizes);
+        PictureGhost {
+            material,
+            pieces,
+            quad: placed.world_corners(),
+            outlined: false,
+        }
     }
 
     /// A click of the Overlay tool along a ray. A plain click on an overlay's node selects

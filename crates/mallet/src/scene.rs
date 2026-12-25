@@ -334,8 +334,8 @@ pub struct Overlay {
     /// The 3D view's camera, drawn in the 2D views when Mallet Options > Viewports shows
     /// it there. `None` when it is hidden.
     pub view_camera: Option<CameraPreview>,
-    /// The picture the Overlay tool would place under the cursor or is being dragged to
-    /// size, shown in the 3D views before the mouse button makes it real.
+    /// The picture the Overlay or Decal tool would place under the cursor, or the overlay
+    /// being dragged to size, shown in the 3D views before the mouse button makes it real.
     pub picture: Option<PictureGhost>,
     /// The outlines of the brush faces the selected overlay lists, with a line to each
     /// from the overlay's origin, drawn in the 3D views.
@@ -2429,6 +2429,13 @@ impl Scene {
     /// normal.
     pub fn nearest_decal_face(&self, point: DVec3, reach: f64) -> Option<(DVec3, DVec3)> {
         nearest_target(&self.meshes, point, reach, false).map(|(face, nearest)| (nearest, face.normal))
+    }
+
+    /// The picture a decal with the texture `material` shows when it is put at `origin`:
+    /// its quad and the quad's pieces on the brush faces it lands on, as for the map's
+    /// own decals. `sizes` gives the size of each decal texture.
+    pub fn decal_picture(&self, origin: DVec3, material: &str, sizes: &DecalSizes) -> (overlay::Overlay, Vec<Piece>) {
+        decal_pieces(origin, material, &self.meshes, sizes)
     }
 
     /// The brush face of the map itself that a ray hits first, with its mesh, seeing
