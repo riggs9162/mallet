@@ -58,7 +58,8 @@ pub fn definitions() -> Vec<Value> {
              of 0.25, how it uses alpha, what it is to the compilers (sky, nodraw or a tool texture), its \
              surface property, the light it gives off through lights.rad, how many faces of the open map use \
              it and its VMT as written, with a picture of its texture and of the other textures a blend \
-             material fades into.",
+             material fades into, and of the browser_texture, the %tooltexture the texture browser shows \
+             for a blend.",
             json!({
                 "material": { "type": "string", "description": "The material, such as brick/brickwall001a." },
                 "size": { "type": "integer", "minimum": THUMBNAIL_RANGE.0, "maximum": THUMBNAIL_RANGE.1, "description": "Side of the picture in pixels; default 256." },
@@ -133,8 +134,10 @@ impl Shown {
             Some((_, details)) => loader
                 .thumbnail(name, side)
                 .map(picture_of)
-                .ok_or_else(|| match &details.texture {
-                    Some(texture) if !details.texture_found => format!("texture {texture} is missing"),
+                .ok_or_else(|| match details.browser_texture.as_ref().or(details.texture.as_ref()) {
+                    Some(texture) if loader.file_version(&format!("materials/{texture}.vtf")).is_none() => {
+                        format!("texture {texture} is missing")
+                    }
                     Some(texture) => format!("texture {texture} cannot be read"),
                     None => "names no texture".to_owned(),
                 }),
@@ -310,11 +313,22 @@ pub fn describe(editor: &mut Editor, args: &Value) -> Result<Job, String> {
         let mut content = vec![Content::Text(crate::mcp::json_text(&summary))];
         if with_picture {
             let mut tiles = vec![Shown::load(&loader, &name, side).tile(1)];
-            if let Some(size) = material.size {
-                tiles[0].caption = vec![
-                    details.texture.clone().unwrap_or_else(|| name.clone()),
-                    format!("{} x {}", size[0], size[1]),
-                ];
+            let size = material.size.map(|size| format!("{} x {}", size[0], size[1]));
+            let texture = details.texture.clone().unwrap_or_else(|| name.clone());
+            match (&details.browser_texture, size) {
+                (Some(browser_texture), size) => {
+                    tiles[0].caption = vec!["texture browser".to_owned(), browser_texture.clone()];
+                    tiles.push(Tile {
+                        picture: loader
+                            .texture_image(&texture, side)
+                            .map(picture_of)
+                            .ok_or_else(|| format!("texture {texture} is missing")),
+                        behind: Behind::Nothing,
+                        caption: std::iter::once(texture).chain(size).collect(),
+                    });
+                }
+                (None, Some(size)) => tiles[0].caption = vec![texture, size],
+                (None, None) => {}
             }
             for (number, texture) in details.blend_textures.iter().enumerate() {
                 tiles.push(Tile {
@@ -391,6 +405,9 @@ fn description(
             summary["opacity"] = json!(opacity);
         }
         _ => {}
+    }
+    if let Some(texture) = &details.browser_texture {
+        summary["browser_texture"] = json!(texture);
     }
     if !details.blend_textures.is_empty() {
         summary["blend_textures"] = json!(details.blend_textures);
@@ -570,6 +587,22 @@ mod tests {
         assert_eq!(json_of(&nodraw)["kind"], "nodraw");
         assert_eq!(json_of(&nodraw)["problems"][0], "It names no texture.");
         assert!(picture_of(&nodraw).is_none());
+
+        game.material(
+            "test/ground",
+            "WorldVertexTransition\n{\n\t\"$basetexture\" \"test/wall\"\n\t\"$basetexture2\" \"test/glass\"\n\t\"%tooltexture\" \"test/nowhere\"\n}\n",
+            None,
+        );
+        let mut editor = game.editor();
+        let ground = json_of(&run(&mut editor, "describe_material", &json!({ "material": "test/ground" })));
+        assert_eq!(ground["texture"], "test/wall");
+        assert_eq!(ground["browser_texture"], "test/nowhere");
+        assert_eq!(ground["size"], json!([64, 32]), "a blend is measured by its first texture");
+        assert_eq!(ground["blend_textures"], json!(["test/glass"]));
+        assert!(ground["problems"].is_null(), "{ground}");
+        assert!(summary["browser_texture"].is_null());
+        let sheet = json_of(&run(&mut editor, "preview_materials", &json!({ "materials": ["test/ground"] })));
+        assert_eq!(sheet["materials"][0]["problem"], "texture test/nowhere is missing");
 
         let missing = run(&mut editor, "describe_material", &json!({ "material": "test/none" }));
         assert!(error_of(&missing).contains("no material \"test/none\""));

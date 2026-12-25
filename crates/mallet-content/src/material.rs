@@ -1062,9 +1062,12 @@ pub struct MaterialDetails {
     /// The shader, lower case, such as `lightmappedgeneric`. A `patch` material has the
     /// shader of the material it includes.
     pub shader: Option<String>,
-    /// The texture the editor shows, without `materials/` or `.vtf`: `%tooltexture` when
-    /// set, otherwise `$basetexture`.
+    /// The texture the 3D views draw the material with, without `materials/` or `.vtf`:
+    /// `$basetexture` for blends of two and of four textures, otherwise `%tooltexture`
+    /// when set and `$basetexture` when not.
     pub texture: Option<String>,
+    /// The `%tooltexture` the texture browser shows instead of `texture`, if it does.
+    pub browser_texture: Option<String>,
     /// Whether that texture's file is among the game's files.
     pub texture_found: bool,
     /// Textures 2 to 4 of a blended material, as far as it names them.
@@ -2218,15 +2221,17 @@ impl MaterialLoader {
     pub fn details(&self, material: &str) -> Option<(Material, MaterialDetails)> {
         let key = material_key(material);
         let properties = self.properties(&key, 0)?;
-        let file = properties.texture.as_ref().and_then(|name| self.texture_file(name));
-        let size = properties
-            .drawn_texture()
-            .and_then(|name| self.texture_file(name))
-            .and_then(|file| vtf::size(|start, length| file.read(start, length)).ok());
+        let file = properties.drawn_texture().and_then(|name| self.texture_file(name));
+        let texture_found = file.is_some();
+        let size = file.and_then(|file| vtf::size(|start, length| file.read(start, length)).ok());
         let details = MaterialDetails {
             shader: properties.shader.clone(),
-            texture: properties.texture.clone(),
-            texture_found: file.is_some(),
+            texture: properties.drawn_texture().cloned(),
+            browser_texture: properties
+                .texture
+                .clone()
+                .filter(|_| properties.tool_texture == Some(true) && properties.draws_base_texture()),
+            texture_found,
             blend_textures: [
                 &properties.second_texture,
                 &properties.third_texture,
