@@ -223,29 +223,51 @@ its corner hides the part on show. Right-click a part's name for a menu of Left,
 Floating and Hidden. View > Panels lists the same for every part, and is where a hidden part is
 brought back. Mallet Options > Interface > Panels has the same choices. Each side dock has a
 width of its own, set by dragging the edge that faces the viewports. Double-click that edge for
-the starting width. One side dock can take up to 0.6 of the window's width. With both side docks
-on show, each can take up to 0.3, so the viewports always keep room.
+the starting width. A side dock is made wide enough for the dialog in front of it, and widens
+itself when a form's contents would be cut off. One side dock can take up to 0.6 of the window's
+width. With both side docks on show, each can take up to 0.3, so the viewports always keep room.
 
-Sixteen tool dialogs can be docked: Object Properties, Face Edit, Entity Report, Check for
-Problems, Map Logic, Cordons, Leak, Edit VisGroups, Propper, Compile, and the six browsers
-(Textures, Models, Sounds, Soundscapes, Skies and Instances). Until a dialog is docked it is its
-own window, as before, in the place and at the size it was left. To dock one, drag its window by
-the title bar and let go on the names of a group (parts or dialogs that share one place as tabs),
-where it becomes a tab, or on an edge of the viewports, where it starts or joins the dock on that
-side. Let go anywhere else and the window has only moved. View > Panels > Dialogs lists every
-dockable dialog with the places it can take (Left, Right, Bottom or Own window), and the same
-menu opens on a right-click of a docked dialog's name.
+Every dialog of Mallet can be docked, thirty-six in all. Sixteen tool dialogs are Object
+Properties, Face Edit, Entity Report, Check for Problems, Map Logic, Cordons, Leak, Edit
+VisGroups, Propper, Compile, and the six browsers (Textures, Models, Sounds, Soundscapes, Skies
+and Instances). Eight other dialogs, which inform you or take a few settings, are Mallet Options,
+Transform Dialog, Paste Special, Replace Textures, Map Information, Atlas preview, Update Mallet
+and About Mallet. Twelve questions are Run Map, Go to Brush Number, Go to Coordinates, Make
+Hollow, Arch Properties, Merge Brushes, Merge vertices, Move Selection to VisGroup, Tie to
+Entity, Unsaved changes on close, Unsaved changes on exit and Restore unsaved maps. File pickers
+belong to the system and are not part of this.
+
+Until a dialog is docked it is its own window, as before, in the place and at the size it was
+left. To dock one, drag its window by the title bar and let go on the names of a group (parts or
+dialogs that share one place as tabs), where it becomes a tab, or on an edge of the viewports,
+where it starts or joins the dock on that side. Let go anywhere else and the window has only
+moved. View > Panels > Dialogs has three submenus, Tool dialogs, Other dialogs and Questions,
+which list every dialog with the places it can take (Left, Right, Bottom or Own window; wide
+dialogs such as Compile have only Bottom and Own window), and the same menu opens on a
+right-click of a docked dialog's name.
 
 A docked dialog takes room only while it is open. Opening it, from its menu entry, shortcut or
 button as before, shows it in its dock and brings its tab to the front, unfolding a folded group.
 Closing it, with the cross on its tab or the way it always closed, frees the room again, and it
-stays docked for the next time it is opened. Its name can be dragged like a part's name: onto
-another group's names it becomes a tab there, between groups it stands on its own, onto an edge
-of the viewports it starts or joins the dock on that side, and anywhere else it gets its own
-window again, at that spot. Dialogs and parts mix freely in a group: Object Properties can be a
-tab beside Selection, for example. In a side dock, Object Properties, Entity Report and Map Logic
-get a box of their own height; drag the edge under the box to make it taller or shorter. The
-other dialogs take the room their contents need.
+stays docked for the next time it is opened. A tab has a cross only when the dialog's own window
+has one, so the questions and Leak have none. The names of a group go on to a second row when
+they do not fit its width, and a name longer than the group is cut short. Its name can be dragged
+like a part's name: onto another group's names it becomes a tab there, between groups it stands
+on its own, onto an edge of the viewports it starts or joins the dock on that side, and anywhere
+else it gets its own window again, at that spot. Dialogs and parts mix freely in a group: Object
+Properties can be a tab beside Selection, for example. In a side dock, Object Properties, Entity
+Report and Map Logic get a box of their own height; drag the edge under the box to make it taller
+or shorter. The other dialogs take the room their contents need.
+
+The questions, Update Mallet and About Mallet still open in the middle of the window every time,
+but their window can be dragged by its title bar, to move it aside or to dock it. A docked
+question shows in its dock when it is asked, and its room is freed when it is answered; it stays
+docked for the next time. It is answered with its own buttons (OK, Cancel, Save and so on) as
+before, and Enter and Escape work as they did. While it waits for an answer it stays in front of
+its group: another tab of the group cannot be shown instead, and the group cannot be folded, so a
+question is never lost behind another tab. If a group holds several open questions, the most
+pressing one is in front: Unsaved changes on exit first, then Unsaved changes on close, then
+Restore unsaved maps, then the others. Of the others, the one whose tab was clicked is in front.
 
 The window has a third dock, along its bottom, between the viewports and the bars at the bottom
 of the window. It spans the whole width, with the side docks standing on it, and is shown only
@@ -254,9 +276,8 @@ pane below. To put a part or a dialog there, drag its name or title bar to the b
 viewports. A name dropped on the left or right half of a group already there stands beside that
 group. Drag the top edge of the bottom dock to change its height, up to 0.6 of the window's
 height, or double-click the edge for the starting height. Compile and the browsers lay out their
-contents in columns and need the width, so they dock only along the bottom, or as a tab of a
-floating group. Dialogs that are not among the sixteen stay ordinary dialogs, such as Transform,
-Paste Special, Run Map, Mallet Options and About.
+contents in columns and need the width, and Mallet Options is wide too, so they dock only along
+the bottom, or as a tab of a floating group.
 
 The label in each viewport's corner opens its menu of view types, which also has Split Right,
 Split Down, Maximize (Restore Views while one is maximized) and Close Viewport. Split Right and
@@ -453,7 +474,7 @@ These follow Hammer++'s default keybindings.
 | Click a viewport's label | Open its menu: switch that viewport between 3D Textured, 3D Shaded Textured, 3D Wireframe, 3D Lighting Preview and the 2D Top, Front and Side views, or split, maximize or close it |
 | Drag a viewport's label onto another viewport | Swap places with it when dropped in the middle, or dock against the edge it is near when dropped near one |
 | Drag the name of a part of the object panel | Onto another part's name: share its place as a tab. Between parts or onto a dock: stand on its own there. Anywhere else: float in a window of its own |
-| Drag a tool dialog by its title bar | Onto the names of a dock group: become a tab there. Onto an edge of the viewports: start or join the dock on that side. Anywhere else: the window only moves |
+| Drag a dialog by its title bar | Onto the names of a dock group: become a tab there. Onto an edge of the viewports: start or join the dock on that side. Anywhere else: the window only moves |
 | W A S D, R / F | Fly the 3D camera forward, back and sideways along its view, and R / F straight up and down. It speeds up to the camera speed and stops the moment the keys are let go. A key pressed with Ctrl or Alt, such as the S of Ctrl+S, does not move it until released |
 | Arrow keys over the 3D view | Turn the camera left and right and look up and down |
 | Alt (in mouselook) | Crouch: fly at a third of the camera speed. Alt with W A S D moves instead of starting a shortcut |
