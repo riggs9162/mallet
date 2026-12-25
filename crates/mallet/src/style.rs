@@ -26,7 +26,7 @@ pub struct ViewStyle {
     /// The 3D view's camera drawn in the 2D views.
     pub camera: Color32,
     /// Outlines of selected brushes and displacements, and the glow around selected props,
-    /// in the 3D view.
+    /// editor icons, sprites and text, in the 3D view.
     pub selection_3d: Color32,
     /// Boxes around selected props in the 3D view.
     pub prop_box_3d: Color32,

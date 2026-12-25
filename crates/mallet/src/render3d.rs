@@ -5,8 +5,9 @@
 //! always match. Faces are shaded by direction like Hammer's textured mode, or lit by
 //! the map's lights in the lighting preview (`lit`). As in Hammer++, selected brushes and
 //! displacements are tinted red with yellow outlines in the 3D view and red ones in 2D,
-//! selected props glow yellow inside a blue box (`glow`), and tool previews are drawn as
-//! lines on top. Geometry is cached on the
+//! selected props glow yellow inside a blue box (`glow`), selected editor icons, sprites
+//! and text are tinted red with the same glow around their shape, and tool previews are
+//! drawn as lines on top. Geometry is cached on the
 //! GPU until it changes, so moving the camera or panning a 2D view costs almost nothing
 //! on the CPU.
 
@@ -59,7 +60,7 @@ const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Texture size assumed for texture coordinates when a material cannot be found.
 const MISSING_TEXTURE_SIZE: f32 = 128.0;
-/// How strongly selected props, sprites and text are tinted red.
+/// How strongly selected editor icons, sprites, smoke and text are tinted red.
 const SELECTION_TINT: f32 = 0.4;
 /// How strongly selected brush faces are tinted red in the 3D view: lighter than other
 /// selected objects, as in Hammer++, so the texture stays readable under the yellow outline.
@@ -2074,8 +2075,9 @@ impl Renderer3D {
                 (buffer, (bytes.len() / lit::GLOW_VERTEX_SIZE) as u32)
             });
         }
-        let glow_props = if textured {
-            self.selected_model_instances(scene, overlay, helpers)
+        let glow_sprites = game_sprites.selected.as_ref();
+        let glow_shapes = if textured {
+            self.glow_shapes(scene, overlay, helpers, icons.iter().chain(texts.iter()), glow_sprites)
         } else {
             None
         };
@@ -2241,8 +2243,8 @@ impl Renderer3D {
             self.draw_lines(&mut pass, selection_edges);
             self.draw_lines(&mut pass, outline.as_ref());
         }
-        if let Some(props) = &glow_props {
-            self.draw_selection_glow(&mut encoder, slot, props, look.selection_3d);
+        if let Some(shapes) = &glow_shapes {
+            self.draw_selection_glow(&mut encoder, slot, shapes, glow_sprites, look.selection_3d);
         }
         let asked = occlusion_frame.map(|frame| {
             let target = self.targets[slot].as_ref().expect("target was just created");

@@ -372,15 +372,42 @@ fn fs_line(input: LineOut) -> @location(0) vec4<f32> {
     return input.color;
 }
 
-// Marks where a selected prop covers the image, for the selection glow. Cut-out and
-// see-through texels are left out so foliage keeps its shape.
+// The least a texel must show of itself to count as part of a selected shape.
+const MASK_COVERAGE: f32 = 0.3;
+// The least light a texel of a sprite that adds light must give to count as part of it.
+const MASK_BRIGHTNESS: f32 = 0.08;
+
+// Marks where a selected prop, editor icon or piece of text covers the image, for the
+// selection glow. Cut-out and see-through texels are left out so foliage, icons and
+// letters keep their shape.
 @fragment
 fn fs_mask(input: FaceOut) -> @location(0) vec4<f32> {
     let coverage = textureSample(face_texture, face_sampler, input.uv).a;
     if (input.alpha.x > 0.0 && coverage < input.alpha.x) {
         discard;
     }
-    if (input.alpha.x >= 0.0 && input.alpha.y != 0.0 && coverage < 0.3) {
+    if (input.alpha.x >= 0.0 && input.alpha.y != 0.0 && coverage < MASK_COVERAGE) {
+        discard;
+    }
+    return vec4<f32>(1.0, 0.0, 0.0, 0.0);
+}
+
+// Marks where a selected sprite shows, for the selection glow, by the modes fs_sprite
+// blends in: a sprite that adds light counts where it is bright, a mixed one where its
+// texture is not see-through, and an alpha-tested one where it passes the test.
+@fragment
+fn fs_sprite_mask(input: SpriteOut) -> @location(0) vec4<f32> {
+    let texel = textureSample(face_texture, face_sampler, input.uv);
+    let coverage = select(texel.a, 1.0, input.mode.w < 0.0);
+    let adds_light = input.mode.x > 1.5 && input.mode.x < 3.5;
+    let brightness = max(texel.r, max(texel.g, texel.b)) * coverage;
+    if (adds_light && brightness < MASK_BRIGHTNESS) {
+        discard;
+    }
+    if (input.mode.x > 3.5 && coverage * input.color.a < input.mode.w) {
+        discard;
+    }
+    if (input.mode.x > 0.5 && input.mode.x < 1.5 && coverage < MASK_COVERAGE) {
         discard;
     }
     return vec4<f32>(1.0, 0.0, 0.0, 0.0);

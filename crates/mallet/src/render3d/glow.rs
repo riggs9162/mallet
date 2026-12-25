@@ -1,22 +1,32 @@
 //! Hammer++'s selection glow: selected props are not tinted but drawn with a glowing band
-//! just outside their silhouette. The selected props are drawn into a one-channel mask the
-//! size of the viewport, then one full-screen pass paints the band around the mask's edge.
+//! just outside their silhouette, and selected editor icons, sprites and text get the same
+//! band around their tinted shape. Everything selected that glows is drawn into a
+//! one-channel mask the size of the viewport, then one full-screen pass paints the band
+//! around the mask's edge.
 
 use eframe::egui::{self, Color32};
 use eframe::wgpu::{self, util::DeviceExt};
 
-use super::{model_buffer_layouts, Batches, ModelInstanceData, Renderer3D, COLOR_FORMAT};
+use super::sprites::{sprite_buffer_layout, SpriteDraws};
+use super::{
+    face_buffer_layout, model_buffer_layouts, Batches, FaceVertex, ModelInstanceData, Renderer3D, TranslucentFace,
+    COLOR_FORMAT,
+};
 use crate::scene::{Overlay, Scene};
 
-/// The format of the mask the selected props are drawn into.
+/// The format of the mask the selection is drawn into.
 const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
-/// How many pixels the glow reaches beyond a prop's silhouette.
+/// How many pixels the glow reaches beyond a silhouette.
 const GLOW_PIXELS: f32 = 3.0;
 
 /// The pipelines and settings shared by every viewport's glow.
 pub(super) struct GlowPipelines {
     /// Draws selected props into the mask.
     mask: wgpu::RenderPipeline,
+    /// Draws selected editor icons and text into the mask.
+    quad_mask: wgpu::RenderPipeline,
+    /// Draws selected sprites into the mask.
+    sprite_mask: wgpu::RenderPipeline,
     /// Paints the band around the mask onto the viewport.
     glow: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
@@ -35,32 +45,37 @@ impl GlowPipelines {
     /// Builds the pipelines. `face_layout` and `shader` are the textured view's, whose
     /// model vertex shader places the props in the mask exactly where they are drawn.
     pub(super) fn new(device: &wgpu::Device, face_layout: &wgpu::PipelineLayout, shader: &wgpu::ShaderModule) -> Self {
-        let model_buffers = model_buffer_layouts();
-        let mask = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mallet selection mask"),
-            layout: Some(face_layout),
-            vertex: wgpu::VertexState {
-                module: shader,
-                entry_point: Some("vs_model"),
-                buffers: &model_buffers,
-                compilation_options: Default::default(),
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some("fs_mask"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: MASK_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::RED,
-                })],
-                compilation_options: Default::default(),
-            }),
-            multiview: None,
-            cache: None,
-        });
+        let mask_pipeline = |label, vertex, buffers: &[wgpu::VertexBufferLayout<'_>], fragment| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(face_layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some(vertex),
+                    buffers,
+                    compilation_options: Default::default(),
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some(fragment),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: MASK_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::RED,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let mask = mask_pipeline("mallet selection mask", "vs_model", &model_buffer_layouts(), "fs_mask");
+        let quad_mask = mask_pipeline("mallet selection quad mask", "vs_face", &[face_buffer_layout()], "fs_mask");
+        let sprite_mask =
+            mask_pipeline("mallet selection sprite mask", "vs_sprite", &[sprite_buffer_layout()], "fs_sprite_mask");
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mallet selection glow"),
             entries: &[
@@ -127,6 +142,8 @@ impl GlowPipelines {
         });
         Self {
             mask,
+            quad_mask,
+            sprite_mask,
             glow,
             layout,
             settings,
@@ -171,11 +188,67 @@ impl GlowPipelines {
     }
 }
 
+/// Everything selected in one frame that the glow goes around, ready to draw into the mask.
+pub(super) struct GlowShapes {
+    /// Selected props, by model.
+    props: Option<Batches>,
+    /// The quads of selected editor icons and text, by texture.
+    quads: Option<Batches>,
+}
+
+/// Whether a face carries the selection tint, as the quads of selected icons and text do.
+fn tinted(face: &TranslucentFace) -> bool {
+    face.vertices.first().is_some_and(|vertex| vertex.highlight > 0.0)
+}
+
 impl Renderer3D {
+    /// What the selection glow goes around in this frame: the selected props, and the
+    /// selected among `faces`, which are the frame's editor icons and text. `None` when
+    /// nothing selected glows, so the frame skips the glow altogether.
+    pub(super) fn glow_shapes<'a>(
+        &self,
+        scene: &Scene,
+        overlay: &Overlay,
+        helpers: bool,
+        faces: impl Iterator<Item = &'a TranslucentFace>,
+        sprites: Option<&SpriteDraws>,
+    ) -> Option<GlowShapes> {
+        let props = self.selected_model_instances(scene, overlay, helpers);
+        let quads = self.selected_quads(faces);
+        (props.is_some() || quads.is_some() || sprites.is_some()).then_some(GlowShapes { props, quads })
+    }
+
+    /// The selected among `faces` in one vertex buffer, in runs that share a texture.
+    fn selected_quads<'a>(&self, faces: impl Iterator<Item = &'a TranslucentFace>) -> Option<Batches> {
+        let mut by_texture: Vec<(&str, Vec<FaceVertex>)> = Vec::new();
+        for face in faces.filter(|face| tinted(face)) {
+            match by_texture.iter_mut().find(|(key, _)| *key == face.key) {
+                Some((_, vertices)) => vertices.extend_from_slice(&face.vertices),
+                None => by_texture.push((face.key.as_str(), face.vertices.clone())),
+            }
+        }
+        if by_texture.is_empty() {
+            return None;
+        }
+        let mut all = Vec::new();
+        let mut ranges = Vec::with_capacity(by_texture.len());
+        for (key, vertices) in by_texture {
+            let start = all.len() as u32;
+            all.extend(vertices);
+            ranges.push((key.to_owned(), start..all.len() as u32));
+        }
+        let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mallet selected icons"),
+            contents: bytemuck::cast_slice(&all),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        Some((buffer, ranges))
+    }
+
     /// The selected props, placed where the view draws them, for the selection glow.
     /// Editor models of point entities are left out unless `helpers` is set, as they are
     /// when drawing.
-    pub(super) fn selected_model_instances(&self, scene: &Scene, overlay: &Overlay, helpers: bool) -> Option<Batches> {
+    fn selected_model_instances(&self, scene: &Scene, overlay: &Overlay, helpers: bool) -> Option<Batches> {
         let mut by_model: Vec<(&str, Vec<ModelInstanceData>)> = Vec::new();
         for mesh in super::listed(scene, &self.mesh_lists.selected) {
             let Some(instance) = mesh.model.as_ref().filter(|instance| helpers || !instance.helper) else {
@@ -218,13 +291,14 @@ impl Renderer3D {
         self.glow.target(&self.device, &mut self.glow_targets[slot], size);
     }
 
-    /// Draws the glow around the selected props in `selected` over a 3D viewport's image,
-    /// in `color`. The viewport's uniforms must already hold this frame's camera.
+    /// Draws the glow around `shapes` and the selected `sprites` over a 3D viewport's
+    /// image, in `color`. The viewport's uniforms must already hold this frame's camera.
     pub(super) fn draw_selection_glow(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         slot: usize,
-        (instances, ranges): &Batches,
+        shapes: &GlowShapes,
+        sprites: Option<&SpriteDraws>,
         color: Color32,
     ) {
         let (Some(target), Some(glow)) = (self.targets[slot].as_ref(), self.glow_targets[slot].as_ref()) else {
@@ -251,19 +325,33 @@ impl Renderer3D {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.glow.mask);
             pass.set_bind_group(0, &target.uniform_group, &[]);
-            pass.set_vertex_buffer(1, instances.slice(..));
-            for (key, range) in ranges {
-                let Some(Some(model)) = self.gpu_models.get(key) else {
-                    continue;
-                };
-                pass.set_vertex_buffer(0, model.vertices.slice(..));
-                pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
-                for (material, indices) in &model.meshes {
-                    pass.set_bind_group(1, &self.texture_for(material).bind_group, &[]);
-                    pass.draw_indexed(indices.clone(), 0, range.clone());
+            if let Some((instances, ranges)) = &shapes.props {
+                pass.set_pipeline(&self.glow.mask);
+                pass.set_vertex_buffer(1, instances.slice(..));
+                for (key, range) in ranges {
+                    let Some(Some(model)) = self.gpu_models.get(key) else {
+                        continue;
+                    };
+                    pass.set_vertex_buffer(0, model.vertices.slice(..));
+                    pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    for (material, indices) in &model.meshes {
+                        pass.set_bind_group(1, &self.texture_for(material).bind_group, &[]);
+                        pass.draw_indexed(indices.clone(), 0, range.clone());
+                    }
                 }
+            }
+            if let Some((vertices, ranges)) = &shapes.quads {
+                pass.set_pipeline(&self.glow.quad_mask);
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                for (key, range) in ranges {
+                    pass.set_bind_group(1, &self.texture_for(key).bind_group, &[]);
+                    pass.draw(range.clone(), 0..1);
+                }
+            }
+            if let Some(sprites) = sprites {
+                pass.set_pipeline(&self.glow.sprite_mask);
+                self.draw_sprite_batches(&mut pass, sprites);
             }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

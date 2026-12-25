@@ -659,6 +659,7 @@ impl Renderer3D {
                     vertices: vec![a, b, c, a, c, d],
                     depth_test,
                     gamma,
+                    glows: false,
                 });
             }
         }

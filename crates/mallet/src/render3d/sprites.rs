@@ -146,6 +146,15 @@ impl SpritePipelines {
     }
 }
 
+/// The vertex buffer layout of sprites.
+pub(super) fn sprite_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<SpriteVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &SPRITE_ATTRIBUTES,
+    }
+}
+
 fn sprite_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -153,11 +162,7 @@ fn sprite_pipeline(
     format: wgpu::TextureFormat,
     depth_test: bool,
 ) -> wgpu::RenderPipeline {
-    let buffer = wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<SpriteVertex>() as u64,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &SPRITE_ATTRIBUTES,
-    };
+    let buffer = sprite_buffer_layout();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("mallet sprites"),
         layout: Some(layout),
@@ -221,6 +226,9 @@ pub(super) struct SpriteQuad {
     pub vertices: Vec<SpriteVertex>,
     pub depth_test: bool,
     pub gamma: bool,
+    /// Whether the selection glow goes around it: a selected sprite's does, a selected
+    /// smoke volume's smoke does not, as its brush is outlined already.
+    pub glows: bool,
 }
 
 /// Sprites in one vertex buffer, back to front, in runs that share a texture and a
@@ -236,6 +244,8 @@ pub(super) struct SpriteDraws {
 pub(super) struct FrameSprites {
     pub gamma: Option<SpriteDraws>,
     pub linear: Option<SpriteDraws>,
+    /// The selected sprites among both, for the selection glow.
+    pub selected: Option<SpriteDraws>,
     /// Whether any of them changes over time, so the view is redrawn while it shows them.
     pub animated: bool,
 }
@@ -527,10 +537,12 @@ impl Renderer3D {
                 .distance_squared(eye)
                 .total_cmp(&a.center.distance_squared(eye))
         });
+        let selected = self.sprite_draws(quads.iter().filter(|quad| quad.glows));
         let (gamma, linear): (Vec<SpriteQuad>, Vec<SpriteQuad>) = quads.into_iter().partition(|quad| quad.gamma);
         FrameSprites {
             gamma: self.sprite_draws(&gamma),
             linear: self.sprite_draws(&linear),
+            selected,
             animated,
         }
     }
@@ -669,6 +681,7 @@ impl Renderer3D {
             vertices,
             depth_test,
             gamma,
+            glows: mesh.selected,
         })
     }
 
@@ -694,10 +707,7 @@ impl Renderer3D {
 
     /// Uploads sorted sprites into one vertex buffer, in runs that share a texture and a
     /// pipeline.
-    fn sprite_draws(&self, quads: &[SpriteQuad]) -> Option<SpriteDraws> {
-        if quads.is_empty() {
-            return None;
-        }
+    fn sprite_draws<'a>(&self, quads: impl IntoIterator<Item = &'a SpriteQuad>) -> Option<SpriteDraws> {
         let mut vertices: Vec<SpriteVertex> = Vec::new();
         let mut batches: Vec<(String, bool, Range<u32>)> = Vec::new();
         for quad in quads {
@@ -708,6 +718,9 @@ impl Renderer3D {
                 Some((key, depth_test, range)) if *key == quad.key && *depth_test == quad.depth_test => range.end = end,
                 _ => batches.push((quad.key.clone(), quad.depth_test, start..end)),
             }
+        }
+        if vertices.is_empty() {
+            return None;
         }
         let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mallet sprites"),
@@ -727,6 +740,16 @@ impl Renderer3D {
         pass.set_vertex_buffer(0, draws.buffer.slice(..));
         for (key, depth_test, range) in &draws.batches {
             pass.set_pipeline(&pipelines[usize::from(!*depth_test)]);
+            pass.set_bind_group(1, &self.texture_for(key).bind_group, &[]);
+            pass.draw(range.clone(), 0..1);
+        }
+    }
+
+    /// Draws every sprite of `draws` with the pipeline the pass already has, for passes
+    /// that draw them all alike, such as the selection glow's mask.
+    pub(super) fn draw_sprite_batches(&self, pass: &mut wgpu::RenderPass<'_>, draws: &SpriteDraws) {
+        pass.set_vertex_buffer(0, draws.buffer.slice(..));
+        for (key, _, range) in &draws.batches {
             pass.set_bind_group(1, &self.texture_for(key).bind_group, &[]);
             pass.draw(range.clone(), 0..1);
         }

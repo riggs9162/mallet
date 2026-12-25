@@ -1130,7 +1130,13 @@ pub(super) fn colors(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
     });
     form.card(ui, "Selection and tools", |ui, form| {
         swatch(ui, form, "Selection", "Selected objects in the 2D views.", &mut colors.selection);
-        swatch(ui, form, "Selection in the 3D view", "", &mut colors.selection_3d);
+        swatch(
+            ui,
+            form,
+            "Selection in the 3D view",
+            "Outlines of selected brushes, and the glow around selected props, icons, sprites and text.",
+            &mut colors.selection_3d,
+        );
         swatch(ui, form, "Selected prop boxes in the 3D view", "", &mut colors.prop_box_3d);
         swatch(ui, form, "Selection handles", "", &mut colors.handles);
         swatch(ui, form, "Block tool and marquee", "", &mut colors.tool);
