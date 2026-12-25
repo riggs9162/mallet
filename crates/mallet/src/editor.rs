@@ -481,6 +481,9 @@ pub struct Editor {
     /// of the four shows. It starts as Hammer's layout: the camera top-left, then the top,
     /// front and side views top-right, bottom-left and bottom-right.
     pub layout: ViewportLayout,
+    /// Set when the layout kept in the settings was changed from outside the window, as
+    /// the `set_settings` tool does, so the window takes it over at its next frame.
+    pub adopt_saved_layout: bool,
     /// The slot filling the whole viewport area, when one is maximized (Shift+Z).
     pub maximized: Option<usize>,
     /// The viewport slot the mouse was over last, which the view keys act on.
@@ -726,6 +729,7 @@ impl Default for Editor {
             scene: Scene::default(),
             views: default_views(),
             layout: ViewportLayout::default(),
+            adopt_saved_layout: false,
             maximized: None,
             active_slot: 0,
             properties_world: false,

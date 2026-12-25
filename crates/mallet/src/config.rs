@@ -838,7 +838,7 @@ impl InterfaceOptions {
     /// Brings settings read from a file into a state Mallet can use: a viewport layout
     /// that cannot be shown becomes Hammer's four views, and the place the four viewports
     /// met in older settings becomes a layout.
-    fn upgrade(&mut self) {
+    pub fn upgrade(&mut self) {
         if let Some(shares) = self.viewport_split.take() {
             if self.viewports == ViewportLayout::default() {
                 self.viewports = ViewportLayout::quad(shares);

@@ -1311,6 +1311,10 @@ impl MalletApp {
     fn viewports(&mut self, ui: &mut egui::Ui, editor: &mut Editor, frame: &eframe::Frame) {
         let area = ui.available_rect_before_wrap();
         editor.sync_vertex_tool();
+        if std::mem::take(&mut editor.adopt_saved_layout) {
+            editor.layout = editor.config.interface.viewports.clone();
+            editor.maximized = None;
+        }
         editor.set_viewport_area(area, ui.ctx().pixels_per_point());
         let rects = editor.slot_rects();
         let mut change = None;

@@ -892,7 +892,10 @@ fn editor_definitions() -> Value {
             "set_settings",
             "Change Mallet Options and save them. Pass only what changes, in the shape get_settings returns under \
              \"config\", e.g. {\"tools\": {\"sourcecubemap\": \"D:/scm/sourcecubemap.exe\"}} or \
-             {\"view\": {\"camera_speed\": 600}}. A tool path of null means find it automatically.",
+             {\"view\": {\"camera_speed\": 600}}. A tool path of null means find it automatically. \
+             {\"interface\": {\"viewports\": {\"panes\": [\"columns\", 0.6, 0, [\"rows\", 0.5, 1, 3]]}}} arranges the \
+             window's viewports: a part is a slot number from 0 to 3, or a list of columns or rows, the share \
+             the first part takes, and the two parts. Slots left out are closed.",
             json!({ "settings": { "type": "object" } }),
             &["settings"],
         ),
@@ -1972,8 +1975,12 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 .ok_or("\"settings\" must be an object")?;
             let mut value = serde_json::to_value(&editor.config).map_err(|error| error.to_string())?;
             merge(&mut value, changes);
-            let updated: Config =
+            let mut updated: Config =
                 serde_json::from_value(value).map_err(|error| format!("invalid settings: {error}"))?;
+            updated.interface.upgrade();
+            if updated.interface.viewports != editor.config.interface.viewports {
+                editor.adopt_saved_layout = true;
+            }
             let game_changed = updated.game_dir != editor.config.game_dir;
             let fgds_changed = updated.fgds != editor.config.fgds;
             let (game_dir, fgds) = (updated.game_dir.clone(), updated.fgds.clone());
