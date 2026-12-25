@@ -15,7 +15,7 @@ use std::thread;
 
 use glam::{DVec2, DVec3, Vec3};
 use mallet_content::vtf::Image;
-use mallet_content::{AlphaMode, Material, MaterialLoader, Surface};
+use mallet_content::{AlphaMode, FourWayMix, Material, MaterialLoader, Surface};
 use mallet_vmf::displacement::Surface as Displacement;
 
 use super::ao::Tree;
@@ -23,6 +23,7 @@ use super::{flat_material, model_look, smooth_normals, PropperOptions};
 use crate::editor::Editor;
 use crate::gltf_export::{add_face, add_model, decals_on, face_uv, material_name, textured, Primitive, Space};
 use crate::scene::{Owner, SceneFace};
+use crate::srgb;
 
 /// The longest side, in pixels, of a texture the atlas is painted from.
 const MAX_SOURCE_SIDE: u32 = 2048;
@@ -244,6 +245,30 @@ fn inside_texels(pixels: [DVec2; 3], width: usize, height: usize, mut visit: imp
     }
 }
 
+/// What is painted on a displacement at one point.
+#[derive(Clone, Copy, Default)]
+struct Painted {
+    /// How much of a blended material's second texture shows, from 0 to 1.
+    blend: f32,
+    /// The weights of a four-texture material's textures, each from 0 to 1.
+    weights: [f32; 4],
+}
+
+impl Painted {
+    /// What is painted inside a triangle, or just outside it, by the weight of each of its
+    /// corners there.
+    fn between(corners: [Self; 3], weights: [f64; 3]) -> Self {
+        let mixed = |value: fn(&Self, usize) -> f32, at: usize| {
+            let sum: f64 = (0..3).map(|corner| f64::from(value(&corners[corner], at)) * weights[corner]).sum();
+            sum.clamp(0.0, 1.0) as f32
+        };
+        Self {
+            blend: mixed(|painted, _| painted.blend, 0),
+            weights: [0, 1, 2, 3].map(|at| mixed(|painted, at| painted.weights[at], at)),
+        }
+    }
+}
+
 /// One corner of a triangle on its way into the atlas.
 #[derive(Clone, Copy)]
 struct Corner {
@@ -251,8 +276,7 @@ struct Corner {
     normal: [f32; 3],
     /// Where the corner is in the texture of its material.
     uv: [f32; 2],
-    /// How much of a blended material's second texture shows here, from 0 to 1.
-    blend: f32,
+    painted: Painted,
     /// Where the corner is in its chart, in the chart's own units.
     place: DVec2,
 }
@@ -309,15 +333,50 @@ impl Mips {
         Self { levels }
     }
 
+    /// A texture with the smaller versions its own file holds, as the game draws it.
+    /// Making them from the largest one instead would darken them, which a mix that goes
+    /// by brightness shows.
+    fn stored(loader: &MaterialLoader, texture: &str) -> Option<Self> {
+        let mut levels: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+        let mut side = MAX_SOURCE_SIDE;
+        while side > 0 {
+            let image = loader.texture_image(texture, side)?;
+            side = image.pixel_width.max(image.pixel_height).min(side) / 2;
+            levels.push((image.pixel_width as usize, image.pixel_height as usize, image.rgba));
+        }
+        Some(Self { levels })
+    }
+
+    /// The level whose texels are about as large as the atlas's, where one texel of the
+    /// atlas covers `area` of the texture.
+    fn level_for(&self, area: f64) -> usize {
+        let (width, height, _) = &self.levels[0];
+        (area * (width * height) as f64).sqrt().log2().floor().max(0.0) as usize
+    }
+
     /// The colour at texture coordinates that wrap, from the level `level`, blended
     /// between the four nearest texels or taken from the nearest one.
     fn sample(&self, uv: [f64; 2], level: usize, bilinear: bool) -> [f32; 4] {
+        self.sample_as(uv, level, bilinear, |pixel| pixel.map(f32::from))
+    }
+
+    /// The colour [`Self::sample`] gives, in linear light with every channel from 0 to 1,
+    /// blended there too, as graphics cards do.
+    fn sample_light(&self, uv: [f64; 2], level: usize, bilinear: bool) -> [f32; 4] {
+        self.sample_as(uv, level, bilinear, |[red, green, blue, alpha]| {
+            [srgb::to_linear(red), srgb::to_linear(green), srgb::to_linear(blue), f32::from(alpha) / 255.0]
+        })
+    }
+
+    /// The colour at texture coordinates, with `read` making a colour of each pixel before
+    /// they are blended.
+    fn sample_as(&self, uv: [f64; 2], level: usize, bilinear: bool, read: impl Fn([u8; 4]) -> [f32; 4]) -> [f32; 4] {
         let (width, height, pixels) = &self.levels[level.min(self.levels.len() - 1)];
         let texel = |x: i64, y: i64| {
             let x = x.rem_euclid(*width as i64) as usize;
             let y = y.rem_euclid(*height as i64) as usize;
             let at = (y * width + x) * 4;
-            [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]].map(f32::from)
+            read([pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]])
         };
         let x = uv[0] * *width as f64 - 0.5;
         let y = uv[1] * *height as f64 - 0.5;
@@ -336,11 +395,41 @@ impl Mips {
     }
 }
 
+/// The textures a four-texture material lays over its first, those that load, and how.
+struct Layers {
+    mix: FourWayMix,
+    textures: [Option<Mips>; 3],
+}
+
+impl Layers {
+    /// The colour of the mix at the first texture's coordinates `uv`.
+    fn color(&self, first: &Mips, uv: [f64; 2], weights: [f32; 4], levels: Levels, bilinear: bool) -> [f32; 4] {
+        let others = [0, 1, 2].map(|at| {
+            let [across, down] = self.mix.scale[at].map(f64::from);
+            let texture = self.textures[at].as_ref()?;
+            Some(texture.sample_light([uv[0] * across, uv[1] * down], levels.layers[at], bilinear))
+        });
+        let [red, green, blue, alpha] = self.mix.mixed(first.sample_light(uv, levels.first, bilinear), others, weights);
+        let [red, green, blue] = [red, green, blue].map(|channel| srgb::from_linear(channel.min(1.0)));
+        [red, green, blue, alpha.min(1.0)].map(|channel| channel * 255.0)
+    }
+}
+
+/// The mip levels a triangle is painted from: the first texture's, which a second one
+/// shares, and those of a four-texture mix's others.
+#[derive(Clone, Copy, Default)]
+struct Levels {
+    first: usize,
+    layers: [usize; 3],
+}
+
 /// What a material paints into the atlas.
 struct Paint {
     first: Option<Mips>,
     /// The texture a blended material fades into on displacements.
     second: Option<Mips>,
+    /// The other textures of a `Lightmapped_4WayBlend` material.
+    layers: Option<Layers>,
     tint: [f32; 3],
     alpha: AlphaMode,
     /// The full size of the first texture, which texture coordinates are measured in.
@@ -355,7 +444,12 @@ impl Paint {
         let look: Material = loader.load_small(name, MAX_SOURCE_SIDE);
         let block = flat_material(loader, name, 0);
         let key = |key: &str| block.as_ref().and_then(|block| block.get(key));
-        let second = blended
+        let layers = look.four_way_mix.map(|mix| Layers {
+            mix,
+            textures: ["$basetexture2", "$basetexture3", "$basetexture4"]
+                .map(|texture| key(texture).and_then(|texture| Mips::stored(loader, texture))),
+        });
+        let second = (blended && layers.is_none())
             .then(|| key("$basetexture2"))
             .flatten()
             .and_then(|texture| loader.texture_image(texture, MAX_SOURCE_SIDE))
@@ -372,12 +466,17 @@ impl Paint {
             Some(image) => Some([image.width, image.height]),
             None => look.size,
         };
+        let stored = layers
+            .as_ref()
+            .and_then(|_| key("$basetexture"))
+            .and_then(|texture| Mips::stored(loader, texture));
         Self {
-            first: match &base {
+            first: stored.or_else(|| match &base {
                 Some(image) => Some(Mips::new(image)),
                 None => look.texture.as_deref().map(Mips::new),
-            },
+            }),
             second,
+            layers,
             tint: key("$color2").or_else(|| key("$color")).and_then(parse_tint).unwrap_or([1.0; 3]),
             alpha: look.alpha,
             modulates,
@@ -385,16 +484,37 @@ impl Paint {
         }
     }
 
-    /// The colour the material shows at texture coordinates, from the mip level `level`.
-    fn color(&self, uv: [f64; 2], blend: f32, level: usize, bilinear: bool) -> [f32; 4] {
+    /// The mip levels whose texels are about the atlas's size in a triangle with corners
+    /// at `uvs` in the texture that covers `area` pixels of the atlas.
+    fn levels(&self, uvs: [DVec2; 3], area: f64) -> Levels {
+        let covered = (uvs[1] - uvs[0]).perp_dot(uvs[2] - uvs[0]);
+        let texels = (covered * self.size.x * self.size.y).abs();
+        let shrink = self.first.as_ref().map_or(1.0, |first| self.size.x / first.levels[0].0 as f64);
+        Levels {
+            first: ((texels / area.abs()).sqrt() / shrink).log2().floor().max(0.0) as usize,
+            layers: self.layers.as_ref().map_or([0; 3], |layers| {
+                [0, 1, 2].map(|at| {
+                    let [across, down] = layers.mix.scale[at].map(f64::from);
+                    let texture = layers.textures[at].as_ref();
+                    texture.map_or(0, |texture| texture.level_for((covered * across * down / area).abs()))
+                })
+            }),
+        }
+    }
+
+    /// The colour the material shows at texture coordinates where `painted` is painted.
+    fn color(&self, uv: [f64; 2], painted: Painted, levels: Levels, bilinear: bool) -> [f32; 4] {
         let Some(first) = &self.first else {
             return [255.0, 0.0, 255.0, 255.0];
         };
-        let mut color = first.sample(uv, level, bilinear);
-        if let Some(second) = self.second.as_ref().filter(|_| blend > 0.0) {
-            let other = second.sample(uv, level, bilinear);
+        let mut color = match &self.layers {
+            Some(layers) => layers.color(first, uv, painted.weights, levels, bilinear),
+            None => first.sample(uv, levels.first, bilinear),
+        };
+        if let Some(second) = self.second.as_ref().filter(|_| painted.blend > 0.0) {
+            let other = second.sample(uv, levels.first, bilinear);
             for channel in 0..3 {
-                color[channel] += (other[channel] - color[channel]) * blend.min(1.0);
+                color[channel] += (other[channel] - color[channel]) * painted.blend.min(1.0);
             }
         }
         for channel in 0..3 {
@@ -498,6 +618,7 @@ impl Editor {
         for (face_number, face) in faces.iter().enumerate() {
             let primitive = &brushes[&face.material];
             let alphas = face.displacement.as_ref().map(|surface| &surface.alphas);
+            let weights = face.displacement.as_ref().and_then(|surface| surface.weights.as_ref());
             let blends = alphas.is_some_and(|alphas| alphas.iter().any(|alpha| *alpha > 0.0));
             let material = number(&face.material, blends);
             let corner = |index: u32| {
@@ -506,7 +627,12 @@ impl Editor {
                     position: primitive.positions[index],
                     normal: primitive.normals[index],
                     uv: primitive.uvs[index],
-                    blend: alphas.map_or(0.0, |alphas| (alphas[index - face.first_vertex] / 255.0) as f32),
+                    painted: Painted {
+                        blend: alphas.map_or(0.0, |alphas| (alphas[index - face.first_vertex] / 255.0) as f32),
+                        weights: weights.map_or([0.0; 4], |weights| {
+                            weights[index - face.first_vertex].map(|weight| weight as f32)
+                        }),
+                    },
                     place: DVec2::ZERO,
                 }
             };
@@ -556,7 +682,7 @@ impl Editor {
                         position: primitive.positions[index as usize],
                         normal: primitive.normals[index as usize],
                         uv: primitive.uvs[index as usize],
-                        blend: 0.0,
+                        painted: Painted::default(),
                         place: DVec2::ZERO,
                     }),
                     material,
@@ -883,9 +1009,8 @@ impl Canvas {
             return;
         }
         let uvs = triangle.corners.map(|corner| DVec2::new(f64::from(corner.uv[0]), f64::from(corner.uv[1])));
-        let texels = ((uvs[1] - uvs[0]).perp_dot(uvs[2] - uvs[0]) * paint.size.x * paint.size.y).abs();
-        let shrink = paint.first.as_ref().map_or(1.0, |first| paint.size.x / first.levels[0].0 as f64);
-        let level = ((texels / area.abs()).sqrt() / shrink).log2().floor().max(0.0) as usize;
+        let levels = paint.levels(uvs, area);
+        let painted = triangle.corners.map(|corner| corner.painted);
         let lengths = [(c - b).length(), (a - c).length(), (b - a).length()];
         let low = a.min(b).min(c) - DVec2::splat(1.0);
         let high = a.max(b).max(c) + DVec2::splat(1.0);
@@ -912,8 +1037,7 @@ impl Canvas {
                 }
                 let weights = edges.map(|edge| edge / area.abs());
                 let uv = uvs[0] * weights[0] + uvs[1] * weights[1] + uvs[2] * weights[2];
-                let blend: f64 = (0..3).map(|corner| f64::from(triangle.corners[corner].blend) * weights[corner]).sum();
-                self.colors[at] = paint.color([uv.x, uv.y], blend.clamp(0.0, 1.0) as f32, level, bilinear);
+                self.colors[at] = paint.color([uv.x, uv.y], Painted::between(painted, weights), levels, bilinear);
                 self.cover[at] = cover;
             }
         }
@@ -928,9 +1052,7 @@ impl Canvas {
         if area.abs() < 1e-9 {
             return;
         }
-        let texels = ((uvs[1] - uvs[0]).perp_dot(uvs[2] - uvs[0]) * paint.size.x * paint.size.y).abs();
-        let shrink = paint.first.as_ref().map_or(1.0, |first| paint.size.x / first.levels[0].0 as f64);
-        let level = ((texels / area.abs()).sqrt() / shrink).log2().floor().max(0.0) as usize;
+        let levels = paint.levels(uvs, area);
         let lengths = [(c - b).length(), (a - c).length(), (b - a).length()];
         let low = a.min(b).min(c) - DVec2::splat(1.0);
         let high = a.max(b).max(c) + DVec2::splat(1.0);
@@ -953,13 +1075,13 @@ impl Canvas {
                 let uv = uvs[0] * weights[0] + uvs[1] * weights[1] + uvs[2] * weights[2];
                 let within = [uv.x.clamp(0.0, 1.0), uv.y.clamp(0.0, 1.0)];
                 if let Some(first) = paint.first.as_ref().filter(|_| paint.modulates) {
-                    let picture = first.sample(within, level, bilinear);
+                    let picture = first.sample(within, levels.first, bilinear);
                     for channel in 0..3 {
                         self.colors[at][channel] = (self.colors[at][channel] * picture[channel] / 127.5).min(255.0);
                     }
                     continue;
                 }
-                let picture = paint.color(within, 0.0, level, bilinear);
+                let picture = paint.color(within, Painted::default(), levels, bilinear);
                 let covers = match paint.alpha {
                     AlphaMode::Test(reference) => f32::from(u8::from(picture[3] / 255.0 >= reference)),
                     _ => (picture[3] / 255.0).clamp(0.0, 1.0),
@@ -1037,5 +1159,110 @@ impl Canvas {
                 color.map(|channel| channel.round().clamp(0.0, 255.0) as u8)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HALF: Painted = Painted {
+        blend: 0.5,
+        weights: [0.75, 0.25, 0.0, 0.0],
+    };
+
+    /// A texture of one colour, `side` pixels across.
+    fn plain(color: [u8; 4], side: usize) -> Mips {
+        let level = |side: usize| (side, side, color.repeat(side * side));
+        Mips {
+            levels: std::iter::successors(Some(side), |side| (*side > 1).then_some(side / 2)).map(level).collect(),
+        }
+    }
+
+    fn grey(shade: u8) -> Mips {
+        plain([shade, shade, shade, 255], 4)
+    }
+
+    fn paint(first: Mips, second: Option<Mips>, layers: Option<Layers>) -> Paint {
+        Paint {
+            size: DVec2::splat(first.levels[0].0 as f64),
+            first: Some(first),
+            second,
+            layers,
+            tint: [1.0; 3],
+            alpha: AlphaMode::Opaque,
+            modulates: false,
+        }
+    }
+
+    fn assert_close(color: [f32; 4], expected: [f32; 4]) {
+        let near = color.iter().zip(expected).all(|(channel, expected)| (channel - expected).abs() < 0.05);
+        assert!(near, "{color:?} should be {expected:?}");
+    }
+
+    #[test]
+    fn two_textures_fade_by_the_painted_alpha_as_they_are_stored() {
+        let blended = paint(plain([100, 40, 0, 255], 4), Some(plain([200, 80, 60, 9], 4)), None);
+        let color = blended.color([0.3, 0.7], HALF, Levels::default(), true);
+        assert_eq!(color, [150.0, 60.0, 30.0, 255.0]);
+        let bare = blended.color([0.3, 0.7], Painted::default(), Levels::default(), true);
+        assert_eq!(bare, [100.0, 40.0, 0.0, 255.0]);
+    }
+
+    #[test]
+    fn four_textures_mix_in_linear_light_by_their_weights_and_not_the_alpha() {
+        let mut mix = FourWayMix::default();
+        mix.lean[0] = 0.0;
+        mix.luminance[0] = [1.0, 0.0];
+        let layers = Layers {
+            mix,
+            textures: [Some(grey(255)), None, None],
+        };
+        let ground = paint(grey(0), None, Some(layers));
+        let only_alpha = Painted {
+            blend: 1.0,
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        assert_close(ground.color([0.5; 2], only_alpha, Levels::default(), true), [0.0, 0.0, 0.0, 255.0]);
+        let half_covered = Painted {
+            blend: 0.0,
+            weights: [0.5, 0.5, 0.0, 0.0],
+        };
+        assert_close(ground.color([0.5; 2], half_covered, Levels::default(), true), [187.516, 187.516, 187.516, 255.0]);
+    }
+
+    #[test]
+    fn four_textures_are_read_at_their_own_scale_and_size() {
+        let mut mix = FourWayMix::default();
+        mix.scale = [[2.0, 1.0], [4.0, 4.0], [1.0, 1.0]];
+        let stripes: Vec<u8> = [[255, 0, 0, 255], [0, 0, 255, 255]].concat();
+        let layers = Layers {
+            mix,
+            textures: [Some(Mips { levels: vec![(2, 1, stripes)] }), Some(plain([0; 4], 16)), None],
+        };
+        let ground = paint(plain([0, 0, 0, 255], 8), None, Some(layers));
+        let covered = Painted {
+            blend: 0.0,
+            weights: [0.0, 1.0, 0.0, 0.0],
+        };
+        assert_close(ground.color([0.125, 0.5], covered, Levels::default(), true), [255.0, 0.0, 0.0, 255.0]);
+        assert_close(ground.color([0.375, 0.5], covered, Levels::default(), true), [0.0, 0.0, 255.0, 255.0]);
+        let whole_texture = [DVec2::ZERO, DVec2::X, DVec2::Y];
+        let levels = ground.levels(whole_texture, 64.0);
+        assert_eq!((levels.first, levels.layers), (0, [0, 3, 0]));
+        let levels = ground.levels(whole_texture, -4.0);
+        assert_eq!((levels.first, levels.layers), (2, [0, 5, 0]));
+    }
+
+    #[test]
+    fn what_is_painted_stays_in_range_just_outside_a_triangle() {
+        let corner = |weight: f32| Painted {
+            blend: weight,
+            weights: [1.0 - weight, weight, 0.0, 0.0],
+        };
+        let outside = Painted::between([corner(0.0), corner(1.0), corner(1.0)], [-0.2, 0.6, 0.6]);
+        assert_eq!((outside.blend, outside.weights), (1.0, [0.0, 1.0, 0.0, 0.0]));
+        let middle = Painted::between([corner(0.0), corner(1.0), corner(1.0)], [0.5, 0.25, 0.25]);
+        assert_eq!((middle.blend, middle.weights), (0.5, [0.5, 0.5, 0.0, 0.0]));
     }
 }
