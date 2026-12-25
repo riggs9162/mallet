@@ -482,7 +482,8 @@ impl Renderer3D {
 
     /// Builds this frame's game sprites as the game would draw them from this camera,
     /// sorted back to front and split by how they blend. `lighting` is set for the
-    /// lighting preview.
+    /// lighting preview. With `instance_walls`, the brushes that instances place hide a
+    /// glow as the map's own brushes do.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn frame_sprites(
         &self,
@@ -493,6 +494,7 @@ impl Renderer3D {
         planes: &[Vec4; 6],
         lighting: Option<SpriteLighting>,
         now: f64,
+        instance_walls: bool,
     ) -> FrameSprites {
         let mut animated = false;
         let mut quads: Vec<SpriteQuad> = Vec::new();
@@ -521,9 +523,9 @@ impl Renderer3D {
         quads.retain(|quad| box_visible(planes, quad.min, quad.max));
         if quads.iter().any(|quad| quad.sight.is_some()) {
             let mut cache = self.sight_blockers.borrow_mut();
-            let made_from = (scene.geometry_generation, models.generation());
+            let made_from = (scene.geometry_generation, models.generation(), instance_walls);
             if cache.as_ref().is_none_or(|(known, _)| *known != made_from) {
-                *cache = Some((made_from, scene.blockers(models)));
+                *cache = Some((made_from, scene.blockers(models, instance_walls)));
             }
             if let Some((_, blockers)) = cache.as_ref() {
                 quads.retain(|quad| {

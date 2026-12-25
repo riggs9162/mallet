@@ -2198,13 +2198,14 @@ impl Scene {
 
     /// The meshes that can stand in a sight line's way, sorted into a tree of boxes for
     /// [`Scene::line_blocked`]. It holds mesh numbers, so it is good for this scene until
-    /// its geometry changes or a model arrives.
-    pub fn blockers(&self, models: &ModelCache) -> Blockers {
+    /// its geometry changes or a model arrives. With `instances`, the brushes that
+    /// instances place stand in the way as the map's own do; without, only their props.
+    pub fn blockers(&self, models: &ModelCache, instances: bool) -> Blockers {
         Blockers::new(
             self.meshes
                 .iter()
                 .enumerate()
-                .filter(|(_, mesh)| blocks_lines(mesh))
+                .filter(|(_, mesh)| blocks_lines(mesh, instances))
                 .filter_map(|(index, mesh)| Some((index as u32, blocker_box(mesh, models)?)))
                 .collect(),
         )
@@ -2880,12 +2881,15 @@ struct Line {
 }
 
 /// Whether a mesh is of a kind that can stand in a sight line's way at all: a prop, or a
-/// brush with faces of its own. Decals, point entity boxes and meshes that belong to
-/// nothing never do.
-fn blocks_lines(mesh: &WireMesh) -> bool {
+/// brush with faces of its own, which with `instances` includes the brushes that
+/// instances place. Decals, point entity boxes and meshes that belong to nothing never
+/// do.
+fn blocks_lines(mesh: &WireMesh, instances: bool) -> bool {
+    let brush_face =
+        |face: &SceneFace| face.side.is_some() || (instances && mesh.instanced && face.material.is_some());
     !mesh.decal
         && mesh.owner.is_some()
-        && (mesh.model.is_some() || (mesh.sprite.is_none() && mesh.faces.iter().any(|face| face.side.is_some())))
+        && (mesh.model.is_some() || (mesh.sprite.is_none() && mesh.faces.iter().any(brush_face)))
 }
 
 /// Whether a mesh that [`blocks_lines`] stands in the way of `line`: a prop when the line
@@ -4116,7 +4120,7 @@ mod tests {
         scene.meshes.push(decal);
         scene.meshes.push(box_mesh(Owner::Solid(1), DVec3::splat(-3000.0), DVec3::splat(3000.0)));
 
-        let blockers = scene.blockers(&models);
+        let blockers = scene.blockers(&models, true);
         let mut blocked = 0;
         for index in 0..3000u32 {
             let (from, to) = (place(50_000 + index * 6), place(50_003 + index * 6));
@@ -4133,7 +4137,7 @@ mod tests {
             let expected = scene
                 .meshes
                 .iter()
-                .filter(|mesh| blocks_lines(mesh))
+                .filter(|mesh| blocks_lines(mesh, true))
                 .any(|mesh| blocks_line(mesh, &line, &models, &|_| true));
             assert_eq!(scene.line_blocked(&blockers, from, to, &models, |_| true), expected, "line {index}");
             blocked += usize::from(expected);
@@ -4256,6 +4260,23 @@ mod tests {
             problems: Vec::new(),
         };
         (vmf, placed)
+    }
+
+    #[test]
+    fn a_wall_an_instance_places_hides_a_glow_when_asked_to() {
+        let (vmf, placed) = decal_by_an_instance_wall();
+        let (models, sizes) = (ModelCache::default(), DecalSizes::new());
+        let mut scene = Scene::build(&vmf, &models, None, &sizes);
+        scene.add_instances(&vmf, placed, &models, None, &sizes);
+        let (from, to) = (DVec3::new(64.0, 0.0, 64.0), DVec3::new(-64.0, 0.0, 64.0));
+        let blocked = |instances: bool, drawn: bool, aside: f64| {
+            let aside = DVec3::new(0.0, aside, 0.0);
+            scene.line_blocked(&scene.blockers(&models, instances), from + aside, to + aside, &models, |_| drawn)
+        };
+        assert!(blocked(true, true, 0.0), "the instance's wall stands in the way");
+        assert!(!blocked(false, true, 0.0), "without the option only props of instances do");
+        assert!(!blocked(true, false, 0.0), "a face the game does not draw hides nothing");
+        assert!(!blocked(true, true, 300.0), "a line past the wall is free");
     }
 
     #[test]

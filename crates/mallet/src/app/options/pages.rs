@@ -440,6 +440,12 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             "Skip brushes and props hidden behind what is in front of them. They can show a frame late as the camera moves.",
             &mut view.occlusion_culling,
         );
+        form.toggle(
+            ui,
+            "Instances hide glows",
+            "Walls and other brushes that instances place hide the glows behind them, as in the game. Turned off, glows shine through them.",
+            &mut view.instances_hide_glows,
+        );
         form.row(
             ui,
             "Shading strength",

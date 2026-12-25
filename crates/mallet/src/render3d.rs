@@ -194,6 +194,9 @@ pub struct ViewFilter {
     pub prop_fades: bool,
     /// Draw props with their models' lower levels of detail as they get small on screen.
     pub model_lods: bool,
+    /// Brushes that instances place hide the glow sprites behind them, as the map's own
+    /// brushes do.
+    pub instances_hide_glows: bool,
     /// Leave out chunks of brush faces and props that sit wholly behind what the view
     /// already drew. Their return lags a frame or more behind the camera, so only views
     /// that are drawn again until [`Renderer3D::occlusion_pending`] clears may set it.
@@ -1221,7 +1224,7 @@ pub struct Renderer3D {
     /// What can hide a glow from the camera, sorted for sight lines, with the geometry
     /// and model generations it was made from. It is made when a frame first has a
     /// glow in view, as a map without glows never needs it.
-    sight_blockers: RefCell<Option<((u64, u64), Blockers)>>,
+    sight_blockers: RefCell<Option<((u64, u64, bool), Blockers)>>,
     /// Uploaded prop models by model key; `None` when the model could not be loaded.
     gpu_models: HashMap<String, Option<GpuModel>>,
     line_pipeline: wgpu::RenderPipeline,
@@ -2221,7 +2224,8 @@ impl Renderer3D {
         });
         let game_sprites = if textured && (!lit || lighting.options.glows) {
             let now = self.started.elapsed().as_secs_f64();
-            self.frame_sprites(scene, overlay, camera, models, &planes, sprite_lighting, now)
+            let walls = filter.instances_hide_glows;
+            self.frame_sprites(scene, overlay, camera, models, &planes, sprite_lighting, now, walls)
         } else {
             sprites::FrameSprites::default()
         };

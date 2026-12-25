@@ -1326,6 +1326,10 @@ pub struct ViewOptions {
     /// Leave out brush faces and props in the 3D views that are wholly hidden behind
     /// what is in front of them.
     pub occlusion_culling: bool,
+    /// Let the brushes that instances place hide the glow sprites behind them in the 3D
+    /// views, as they do in the game. Turned off, those brushes hide no glow; the map's
+    /// own brushes and every prop, those of instances too, still do.
+    pub instances_hide_glows: bool,
     /// Draw editor-only helpers in the 3D views: point entity boxes, editor sprites and
     /// the editor models some classes show.
     pub helpers: bool,
@@ -1405,6 +1409,7 @@ impl Default for ViewOptions {
             prop_fades: true,
             model_lods: true,
             occlusion_culling: true,
+            instances_hide_glows: true,
             draw_distance: crate::view3d::DEFAULT_DRAW_DISTANCE,
             fov: crate::view3d::DEFAULT_FOV,
             fps_limit: 0,
