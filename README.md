@@ -612,6 +612,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | `$selfillum` materials | Glow where their texture's alpha says, or where a `$selfillummask` is bright, on materials with `$phong` or without a bump map. With `$selfillumfresnel` a model's glow changes with the angle it is seen at |
 | `$detail` textures | The fine pattern repeated over a base texture shows in both 3D views, on brushes and props, with the material's `$detailscale`, `$detailblendfactor`, `$detailtint` and `$detailblendmode` (modes 0 to 9; the two that read the pattern as a bump map are left out). `WorldTwoTextureBlend` lays its detail over the base by the detail's alpha |
 | `$blendmodulatetexture` | A displacement blend's second texture takes over along the ragged edge the modulate texture draws, in both 3D views |
+| `Lightmapped_4WayBlend` materials | The four textures mix with the game's own formula in both 3D views, with the material's `$textureN_uvscale`, `$textureN_lumstart` and `_lumend`, `$textureN_blendstart` and `_blendend`, `$lumblendfactorN`, `$texture3_blendmode`, `$texture4_blendmode` and a `$detailblendfactor` for each texture; keys left out count as they do in the game. The lighting preview also shades `$bumpmap` and `$bumpmap2`, flattened by `$textureN_bumpblendfactor`. `$envmap`, `$ssbump` and `$seamless_scale` are left out |
 | `$halflambert` on models | Light wraps around the model in the lighting preview |
 | `Refract` materials | Glass and haze without a picture of their own show as faint glass in their `$refracttint`; the bending of what is behind is not drawn |
 | `Modulate` materials | Darken what is behind them, with white left clear, or mid grey with `$mod2x` |
@@ -830,11 +831,13 @@ Displacements turn a four-sided brush face into a grid of vertices you can sculp
 terrain, as in Hammer. They show in every view: textured, lit and in wireframe in 3D, and as
 their triangles in the 2D views. The rest of a displacement's brush is hidden, as the game
 leaves it out. Materials that blend two textures, such as `nature/blenddirtgrass001a`, fade
-into their second texture where the displacement's alpha is painted, and four-texture
-`Lightmapped_4WayBlend` and `MultiBlend` materials mix their textures by the weights the
-Sculpt tool's Blend paints. As in Hammer, a displacement's brush is selected, moved and
-snapped to the grid by the brush's own box, so a raised or sculpted surface can reach outside
-the selection box while the brush's corner still lands on the grid.
+into their second texture where the displacement's alpha is painted. `Lightmapped_4WayBlend`
+materials mix their four textures as the game does, by the weights the Sculpt tool's Blend
+paints and by how bright each texture is, so soil and moss fill the joints of a pavement
+before they cover its stones. `MultiBlend` materials mix theirs by the weights alone. As in
+Hammer, a displacement's brush is selected, moved and snapped to the grid by the brush's own
+box, so a raised or sculpted surface can reach outside the selection box while the brush's
+corner still lands on the grid.
 
 Open the Face Edit Sheet (Shift+A), select faces in the 3D view and switch to its
 Displacement tab. Across the top, Select, Paint geometry, Paint alpha and Sculpt pick what

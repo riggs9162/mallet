@@ -986,11 +986,14 @@ moving the brush still lands its corner on the grid. The renderer draws the grid
 texture coordinates of its flat spot, as the game does. A blended material's `$basetexture2`
 loads under the key `<material>#blend`; where alpha is painted, the triangles are drawn again
 with it as a translucent layer, each vertex as opaque as its alpha, with texture coordinates
-divided by the first texture's size as in the game. A `Lightmapped_4WayBlend` or `MultiBlend`
-material (`MaterialFacts::four_way`) is drawn the same way with up to three layers instead,
-textures 2 to 4 under the keys `#blend`, `#blend3` and `#blend4`: layer `n` is as opaque as
-its weight's share of the first `n` weights, so drawn in order over the first texture they
-give the weighted mix. Layers of one displacement share a centre, and the stable back to front
+divided by the first texture's size as in the game. A `MultiBlend` material
+(`MaterialFacts::four_way`) is drawn the same way with up to three layers instead, textures
+2 to 4 under the keys `#blend`, `#blend3` and `#blend4`: layer `n` is as opaque as its
+weight's share of the first `n` weights, so drawn in order over the first texture they give
+the weighted mix. A `Lightmapped_4WayBlend` material (`MaterialFacts::four_way_mix`) has no
+layers: its displacements are opaque faces that the shaders mix in one go, described under
+the 3D view's materials. Layers of one displacement share a centre, and the stable back to
+front
 sort keeps them in order. The lighting preview lights displacements per pixel instead of from
 luxels laid out on the flat face.
 
@@ -1219,6 +1222,21 @@ changes, never for selection changes or camera moves:
 - A blend's second texture carries its `$blendmodulatetexture` in the seventh binding;
   `blend_edge` turns a displacement vertex's blend share into the engine's
   `smoothstep(g - r, g + r, share)`.
+- `Lightmapped_4WayBlend` is mixed by `render3d/four_way.wgsl`, which is added to the end of
+  both `render3d.wgsl` and `lit.wgsl`. `mallet_content::FourWayMix` holds the material's
+  keys and explains the formula, which was read from the game's pixel shader
+  `lightmapped_4wayblend_ps20b`; the values for keys left out come from the shader's
+  `InitParams` in `stdshader_dx9.dll`. The four painted weights are a byte each in
+  `FaceVertex::weights`, and zero on every other face, which shows the first texture alone.
+  Textures 2 to 4 and `$bumpmap2` load with the material and take the fifth, seventh, eighth
+  and ninth bindings of a bind group of its own (`GpuTexture::four_way`), so the lighting
+  preview reads 16 textures for these faces, the most wgpu promises by default.
+  `FacePipelines` holds two pipelines for each way faces are drawn, one of them with an
+  entry point of its own for these materials, so that every other face runs a shader and
+  sets a bind group without any of this. A texture that does not load gets a blend range no
+  weight reaches. The first texture is always `$basetexture`, even with a `%tooltexture`, as
+  the mix reads its brightness. In the lighting preview `lightmap_tilt` turns the mixed
+  normal into the one whose plain light equals the engine's mix of three bumped lightmaps.
 - `Refract` materials without a base texture are given a flat picture of their
   `$refracttint` and blended faintly, and are no longer taken for water. `Modulate`
   materials become alpha blends as `DecalModulate` ones do, with white as the clear colour

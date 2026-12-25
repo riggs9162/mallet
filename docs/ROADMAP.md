@@ -122,6 +122,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Reset shape and reset alpha. Mallet
 - [x] Smooth the whole selection as one surface, keeping its outer edge. Mallet
 - [x] Blend textures by slope or height, for two- and four-texture blends. Mallet
+- [x] Four-texture blends drawn with the game's own formula, so soil and moss gather in joints and cracks in the 3D views as they do in the game. Mallet
 - [ ] Toggle displacements on and off and a displacement selection mask on the toolbar. The toolbar already hides displacements in 2D. Hammer
 - [ ] Discard power 0 and 1 displacements on load, with a warning. H++
 
