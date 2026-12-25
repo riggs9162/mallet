@@ -398,8 +398,16 @@ impl MalletApp {
 
     /// The cursor for the Selection tool in a 3D view: a hand over objects and the normal
     /// arrow over empty space; while dragging, a grabbing hand for a gizmo move or a
-    /// crosshair for the rubber band.
-    pub(super) fn select_cursor_3d(&mut self, slot: usize, rect: Rect, response: &Response, editor: &Editor) {
+    /// crosshair for the rubber band. What the mouse is over is only looked up while the
+    /// camera is `still`, so flying never pays for it.
+    pub(super) fn select_cursor_3d(
+        &mut self,
+        slot: usize,
+        rect: Rect,
+        response: &Response,
+        editor: &Editor,
+        still: bool,
+    ) {
         if self.live_move.as_ref().is_some_and(|live| live.site == Site::Slot(slot)) {
             response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             return;
@@ -408,20 +416,10 @@ impl MalletApp {
             response.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             return;
         }
-        let Some(position) = response.hover_pos() else {
+        let Some(position) = response.hover_pos().filter(|_| still) else {
             return;
         };
-        let key = (slot, position, editor.scene.geometry_generation);
-        let hit = match self.hover_pick {
-            Some((at, owner)) if at == key => owner,
-            _ => {
-                let (origin, direction) = editor.camera.build_ray(rect, position);
-                let owner = editor.pick_ray_in(slot, origin, direction);
-                self.hover_pick = Some((key, owner));
-                owner
-            }
-        };
-        let icon = match hit {
+        let icon = match self.hovered_owner(slot, rect, position, editor) {
             Some(_) => egui::CursorIcon::PointingHand,
             None => egui::CursorIcon::Default,
         };

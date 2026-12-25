@@ -81,6 +81,13 @@ pub(super) struct PushDrag {
     start: f64,
 }
 
+impl PushDrag {
+    /// Whether the face is being pushed in the 3D view in `slot`.
+    pub(super) fn in_slot(&self, slot: usize) -> bool {
+        self.slot == slot
+    }
+}
+
 /// What the hover outline was worked out for: the slot, the mouse position, the scene's
 /// geometry and selection generations, and the camera's position, yaw and pitch.
 type HoverKey = (usize, Pos2, u64, u64, [f64; 5]);

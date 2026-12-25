@@ -19,6 +19,8 @@ mod entity_report;
 mod entity_ghost;
 mod entity_tools;
 mod face_push;
+mod hints;
+mod hover;
 pub(crate) use compile_window::count;
 mod cordon_window;
 mod leak_panel;
@@ -98,6 +100,9 @@ const CLIP_POINT_REACH_PIXELS: f32 = 8.0;
 /// How near, in pixels, the pointer has to be to the cross at Propper's picked origin to
 /// drag it in a 2D view.
 const ORIGIN_GRAB_PIXELS: f32 = 10.0;
+/// The width the net graph takes at the bottom right of a 3D view, which the tool hints
+/// stay clear of.
+const NET_GRAPH_ROOM: f32 = 250.0;
 /// How close, in pixels, a press has to be to the pivot to drag it.
 const PIVOT_REACH_PIXELS: f32 = 7.0;
 /// The margin, in pixels, a 2D view keeps around a nudged selection it scrolls to follow.
@@ -336,7 +341,7 @@ pub struct MalletApp {
     press_3d: Option<Press3D>,
     /// What the cursor was over in a 3D view, by slot, position and scene generation, so
     /// the cursor's shape needs no new pick while the mouse stays still.
-    hover_pick: Option<((usize, Pos2, u64), Option<crate::scene::Owner>)>,
+    hovered: Option<hover::Hovered>,
     /// A press on a gizmo part that is not a drag yet: the slot, the part and where.
     gizmo_press: Option<(usize, GizmoPart, Pos2)>,
     /// A left-button press in a 2D view: the view, where it went down, and whether it has
@@ -523,7 +528,7 @@ impl MalletApp {
             camera_strafe: None,
             live_move: None,
             press_3d: None,
-            hover_pick: None,
+            hovered: None,
             gizmo_press: None,
             press_2d: None,
             look_buttons: LookButtons::default(),
@@ -752,6 +757,8 @@ impl MalletApp {
         let mut browse_instances = false;
         let mut recent = RecentChoice::None;
         let mut show_net_graph = editor.config.view.net_graph;
+        let mut hover_highlight = editor.config.view.hover_highlight;
+        let mut tool_hints = editor.config.view.tool_hints;
         let mut sound_preview = editor.config.sound.preview;
         let mut reload_sounds = false;
         let mut draw_distance = editor.config.view.draw_distance;
@@ -963,6 +970,15 @@ impl MalletApp {
                         &mut chosen,
                     );
                     if ui.checkbox(&mut show_net_graph, "Net Graph").clicked() {
+                        ui.close_menu();
+                    }
+                    let outline = ui.checkbox(&mut hover_highlight, "Outline Under the Mouse in 3D").on_hover_text(
+                        "Outline what a click in the 3D view would select, or the face the texture tool would pick.",
+                    );
+                    let hints = ui
+                        .checkbox(&mut tool_hints, "Tool Hints in 3D")
+                        .on_hover_text("Show a line at the bottom of the 3D view that says what the mouse does right now.");
+                    if outline.clicked() || hints.clicked() {
                         ui.close_menu();
                     }
                     let sound_check = ui.checkbox(&mut sound_preview, "Sound Preview").on_hover_text(
@@ -1206,6 +1222,11 @@ impl MalletApp {
         if reload_sounds {
             editor.sound.reload_scripts();
             editor.message = "Reading the game's sound scripts again.".to_owned();
+        }
+        if hover_highlight != editor.config.view.hover_highlight || tool_hints != editor.config.view.tool_hints {
+            editor.config.view.hover_highlight = hover_highlight;
+            editor.config.view.tool_hints = tool_hints;
+            editor.save_config();
         }
         if show_net_graph != editor.config.view.net_graph || draw_distance != editor.config.view.draw_distance {
             editor.config.view.net_graph = show_net_graph;
@@ -1576,7 +1597,7 @@ impl MalletApp {
                 self.select_3d(slot, rect, response, editor, pointer);
             }
             if response.hovered() && (!gizmo_hot || live) {
-                self.select_cursor_3d(slot, rect, response, editor);
+                self.select_cursor_3d(slot, rect, response, editor, !moving);
             }
         }
         if (picking || positioning || originating) && response.hovered() && !looking {
@@ -1716,6 +1737,9 @@ impl MalletApp {
                     self.draw_select_3d(&painter, slot, rect, editor, pointer);
                     self.draw_block_3d(&painter, slot, rect, response, editor);
                     self.draw_face_push_3d(&painter, slot, rect, response, editor, pointer);
+                    let resting = response.hovered() && !gizmo_hot && !selecting && !texture_painting;
+                    let still = resting && !moving && !looking;
+                    self.draw_hover_3d(&painter, slot, rect, aim.filter(|_| still), editor, pointer);
                 }
                 vertex_tool::draw_vertex_3d(&painter, &editor.camera, rect, editor);
                 displacement_tool::draw_brush(
@@ -1741,9 +1765,17 @@ impl MalletApp {
                     displacement_tool::draw_collapsed_vertices(&painter, &editor.camera, rect, &points);
                 }
                 decal_tools::draw_overlay_handles(&painter, &editor.camera, rect, editor);
-                sound_notice(&painter, rect, editor);
+                let hinted = editor.config.view.tool_hints && !(picking || positioning || originating);
+                let lift = if hinted {
+                    let hints = self.hints_3d(slot, rect, response, editor, placing, !moving);
+                    let reserved = if editor.config.view.net_graph { NET_GRAPH_ROOM } else { 0.0 };
+                    hints::draw_hints(&painter, rect, &hints, reserved)
+                } else {
+                    0.0
+                };
+                sound_notice(&painter, rect, editor, lift);
                 if style == CameraStyle::Lit {
-                    lighting_notice(&painter, rect, editor);
+                    lighting_notice(&painter, rect, editor, lift);
                     let animated = editor.config.lighting.animate
                         && editor.scene.lighting.lights.iter().any(|light| light.pattern.is_some());
                     if animated {
@@ -3801,8 +3833,9 @@ fn settings_popup(ui: &egui::Ui, id: Id, anchor: &Response, add_contents: impl F
     ctx.data_mut(|data| data.insert_temp(id, open));
 }
 
-/// A hint at the bottom of a lighting preview whose map gives off no light at all.
-fn lighting_notice(painter: &egui::Painter, rect: Rect, editor: &Editor) {
+/// A hint at the bottom of a lighting preview whose map gives off no light at all, `lift`
+/// pixels up to stand clear of the tool hints.
+fn lighting_notice(painter: &egui::Painter, rect: Rect, editor: &Editor, lift: f32) {
     let lighting = &editor.scene.lighting;
     let dark = lighting.lights.is_empty()
         && lighting.ambient.is_none()
@@ -3812,7 +3845,7 @@ fn lighting_notice(painter: &egui::Painter, rect: Rect, editor: &Editor) {
         return;
     }
     painter.text(
-        rect.left_bottom() + egui::vec2(8.0, -8.0),
+        rect.left_bottom() + egui::vec2(8.0, -8.0 - lift),
         egui::Align2::LEFT_BOTTOM,
         "No lights: place one from the side panel's Lighting menu, or raise the fill light",
         egui::FontId::proportional(12.0),
@@ -3820,8 +3853,9 @@ fn lighting_notice(painter: &egui::Painter, rect: Rect, editor: &Editor) {
     );
 }
 
-/// Names what the sound preview plays, above the 3D view's bottom-left corner.
-fn sound_notice(painter: &egui::Painter, rect: Rect, editor: &Editor) {
+/// Names what the sound preview plays, above the 3D view's bottom-left corner, `lift`
+/// pixels up to stand clear of the tool hints.
+fn sound_notice(painter: &egui::Painter, rect: Rect, editor: &Editor, lift: f32) {
     if !editor.config.sound.show_status {
         return;
     }
@@ -3838,7 +3872,7 @@ fn sound_notice(painter: &egui::Painter, rect: Rect, editor: &Editor) {
         egui::FontId::proportional(12.0),
         color,
     );
-    let corner = rect.left_bottom() + egui::vec2(8.0, -26.0 - galley.size().y);
+    let corner = rect.left_bottom() + egui::vec2(8.0, -26.0 - lift - galley.size().y);
     let backdrop = Rect::from_min_size(corner, galley.size()).expand2(egui::vec2(5.0, 2.0));
     painter.rect_filled(backdrop, 3.0, egui::Color32::from_black_alpha(170));
     painter.galley(corner, galley, color);

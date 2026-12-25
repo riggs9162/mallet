@@ -595,6 +595,20 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             &mut view.grid_stops_at_border,
         );
     });
+    form.card(ui, "Help in the 3D view", |ui, form| {
+        form.toggle(
+            ui,
+            "Outline what the mouse is over",
+            "Outline what a click in the 3D view would select, or the face the texture tool would pick.",
+            &mut view.hover_highlight,
+        );
+        form.toggle(
+            ui,
+            "Show tool hints",
+            "A line at the bottom of the 3D view that says what the mouse and the keys do right now.",
+            &mut view.tool_hints,
+        );
+    });
     form.card(ui, "Troubleshooting", |ui, form| {
         form.toggle(
             ui,

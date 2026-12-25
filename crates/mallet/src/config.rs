@@ -1371,6 +1371,11 @@ pub struct ViewOptions {
     pub pick_tolerance: f64,
     /// For debugging: draw the plane a move drag slides the selection along in the 3D view.
     pub debug_drag_plane: bool,
+    /// Outline what the mouse is over in the 3D views: what a click would select, or the
+    /// face the texture tool would pick.
+    pub hover_highlight: bool,
+    /// Show a line in the 3D view that says what the mouse does with the tool in hand.
+    pub tool_hints: bool,
     /// Draw the map border at ±16384 units in the 2D views.
     pub map_border_2d: bool,
     /// Draw the map border at ±16384 units in the 3D views.
@@ -1420,6 +1425,8 @@ impl Default for ViewOptions {
             grid_major: 1024.0,
             pick_tolerance: 4.0,
             debug_drag_plane: false,
+            hover_highlight: true,
+            tool_hints: true,
             map_border_2d: true,
             map_border_3d: true,
             map_border_through: false,

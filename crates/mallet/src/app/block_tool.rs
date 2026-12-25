@@ -120,6 +120,14 @@ pub(super) struct BlockDrag {
     shown: Option<Bounds>,
 }
 
+impl BlockDrag {
+    /// Whether a new box is being drawn in the 3D view in `slot`, and not a handle of the
+    /// pending one dragged.
+    pub(super) fn draws_in(&self, slot: usize) -> bool {
+        self.slot == slot && matches!(self.kind, BlockDragKind::Draw { .. })
+    }
+}
+
 /// The plane a block drawn from a mouse ray lies on: that of the brush face the ray hits
 /// first, faces placed by instances included, or the ground when it hits none.
 fn work_plane(editor: &Editor, origin: DVec3, direction: DVec3) -> WorkPlane {

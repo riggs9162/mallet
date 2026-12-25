@@ -61,6 +61,7 @@ mod face_push;
 mod gizmo_frame;
 mod groups;
 mod hollow;
+mod hover;
 mod layout;
 mod leak;
 mod portals;
