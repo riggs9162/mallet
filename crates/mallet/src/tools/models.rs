@@ -159,7 +159,7 @@ impl Shown {
         }
     }
 
-    fn tile(&self, number: usize, orbit: Orbit, side: u32) -> Tile {
+    fn tile(&self, number: usize, orbit: Orbit, side: u32, one_sided: bool) -> Tile {
         let name = self.path.strip_prefix("models/").unwrap_or(&self.path);
         let name = name.strip_suffix(".mdl").unwrap_or(name);
         let (folder, leaf) = match name.rsplit_once('/') {
@@ -171,7 +171,7 @@ impl Shown {
                 .loaded
                 .as_ref()
                 .map_err(Clone::clone)
-                .and_then(|model| guarded(|| Ok(render(model, orbit, side, side, SAMPLES)))),
+                .and_then(|model| guarded(|| Ok(render(model, orbit, side, side, SAMPLES, one_sided)))),
             behind: Behind::Backdrop,
             caption: vec![format!("{number} {leaf}"), folder],
         }
@@ -211,6 +211,7 @@ pub fn preview(editor: &mut Editor, args: &Value) -> Result<Job, String> {
     let filter = Filter::parse(optional_string(args, "filter")?.unwrap_or(""));
     let used_only = optional_flag(args, "used_only")? == Some(true);
     let orbit = orbit_arg(args)?.unwrap_or_default();
+    let one_sided = editor.config.view.one_sided_props;
     let used = if used_only { editor.used_models() } else { Vec::new() };
     let listed = editor.listed_models();
     Ok(Box::new(move |learn| {
@@ -247,7 +248,7 @@ pub fn preview(editor: &mut Editor, args: &Value) -> Result<Job, String> {
         let numbered: Vec<(usize, &String)> = paths.iter().enumerate().collect();
         let drawn = parallel_map(&numbered, |(index, path)| {
             let shown = Shown::load(&loader, path, DEFAULT_VARIANT, SHEET_TEXTURE);
-            (shown.tile(index + 1, orbit, side), shown)
+            (shown.tile(index + 1, orbit, side, one_sided), shown)
         });
         let entries: Vec<Value> = drawn
             .iter()
@@ -335,6 +336,7 @@ pub fn describe(editor: &mut Editor, args: &Value) -> Result<Job, String> {
             cycle: 0,
     };
     let orbit = orbit_arg(args)?;
+    let one_sided = editor.config.view.one_sided_props;
     let entities = editor
         .used_models()
         .into_iter()
@@ -353,7 +355,7 @@ pub fn describe(editor: &mut Editor, args: &Value) -> Result<Job, String> {
         let summary = description(&loader, &shown, model, &variant, entities);
         let mut content = vec![Content::Text(crate::mcp::json_text(&summary))];
         if with_picture {
-            let draw = |orbit: Orbit| guarded(|| Ok(render(model, orbit, side, side, SAMPLES)));
+            let draw = |orbit: Orbit| guarded(|| Ok(render(model, orbit, side, side, SAMPLES, one_sided)));
             let tiles: Vec<Tile> = match orbit {
                 Some(orbit) => vec![Tile {
                     picture: draw(orbit),

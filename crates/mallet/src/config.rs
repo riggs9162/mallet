@@ -1340,6 +1340,10 @@ pub struct ViewOptions {
     /// views, as they do in the game. Turned off, those brushes hide no glow; the map's
     /// own brushes and every prop, those of instances too, still do.
     pub instances_hide_glows: bool,
+    /// Leave out the faces of props seen from behind in the 3D views and in the pictures
+    /// of models, as the game does, unless their material has `$nocull`. Turned off, every
+    /// face of a prop shows from both sides.
+    pub one_sided_props: bool,
     /// Draw editor-only helpers in the 3D views: point entity boxes, editor sprites and
     /// the editor models some classes show.
     pub helpers: bool,
@@ -1423,6 +1427,7 @@ impl Default for ViewOptions {
             model_lods: true,
             occlusion_culling: true,
             instances_hide_glows: true,
+            one_sided_props: true,
             draw_distance: crate::view3d::DEFAULT_DRAW_DISTANCE,
             fov: crate::view3d::DEFAULT_FOV,
             fps_limit: 0,

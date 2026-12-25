@@ -3436,6 +3436,7 @@ impl Editor {
             prop_fades: self.config.view.prop_fades,
             model_lods: self.config.view.model_lods,
             instances_hide_glows: self.config.view.instances_hide_glows,
+            one_sided_props: self.config.view.one_sided_props,
             occlusion: self.config.view.occlusion_culling,
             brush_cells: self.config.view.occlusion_culling && self.config.view.only_seen_2d,
             shade: (self.config.view.shade_strength() * 100.0).round() as u8,

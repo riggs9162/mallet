@@ -198,6 +198,10 @@ pub struct ViewFilter {
     /// Brushes that instances place hide the glow sprites behind them, as the map's own
     /// brushes do.
     pub instances_hide_glows: bool,
+    /// Leave out the faces of props that point away from the camera, as the game does,
+    /// unless their material shows both sides (`$nocull`). Off, every face shows from
+    /// behind too.
+    pub one_sided_props: bool,
     /// Leave out chunks of brush faces and props that sit wholly behind what the view
     /// already drew. Their return lags a frame or more behind the camera, so only views
     /// that are drawn again until [`Renderer3D::occlusion_pending`] clears may set it.
@@ -419,6 +423,8 @@ struct MaterialFacts {
     self_illum_mask: bool,
     /// Light wraps around the model the material is on.
     half_lambert: bool,
+    /// Models show the faces with this material from behind too.
+    two_sided: bool,
     /// A blend's second texture whose edge a modulate texture shapes.
     blend_modulate: bool,
     /// How the glow changes with the angle a model is seen at.
@@ -482,6 +488,7 @@ impl MaterialFacts {
             self_illum_fresnel: None,
             reflectivity: DEFAULT_REFLECTIVITY,
             half_lambert: false,
+            two_sided: false,
             blend_modulate: false,
         }
     }
@@ -1281,8 +1288,10 @@ pub struct Renderer3D {
     /// Draws the map's sky faces into the depth buffer only, over the 3D skybox.
     sky_mask_pipeline: wgpu::RenderPipeline,
     translucent_pipeline: FacePipelines,
-    model_pipeline: wgpu::RenderPipeline,
-    translucent_model_pipeline: wgpu::RenderPipeline,
+    model_pipeline: ModelPipelines,
+    translucent_model_pipeline: ModelPipelines,
+    /// [`ViewFilter::one_sided_props`] of the view being drawn.
+    one_sided_props: bool,
     sprite_pipelines: sprites::SpritePipelines,
     /// The 2D skybox behind the 3D camera views.
     sky: sky::SkyBackground,
@@ -1576,17 +1585,7 @@ impl Renderer3D {
             )
         };
         let models = |depth| {
-            let topology = wgpu::PrimitiveTopology::TriangleList;
-            pipeline(
-                device,
-                &face_layout,
-                &shader,
-                ("vs_model", "fs_face"),
-                &model_buffers,
-                topology,
-                depth,
-                false,
-            )
+            ModelPipelines::new(device, &face_layout, &shader, ("vs_model", "fs_face"), &model_buffers, depth)
         };
         let model_pipeline = models(Depth::Test);
         let translucent_model_pipeline = models(Depth::Translucent);
@@ -1648,6 +1647,7 @@ impl Renderer3D {
             translucent_pipeline,
             model_pipeline,
             translucent_model_pipeline,
+            one_sided_props: true,
             sprite_pipelines,
             sky,
             skybox: None,
@@ -2061,6 +2061,7 @@ impl Renderer3D {
     ) -> (&wgpu::TextureView, bool) {
         let size = [size[0].max(1), size[1].max(1)];
         self.seen_fresh[slot].set(true);
+        self.one_sided_props = filter.one_sided_props;
         let gamma_view = self.sprite_pipelines.gamma_view();
         let recreated = ensure_target(
             &self.device,
@@ -2441,8 +2442,8 @@ impl Renderer3D {
                 ),
                 None => {
                     self.draw_skybox_faces(&mut pass, &view.planes, &mut stats);
-                    if let Some((buffer, ranges)) = sky_instances {
-                        self.draw_models(&mut pass, buffer, ranges, &hidden, &mut stats);
+                    if let Some(instances) = sky_instances {
+                        self.draw_models(&mut pass, &self.model_pipeline, instances, &hidden, &mut stats);
                     }
                     if let Some(translucent) = sky_translucent {
                         self.draw_translucent(
@@ -2494,8 +2495,8 @@ impl Renderer3D {
                             }
                         }
                     }
-                    if let Some((buffer, ranges)) = &instances {
-                        self.draw_models(&mut pass, buffer, ranges, &hidden, &mut stats);
+                    if let Some(instances) = &instances {
+                        self.draw_models(&mut pass, &self.model_pipeline, instances, &hidden, &mut stats);
                     }
                     for tinted in [tinted, face_tinted.as_ref()].into_iter().flatten() {
                         let mut set = None;
@@ -2865,7 +2866,7 @@ impl Renderer3D {
     }
 
     /// Draws everything see-through in view in the order [`Self::sorted_translucent`]
-    /// put it, faces with `face_pipelines` and props with `prop_pipeline`, leaving out the
+    /// put it, faces with `face_pipelines` and props with `prop_pipelines`, leaving out the
     /// materials `hidden` names.
     #[allow(clippy::too_many_arguments)]
     fn draw_translucent<'a>(
@@ -2873,7 +2874,7 @@ impl Renderer3D {
         pass: &mut wgpu::RenderPass<'a>,
         translucent: &'a Translucent,
         instances: Option<&'a wgpu::Buffer>,
-        (face_pipelines, prop_pipeline): (&'a FacePipelines, &'a wgpu::RenderPipeline),
+        (face_pipelines, prop_pipelines): (&'a FacePipelines, &'a ModelPipelines),
         hidden: &dyn Fn(&str) -> bool,
         stats: &mut RenderStats,
     ) {
@@ -2888,6 +2889,7 @@ impl Renderer3D {
         let uploaded = self.faces.as_ref().and_then(|faces| faces.translucent_buffer.as_ref());
         let mut drawing = None;
         let mut set = None;
+        let mut prop_set = None;
         let mut listing = false;
         for draw in &translucent.draws {
             match draw {
@@ -2909,6 +2911,7 @@ impl Renderer3D {
                         continue;
                     }
                     face_pipelines.set_for(pass, self.texture_for(key), &mut set);
+                    prop_set = None;
                     if drawing != Some(source) {
                         pass.set_vertex_buffer(0, buffer.slice(..));
                         drawing = Some(source);
@@ -2930,8 +2933,6 @@ impl Renderer3D {
                         continue;
                     };
                     if drawing != Some(Source::Props) {
-                        pass.set_pipeline(prop_pipeline);
-                        set = None;
                         pass.set_vertex_buffer(1, instances.slice(..));
                         drawing = Some(Source::Props);
                     }
@@ -2943,6 +2944,8 @@ impl Renderer3D {
                         if !texture.alpha.see_through() || hidden(material) {
                             continue;
                         }
+                        prop_pipelines.set_for(pass, self.shows_both_sides(texture), &mut prop_set);
+                        set = None;
                         pass.set_bind_group(1, &texture.bind_group, &[]);
                         pass.draw_indexed(range.clone(), 0, *instance..instance + 1);
                     }
@@ -3220,8 +3223,11 @@ impl Renderer3D {
         !self.hides(&material.map_or_else(|| WHITE_KEY.to_owned(), material_key), filter)
     }
 
-    /// Draws every visible prop's opaque meshes. Their see-through ones are drawn later,
-    /// sorted with the see-through faces.
+    /// Whether the view being drawn shows the faces of props with `texture` from behind.
+    fn shows_both_sides(&self, texture: &GpuTexture) -> bool {
+        !self.one_sided_props || texture.facts.two_sided
+    }
+
     /// Whether faces of material `key` are left out of the 3D views: entity boxes while
     /// helpers are hidden, and tool, nodraw and sky faces while each of those is hidden.
     fn hides(&self, key: &str, filter: ViewFilter) -> bool {
@@ -3236,15 +3242,19 @@ impl Renderer3D {
         }
     }
 
+    /// Draws every visible prop's opaque meshes with `pipelines`: those of every model that
+    /// show one side, then those that show both. Their see-through ones are drawn later,
+    /// sorted with the see-through faces.
     fn draw_models<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
-        instances: &'a wgpu::Buffer,
-        ranges: &[(String, Range<u32>)],
+        pipelines: &'a ModelPipelines,
+        (instances, ranges): &'a Batches,
         hidden: &dyn Fn(&str) -> bool,
         stats: &mut RenderStats,
     ) {
-        pass.set_pipeline(&self.model_pipeline);
+        let mut set = None;
+        let mut two_sided = Vec::new();
         pass.set_vertex_buffer(1, instances.slice(..));
         for (key, instance_range) in ranges {
             let Some(Some(model)) = self.gpu_models.get(key) else {
@@ -3257,10 +3267,22 @@ impl Renderer3D {
                 if texture.alpha.see_through() || hidden(material) {
                     continue;
                 }
+                if self.shows_both_sides(texture) {
+                    two_sided.push((model, texture, range, instance_range));
+                    continue;
+                }
+                pipelines.set_for(pass, false, &mut set);
                 pass.set_bind_group(1, &texture.bind_group, &[]);
                 pass.draw_indexed(range.clone(), 0, instance_range.clone());
             }
             stats.triangles_drawn += model.triangles * instance_range.len();
+        }
+        for (model, texture, range, instance_range) in two_sided {
+            pipelines.set_for(pass, true, &mut set);
+            pass.set_vertex_buffer(0, model.vertices.slice(..));
+            pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_bind_group(1, &texture.bind_group, &[]);
+            pass.draw_indexed(range.clone(), 0, instance_range.clone());
         }
     }
 
@@ -3690,6 +3712,7 @@ impl Renderer3D {
                                     detail: material.detail,
                                     self_illum_mask: material.self_illum_mask,
                                     half_lambert: material.half_lambert,
+                                    two_sided: material.two_sided,
                                     blend_modulate: false,
                                     self_illum_fresnel: material.self_illum_fresnel,
                                     reflectivity: material.reflectivity.unwrap_or(DEFAULT_REFLECTIVITY),
@@ -5394,6 +5417,43 @@ impl FacePipelines {
             *set = Some(four_way);
         }
         pass.set_bind_group(1, texture.four_way.as_ref().unwrap_or(&texture.bind_group), &[]);
+    }
+}
+
+/// The pipelines that draw props at one depth setting: one that leaves out the faces that
+/// point away from the camera, as the game does, and one for materials that show both
+/// sides.
+struct ModelPipelines {
+    one_sided: wgpu::RenderPipeline,
+    two_sided: wgpu::RenderPipeline,
+}
+
+impl ModelPipelines {
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::PipelineLayout,
+        shader: &wgpu::ShaderModule,
+        entries: (&str, &str),
+        buffers: &[wgpu::VertexBufferLayout<'_>],
+        depth: Depth,
+    ) -> Self {
+        let topology = wgpu::PrimitiveTopology::TriangleList;
+        let make = |cull_back_faces| {
+            pipeline(device, layout, shader, entries, buffers, topology, depth, cull_back_faces)
+        };
+        Self {
+            one_sided: make(true),
+            two_sided: make(false),
+        }
+    }
+
+    /// Sets the pipeline for faces that show `both_sides` or only their front. `set` says
+    /// which of the two the pass draws with now, if with either.
+    fn set_for(&self, pass: &mut wgpu::RenderPass<'_>, both_sides: bool, set: &mut Option<bool>) {
+        if *set != Some(both_sides) {
+            pass.set_pipeline(if both_sides { &self.two_sided } else { &self.one_sided });
+            *set = Some(both_sides);
+        }
     }
 }
 

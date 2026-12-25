@@ -46,7 +46,7 @@ use super::bounce::{half, AtlasFace, BounceInput, BounceSetup, Bounced, Kind, Tr
 use super::sight::{Sight, SightGrid, SightInput};
 use super::{
     box_visible, frustum_planes, material_key, pipeline, signature, Batches, Depth, FaceMesh, FacePipelines, FaceVertex,
-    GpuTexture, ModelInstanceData, RenderStats, Renderer3D, Translucent, COLOR_FORMAT, WHITE_KEY,
+    GpuTexture, ModelInstanceData, ModelPipelines, RenderStats, Renderer3D, Translucent, COLOR_FORMAT, WHITE_KEY,
 };
 use crate::config::LightingOptions;
 use crate::lighting::{HelperMode, LightingDetail, TextureLights, Tonemap};
@@ -1199,12 +1199,12 @@ pub(super) struct LitState {
     face: FacePipelines,
     overdraw: FacePipelines,
     translucent: FacePipelines,
-    model: wgpu::RenderPipeline,
-    translucent_model: wgpu::RenderPipeline,
+    model: ModelPipelines,
+    translucent_model: ModelPipelines,
     /// Draw opaque faces and props into the camera's depth buffer alone, ahead of the
     /// lit pass.
     depth_face: wgpu::RenderPipeline,
-    depth_model: wgpu::RenderPipeline,
+    depth_model: ModelPipelines,
     /// Draw shadow casters into full shadow maps, and into the small ones of the atlas.
     layer_casters: CasterPipelines,
     tile_casters: CasterPipelines,
@@ -1451,16 +1451,7 @@ impl LitState {
             four_way: face(depth, &four_way_lit_layout, "fs_lit_four_way"),
         };
         let models = |depth| {
-            pipeline(
-                device,
-                &lit_layout,
-                &shader,
-                ("vs_lit_model", "fs_lit"),
-                &model_buffers,
-                wgpu::PrimitiveTopology::TriangleList,
-                depth,
-                false,
-            )
+            ModelPipelines::new(device, &lit_layout, &shader, ("vs_lit_model", "fs_lit"), &model_buffers, depth)
         };
         let solid_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("mallet shadow casters"),
@@ -1667,15 +1658,13 @@ impl LitState {
                 Depth::Mask,
                 true,
             ),
-            depth_model: pipeline(
+            depth_model: ModelPipelines::new(
                 device,
                 &solid_layout,
                 &shader,
                 ("vs_depth_model", "fs_depth"),
                 &model_buffers,
-                wgpu::PrimitiveTopology::TriangleList,
                 Depth::Mask,
-                false,
             ),
             layer_casters: casters(SHADOW_FORMAT),
             tile_casters: casters(ATLAS_FORMAT),
@@ -3380,7 +3369,8 @@ impl LitState {
             }
         }
         if let Some((buffer, ranges)) = instances {
-            pass.set_pipeline(&self.depth_model);
+            let mut set = None;
+            let mut two_sided = Vec::new();
             pass.set_vertex_buffer(1, buffer.slice(..));
             for (key, instance_range) in ranges {
                 let Some(Some(model)) = renderer.gpu_models.get(key) else {
@@ -3388,8 +3378,24 @@ impl LitState {
                 };
                 pass.set_vertex_buffer(0, model.vertices.slice(..));
                 pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
-                let meshes = model.meshes.iter().filter(|(material, _)| solid(material));
-                for range in joined(meshes.map(|(_, range)| range)) {
+                let (both, front): (Vec<_>, Vec<_>) = model
+                    .meshes
+                    .iter()
+                    .filter(|(material, _)| solid(material))
+                    .partition(|(material, _)| renderer.shows_both_sides(renderer.texture_for(material)));
+                for range in joined(front.into_iter().map(|(_, range)| range)) {
+                    self.depth_model.set_for(pass, false, &mut set);
+                    pass.draw_indexed(range, 0, instance_range.clone());
+                }
+                if !both.is_empty() {
+                    two_sided.push((model, both, instance_range));
+                }
+            }
+            for (model, meshes, instance_range) in two_sided {
+                self.depth_model.set_for(pass, true, &mut set);
+                pass.set_vertex_buffer(0, model.vertices.slice(..));
+                pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
+                for range in joined(meshes.into_iter().map(|(_, range)| range)) {
                     pass.draw_indexed(range, 0, instance_range.clone());
                 }
             }
@@ -3407,8 +3413,8 @@ impl LitState {
                 pass.draw(range.clone(), 0..1);
             }
         }
-        if let Some((buffer, ranges)) = instances {
-            self.draw_models(renderer, pass, buffer, ranges, hidden, stats);
+        if let Some(instances) = instances {
+            renderer.draw_models(pass, &self.model, instances, hidden, stats);
         }
         for mesh in tinted {
             let mut set = None;
@@ -3458,8 +3464,8 @@ impl LitState {
         if let Some(mesh) = renderer.skybox.as_ref().and_then(|faces| faces.opaque.as_ref()) {
             super::skybox3d::draw_chunks(renderer, pass, &self.face, mesh, planes, stats);
         }
-        if let Some((buffer, ranges)) = instances {
-            self.draw_models(renderer, pass, buffer, ranges, hidden, stats);
+        if let Some(instances) = instances {
+            renderer.draw_models(pass, &self.model, instances, hidden, stats);
         }
         if let Some(translucent) = translucent {
             renderer.draw_translucent(
@@ -3470,36 +3476,6 @@ impl LitState {
                 hidden,
                 stats,
             );
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_models<'a>(
-        &'a self,
-        renderer: &'a Renderer3D,
-        pass: &mut wgpu::RenderPass<'a>,
-        instances: &'a wgpu::Buffer,
-        ranges: &[(String, Range<u32>)],
-        hidden: &dyn Fn(&str) -> bool,
-        stats: &mut RenderStats,
-    ) {
-        pass.set_pipeline(&self.model);
-        pass.set_vertex_buffer(1, instances.slice(..));
-        for (key, instance_range) in ranges {
-            let Some(Some(model)) = renderer.gpu_models.get(key) else {
-                continue;
-            };
-            pass.set_vertex_buffer(0, model.vertices.slice(..));
-            pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
-            for (material, range) in &model.meshes {
-                let texture = renderer.texture_for(material);
-                if texture.alpha.see_through() || hidden(material) {
-                    continue;
-                }
-                pass.set_bind_group(1, &texture.bind_group, &[]);
-                pass.draw_indexed(range.clone(), 0, instance_range.clone());
-            }
-            stats.triangles_drawn += model.triangles * instance_range.len();
         }
     }
 }

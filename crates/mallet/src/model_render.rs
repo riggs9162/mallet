@@ -65,6 +65,8 @@ pub struct MeshPaint {
     pub alpha: AlphaMode,
     /// The material or its texture could not be found.
     pub missing: bool,
+    /// The mesh shows from behind too, as the material's `$nocull` says.
+    pub two_sided: bool,
 }
 
 /// A model with everything drawing it needs.
@@ -117,6 +119,7 @@ impl LoadedModel {
                     missing: material.texture.is_none(),
                     texture: material.texture,
                     alpha: material.alpha,
+                    two_sided: material.two_sided,
                 }
             })
             .collect();
@@ -167,11 +170,22 @@ struct Canvas {
     focal: f32,
     near: f32,
     light: Vec3,
+    /// Leave out faces seen from behind, but for two-sided materials.
+    one_sided: bool,
 }
 
 /// Draws a loaded model from an orbiting camera. `samples` is how many times larger the
 /// picture is drawn before it is averaged down, which smooths its edges; 2 is plenty.
-pub fn render(model: &LoadedModel, orbit: Orbit, width: u32, height: u32, samples: u32) -> Picture {
+/// With `one_sided`, faces seen from behind are left out as in the game, unless their
+/// material shows both sides.
+pub fn render(
+    model: &LoadedModel,
+    orbit: Orbit,
+    width: u32,
+    height: u32,
+    samples: u32,
+    one_sided: bool,
+) -> Picture {
     let orbit = orbit.clamped();
     let samples = samples.clamp(1, 4) as usize;
     let (width, height) = (width.max(1) as usize, height.max(1) as usize);
@@ -194,6 +208,7 @@ pub fn render(model: &LoadedModel, orbit: Orbit, width: u32, height: u32, sample
         focal: (height * samples) as f32 * 0.5 / half_height.tan(),
         near: (model.radius * 0.01).max(0.05),
         light: Vec3::new(0.4, -0.6, 0.7).normalize(),
+        one_sided,
     };
     let corners: Vec<Corner> = model
         .model
@@ -255,7 +270,8 @@ impl Canvas {
         )
     }
 
-    /// Fills a triangle that lies wholly in front of the camera.
+    /// Fills a triangle that lies wholly in front of the camera. Rows run downwards, so
+    /// one that shows its front, whose corners run counter-clockwise, has a negative area.
     fn fill(&mut self, corners: [Corner; 3], paint: &MeshPaint) {
         let points = [
             self.project(&corners[0]),
@@ -263,7 +279,7 @@ impl Canvas {
             self.project(&corners[2]),
         ];
         let area = (points[1] - points[0]).perp_dot(points[2] - points[0]);
-        if area.abs() < 1e-6 {
+        if area.abs() < 1e-6 || (area > 0.0 && self.one_sided && !paint.two_sided) {
             return;
         }
         let low = points[0].min(points[1]).min(points[2]);
@@ -403,4 +419,85 @@ fn sample(texture: &Texture, uv: Vec2) -> [f32; 4] {
         let lower = corners[2][channel] * (1.0 - across) + corners[3][channel] * across;
         upper * (1.0 - down) + lower * down
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mallet_content::model::{ModelMesh, ModelVertex};
+
+    /// A box with sides of 32 units whose triangles show outwards, or a part of its six
+    /// sides: the one towards -X first, then +X, -Y, +Y, -Z and +Z.
+    fn boxed(sides: std::ops::Range<usize>, two_sided: bool) -> LoadedModel {
+        let corners = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]];
+        let vertices = (0..8)
+            .map(|corner| {
+                let position = std::array::from_fn(|axis| if corner >> axis & 1 == 1 { 16.0 } else { -16.0 });
+                ModelVertex {
+                    position,
+                    normal: position.map(|value: f32| value.signum() * 0.577),
+                    uv: [0.0, 0.0],
+                }
+            })
+            .collect();
+        let mesh = ModelMesh {
+            material: "tin".to_owned(),
+            indices: corners[sides].iter().flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d]).collect(),
+        };
+        LoadedModel {
+            model: Model {
+                vertices,
+                meshes: vec![mesh],
+                lods: Vec::new(),
+                min: [-16.0; 3],
+                max: [16.0; 3],
+                rays: Default::default(),
+            },
+            details: ModelDetails::default(),
+            paints: vec![MeshPaint {
+                material: "tin".to_owned(),
+                texture: None,
+                alpha: AlphaMode::Opaque,
+                missing: false,
+                two_sided,
+            }],
+            center: Vec3::ZERO,
+            radius: 28.0,
+        }
+    }
+
+    /// How many pixels of a picture taken from `yaw` degrees show the model.
+    fn covered(model: &LoadedModel, yaw: f32, pitch: f32, one_sided: bool) -> usize {
+        let orbit = Orbit {
+            yaw,
+            pitch,
+            distance: 1.0,
+        };
+        let picture = render(model, orbit, 64, 64, 1, one_sided);
+        picture.rgba.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 0).count()
+    }
+
+    #[test]
+    fn a_closed_model_looks_the_same_with_its_back_faces_left_out() {
+        let whole = boxed(0..6, false);
+        for (yaw, pitch) in [(35.0, 18.0), (200.0, -40.0), (90.0, 80.0)] {
+            let orbit = Orbit {
+                yaw,
+                pitch,
+                distance: 1.0,
+            };
+            let [as_game, both] = [true, false].map(|one_sided| render(&whole, orbit, 64, 64, 1, one_sided));
+            assert!(as_game == both, "from yaw {yaw} and pitch {pitch}");
+            assert!(covered(&whole, yaw, pitch, true) > 500);
+        }
+    }
+
+    #[test]
+    fn a_face_seen_from_behind_shows_only_when_it_is_two_sided() {
+        let toward_x = boxed(1..2, false);
+        assert!(covered(&toward_x, 0.0, 0.0, true) > 500, "from the front");
+        assert_eq!(covered(&toward_x, 180.0, 0.0, true), 0, "from behind");
+        assert!(covered(&toward_x, 180.0, 0.0, false) > 500, "with the option off");
+        assert!(covered(&boxed(1..2, true), 180.0, 0.0, true) > 500, "with a two-sided material");
+    }
 }

@@ -446,6 +446,12 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             "Walls and other brushes that instances place hide the glows behind them, as in the game. Turned off, glows shine through them.",
             &mut view.instances_hide_glows,
         );
+        form.toggle(
+            ui,
+            "One-sided props",
+            "Leave out prop faces seen from behind, as the game does, unless their material has $nocull. Turned off, props show both sides of every face.",
+            &mut view.one_sided_props,
+        );
         form.row(
             ui,
             "Shading strength",

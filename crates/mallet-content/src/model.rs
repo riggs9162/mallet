@@ -24,7 +24,8 @@ pub struct ModelMesh {
     /// Material path under `materials/`, without extension, such as
     /// `models/props_c17/oildrum001`.
     pub material: String,
-    /// Triangle list indices into [`Model::vertices`].
+    /// Triangle list indices into [`Model::vertices`]. Seen from the side the game draws, a
+    /// triangle's corners run counter-clockwise; the files store them the other way round.
     pub indices: Vec<u32>,
 }
 
@@ -1121,6 +1122,38 @@ mod tests {
         assert!(triangles(1, None) > triangles(0, None));
         assert_eq!(triangles(0, Some(1)), triangles(1, None));
         assert_eq!(triangles(1, Some(0)), triangles(0, None));
+    }
+
+    /// Six times the volume inside a model's triangles, which is positive when they run
+    /// counter-clockwise seen from outside.
+    fn wound_volume(model: &Model, meshes: &[ModelMesh]) -> f64 {
+        let at = |index: u32| DVec3::from_array(model.vertices[index as usize].position.map(f64::from));
+        meshes
+            .iter()
+            .flat_map(|mesh| mesh.indices.as_chunks::<3>().0)
+            .map(|&[a, b, c]| at(a).dot(at(b).cross(at(c))))
+            .sum()
+    }
+
+    #[test]
+    fn closed_models_are_wound_to_show_their_outside() {
+        let Some(dir) = std::env::var_os("MALLET_GAME_DIR") else {
+            return;
+        };
+        let filesystem = GameFs::with_mounts(std::path::Path::new(&dir), &|_| false).unwrap();
+        for path in [
+            "models/props_c17/oildrum001.mdl",
+            "models/props_junk/wood_crate001a.mdl",
+            "models/props_junk/watermelon01.mdl",
+            "models/props_c17/door01_left.mdl",
+            "models/humans/group01/male_07.mdl",
+        ] {
+            let model = load_model(&filesystem, path).unwrap();
+            assert!(wound_volume(&model, &model.meshes) > 0.0, "{path}");
+            for (level, lod) in model.lods.iter().enumerate() {
+                assert!(wound_volume(&model, &lod.meshes) > 0.0, "{path}, level of detail {}", level + 1);
+            }
+        }
     }
 
     #[test]

@@ -107,6 +107,8 @@ struct PreviewRequest {
     size: [u32; 2],
     /// How many times larger the picture is drawn before it is averaged down.
     samples: u32,
+    /// Leave out faces seen from behind, as the game does.
+    one_sided: bool,
 }
 
 /// What the preview shows beside the picture, read once per model and look.
@@ -199,6 +201,7 @@ impl PreviewWorker {
                                 width,
                                 height,
                                 request.samples,
+                                request.one_sided,
                             ))
                         });
                         PreviewResult {
@@ -321,6 +324,8 @@ pub(super) struct ModelBrowserState {
     hidden_sources: HashSet<usize>,
     loaders: Option<Loaders<Drawn>>,
     thumbnails: Thumbnails,
+    /// Whether the pictures leave out faces seen from behind, as the 3D views do.
+    one_sided: bool,
     /// What decides which prop classes take each model looked at so far: those drawn
     /// as a thumbnail or in the preview, and those checked for the kind filters.
     prop_traits: HashMap<String, PropTraits>,
@@ -357,6 +362,7 @@ impl Default for ModelBrowserState {
             hidden_sources: HashSet::new(),
             loaders: None,
             thumbnails: Thumbnails::new(MAX_REQUESTS),
+            one_sided: true,
             prop_traits: HashMap::new(),
             traits_check: None,
             loader: None,
@@ -448,7 +454,7 @@ impl MalletApp {
         let state = &mut self.model_browser;
         state.thumbnails.next_frame();
         let options = editor.config.texture_browser.clone();
-        state.start(&game, &loader, &options);
+        state.start(&game, &loader, &options, editor.config.view.one_sided_props);
         state.receive(ctx);
         let used = state.used_models(editor);
         let scroll_step = editor.config.view.texture_scroll.clamp(0.25, 2.0) as f32;
@@ -619,8 +625,12 @@ fn use_model(
 impl ModelBrowserState {
     /// Lists the game's models, starts looking at them for the filters, and starts the
     /// thumbnail painters, once per game and again when their settings change.
-    fn start(&mut self, game: &PathBuf, loader: &MaterialLoader, options: &TextureBrowserOptions) {
+    fn start(&mut self, game: &PathBuf, loader: &MaterialLoader, options: &TextureBrowserOptions, one_sided: bool) {
         self.loader = Some(loader.clone());
+        if self.one_sided != one_sided {
+            self.one_sided = one_sided;
+            self.loaders = None;
+        }
         let (listing_loader, listing_game) = (loader.clone(), game.clone());
         let started = self.catalog.list(game, move || {
             let (models, collision) = listing_loader.list_models_and_collision();
@@ -644,7 +654,7 @@ impl ModelBrowserState {
             self.loaders = Some(Loaders::start(game, threads, side, &self.thumbnails, move |path| {
                 guarded(|| {
                     let model = LoadedModel::load(&loader, path, THUMBNAIL_VARIANT, THUMBNAIL_TEXTURE_SIDE)?;
-                    let picture = model_render::render(&model, Orbit::default(), side, side, 2);
+                    let picture = model_render::render(&model, Orbit::default(), side, side, 2, one_sided);
                     Ok((picture, model.details.prop_traits()))
                 })
             }));
@@ -1249,6 +1259,7 @@ impl ModelBrowserState {
                 (rect.height() * scale * fit).round().max(16.0) as u32,
             ],
             samples: if response.dragged() { 1 } else { 2 },
+            one_sided: self.one_sided,
         };
         if preview.asked.as_ref() != Some(&request) {
             if let Some(worker) = &preview.worker {

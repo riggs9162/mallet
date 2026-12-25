@@ -580,6 +580,9 @@ pub struct Material {
     pub tint_by_alpha: bool,
     /// `$halflambert` on a model: light wraps around it, so its unlit side is not black.
     pub half_lambert: bool,
+    /// On models, faces show from behind too: `$nocull` is set, or the shader never leaves
+    /// a side out. The game does not draw other materials' faces from behind.
+    pub two_sided: bool,
     /// The proxies that move, pulse or recolour the material over time, when it has
     /// any the editor runs.
     pub motion: Option<Arc<Motion>>,
@@ -619,6 +622,7 @@ impl Material {
             model_tint: [1.0; 3],
             tint_by_alpha: false,
             half_lambert: false,
+            two_sided: false,
             motion: None,
             frame_rate: 0.0,
             two_textures: false,
@@ -706,6 +710,8 @@ struct Properties {
     color2: Option<[f32; 3]>,
     blend_tint_by_base_alpha: Option<bool>,
     half_lambert: Option<bool>,
+    /// `$nocull`, which draws faces from behind too.
+    no_cull: Option<bool>,
     mod2x: Option<bool>,
     /// `$blendmodulatetexture`, which shapes the edge between a blend's two textures.
     blend_modulate: Option<String>,
@@ -1168,6 +1174,7 @@ impl Properties {
             color2: block.get("$color2").and_then(material_color),
             blend_tint_by_base_alpha: flag("$blendtintbybasealpha"),
             half_lambert: flag("$halflambert"),
+            no_cull: flag("$nocull"),
             mod2x: flag("$mod2x"),
             blend_modulate: texture_key(block, "$blendmodulatetexture"),
             refract_tint: block.get("$refracttint").and_then(material_color),
@@ -1244,6 +1251,7 @@ impl Properties {
             color2: other.color2.or(self.color2),
             blend_tint_by_base_alpha: other.blend_tint_by_base_alpha.or(self.blend_tint_by_base_alpha),
             half_lambert: other.half_lambert.or(self.half_lambert),
+            no_cull: other.no_cull.or(self.no_cull),
             mod2x: other.mod2x.or(self.mod2x),
             blend_modulate: other.blend_modulate.or(self.blend_modulate),
             refract_tint: other.refract_tint.or(self.refract_tint),
@@ -1400,6 +1408,14 @@ impl Properties {
         self.shader.as_deref() == Some("refract") && self.texture.is_none()
     }
 
+    /// Whether the game draws the material's faces from behind too: `$nocull` says so, or
+    /// the shader is one of the few that switch culling off whatever the material says.
+    fn two_sided(&self) -> bool {
+        let shader = self.shader.as_deref();
+        self.no_cull == Some(true)
+            || shader.is_some_and(|shader| matches!(shader, "sprite" | "spritecard" | "eyeglint"))
+    }
+
     fn alpha_mode(&self) -> AlphaMode {
         if self.refracts() {
             return AlphaMode::Blend(REFRACT_OPACITY);
@@ -1469,6 +1485,7 @@ impl Properties {
             model_tint: self.model_tint(),
             tint_by_alpha: self.blend_tint_by_base_alpha == Some(true),
             half_lambert: self.half_lambert == Some(true) && self.shader.as_deref() == Some("vertexlitgeneric"),
+            two_sided: self.two_sided(),
             motion,
             frame_rate: self.frame_rate.filter(|_| !shows_tool_texture).unwrap_or(0.0).max(0.0),
             two_textures,
@@ -2554,6 +2571,42 @@ mod tests {
 
         let above = properties_of("LightmappedGeneric { \"$abovewater\" \"1\" }").material();
         assert_eq!(above.water.map(|water| water.tint), Some(DEFAULT_WATER_TINT));
+    }
+
+    #[test]
+    fn no_cull_materials_show_from_behind() {
+        let two_sided = |text: &str| properties_of(text).material().two_sided;
+        for shader in ["VertexLitGeneric", "UnlitGeneric", "UnlitTwoTexture", "Refract", "LightmappedGeneric"] {
+            assert!(!two_sided(&format!("{shader} {{ \"$basetexture\" \"a\" }}")), "{shader}");
+            assert!(two_sided(&format!("{shader} {{ \"$nocull\" \"1\" }}")), "{shader}");
+            assert!(!two_sided(&format!("{shader} {{ \"$nocull\" \"0\" }}")), "{shader}");
+        }
+        assert!(two_sided("VertexLitGeneric { $NoCull 1 $translucent 1 }"));
+        assert!(two_sided("SpriteCard { \"$basetexture\" \"a\" }"));
+        assert!(!Material::missing().two_sided);
+    }
+
+    #[test]
+    fn patches_and_skins_bring_their_own_no_cull() {
+        let root = std::env::temp_dir().join(format!("mallet-no-cull-{}", std::process::id()));
+        let folder = root.join("materials/models/leaf");
+        std::fs::create_dir_all(&folder).unwrap();
+        let gameinfo = "GameInfo { FileSystem { SearchPaths { game \"|gameinfo_path|.\" } } }";
+        std::fs::write(root.join("gameinfo.txt"), gameinfo).unwrap();
+        for (name, text) in [
+            ("plain", "VertexLitGeneric { $basetexture a }"),
+            ("leaf", "VertexLitGeneric { $basetexture a $nocull 1 }"),
+            ("kept", "patch { include materials/models/leaf/leaf.vmt insert { $color2 \"[1 0 0]\" } }"),
+            ("added", "patch { include materials/models/leaf/plain.vmt insert { $nocull 1 } }"),
+            ("taken", "patch { include materials/models/leaf/leaf.vmt replace { $nocull 0 } }"),
+        ] {
+            std::fs::write(folder.join(format!("{name}.vmt")), text).unwrap();
+        }
+        let loader = Materials::new(GameFs::from_gameinfo(&root).unwrap()).loader();
+        let two_sided = ["plain", "leaf", "kept", "added", "taken"]
+            .map(|name| loader.load(&format!("models/leaf/{name}")).two_sided);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(two_sided, [false, true, true, true, false]);
     }
 
     #[test]
