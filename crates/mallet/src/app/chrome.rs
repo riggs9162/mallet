@@ -172,7 +172,7 @@ impl MalletApp {
                         ),
                         (
                             icon::CORNERS_OUT,
-                            "Maximize the active viewport, or bring the four views back",
+                            "Maximize the active viewport, or bring the other views back",
                             Action::MaximizeView,
                         ),
                     ],

@@ -1,12 +1,13 @@
 //! Hammer's View menu and viewport keys: centring the views on the selection, going to
-//! a brush or a point, switching and maximizing viewports and preset 2D zooms.
+//! a brush or a point, switching, maximizing, splitting, closing and moving viewports and
+//! preset 2D zooms.
 
 use std::collections::BTreeSet;
 
 use glam::DVec3;
 use mallet_vmf::geometry::Bounds;
 
-use super::{Editor, SelectMode, ViewMode};
+use super::{Edge, Editor, LayoutPreset, SelectMode, SplitAxis, ViewMode, ViewportLayout};
 use crate::scene::Owner;
 
 /// How far around a point Go to Coordinates frames the 3D view.
@@ -85,31 +86,101 @@ impl Editor {
         self.message = format!("Centred on {} {} {}", point.x, point.y, point.z);
     }
 
-    /// Shows a view type in a viewport slot, as F2 to F5 do in Hammer.
+    /// Shows a view type in a viewport slot, as F2 to F5 do in Hammer, and keeps it for
+    /// the next time Mallet starts.
     pub fn set_slot_mode(&mut self, slot: usize, mode: ViewMode) {
-        if let Some(current) = self.layout.get_mut(slot) {
-            *current = mode;
-        }
+        self.layout.set_mode(slot, mode);
+        self.save_layout();
     }
 
     /// Hammer's Tab in a 2D view: the next 2D view type, top, front then side.
     pub fn cycle_2d_view(&mut self, slot: usize) {
-        let next = match self.layout.get(slot) {
-            Some(ViewMode::Top) => ViewMode::Front,
-            Some(ViewMode::Front) => ViewMode::Side,
-            Some(ViewMode::Side) => ViewMode::Top,
+        let next = match self.layout.mode(slot) {
+            ViewMode::Top => ViewMode::Front,
+            ViewMode::Front => ViewMode::Side,
+            ViewMode::Side => ViewMode::Top,
             _ => return,
         };
         self.set_slot_mode(slot, next);
     }
 
-    /// Hammer's Maximize/Restore Active View (Shift+Z): a slot fills the viewport area, or
-    /// the four views come back when one is maximized already.
+    /// Hammer's Maximize/Restore Active View (Shift+Z): a viewport fills the viewport
+    /// area, or the others come back when one is maximized already. A closed viewport, or
+    /// the only one on show, cannot be maximized.
     pub fn toggle_maximized(&mut self, slot: usize) {
         self.maximized = match self.maximized {
             Some(_) => None,
-            None => Some(slot.min(3)),
+            None => Some(slot),
         };
+        self.place_viewports();
+    }
+
+    /// Splits a viewport in two, side by side or one above the other, and shows a closed
+    /// viewport in the new half. There are four viewports at most.
+    pub fn split_viewport(&mut self, slot: usize, axis: SplitAxis) {
+        self.maximized = None;
+        match self.layout.split(slot, axis) {
+            Some(opened) => {
+                self.message = format!("Opened a {} viewport", self.layout.mode(opened).label());
+                self.changed_layout();
+            }
+            None => self.message = "All four viewports are on show already".to_owned(),
+        }
+    }
+
+    /// Closes a viewport, whose neighbour takes its room. The last one stays.
+    pub fn close_viewport(&mut self, slot: usize) {
+        if self.layout.close(slot) {
+            self.maximized = None;
+            self.changed_layout();
+        } else {
+            self.message = "The last viewport cannot be closed".to_owned();
+        }
+    }
+
+    /// Makes two viewports change places.
+    pub fn swap_viewports(&mut self, slot: usize, other: usize) {
+        if self.layout.swap(slot, other) {
+            self.changed_layout();
+        }
+    }
+
+    /// Moves a viewport against an edge of another one, which gives up half its room.
+    pub fn dock_viewport(&mut self, slot: usize, target: usize, edge: Edge) {
+        if self.layout.dock(slot, target, edge) {
+            self.changed_layout();
+        }
+    }
+
+    /// Arranges the viewports as one of the View menu's layouts does, with the active
+    /// viewport in the first and largest place.
+    pub fn arrange_viewports(&mut self, preset: LayoutPreset) {
+        self.maximized = None;
+        self.layout.arrange(preset, self.active_slot);
+        self.message = format!("Viewport layout: {}", preset.label());
+        self.changed_layout();
+    }
+
+    /// Hammer's Autosize 4 Views (Ctrl+A): gives the viewports on both sides of every line
+    /// between them the same room.
+    pub fn even_out_viewports(&mut self) {
+        self.layout.even_out();
+        self.changed_layout();
+    }
+
+    /// Brings back Hammer's four views, each with its own view type and the same room.
+    pub fn reset_viewports(&mut self) {
+        self.maximized = None;
+        self.layout = ViewportLayout::default();
+        self.message = "Viewport layout reset".to_owned();
+        self.changed_layout();
+    }
+
+    /// Places the viewports again after the layout changed and keeps the layout for the
+    /// next time Mallet starts.
+    fn changed_layout(&mut self) {
+        self.place_viewports();
+        self.save_layout();
     }
 
     /// Hammer's preset 2D zooms on the number keys: 1 shows a sixteenth of a pixel per

@@ -15,7 +15,8 @@ pub fn definitions() -> Vec<Value> {
     vec![tool(
         "get_user_view",
         "Show what the user has in the Mallet window: the tab and map it shows, what is selected there \
-         (objects and faces), the editing tool, grid, camera and 2D views. The ids belong to the window's \
+         (objects and faces), the editing tool, grid, camera and 2D views, what each viewport slot shows \
+         and which slots are on show (the user can close viewports). The ids belong to the window's \
          map, so same_tab says whether you work in that tab too; select with user_selection takes the \
          user's selection over, and screenshot with view user shows what they see.",
         json!({}),
@@ -40,6 +41,7 @@ pub(super) fn get(editor: &mut Editor) -> Value {
         "tool": tool_label(editor.tool),
         "grid": editor.grid,
         "viewports": layout_json(editor),
+        "viewports_on_show": (0..crate::editor::SLOTS).filter(|slot| editor.slot_rect(*slot).is_some()).collect::<Vec<_>>(),
         "camera": camera_json(editor),
         "views_2d": views_2d_json(editor),
         "properties_open": editor.properties_open,

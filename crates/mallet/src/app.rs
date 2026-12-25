@@ -1,4 +1,5 @@
-//! Top-level editor window: menus, Hammer's four-viewport layout and the status bar. The
+//! Top-level editor window: menus, the viewports in the layout the user gave them and the
+//! status bar. The
 //! toolbar, map tabs, tool palette and side panel are in `chrome`.
 
 mod block_tool;
@@ -44,6 +45,7 @@ mod texture_tool;
 mod thumbnail_cache;
 mod transform_window;
 mod update_window;
+mod viewport_move;
 mod vertex_tool;
 mod visgroups;
 mod walkable_overlay;
@@ -65,7 +67,7 @@ use crate::canvas::{Canvas, PainterCanvas};
 use crate::config::{self, Config};
 use crate::decals::OverlayClick;
 use crate::document::MapFormat;
-use crate::editor::{self, Editor, PasteCursor, SelectMode, Tool, ViewMode, WindowShot, VIEWPORT_GAP};
+use crate::editor::{self, Edge, Editor, LayoutPreset, PasteCursor, SelectMode, SplitAxis, Tool, ViewMode, WindowShot, SLOTS};
 use crate::gizmo::{Change as GizmoChange, Gizmo, GizmoDrag, Part as GizmoPart};
 use crate::keymap::{self, Action, KeyMap};
 use crate::look_buttons::{self, LookButtons};
@@ -178,6 +180,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::CenterViews2D,
     Action::CenterView3D,
     Action::MaximizeView,
+    Action::AutosizeViews,
     Action::ViewTop,
     Action::ViewSide,
     Action::ViewFront,
@@ -306,7 +309,7 @@ pub struct MalletApp {
     /// Whether Shift was held when the current 2D or gizmo drag began, so it clones.
     clone_drag: bool,
     /// Each viewport slot's GPU image as registered with egui.
-    slot_textures: [Option<egui::TextureId>; 4],
+    slot_textures: [Option<egui::TextureId>; SLOTS],
     /// Where the cursor was when mouselook started, to put it back afterwards.
     look_return: Option<Pos2>,
     /// A right-button press in a 3D view that turns into mouselook once the mouse moves
@@ -475,7 +478,7 @@ impl MalletApp {
             mcp_url: None,
             drag: None,
             clone_drag: false,
-            slot_textures: [None; 4],
+            slot_textures: [None; SLOTS],
             look_return: None,
             look_press: None,
             camera_strafe: None,
@@ -814,6 +817,36 @@ impl MalletApp {
                         menu_item(ui, keymap, "3D Textured", Action::ViewTextured, &mut chosen);
                         menu_item(ui, keymap, "3D Shaded Textured", Action::ViewShaded, &mut chosen);
                         menu_item(ui, keymap, "3D Lighting Preview", Action::ViewLighting, &mut chosen);
+                    });
+                    ui.menu_button("Viewport Layout", |ui| {
+                        for preset in LayoutPreset::ALL {
+                            if ui.button(preset.label()).clicked() {
+                                editor.arrange_viewports(preset);
+                                ui.close_menu();
+                            }
+                        }
+                        ui.separator();
+                        let active = editor.active_slot;
+                        let room = editor.layout.closed_slot().is_some();
+                        if ui.add_enabled(room, egui::Button::new("Split Active View Right")).clicked() {
+                            editor.split_viewport(active, SplitAxis::Columns);
+                            ui.close_menu();
+                        }
+                        if ui.add_enabled(room, egui::Button::new("Split Active View Down")).clicked() {
+                            editor.split_viewport(active, SplitAxis::Rows);
+                            ui.close_menu();
+                        }
+                        let several = editor.layout.shown().len() > 1;
+                        if ui.add_enabled(several, egui::Button::new("Close Active View")).clicked() {
+                            editor.close_viewport(active);
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        menu_item(ui, keymap, "Autosize Views", Action::AutosizeViews, &mut chosen);
+                        if ui.button("Reset Viewport Layout").clicked() {
+                            editor.reset_viewports();
+                            ui.close_menu();
+                        }
                     });
                     ui.separator();
                     menu_item(ui, keymap, "Center Views on Selection", Action::CenterViews2D, &mut chosen);
@@ -1277,12 +1310,10 @@ impl MalletApp {
 
     fn viewports(&mut self, ui: &mut egui::Ui, editor: &mut Editor, frame: &eframe::Frame) {
         let area = ui.available_rect_before_wrap();
-        let mut rects = editor::quad_rects(area, VIEWPORT_GAP, editor.config.interface.split());
-        if let Some(slot) = editor.maximized {
-            rects[slot] = area;
-        }
         editor.sync_vertex_tool();
-        editor.set_layout(rects, ui.ctx().pixels_per_point());
+        editor.set_viewport_area(area, ui.ctx().pixels_per_point());
+        let rects = editor.slot_rects();
+        let mut change = None;
         let pointer = ui.input(|input| PointerState {
             position: input.pointer.latest_pos(),
             press_origin: input.pointer.press_origin(),
@@ -1314,15 +1345,13 @@ impl MalletApp {
         self.refresh_listed_faces(editor);
         self.end_paint_select_with_tool(editor);
         for (slot, rect) in rects.into_iter().enumerate() {
-            if editor.maximized.is_some_and(|maximized| maximized != slot) {
-                continue;
-            }
+            let Some(rect) = rect else { continue };
             let started = Instant::now();
             let response = ui.interact(rect, Id::new(("viewport", slot)), Sense::click_and_drag());
             if response.hovered() {
                 editor.active_slot = slot;
             }
-            let mode = editor.layout[slot];
+            let mode = editor.layout.mode(slot);
             match (mode.camera_style(), mode.view_index()) {
                 (Some(style), _) => {
                     self.camera_slot(
@@ -1344,10 +1373,14 @@ impl MalletApp {
                 }
                 (None, None) => {}
             }
-            viewport_menu(ui, slot, rect, editor);
+            change = viewport_menu(ui, slot, rect, &rects, editor).or(change);
         }
         if editor.maximized.is_none() {
             splitters::viewport_splitters(ui, area, editor);
+        }
+        if let Some(change) = change {
+            change.apply(editor);
+            ui.ctx().request_repaint();
         }
         let unshown = !self.picture_shown && editor.overlay.picture.take().is_some();
         if self.refresh_listed_faces(editor) || unshown {
@@ -1580,7 +1613,7 @@ impl MalletApp {
                 }
                 let label = match style {
                     CameraStyle::Textured | CameraStyle::Shaded | CameraStyle::Lit if editor.materials.is_none() => "camera (no game set)",
-                    _ => editor.layout[slot].label(),
+                    _ => editor.layout.mode(slot).label(),
                 };
                 let color = if active {
                     egui::Color32::WHITE
@@ -1639,7 +1672,8 @@ impl MalletApp {
                 if editor.config.view.net_graph && style != CameraStyle::Wireframe {
                     let extra = editor.gpu.as_ref().map(|gpu| NetGraphExtra {
                         stats: gpu.stats,
-                        reused: gpu.reused.iter().filter(|reused| **reused).count(),
+                        reused: (0..SLOTS).filter(|slot| gpu.reused[*slot] && editor.slot_rect(*slot).is_some()).count(),
+                        shown: editor.slot_rects().iter().flatten().count(),
                         loading: gpu.textures_loading(),
                     });
                     self.net_graph.draw(&painter, rect, &extra.unwrap_or_default());
@@ -3299,6 +3333,8 @@ pub fn load_game_content_in_background(editor: Arc<Mutex<Editor>>) -> thread::Jo
 /// and remembers it.
 fn load_game_content(editor: &mut Editor) {
     editor.config = Config::load();
+    editor.layout = editor.config.interface.viewports.clone();
+    editor.place_viewports();
     editor.grid = editor.config.view.default_grid;
     editor.material = editor.config.editing.material();
     editor.entity_class = editor.config.editing.entity();
@@ -3367,11 +3403,43 @@ fn open_or_new(editor: &mut Editor, path: Option<PathBuf>) {
     }
 }
 
+/// A change to the viewport layout asked for from a viewport's label. It is made once
+/// every viewport of the frame is drawn, so none of them is drawn in a place it has left.
+#[derive(Clone, Copy)]
+enum LayoutChange {
+    Split(usize, SplitAxis),
+    Close(usize),
+    Maximize(usize),
+    Swap(usize, usize),
+    Dock(usize, usize, Edge),
+}
+
+impl LayoutChange {
+    fn apply(self, editor: &mut Editor) {
+        match self {
+            Self::Split(slot, axis) => editor.split_viewport(slot, axis),
+            Self::Close(slot) => editor.close_viewport(slot),
+            Self::Maximize(slot) => editor.toggle_maximized(slot),
+            Self::Swap(slot, other) => editor.swap_viewports(slot, other),
+            Self::Dock(slot, target, edge) => editor.dock_viewport(slot, target, edge),
+        }
+    }
+}
+
 /// Draws a viewport's label as a button: clicking it opens a menu to switch the slot
-/// between the 3D and 2D view types. A lighting preview also gets a sun button beside its
-/// label with the lighting settings used most.
-fn viewport_menu(ui: &mut egui::Ui, slot: usize, rect: Rect, editor: &mut Editor) {
-    let mode = editor.layout[slot];
+/// between the 3D and 2D view types, split it, maximize it or close it, and dragging it
+/// onto another viewport moves this one there. A lighting preview also gets a sun button
+/// beside its label with the lighting settings used most. Returns the change to the layout
+/// the user asked for, if any.
+fn viewport_menu(
+    ui: &mut egui::Ui,
+    slot: usize,
+    rect: Rect,
+    rects: &[Option<Rect>; SLOTS],
+    editor: &mut Editor,
+) -> Option<LayoutChange> {
+    let mode = editor.layout.mode(slot);
+    let mut change = None;
     let font = egui::FontId::proportional(13.0);
     let width = ui.fonts(|fonts| {
         fonts
@@ -3382,8 +3450,22 @@ fn viewport_menu(ui: &mut egui::Ui, slot: usize, rect: Rect, editor: &mut Editor
     let label = Rect::from_min_size(rect.left_top() + egui::vec2(3.0, 2.0), egui::vec2(width + 8.0, 19.0));
     let response = ui
         .interact(label, Id::new(("viewport_label", slot)), Sense::click_and_drag())
-        .on_hover_text("Change this viewport's type");
-    if response.hovered() {
+        .on_hover_text("Change this viewport's type, split it or close it; drag it onto another viewport to move it");
+    let pointer = ui.input(|input| input.pointer.interact_pos());
+    let drop = pointer
+        .filter(|_| response.dragged() || response.drag_stopped())
+        .and_then(|pointer| Some((viewport_move::drop_at(rects, slot, pointer)?, pointer)));
+    if response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        if let Some((drop, pointer)) = drop {
+            viewport_move::draw_drop(ui.ctx(), rects, drop, pointer, mode.label());
+        }
+    } else if let (true, Some((drop, _))) = (response.drag_stopped(), drop) {
+        change = Some(match drop {
+            viewport_move::Drop::Swap(other) => LayoutChange::Swap(slot, other),
+            viewport_move::Drop::Dock(target, edge) => LayoutChange::Dock(slot, target, edge),
+        });
+    } else if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         ui.painter_at(rect).rect_stroke(
             label,
@@ -3405,7 +3487,22 @@ fn viewport_menu(ui: &mut egui::Ui, slot: usize, rect: Rect, editor: &mut Editor
                 ui.separator();
             }
             if ui.selectable_label(choice == mode, choice.menu_label()).clicked() {
-                editor.layout[slot] = choice;
+                editor.set_slot_mode(slot, choice);
+            }
+        }
+        ui.separator();
+        let room = editor.layout.closed_slot().is_some();
+        let several = editor.layout.shown().len() > 1;
+        let maximize = if editor.maximized.is_some() { "Restore Views" } else { "Maximize" };
+        let entries = [
+            ("Split Right", room, LayoutChange::Split(slot, SplitAxis::Columns)),
+            ("Split Down", room, LayoutChange::Split(slot, SplitAxis::Rows)),
+            (maximize, several, LayoutChange::Maximize(slot)),
+            ("Close Viewport", several, LayoutChange::Close(slot)),
+        ];
+        for (text, enabled, entry) in entries {
+            if ui.add_enabled(enabled, egui::SelectableLabel::new(false, text)).clicked() {
+                change = Some(entry);
             }
         }
     });
@@ -3416,6 +3513,7 @@ fn viewport_menu(ui: &mut egui::Ui, slot: usize, rect: Rect, editor: &mut Editor
     if mode.view_index().is_none() {
         camera_button(ui, slot, rect, beside, editor);
     }
+    change
 }
 
 /// The camera button beside a 3D viewport's label, which opens the field of view, draw
@@ -3973,6 +4071,7 @@ fn run(action: Action, editor: &mut Editor) {
         Action::CenterViews2D => editor.center_2d_on_selection(),
         Action::CenterView3D => editor.center_3d_on_selection(),
         Action::MaximizeView => editor.toggle_maximized(editor.active_slot),
+        Action::AutosizeViews => editor.even_out_viewports(),
         Action::ViewTop => editor.set_slot_mode(editor.active_slot, ViewMode::Top),
         Action::ViewSide => editor.set_slot_mode(editor.active_slot, ViewMode::Side),
         Action::ViewFront => editor.set_slot_mode(editor.active_slot, ViewMode::Front),

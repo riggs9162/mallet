@@ -2,10 +2,11 @@
 //!
 //! While Mallet Options > Automation > "Connected programs work in their own view" is on, MCP tool
 //! calls run against an [`AgentView`]: a tab, camera, 2D views, viewport layout, grid,
-//! selection, tool and clipboard that belong to the agent. The maps themselves are
-//! shared, so the agent's edits show in the window straight away, but the window's
-//! camera, selection, tab and tool stay where the user left them, and the user can keep
-//! looking around while the agent works.
+//! selection, tool and clipboard that belong to the agent. Its layout starts as the four
+//! views, camera, top, front and side, whichever viewports the window shows. The maps
+//! themselves are shared, so the agent's edits show in the window straight away, but the
+//! window's camera, selection, tab and tool stay where the user left them, and the user
+//! can keep looking around while the agent works.
 //!
 //! [`Editor::with_agent_view`] swaps the agent's state into the editor for the length of
 //! one tool call and swaps the user's back afterwards, so every editor method works for
@@ -19,7 +20,7 @@ use glam::DVec3;
 use mallet_vmf::geometry::Bounds;
 
 use super::clipboard::{Clipboard, PasteCursor};
-use super::{Editor, Tool, ViewMode, DEFAULT_BLOCK};
+use super::{Editor, Tool, ViewportLayout, DEFAULT_BLOCK};
 use crate::document::Document;
 use crate::clipper::Clipper;
 use crate::faces::TextureMode;
@@ -42,7 +43,8 @@ struct AgentMap {
 
 /// The agent's tool settings, which it keeps from tab to tab.
 struct AgentTools {
-    layout: [ViewMode; 4],
+    layout: ViewportLayout,
+    maximized: Option<usize>,
     grid: f64,
     tool: Tool,
     clipper: Clipper,
@@ -294,11 +296,12 @@ impl Editor {
         }
     }
 
-    /// The agent's first tool settings: the window's layout, grid and texture mode, the
-    /// selection tool, and an empty clipboard.
+    /// The agent's first tool settings: the four views, the window's grid and texture
+    /// mode, the selection tool, and an empty clipboard.
     fn agent_tools(&self) -> AgentTools {
         AgentTools {
-            layout: self.layout,
+            layout: ViewportLayout::default(),
+            maximized: None,
             grid: self.grid,
             tool: Tool::Select,
             clipper: Clipper::default(),
@@ -319,8 +322,12 @@ impl Editor {
         swap(&mut self.vertex, &mut map.vertex);
     }
 
+    /// Swaps the agent's tool settings with the window's, and places the viewports of the
+    /// layout that came in.
     fn swap_agent_tools(&mut self, tools: &mut AgentTools) {
         swap(&mut self.layout, &mut tools.layout);
+        swap(&mut self.maximized, &mut tools.maximized);
+        self.place_viewports();
         swap(&mut self.grid, &mut tools.grid);
         swap(&mut self.tool, &mut tools.tool);
         swap(&mut self.clipper, &mut tools.clipper);

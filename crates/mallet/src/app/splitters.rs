@@ -1,123 +1,238 @@
-//! The lines between the four viewports, which drag to resize them: the upright line
-//! moves the split between the left and right viewports, the level line the split between
-//! the top and bottom ones, and the point where they cross moves both. Double-clicking one
-//! puts it back in the middle. Where they meet is kept in the interface options, so the
-//! layout comes back the next time Mallet starts.
+//! The lines between the viewports, which drag to resize them.
+//!
+//! Every division of the viewport layout has a line of its own. Two lines that continue
+//! each other across a third, as the level lines of Hammer's four views do, move together,
+//! and the point where they cross the third moves all three; holding Shift moves the one
+//! line under the pointer alone, and a line dragged close to the one it used to continue
+//! joins it again. Double-clicking a line puts it back in the middle. The layout is kept
+//! once a drag ends, so it comes back the next time Mallet starts.
 
 use eframe::egui::{self, Color32, CursorIcon, Id, Pos2, Rect, Sense, Stroke};
 
-use crate::editor::{self, Editor, VIEWPORT_GAP};
+use crate::editor::{Editor, SplitAxis, Splitter, VIEWPORT_GAP};
 
 /// How far either side of a line the pointer can grab it, in points.
 const LINE_GRAB: f32 = 4.0;
-/// How far either side of the crossing point the pointer can grab both lines, in points.
+/// How far either side of a crossing point the pointer can grab its lines, in points.
 const CROSSING_GRAB: f32 = 9.0;
+/// How close two lines have to be to count as one continuing the other, in points.
+const ALIGNED: f32 = 0.75;
+/// How close a line dragged on its own has to come to the one it could continue to join
+/// it, in points.
+const JOIN_REACH: f32 = 6.0;
 /// The colour a line takes while the pointer is over it or drags it.
 const HOT_COLOR: Color32 = Color32::from_rgb(90, 150, 220);
 
-/// Which split a handle moves.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Handle {
-    Columns,
-    Rows,
-    Both,
+/// Something the pointer can grab: part of a line, or a point where lines cross.
+struct Handle {
+    /// A name that stays the same from frame to frame while the handle is dragged, also
+    /// when a crossing at the end of its line comes or goes as lines join or part. The
+    /// parts of a line are counted, so a line that ends at a crossing keeps the name it
+    /// has without one.
+    id: Id,
+    rect: Rect,
+    /// The lines the handle moves, by their place in the list of splitters.
+    lines: Vec<usize>,
+    cursor: CursorIcon,
 }
 
-impl Handle {
-    fn moves_columns(self) -> bool {
-        matches!(self, Handle::Columns | Handle::Both)
-    }
-
-    fn moves_rows(self) -> bool {
-        matches!(self, Handle::Rows | Handle::Both)
-    }
-
-    fn cursor(self) -> CursorIcon {
-        match self {
-            Handle::Columns => CursorIcon::ResizeHorizontal,
-            Handle::Rows => CursorIcon::ResizeVertical,
-            Handle::Both => CursorIcon::Move,
-        }
-    }
+/// The lines a drag moves, kept from the press to the release so they stay together even
+/// where one of them is held back by the smallest size of a viewport.
+#[derive(Clone, Default)]
+struct Dragged {
+    lines: Vec<usize>,
 }
 
 /// Lets the lines between the viewports of `area` be dragged, and draws them lit while
 /// they are under the pointer. Call it after the viewports themselves, so the handles sit
 /// on top of them.
 pub(super) fn viewport_splitters(ui: &mut egui::Ui, area: Rect, editor: &mut Editor) {
-    let mid = editor::split_point(area, VIEWPORT_GAP, editor.config.interface.split());
-    let crossing = Rect::from_center_size(mid, egui::Vec2::splat(CROSSING_GRAB * 2.0));
-    let columns = |y_range: egui::Rangef| Rect::from_x_y_ranges(mid.x - LINE_GRAB..=mid.x + LINE_GRAB, y_range);
-    let rows = |x_range: egui::Rangef| Rect::from_x_y_ranges(x_range, mid.y - LINE_GRAB..=mid.y + LINE_GRAB);
-    let handles = [
-        (
-            Handle::Columns,
-            0,
-            columns(egui::Rangef::new(area.top(), crossing.top())),
-        ),
-        (
-            Handle::Columns,
-            1,
-            columns(egui::Rangef::new(crossing.bottom(), area.bottom())),
-        ),
-        (Handle::Rows, 0, rows(egui::Rangef::new(area.left(), crossing.left()))),
-        (Handle::Rows, 1, rows(egui::Rangef::new(crossing.right(), area.right()))),
-        (Handle::Both, 0, crossing),
-    ];
-    let mut hot = None;
-    for (handle, part, rect) in handles {
-        let response = ui.interact(
-            rect,
-            Id::new(("viewport_splitter", handle as u8, part)),
-            Sense::click_and_drag(),
-        );
-        if response.hovered() || response.dragged() {
-            hot = Some(handle);
+    let splitters = editor.layout.splitters(area, VIEWPORT_GAP);
+    if splitters.is_empty() {
+        return;
+    }
+    let alone = ui.input(|input| input.modifiers.shift);
+    let drag_id = Id::new("viewport_splitter_drag");
+    let mut hot: Option<(Vec<usize>, CursorIcon)> = None;
+    for handle in handles(&splitters) {
+        let response = ui.interact(handle.rect, handle.id, Sense::click_and_drag());
+        let lines = if alone && handle.lines.len() == 2 {
+            vec![handle.lines[0]]
+        } else {
+            handle.lines.clone()
+        };
+        if response.drag_started() {
+            ui.data_mut(|data| data.insert_temp(drag_id, Dragged { lines: lines.clone() }));
         }
         if response.dragged() {
+            let dragged = ui.data(|data| data.get_temp::<Dragged>(drag_id)).unwrap_or_default();
             if let Some(pointer) = response.interact_pointer_pos() {
-                move_split(editor, area, handle, pointer);
+                move_lines(editor, &splitters, &dragged.lines, pointer, alone);
             }
+            hot = Some((dragged.lines, handle.cursor));
+        } else if response.hovered() && hot.is_none() {
+            hot = Some((lines, handle.cursor));
         }
         if response.double_clicked() {
-            let split = &mut editor.config.interface.viewport_split;
-            if handle.moves_columns() {
-                split[0] = 0.5;
+            for line in &handle.lines {
+                editor.layout.set_share(splitters[*line].split, 0.5);
             }
-            if handle.moves_rows() {
-                split[1] = 0.5;
-            }
-            editor.save_config();
+            editor.place_viewports();
+            editor.save_layout();
         } else if response.drag_stopped() {
-            editor.save_config();
+            editor.place_viewports();
+            editor.save_layout();
         }
     }
-    let Some(handle) = hot else { return };
-    ui.ctx().set_cursor_icon(handle.cursor());
+    let Some((lines, cursor)) = hot else { return };
+    ui.ctx().set_cursor_icon(cursor);
     let painter = ui.painter_at(area);
-    let stroke = Stroke::new(VIEWPORT_GAP, HOT_COLOR);
-    if handle.moves_columns() {
-        painter.vline(mid.x, area.y_range(), stroke);
-    }
-    if handle.moves_rows() {
-        painter.hline(area.x_range(), mid.y, stroke);
+    for splitter in editor.layout.splitters(area, VIEWPORT_GAP) {
+        if lines.iter().any(|line| splitters[*line].split == splitter.split) {
+            painter.line_segment(splitter.ends(), Stroke::new(VIEWPORT_GAP, HOT_COLOR));
+        }
     }
 }
 
-/// Moves the split `handle` controls so the lines meet under `pointer`.
-fn move_split(editor: &mut Editor, area: Rect, handle: Handle, pointer: Pos2) {
-    let share = |at: f32, min: f32, size: f32| {
-        if size > 0.0 {
-            ((at - min) / size).clamp(0.0, 1.0)
-        } else {
-            0.5
+/// The handles of `splitters`: each line, shortened where a crossing handle sits on it,
+/// and after them the crossing handles.
+fn handles(splitters: &[Splitter]) -> Vec<Handle> {
+    let crossings = crossings(splitters);
+    let mut handles = Vec::new();
+    for (index, splitter) in splitters.iter().enumerate() {
+        let mut lines = vec![index];
+        lines.extend(continuation(splitters, index));
+        let cursor = match splitter.axis {
+            SplitAxis::Columns => CursorIcon::ResizeHorizontal,
+            SplitAxis::Rows => CursorIcon::ResizeVertical,
+        };
+        let mut cuts: Vec<f32> = crossings
+            .iter()
+            .filter(|crossing| crossing.lines.contains(&index))
+            .map(|crossing| match splitter.axis {
+                SplitAxis::Columns => crossing.at.y,
+                SplitAxis::Rows => crossing.at.x,
+            })
+            .collect();
+        cuts.sort_by(f32::total_cmp);
+        let (mut from, to) = splitter.span();
+        let mut piece = 0;
+        for cut in cuts.into_iter().chain(std::iter::once(f32::INFINITY)) {
+            let until = (cut - CROSSING_GRAB).min(to);
+            if until > from {
+                handles.push(Handle {
+                    id: Id::new(("viewport_splitter", splitter.split, piece)),
+                    rect: line_rect(splitter, from, until),
+                    lines: lines.clone(),
+                    cursor,
+                });
+                piece += 1;
+            }
+            from = from.max(cut + CROSSING_GRAB);
         }
+    }
+    handles.extend(crossings.into_iter().map(|crossing| Handle {
+        id: Id::new(("viewport_crossing", splitters[crossing.lines[1]].split, splitters[crossing.lines[2]].split)),
+        rect: Rect::from_center_size(crossing.at, egui::Vec2::splat(CROSSING_GRAB * 2.0)),
+        lines: crossing.lines,
+        cursor: CursorIcon::Move,
+    }));
+    handles
+}
+
+/// The part of a line's grab area between `from` and `to` along the line.
+fn line_rect(splitter: &Splitter, from: f32, to: f32) -> Rect {
+    let across = splitter.at - LINE_GRAB..=splitter.at + LINE_GRAB;
+    match splitter.axis {
+        SplitAxis::Columns => Rect::from_x_y_ranges(across, from..=to),
+        SplitAxis::Rows => Rect::from_x_y_ranges(from..=to, across),
+    }
+}
+
+/// A point where two lines that continue each other cross a third.
+struct Crossing {
+    at: Pos2,
+    /// The line that is crossed, then the two that continue each other.
+    lines: Vec<usize>,
+}
+
+fn crossings(splitters: &[Splitter]) -> Vec<Crossing> {
+    let mut crossings = Vec::new();
+    for (first, splitter) in splitters.iter().enumerate() {
+        for second in continuation(splitters, first) {
+            if second < first {
+                continue;
+            }
+            let Some(crossed) = between(splitters, first, second) else {
+                continue;
+            };
+            let at = match splitter.axis {
+                SplitAxis::Columns => Pos2::new(splitter.at, splitters[crossed].at),
+                SplitAxis::Rows => Pos2::new(splitters[crossed].at, splitter.at),
+            };
+            crossings.push(Crossing {
+                at,
+                lines: vec![crossed, first, second],
+            });
+        }
+    }
+    crossings
+}
+
+/// The lines that continue the line `index` on the other side of a line that crosses it:
+/// they run the same way at the same place, and one starts where the other ends.
+fn continuation(splitters: &[Splitter], index: usize) -> Vec<usize> {
+    let line = &splitters[index];
+    (0..splitters.len())
+        .filter(|other| *other != index && could_continue(line, &splitters[*other]))
+        .filter(|other| (splitters[*other].at - line.at).abs() <= ALIGNED)
+        .collect()
+}
+
+/// Whether two lines run the same way and one starts where the other ends, with only the
+/// width of a line between them, wherever each of them lies.
+fn could_continue(a: &Splitter, b: &Splitter) -> bool {
+    if a.axis != b.axis {
+        return false;
+    }
+    let (a_from, a_to) = a.span();
+    let (b_from, b_to) = b.span();
+    let reach = VIEWPORT_GAP + 1.0;
+    (b_from - a_to).abs() <= reach || (a_from - b_to).abs() <= reach
+}
+
+/// The line that runs between the ends of two lines continuing each other.
+fn between(splitters: &[Splitter], first: usize, second: usize) -> Option<usize> {
+    let (a, b) = (&splitters[first], &splitters[second]);
+    let (a_from, a_to) = a.span();
+    let (b_from, b_to) = b.span();
+    let meeting = if (b_from - a_to).abs() <= (a_from - b_to).abs() {
+        (a_to + b_from) * 0.5
+    } else {
+        (b_to + a_from) * 0.5
     };
-    let split = &mut editor.config.interface.viewport_split;
-    if handle.moves_columns() {
-        split[0] = share(pointer.x, area.min.x, area.width());
+    (0..splitters.len()).find(|index| {
+        let crossed = &splitters[*index];
+        let (from, to) = crossed.span();
+        crossed.axis != a.axis && (crossed.at - meeting).abs() <= VIEWPORT_GAP && from <= a.at && a.at <= to
+    })
+}
+
+/// Moves `lines` so they pass under `pointer`. A line dragged on its own joins a line it
+/// could continue once it comes within [`JOIN_REACH`] of it, unless `alone` keeps it free.
+fn move_lines(editor: &mut Editor, splitters: &[Splitter], lines: &[usize], pointer: Pos2, alone: bool) {
+    for line in lines {
+        let splitter = &splitters[*line];
+        let mut at = splitter.axis.along(pointer);
+        if lines.len() == 1 && !alone {
+            let joined = splitters
+                .iter()
+                .filter(|other| other.split != splitter.split && could_continue(splitter, other))
+                .map(|other| other.at)
+                .find(|other| (other - at).abs() <= JOIN_REACH);
+            at = joined.unwrap_or(at);
+        }
+        editor.layout.set_line(splitter, at);
     }
-    if handle.moves_rows() {
-        split[1] = share(pointer.y, area.min.y, area.height());
-    }
+    editor.place_viewports();
 }

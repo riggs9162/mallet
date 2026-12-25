@@ -56,6 +56,7 @@ mod cordon;
 mod displacements;
 mod groups;
 mod hollow;
+mod layout;
 mod leak;
 mod portals;
 mod merge;
@@ -79,6 +80,7 @@ pub use displacements::{
     DEFAULT_DISTANCE, DEFAULT_POWER, DEFAULT_RADIUS, MAX_SMOOTH_PASSES,
 };
 pub use hollow::DEFAULT_HOLLOW_WIDTH;
+pub use layout::{Edge, LayoutPreset, SplitAxis, Splitter, ViewportLayout, SLOTS};
 pub use merge::{MergeFailure, MergeMode};
 pub use primitives::DEFAULT_FACES;
 pub use propper::{AtlasFormat, PropperOptions, PropperOrigin, PropperSkin, PropperState, PropperSwap, PROPPER_VISGROUP};
@@ -291,7 +293,7 @@ const MODELS_SHOW_INTERVAL: Duration = Duration::from_millis(200);
 const MAX_MODELS_SHOW_INTERVAL: Duration = Duration::from_secs(2);
 /// How many times as long as drawing the models that arrived took the next ones wait.
 const MODELS_COST_FACTOR: u32 = 8;
-/// Pixels between the four viewports.
+/// Pixels between neighbouring viewports.
 pub const VIEWPORT_GAP: f32 = 4.0;
 /// Smallest a viewport gets when the lines between the viewports are dragged, in points.
 pub const MIN_VIEWPORT_SIZE: f32 = 80.0;
@@ -300,7 +302,8 @@ const DEFAULT_AREA: Vec2 = Vec2::new(1600.0, 950.0);
 const GAP_COLOR: Color32 = Color32::from_gray(30);
 
 /// What one of the four viewport slots shows. Click a viewport's label to change it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ViewMode {
     /// Textures at full brightness, as Hammer's 3D Textured.
     Textured,
@@ -474,9 +477,10 @@ pub struct Editor {
     /// Top, front and side views, in that order. Every slot showing one of these shares
     /// its pan and zoom.
     pub views: [View2D; 3],
-    /// What each of the four viewport slots shows, in the order camera top-left, then
-    /// top-right, bottom-left, bottom-right in Hammer's default layout.
-    pub layout: [ViewMode; 4],
+    /// Which viewport slots are shown, where they lie in the viewport area and what each
+    /// of the four shows. It starts as Hammer's layout: the camera top-left, then the top,
+    /// front and side views top-right, bottom-left and bottom-right.
+    pub layout: ViewportLayout,
     /// The slot filling the whole viewport area, when one is maximized (Shift+Z).
     pub maximized: Option<usize>,
     /// The viewport slot the mouse was over last, which the view keys act on.
@@ -693,8 +697,11 @@ pub struct Editor {
     walkable_triangles: Option<(u64, Arc<Vec<walkable::SlopeTriangle>>)>,
     /// The last block created; new blocks reuse its depth.
     last_block: Bounds,
-    /// Camera, top, front and side viewport rectangles from the latest window layout.
-    pub(crate) viewport_rects: [Rect; 4],
+    /// The part of the window the viewports share, from the latest window layout.
+    viewport_area: Rect,
+    /// Where each shown viewport slot lies in that area. A closed slot has no place, and
+    /// neither have the others while one is maximized.
+    viewport_rects: [Option<Rect>; SLOTS],
     /// Physical pixels per layout point in the window.
     pixels_per_point: f32,
     refit_on_layout: bool,
@@ -718,7 +725,7 @@ impl Default for Editor {
             document: None,
             scene: Scene::default(),
             views: default_views(),
-            layout: [ViewMode::Shaded, ViewMode::Top, ViewMode::Front, ViewMode::Side],
+            layout: ViewportLayout::default(),
             maximized: None,
             active_slot: 0,
             properties_world: false,
@@ -821,7 +828,8 @@ impl Default for Editor {
             logic_cache: Default::default(),
             walkable_triangles: None,
             last_block: DEFAULT_BLOCK,
-            viewport_rects: quad_rects(Rect::from_min_size(Pos2::ZERO, DEFAULT_AREA), VIEWPORT_GAP, [0.5, 0.5]),
+            viewport_area: Rect::from_min_size(Pos2::ZERO, DEFAULT_AREA),
+            viewport_rects: ViewportLayout::default().rects(Rect::from_min_size(Pos2::ZERO, DEFAULT_AREA), VIEWPORT_GAP),
             pixels_per_point: 1.0,
             refit_on_layout: false,
             tabs: vec![None],
@@ -2311,15 +2319,13 @@ impl Editor {
     }
 
     /// Works out which objects the 2D views show while they show only what the 3D camera
-    /// sees: what the first 3D view of the layout sees. Without that setting, a 3D view or
-    /// the renderer, they show everything.
+    /// sees: what the first 3D view on show sees. Without that setting, a 3D view or the
+    /// renderer, they show everything.
     pub fn refresh_seen_2d(&mut self) {
         self.seen_2d_asked = None;
         self.scene.hide_displacements_2d = !self.config.view.displacements_2d;
         let slot = self
-            .layout
-            .iter()
-            .position(|mode| mode.camera_style().is_some())
+            .first_showing(|mode| mode.camera_style().is_some())
             .filter(|_| self.config.view.only_seen_2d);
         let (Some(slot), Some(gpu)) = (slot, self.gpu.as_ref()) else {
             self.scene.only_2d = None;
@@ -2358,28 +2364,40 @@ impl Editor {
         }
     }
 
-    /// The rectangle of the slot showing a 2D view, or of some slot when none shows it.
+    /// The rectangle of the viewport showing a 2D view, or of some viewport when none
+    /// shows it.
     fn view_rect(&self, view_index: usize) -> Rect {
-        let slot = self
-            .layout
-            .iter()
-            .position(|mode| mode.view_index() == Some(view_index))
-            .unwrap_or(1);
-        self.viewport_rects[slot]
+        self.first_showing(|mode| mode.view_index() == Some(view_index))
+            .and_then(|slot| self.slot_rect(slot))
+            .or_else(|| self.viewport_rects.iter().flatten().next().copied())
+            .unwrap_or(self.viewport_area)
+    }
+
+    /// The lowest-numbered viewport slot on show whose view type passes `wanted`. While a
+    /// viewport is maximized it is the only one on show.
+    fn first_showing(&self, wanted: impl Fn(ViewMode) -> bool) -> Option<usize> {
+        (0..SLOTS).find(|slot| self.viewport_rects[*slot].is_some() && wanted(self.layout.mode(*slot)))
+    }
+
+    /// Where a viewport slot lies in the window, or `None` while it is not on show.
+    pub fn slot_rect(&self, slot: usize) -> Option<Rect> {
+        self.viewport_rects.get(slot).copied().flatten()
+    }
+
+    /// Where every viewport slot on show lies in the window.
+    pub fn slot_rects(&self) -> [Option<Rect>; SLOTS] {
+        self.viewport_rects
     }
 
     /// The viewport slot a screenshot or input target refers to: `camera` is the first
-    /// 3D slot, `top`, `front` and `side` the first slot showing that view.
+    /// 3D slot on show, `top`, `front` and `side` the first one showing that view.
     pub fn slot_for(&self, target: ShotTarget) -> Result<usize, String> {
         let (name, slot) = match target {
             ShotTarget::All => return Err("pick one viewport: camera, top, front or side".to_owned()),
-            ShotTarget::Camera => (
-                "camera",
-                self.layout.iter().position(|mode| mode.camera_style().is_some()),
-            ),
-            ShotTarget::Top => ("top", self.layout.iter().position(|mode| *mode == ViewMode::Top)),
-            ShotTarget::Front => ("front", self.layout.iter().position(|mode| *mode == ViewMode::Front)),
-            ShotTarget::Side => ("side", self.layout.iter().position(|mode| *mode == ViewMode::Side)),
+            ShotTarget::Camera => ("camera", self.first_showing(|mode| mode.camera_style().is_some())),
+            ShotTarget::Top => ("top", self.first_showing(|mode| mode == ViewMode::Top)),
+            ShotTarget::Front => ("front", self.first_showing(|mode| mode == ViewMode::Front)),
+            ShotTarget::Side => ("side", self.first_showing(|mode| mode == ViewMode::Side)),
         };
         slot.ok_or_else(|| format!("no viewport currently shows the {name} view"))
     }
@@ -2902,21 +2920,56 @@ impl Editor {
             .map(|materials| materials.filesystem().game_dir())
     }
 
-    /// The size in physical pixels of a viewport slot.
+    /// The size in physical pixels of a viewport slot, or one pixel while it is not on
+    /// show.
     pub fn slot_pixels(&self, slot: usize) -> [u32; 2] {
-        let size = self.viewport_rects[slot].size() * self.pixels_per_point;
+        let size = self.slot_size(slot) * self.pixels_per_point;
         [size.x.round().max(1.0) as u32, size.y.round().max(1.0) as u32]
     }
 
-    /// Records the window's viewport layout. A map opened before the first layout is
-    /// framed again once the real viewport sizes are known.
-    pub fn set_layout(&mut self, rects: [Rect; 4], pixels_per_point: f32) {
-        self.viewport_rects = rects;
+    /// The size in layout points of a viewport slot, or nothing while it is not on show.
+    fn slot_size(&self, slot: usize) -> Vec2 {
+        self.slot_rect(slot).map_or(Vec2::ZERO, |rect| rect.size())
+    }
+
+    /// Records the part of the window the viewports share and places them in it. A map
+    /// opened before the first layout is framed again once the real viewport sizes are
+    /// known.
+    pub fn set_viewport_area(&mut self, area: Rect, pixels_per_point: f32) {
+        self.viewport_area = area;
         self.pixels_per_point = pixels_per_point;
+        self.place_viewports();
         if self.refit_on_layout {
             self.refit_on_layout = false;
             self.frame_map();
         }
+    }
+
+    /// Works out where each viewport slot lies from the layout, giving the whole area to
+    /// a maximized one. A maximized slot that is closed, or is the only one on show
+    /// anyway, is no longer maximized.
+    pub fn place_viewports(&mut self) {
+        let mut rects = self.layout.rects(self.viewport_area, VIEWPORT_GAP);
+        let shown = rects.iter().flatten().count();
+        self.maximized = self.maximized.filter(|slot| shown > 1 && rects.get(*slot).is_some_and(Option::is_some));
+        if let Some(slot) = self.maximized {
+            rects = [None; SLOTS];
+            rects[slot] = Some(self.viewport_area);
+        }
+        self.viewport_rects = rects;
+        if self.slot_rect(self.active_slot).is_none() {
+            self.active_slot = (0..SLOTS).find(|slot| rects[*slot].is_some()).unwrap_or(0);
+        }
+    }
+
+    /// Keeps the layout as the one Mallet starts with next time. An agent's own layout is
+    /// never kept.
+    pub fn save_layout(&mut self) {
+        if self.in_agent_view() || self.config.interface.viewports == self.layout {
+            return;
+        }
+        self.config.interface.viewports = self.layout.clone();
+        self.save_config();
     }
 
     /// A point in a window screenshot, in pixels, as a point in the window.
@@ -2930,8 +2983,8 @@ impl Editor {
     /// viewport's top-left corner.
     pub fn viewport_point(&self, target: ShotTarget, point: DVec2) -> Result<Pos2, String> {
         let slot = self.slot_for(target)?;
-        let rect = self.viewport_rects[slot];
-        Ok(match self.layout[slot].view_index() {
+        let rect = self.slot_rect(slot).ok_or("that viewport is not on show")?;
+        Ok(match self.layout.mode(slot).view_index() {
             None => rect.min + Vec2::new(point.x as f32, point.y as f32),
             Some(view) => self.views[view].to_screen(rect, point),
         })
@@ -2953,16 +3006,16 @@ impl Editor {
             if scale * share == 1.0 {
                 return canvas.encode_png();
             }
-            let size = self.viewport_rects[slot].size() * share;
+            let size = self.slot_size(slot) * share;
             let mut scaled = canvas_for(size)?;
             scaled.draw_canvas_scaled(&canvas, 0.0, 0.0, scale * share);
             return scaled.encode_png();
         }
-        let rects = self.viewport_rects;
-        let area = rects[0].union(rects[3]);
+        let area = self.viewport_area;
         let mut canvas = canvas_for(area.size() * share)?;
         canvas.fill_all(GAP_COLOR);
-        for (index, rect) in rects.iter().enumerate() {
+        for (index, rect) in self.viewport_rects.into_iter().enumerate() {
+            let Some(rect) = rect else { continue };
             let offset = (rect.min - area.min) * share;
             let (image, scale) = self.render_any(index)?;
             canvas.draw_canvas_scaled(&image, offset.x.round(), offset.y.round(), scale * share);
@@ -2973,7 +3026,7 @@ impl Editor {
     /// Renders one viewport, on the GPU when possible, and returns it with the scale that
     /// brings it to layout-point size.
     fn render_any(&mut self, slot: usize) -> Result<(PixmapCanvas, f32), String> {
-        let mode = self.layout[slot];
+        let mode = self.layout.mode(slot);
         let gpu_image = match (mode.camera_style(), mode.view_index()) {
             (Some(style), _) => self
                 .render_camera_gpu(slot, style)
@@ -2992,7 +3045,7 @@ impl Editor {
     fn render_view_gpu(&mut self, slot: usize, view: usize) -> Option<PixmapCanvas> {
         self.refresh_seen_2d();
         let overlay = self.display_overlay();
-        let points = self.viewport_rects[slot].size();
+        let points = self.slot_size(slot);
         let pixels = [points.x.round().max(1.0) as u32, points.y.round().max(1.0) as u32];
         let grid = self.shown_grid();
         let wires = self.refresh_model_wires(&overlay).then_some(&self.model_wires);
@@ -3020,8 +3073,8 @@ impl Editor {
     fn with_sight<T>(&self, slot: usize, pick: impl FnOnce(&Sight) -> T) -> T {
         let shaded = self
             .layout
-            .get(slot)
-            .and_then(|mode| mode.camera_style())
+            .mode(slot)
+            .camera_style()
             .is_some_and(|style| style != CameraStyle::Wireframe);
         let Some(gpu) = self.gpu.as_ref().filter(|_| shaded) else {
             return pick(&Sight::EVERYTHING);
@@ -3081,11 +3134,11 @@ impl Editor {
             return false;
         };
         let unfinished = |slot: usize| {
-            let style = self.layout[slot].camera_style();
+            let style = self.layout.mode(slot).camera_style();
             style.is_some_and(|style| gpu.unfinished(style) || gpu.occlusion_pending(slot))
         };
         match target {
-            ShotTarget::All => (0..self.layout.len()).any(unfinished),
+            ShotTarget::All => (0..SLOTS).any(|slot| self.slot_rect(slot).is_some() && unfinished(slot)),
             _ => self.slot_for(target).is_ok_and(unfinished),
         }
     }
@@ -3134,7 +3187,7 @@ impl Editor {
 
     /// Draws a slot on the CPU, the fallback before the GPU renderer exists.
     fn render_viewport(&self, slot: usize) -> Result<PixmapCanvas, String> {
-        let size = self.viewport_rects[slot].size();
+        let size = self.slot_size(slot);
         let local = Rect::from_min_size(Pos2::ZERO, size);
         let mut canvas = canvas_for(size)?;
         let overlay = self.display_overlay();
@@ -3143,7 +3196,7 @@ impl Editor {
             wires.update(&self.scene, &self.models, &overlay);
             &wires
         });
-        match self.layout[slot].view_index() {
+        match self.layout.mode(slot).view_index() {
             None => self.camera.draw(&mut canvas, local, &self.scene, false, &overlay),
             Some(view) => {
                 let grid = self.shown_grid();
@@ -3221,34 +3274,6 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 fn canvas_for(size: Vec2) -> Result<PixmapCanvas, String> {
     PixmapCanvas::new(size.x.round() as u32, size.y.round() as u32).ok_or_else(|| "the viewport has no area".to_owned())
-}
-
-/// Splits the area into Hammer's four slots: top-left, top-right, bottom-left and
-/// bottom-right, meeting at the shares of its width and height in `split`.
-pub fn quad_rects(full: Rect, gap: f32, split: [f32; 2]) -> [Rect; 4] {
-    let mid = split_point(full, gap, split);
-    let half = gap * 0.5;
-    [
-        Rect::from_min_max(full.min, Pos2::new(mid.x - half, mid.y - half)),
-        Rect::from_min_max(Pos2::new(mid.x + half, full.min.y), Pos2::new(full.max.x, mid.y - half)),
-        Rect::from_min_max(Pos2::new(full.min.x, mid.y + half), Pos2::new(mid.x - half, full.max.y)),
-        Rect::from_min_max(Pos2::new(mid.x + half, mid.y + half), full.max),
-    ]
-}
-
-/// Where the four viewports of `full` meet for the shares in `split`, kept far enough from
-/// the edges that every viewport stays at least [`MIN_VIEWPORT_SIZE`] across when there
-/// is room for it.
-pub fn split_point(full: Rect, gap: f32, split: [f32; 2]) -> Pos2 {
-    let along = |min: f32, max: f32, share: f32| {
-        let margin = (MIN_VIEWPORT_SIZE + gap * 0.5).min((max - min) * 0.5);
-        let share = if share.is_finite() { share } else { 0.5 };
-        (min + (max - min) * share).clamp(min + margin, max - margin)
-    };
-    Pos2::new(
-        along(full.min.x, full.max.x, split[0]),
-        along(full.min.y, full.max.y, split[1]),
-    )
 }
 
 #[cfg(test)]

@@ -157,8 +157,10 @@ pub enum Action {
     CreateBlock,
     CenterViews2D,
     CenterView3D,
-    /// Fill the viewport area with the viewport under the mouse, or bring the four back.
+    /// Fill the viewport area with the viewport under the mouse, or bring the others back.
     MaximizeView,
+    /// Give the viewports on both sides of every line between them the same room.
+    AutosizeViews,
     /// Show the top 2D view in the viewport under the mouse.
     ViewTop,
     /// Show the side 2D view in the viewport under the mouse.
@@ -442,6 +444,7 @@ impl KeyMap {
                 (Action::CenterView3D, Chord::ctrl(Key::R)),
                 (Action::CenterView3D, Chord::ctrl_shift(Key::E)),
                 (Action::MaximizeView, Chord::shift(Key::Z)),
+                (Action::AutosizeViews, Chord::ctrl(Key::A)),
                 (Action::ViewTop, Chord::key(Key::F2)),
                 (Action::ViewSide, Chord::key(Key::F3)),
                 (Action::ViewFront, Chord::key(Key::F4)),

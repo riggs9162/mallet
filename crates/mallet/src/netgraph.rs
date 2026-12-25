@@ -14,6 +14,8 @@ pub struct NetGraphExtra {
     pub stats: RenderStats,
     /// Viewports that showed their previous image instead of drawing again.
     pub reused: usize,
+    /// Viewports on show.
+    pub shown: usize,
     /// Materials still loading in the background.
     pub loading: usize,
 }
@@ -104,9 +106,9 @@ impl NetGraph {
             ),
             format!("tris {}", thousands(stats.triangles_drawn)),
             if extra.loading > 0 {
-                format!("reused {}/4   loading {} textures", extra.reused, extra.loading)
+                format!("reused {}/{}   loading {} textures", extra.reused, extra.shown, extra.loading)
             } else {
-                format!("reused {}/4", extra.reused)
+                format!("reused {}/{}", extra.reused, extra.shown)
             },
         ];
         for (row, line) in lines.into_iter().enumerate() {

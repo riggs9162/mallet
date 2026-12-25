@@ -1393,8 +1393,9 @@ fn editor_definitions() -> Value {
         ),
         tool(
             "set_viewport_type",
-            "Change what one of the four viewports shows, like clicking its label. Slots are 0 top-left, \
-             1 top-right, 2 bottom-left, 3 bottom-right. shaded is 3D Shaded Textured: textures darkened by which \
+            "Change what one of the four viewport slots shows, like clicking its label. In your own view the \
+             slots are 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right; in the window the user can split, \
+             close and move viewports, so a slot of theirs may lie elsewhere or be closed. shaded is 3D Shaded Textured: textures darkened by which \
              way each face points, as strongly as \"view\": {\"shade_strength\"} in set_settings says. lighting is the 3D Lighting Preview: the map lit by its \
              lights with shadows, sky light, texture lights, the skybox and fog, set up in Mallet Options > \
              Lighting preview (get_settings and set_settings under \"lighting\").",
@@ -1449,14 +1450,15 @@ fn editor_definitions() -> Value {
         tool(
             "screenshot",
             "Render viewports to a PNG at their on-screen size, or smaller with scale. Works while the window \
-             is covered or minimized. With viewport all, the layout is camera top-left, top top-right, front \
-             bottom-left, side bottom-right; viewport labels are not drawn. While view.only_seen_2d is set \n             (Map > Only What the Camera Sees in 2D), the top, front and side viewports show only what the 3D \n             camera sees; clear it with set_settings to see the whole map. On a large map the picture may come \
+             is covered or minimized. With viewport all, your own view is camera top-left, top top-right, front \
+             bottom-left, side bottom-right, and view user is laid out as the user arranged the window's \
+             viewports, without the ones they closed; viewport labels are not drawn. While view.only_seen_2d is set \n             (Map > Only What the Camera Sees in 2D), the top, front and side viewports show only what the 3D \n             camera sees; clear it with set_settings to see the whole map. On a large map the picture may come \
              before every texture is loaded or the lighting preview's light is worked out; a note beside it then says so.",
             json!({
                 "viewport": {
                     "type": "string",
                     "enum": ["all", "camera", "top", "front", "side", "window"],
-                    "description": "Which viewport to render; default all four. \"window\" captures the whole editor window with its menus, panels and dialogs such as Object Properties; it needs the window to be visible."
+                    "description": "Which viewport to render; default all of them. \"window\" captures the whole editor window with its menus, panels and dialogs such as Object Properties; it needs the window to be visible."
                 },
                 "scale": {
                     "type": "number",
@@ -2132,7 +2134,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
         "pick_face" => {
             let [x, y] = optional_numbers::<2>(args, "point")?.ok_or("\"point\" is required")?;
             let slot = editor.slot_for(ShotTarget::Camera)?;
-            let rect = editor.viewport_rects[slot];
+            let rect = editor.slot_rect(slot).ok_or("the camera viewport is not on show")?;
             let at = editor.viewport_point(ShotTarget::Camera, DVec2::new(x, y))?;
             let (origin, direction) = editor.camera.build_ray(rect, at);
             let entities = id_list(args, "entities")?;
@@ -2998,7 +3000,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
                 .into_iter()
                 .find(|mode| mode.key() == name)
                 .ok_or_else(|| format!("unknown viewport type \"{name}\""))?;
-            editor.layout[slot] = mode;
+            editor.layout.set_mode(slot, mode);
             Ok(ToolResult::json(&layout_json(editor)))
         }
         "set_view_2d" => set_view_2d(editor, args),
@@ -3283,7 +3285,7 @@ fn tabs_json(editor: &Editor) -> Value {
 }
 
 fn layout_json(editor: &Editor) -> Value {
-    json!(editor.layout.iter().map(|mode| mode.label()).collect::<Vec<_>>())
+    json!(editor.layout.modes.iter().map(|mode| mode.label()).collect::<Vec<_>>())
 }
 
 /// Builds and applies the matrix the `transform_selection` tool describes.
@@ -4202,7 +4204,7 @@ fn displacement_tool(editor: &mut Editor, name: &str, args: &Value) -> Result<To
                 return Err("\"radius\" must be above zero".to_owned());
             }
             let slot = editor.slot_for(ShotTarget::Camera)?;
-            let rect = editor.viewport_rects[slot];
+            let rect = editor.slot_rect(slot).ok_or("the camera viewport is not on show")?;
             let to_window = |editor: &Editor, point: DVec2| -> Result<DVec2, String> {
                 let at = editor.viewport_point(ShotTarget::Camera, point)?;
                 Ok(DVec2::new(f64::from(at.x), f64::from(at.y)))

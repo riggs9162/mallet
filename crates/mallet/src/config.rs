@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::editor::ViewportLayout;
+
 /// Game folders tried, in order, inside each Steam library when no game is configured.
 /// `hl2_complete` comes before `hl2`, as it mounts Episode One and Episode Two as well.
 const KNOWN_GAMES: [&str; 8] = [
@@ -789,11 +791,16 @@ pub struct InterfaceOptions {
     /// Seconds a spin arrow has to be held before it starts repeating, so a short press
     /// takes a single step.
     pub spin_delay: f64,
-    /// Width of the object panel on the right, in points. Dragging its left edge sets it.
+    /// Width of the object panel, in points. Dragging its inner edge sets it.
     pub side_panel_width: f32,
-    /// Where the four viewports meet, as a share of the viewport area's width and height.
-    /// Dragging the lines between the viewports, or the point where they cross, sets it.
-    pub viewport_split: [f32; 2],
+    /// Which viewports are shown, where they lie and what each one shows. Dragging the
+    /// lines between the viewports, splitting, closing and moving them and changing their
+    /// view types set it.
+    pub viewports: ViewportLayout,
+    /// Where the four viewports met in settings saved before viewports could be split,
+    /// closed and moved. It is read once, into [`Self::viewports`], and not written again.
+    #[serde(skip_serializing)]
+    viewport_split: Option<[f32; 2]>,
 }
 
 impl Default for InterfaceOptions {
@@ -805,7 +812,8 @@ impl Default for InterfaceOptions {
             spin_repeat: 4.0,
             spin_delay: 0.5,
             side_panel_width: DEFAULT_SIDE_PANEL_WIDTH,
-            viewport_split: [0.5, 0.5],
+            viewports: ViewportLayout::default(),
+            viewport_split: None,
         }
     }
 }
@@ -827,15 +835,16 @@ impl InterfaceOptions {
         }
     }
 
-    /// Where the viewports meet, each share kept between 0.05 and 0.95.
-    pub fn split(&self) -> [f32; 2] {
-        self.viewport_split.map(|share| {
-            if share.is_finite() {
-                share.clamp(0.05, 0.95)
-            } else {
-                0.5
+    /// Brings settings read from a file into a state Mallet can use: a viewport layout
+    /// that cannot be shown becomes Hammer's four views, and the place the four viewports
+    /// met in older settings becomes a layout.
+    fn upgrade(&mut self) {
+        if let Some(shares) = self.viewport_split.take() {
+            if self.viewports == ViewportLayout::default() {
+                self.viewports = ViewportLayout::quad(shares);
             }
-        })
+        }
+        self.viewports = std::mem::take(&mut self.viewports).sanitized();
     }
 
     /// The interface scale, kept between 0.5 and 3.
@@ -1362,8 +1371,11 @@ impl Config {
         let Ok(text) = fs::read_to_string(path) else {
             return Self::default();
         };
-        match serde_json::from_str(&text) {
-            Ok(config) => config,
+        match serde_json::from_str::<Self>(&text) {
+            Ok(mut config) => {
+                config.interface.upgrade();
+                config
+            }
             Err(_) => {
                 let _ = fs::copy(path, path.with_file_name("config.unreadable.json"));
                 Self::default()
@@ -1715,6 +1727,25 @@ mod tests {
         config.view.camera_speed = 500.0;
         config.save_to(&path).unwrap();
         assert_eq!(Config::load_from(&path), config);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn where_the_four_viewports_met_becomes_a_layout() {
+        let folder = std::env::temp_dir().join(format!("mallet-layout-{}", std::process::id()));
+        let path = folder.join("config.json");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&path, r#"{ "interface": { "viewport_split": [0.7, 0.25] } }"#).unwrap();
+        let config = Config::load_from(&path);
+        assert_eq!(config.interface.viewports, ViewportLayout::quad([0.7, 0.25]));
+
+        config.save_to(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("viewport_split"), "the old setting is not written again");
+        assert_eq!(Config::load_from(&path), config);
+
+        fs::write(&path, r#"{ "interface": { "viewports": { "panes": ["rows", 9.0, 1, 1] } } }"#).unwrap();
+        assert_eq!(Config::load_from(&path).interface.viewports, ViewportLayout::default());
         fs::remove_dir_all(folder).unwrap();
     }
 
