@@ -3447,18 +3447,19 @@ mod landing_tests {
     fn the_entity_tool_places_on_the_floor_or_on_an_entity_under_the_click() {
         let mut editor = editor_with_floor();
         editor.entity_class = "info_target".to_owned();
+        editor.grid = 16.0;
         let placed = |editor: &Editor| -> Vec<DVec3> {
             let vmf = &editor.document.as_ref().unwrap().vmf;
             vmf.entities().filter_map(Entity::origin).collect()
         };
 
         editor.entity_tool_click(0, DVec3::new(31.6, -0.2, 512.0), DVec3::NEG_Z);
-        assert_eq!(placed(&editor), [DVec3::new(32.0, 0.0, 0.0)]);
+        assert_eq!(placed(&editor), [DVec3::new(32.0, 0.0, 8.0)]);
         let vmf = &editor.document.as_ref().unwrap().vmf;
-        assert_eq!(vmf.entities().next().unwrap().get("origin"), Some("32 0 0"));
+        assert_eq!(vmf.entities().next().unwrap().get("origin"), Some("32 0 8"));
 
         editor.entity_tool_click(0, DVec3::new(34.0, 2.0, 512.0), DVec3::NEG_Z);
-        assert_eq!(placed(&editor), [DVec3::new(32.0, 0.0, 0.0), DVec3::new(34.0, 2.0, 8.0)]);
+        assert_eq!(placed(&editor), [DVec3::new(32.0, 0.0, 8.0), DVec3::new(32.0, 0.0, 24.0)]);
 
         editor.entity_tool_click(0, DVec3::new(34.0, 2.0, 512.0), DVec3::Z);
         assert_eq!(placed(&editor).len(), 2);
