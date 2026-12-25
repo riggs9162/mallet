@@ -93,6 +93,7 @@ The tools a mapper reaches for every few minutes.
 - [x] A tool hint line in the 3D view that follows the tool, the gizmo, drags and what the mouse is on, with keys named as they are bound.
 - [x] Two-point clip line drawn on a brush face in the 3D view; the cut runs straight into the face.
 - [x] Arrow keys nudge the selection in the 3D view, behind an option: across the floor or up and sideways, the way they point on screen. Camera turning stays the default.
+- [x] A 3D-first editing switch that turns on the gizmo, the 3D grid and the 3D arrow nudge together; classic Hammer stays the default.
 - [ ] Drag the ends of a clip line in the 3D view, and grab a face line's points in a 2D view.
 - [x] Maximise and restore a viewport (Shift+Z). Hammer
 - [x] Resizable viewports: drag any line between them, or the point where they cross; double-click a line to centre it. The layout is remembered. Hammer

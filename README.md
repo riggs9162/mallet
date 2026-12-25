@@ -753,6 +753,19 @@ Besides moving and resizing, the selection can be rotated, skewed and mirrored, 
 undo step per change. Rotating or mirroring an entity turns its `angles` with it;
 displacements turn with their brushes.
 
+The 3D-first editing switch is in the View menu as 3D-First Editing, and in Mallet Options >
+Editing, in a card called Way of working. Switching it on turns on the 3D gizmo, arrow-key nudging
+in the 3D view and the 3D grid on brush faces together, in every open map and in new maps from
+then on; switching it off turns all three off again, in the open maps too. The switch is off by
+default, which is classic Hammer, and it is not a mode of its own: it shows as on only while the
+gizmo, arrow-key nudging in the 3D view and the option Show the 3D grid in new maps (Mallet
+Options > Viewports > Grid), are all on. Each of the three keeps its own setting and can be
+changed by itself afterwards: X for the gizmo, and the arrow-nudge and new-map rows in Mallet
+Options. Turning one of them off makes the switch show off, and one click on it then turns all
+three on again, so going back to classic Hammer from there takes a second click. P shows and
+hides the 3D grid of the map in front without changing the switch. A map that you open keeps the
+3D grid it was saved with, whatever the switch says, so an older map needs one press of P.
+
 A hint line at the bottom left of every 3D view says what the mouse and keys do right now, and
 it follows what is going on, not only the tool. While something is dragged it says what the
 drag does, for example "Point at a surface to set the selection down on it", with "Alt off the
@@ -774,7 +787,8 @@ room show none.
 
 In the 3D view the selection tool can show a transform gizmo at the centre of the selection,
 as in Hammer++. The gizmo starts hidden: press X, or use View > 3D Transform Gizmo or the
-toolbar button, to show it, and X hides it again. In its move mode the arrows move along one
+toolbar button, to show it, and X hides it again. View > 3D-First Editing shows it together
+with the 3D grid and the arrow nudge in the 3D view. In its move mode the arrows move along one
 axis and the squares across a plane, in whole grid steps. The purple centre carries the selection
 over the surfaces under the mouse and sets it down on them. In rotate mode the rings turn the
 selection around the pivot (Shift snaps to 15°), and dragging the centre moves the pivot onto
@@ -1473,7 +1487,8 @@ by action or by key.
   how far the mouse wheel moves the camera, mouselook sensitivity, drawing the plane a
   move drag slides along (for debugging),
   how far the wheel zooms the 2D views, how close a click must be to select a brush, the
-  grid of new maps, how dense the grid may get and how often grid lines are highlighted, and
+  grid of new maps, whether new maps start with the 3D grid, how dense the grid may get and
+  how often grid lines are highlighted, and
   whether the 3D view outlines what the mouse is over and shows tool hints.
 - **Lighting preview**: HDR or LDR light values; the sun, sky light, dynamic lights, texture
   lights, self-illumination, lights that start dark and appearances; sun and light
@@ -1494,7 +1509,8 @@ by action or by key.
 - **Editing**: the texture new brushes get, the Entity tool's class, how many recent
   textures are listed, texture lock and texture scale lock, the rotation snap step,
   arrow-key nudging in the 2D views and, if you want it, in the 3D view, the 3D gizmo
-  and whether it follows the world's axes or the selection's own.
+  and whether it follows the world's axes or the selection's own, and the 3D-first editing
+  preset, which switches the gizmo, the 3D grid and the 3D arrow nudge together.
 - **Files**: the format new maps are saved in, how many recent maps are kept, autosave
   (how often, how many copies of each map, how much space and which folder), and the
   Windows file types.
