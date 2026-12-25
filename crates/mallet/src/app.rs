@@ -628,6 +628,9 @@ impl MalletApp {
         }
     }
 
+    /// Runs the key bindings pressed this frame, unless a text field has the keyboard.
+    /// Drop to Floor is left alone while the mouse is over a window or a menu, as the
+    /// browsers' lists use its key, End, themselves.
     fn handle_input(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         let keymap = &self.keymap;
         let triggered = ctx.input(|input| {
@@ -664,9 +667,13 @@ impl MalletApp {
             self.cancel_drags(editor);
         }
         let alt = ctx.input(|input| input.modifiers.alt);
+        let over_window = ctx.is_pointer_over_area();
         for action in triggered {
             let crouching = alt && self.keymap.is_crouch_chord(action);
             if editor.camera.mouse_look() && (action == Action::ClearSelection || crouching) {
+                continue;
+            }
+            if over_window && action == Action::DropToFloor {
                 continue;
             }
             self.dispatch(action, editor);
