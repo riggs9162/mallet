@@ -382,6 +382,8 @@ pub struct MalletApp {
     block_drag: Option<block_tool::BlockDrag>,
     /// The overlay corner being dragged with the Overlay tool.
     overlay_drag: Option<decal_tools::CornerPointer>,
+    /// The new overlay being dragged to size with the Overlay tool.
+    overlay_sizing: Option<decal_tools::SizePointer>,
     /// Whether a 3D view showed the Overlay tool's picture under the cursor this frame.
     /// When none did, the picture left from the frame before is taken away.
     picture_shown: bool,
@@ -507,6 +509,7 @@ impl MalletApp {
             vertex_drag: None,
             block_drag: None,
             overlay_drag: None,
+            overlay_sizing: None,
             picture_shown: false,
             paint_stroke: None,
             paint_select: None,
@@ -3885,7 +3888,8 @@ fn run(action: Action, editor: &mut Editor) {
         Action::OverlayTool => {
             editor.set_tool(Tool::Overlay);
             editor.message =
-                "Overlay tool: click a face in the 3D view to place the current material; drag a corner to resize"
+                "Overlay tool: click a face in the 3D view to place the current material, or drag across it to size \
+                 it; drag a corner to resize"
                     .to_owned();
         }
         Action::DecalTool => {

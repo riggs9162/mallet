@@ -1,6 +1,6 @@
 //! The Overlay tool in the 3D view: the picture shown faded under the cursor before it is
-//! placed, and the handles on the corners of the selected overlay, dragged across the
-//! overlay's plane.
+//! placed, dragging a new overlay to size, and the handles on the corners of the selected
+//! overlay, dragged across the overlay's plane.
 
 use eframe::egui::{self, Color32, PointerButton, Pos2, Rect, Response};
 use glam::DVec3;
@@ -8,7 +8,7 @@ use mallet_vmf::overlay::Overlay;
 
 use super::{MalletApp, PointerState};
 use crate::canvas::{Canvas, PainterCanvas};
-use crate::decals::{CornerDrag, OverlayAim};
+use crate::decals::{CornerDrag, OverlayAim, OverlaySpot};
 use crate::editor::{Editor, Tool};
 use crate::scene::next_generation;
 use crate::view3d::Camera3D;
@@ -30,6 +30,14 @@ pub(super) struct CornerPointer {
     group: u64,
     /// Whether only this corner moves, because Shift was held when the drag began.
     free: bool,
+}
+
+/// A new overlay being dragged to size in a 3D view.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SizePointer {
+    slot: usize,
+    /// Where on a brush face the drag began.
+    spot: OverlaySpot,
 }
 
 /// The corner handle under a screen position, if any: the nearest within reach.
@@ -55,9 +63,10 @@ fn on_plane(placed: &Overlay, origin: DVec3, direction: DVec3) -> Option<DVec3> 
 }
 
 impl MalletApp {
-    /// Runs the Overlay tool in a 3D view: the corner handles of the selected overlay
-    /// and the picture shown under the cursor. Returns whether the mouse is on a handle
-    /// or dragging one, so the click does not also place an overlay.
+    /// Runs the Overlay tool in a 3D view: the corner handles of the selected overlay,
+    /// the drag that sizes a new one, and the picture shown under the cursor. Returns
+    /// whether the mouse is on a handle or dragging, so the click does not also place an
+    /// overlay.
     pub(super) fn overlay_tool_3d(
         &mut self,
         slot: usize,
@@ -68,10 +77,12 @@ impl MalletApp {
     ) -> bool {
         if editor.tool != Tool::Overlay {
             self.overlay_drag = None;
+            self.overlay_sizing = None;
             return false;
         }
         if editor.camera.mouse_look() {
             self.overlay_drag = None;
+            self.overlay_sizing = None;
             self.preview_overlay(rect, rect.center(), response, editor, pointer);
             return false;
         }
@@ -87,6 +98,10 @@ impl MalletApp {
             (Some(_), None) => self.overlay_drag = None,
             _ => {}
         }
+        if let Some(sizing) = self.overlay_sizing.filter(|sizing| sizing.slot == slot) {
+            self.size_new_overlay(sizing, rect, response, editor, pointer);
+            return true;
+        }
         let Some(position) = response.hover_pos() else {
             return false;
         };
@@ -99,7 +114,8 @@ impl MalletApp {
         false
     }
 
-    /// Begins the drag a press of the Overlay tool starts on the corner handle under it.
+    /// Begins the drag a press of the Overlay tool starts: of the corner handle under it,
+    /// or else, on a brush face, of a new overlay to size.
     fn begin_overlay_drag(
         &mut self,
         slot: usize,
@@ -121,7 +137,15 @@ impl MalletApp {
                 group: next_generation(),
                 free: pointer.modifiers.shift,
             });
+            return;
         }
+        if pointer.modifiers.ctrl {
+            return;
+        }
+        let (from, direction) = editor.camera.build_ray(rect, origin);
+        self.overlay_sizing = editor
+            .overlay_spot(from, direction)
+            .map(|spot| SizePointer { slot, spot });
     }
 
     /// Moves the dragged corner of the selected overlay to where the mouse points on the
@@ -151,6 +175,52 @@ impl MalletApp {
         }
         if response.drag_stopped() {
             self.overlay_drag = None;
+        }
+    }
+
+    /// Follows the drag that sizes a new overlay: shows the rectangle between where it
+    /// began and the mouse, with the picture in it, and places the overlay when the
+    /// button is let go. Shift keeps the picture's proportions; Escape or the right
+    /// button gives the drag up.
+    fn size_new_overlay(
+        &mut self,
+        sizing: SizePointer,
+        rect: Rect,
+        response: &Response,
+        editor: &mut Editor,
+        pointer: &PointerState,
+    ) {
+        let ctx = &response.ctx;
+        let given_up = ctx.input(|input| input.key_pressed(egui::Key::Escape) || input.pointer.secondary_down());
+        let held = response.dragged_by(PointerButton::Primary) || response.drag_stopped_by(PointerButton::Primary);
+        if given_up || !held {
+            self.overlay_sizing = None;
+            return;
+        }
+        ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        let proportions = pointer.modifiers.shift.then(|| {
+            let material = editor.material.clone();
+            editor.overlay_size(&material)
+        });
+        let placed = pointer.position.and_then(|position| {
+            let (origin, direction) = editor.camera.build_ray(rect, position);
+            editor.dragged_overlay(&sizing.spot, sizing.spot.meet(origin, direction)?, proportions)
+        });
+        if response.drag_stopped() {
+            self.overlay_sizing = None;
+            if let Some(placed) = placed {
+                let material = editor.material.clone();
+                if let Err(error) = editor.place_overlay(sizing.spot.side, &placed, &material) {
+                    editor.message = error;
+                }
+            }
+            return;
+        }
+        if let Some(placed) = placed {
+            let size = (placed.corners[2] - placed.corners[0]).abs();
+            editor.message = format!("New overlay: {}w {}h", size.x, size.y);
+            editor.overlay.picture = Some(editor.overlay_ghost(&sizing.spot, &placed, true));
+            self.picture_shown = true;
         }
     }
 

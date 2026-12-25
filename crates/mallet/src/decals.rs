@@ -1,17 +1,17 @@
 //! Placing and shaping overlays and decals: Hammer's Overlay and Decal tools.
 //!
 //! The Overlay tool shows the current material faded on the brush face under the cursor,
-//! puts an `info_overlay` there on a click, lists the faces of that wall the picture
-//! reaches, and gives the selected overlay a handle on each corner. The Decal tool puts
-//! an `infodecal` on the face under the cursor. Overlays also ride along with the brushes
-//! they lie on when those are moved with texture lock.
+//! puts an `info_overlay` there on a click or as large as a drag makes it, lists the
+//! faces of that wall the picture reaches, and gives the selected overlay a handle on
+//! each corner. The Decal tool puts an `infodecal` on the face under the cursor. Overlays
+//! also ride along with the brushes they lie on when those are moved with texture lock.
 
 use std::collections::{HashMap, HashSet};
 
 use glam::{DMat4, DVec2, DVec3};
 use mallet_vmf::edit::Edit;
 use mallet_vmf::overlay::{
-    follow_keys, Overlay, DECAL_CLASS, OVERLAY_CLASS, OVERLAY_TEXEL_SIZE, UPRIGHT_TEXTURE_KEYS,
+    follow_keys, surface_axes, Overlay, DECAL_CLASS, OVERLAY_CLASS, OVERLAY_TEXEL_SIZE, UPRIGHT_TEXTURE_KEYS,
 };
 use mallet_vmf::transform::TextureLock;
 
@@ -21,7 +21,7 @@ use crate::scene::{FaceHit, Owner, PictureGhost};
 
 /// The size of a new overlay whose material has no texture to measure, in world units.
 const DEFAULT_OVERLAY_SIZE: f64 = 64.0;
-/// The smallest width and height a corner drag leaves an overlay, in world units.
+/// The smallest width and height a drag leaves an overlay, in world units.
 const MIN_OVERLAY_SIZE: f64 = 1.0;
 
 /// How a dragged corner handle reshapes an overlay.
@@ -50,6 +50,16 @@ impl OverlaySpot {
     /// A point pushed straight onto the face's plane.
     fn on_plane(&self, point: DVec3) -> DVec3 {
         point - self.normal * self.normal.dot(point - self.anchor)
+    }
+
+    /// Where a ray meets the face's plane, in front of where the ray starts.
+    pub fn meet(&self, origin: DVec3, direction: DVec3) -> Option<DVec3> {
+        let facing = direction.dot(self.normal);
+        if facing.abs() < 1e-6 {
+            return None;
+        }
+        let distance = (self.anchor - origin).dot(self.normal) / facing;
+        (distance > 0.0).then(|| origin + direction * distance)
     }
 }
 
@@ -236,6 +246,30 @@ impl Editor {
         let material = self.material.clone();
         let size = self.overlay_size(&material);
         Overlay::on_surface(spot.on_plane(spot.point.round()) + DVec3::ZERO, spot.normal, size)
+    }
+
+    /// The quad of the overlay a drag from `spot` to `to` places: a rectangle across the
+    /// face with one corner where the drag began and the opposite one at `to`, both
+    /// snapped to the grid. With `proportions`, a width and height, the rectangle is as
+    /// wide as the drag and keeps that shape. `None` while the drag is too short to give
+    /// the overlay a size.
+    pub fn dragged_overlay(&self, spot: &OverlaySpot, to: DVec3, proportions: Option<DVec2>) -> Option<Overlay> {
+        let grid = self.snap_step();
+        let start = spot.on_plane((spot.point / grid).round() * grid);
+        let (u, down) = surface_axes(spot.normal);
+        let v = -down;
+        let offset = spot.on_plane(to) - start;
+        let mut across = (DVec2::new(offset.dot(u), offset.dot(v)) / grid).round() * grid;
+        if let Some(shape) = proportions.filter(|shape| shape.min_element() > 0.0) {
+            let height = across.x.abs() * shape.y / shape.x;
+            across.y = if across.y < 0.0 { -height } else { height };
+        }
+        let size = across.abs();
+        if size.min_element() < MIN_OVERLAY_SIZE {
+            return None;
+        }
+        let centre = start + u * (across.x * 0.5) + v * (across.y * 0.5);
+        Some(Overlay::on_surface(centre + DVec3::ZERO, spot.normal, size))
     }
 
     /// The quad `placed` on the wall of `spot` with the current material, for the 3D
