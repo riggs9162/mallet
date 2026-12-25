@@ -896,7 +896,12 @@ fn editor_definitions() -> Value {
              {\"view\": {\"camera_speed\": 600}}. A tool path of null means find it automatically. \
              {\"interface\": {\"viewports\": {\"panes\": [\"columns\", 0.6, 0, [\"rows\", 0.5, 1, 3]]}}} arranges the \
              window's viewports: a part is a slot number from 0 to 3, or a list of columns or rows, the share \
-             the first part takes, and the two parts. Slots left out are closed.",
+             the first part takes, and the two parts. Slots left out are closed. \
+             {\"interface\": {\"docks\": {\"left\": [{\"tabs\": [\"selection\", \"texture\"]}]}}} arranges the parts of \
+             the object panel (selection, texture, transform, new_objects, visgroups): each dock, left and \
+             right, is a list of groups from top to bottom, the tabs of a group share its place, floating \
+             lists the groups in windows of their own and hidden the parts not shown; pass all four lists together. \
+             {\"interface\": {\"panels\": {\"toolbar\": \"bottom\", \"tool_palette_floating\": true}}} moves the bars.",
             json!({ "settings": { "type": "object" } }),
             &["settings"],
         ),
