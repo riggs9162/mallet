@@ -364,7 +364,7 @@ These follow Hammer++'s default keybindings.
 | Shift+V | Vertex tool for the selected brushes: drag a white corner or yellow edge midpoint in any view to move it on the grid (in 3D across the floor, or up and down when Shift is held as the drag starts). Click or drag a rectangle to select corners, Ctrl to add; every selected corner moves together. The arrow keys over a 2D view nudge the selected corners one grid step (Ctrl: one unit). The brush changes as you drag and each drag or nudge is one undo step. Brushes with displacements are edited too: the displacement keeps its shape and stretches with the corners of its face, which has to stay flat and keep its four corners |
 | Ctrl+F | With the Vertex tool, split a face between two selected corners; the halves bend apart once a corner on the split moves |
 | Shift+O | Overlay tool: the current texture shows faded on the brush face under the cursor in the 3D view. Click to place an overlay there at the texture's own shape, also on top of other overlays, or drag across the face to draw the overlay as large as you want it on the grid (hold Shift to keep the texture's proportions, press Escape to give up). Click an overlay's node to select it, or Shift+click its picture, then drag one of its four corner handles to resize it on the grid (hold Shift as the drag starts to move just that corner). Ctrl+click a face to add it to the selected overlay, or take it off |
-| Shift+D | Decal tool: click a brush face in the 3D view to place a decal with the current texture there; click a decal to select it |
+| Shift+D | Decal tool: the current texture shows faded on the brush face under the cursor in the 3D view, also on a wall an instance places. Click to place a decal there, also on top of other decals. Click a decal's node to select it, or Shift+click its picture |
 | Delete / Shift+Q or Escape / Ctrl+Shift+A | Delete selection / deselect or cancel the block / select all |
 | `[` / `]`, Alt+A / Alt+S, Numpad `-` / Numpad `+` | Smaller / larger grid; on keyboards that type brackets with AltGr, AltGr+`[` and AltGr+`]` work too |
 | Shift+W | Snap to Grid on or off (Map > Snap to Grid). Hold Alt while dragging to move freely of the grid for one drag |
@@ -553,9 +553,12 @@ before you compile, rather than failing the compile with "Could not open instanc
 Overlays (`info_overlay`) and decals (`infodecal`) are drawn in the 3D views the way the
 game shows them. An overlay's picture lies on the brush faces it lists and is cut to their
 shape; a decal's lies on the wall, floor or ceiling it sits against, at the size its
-texture gives it. Both blend by the texture's alpha, show as an outline in the 2D and
-wireframe views, and can be clicked like any other object, while the texture tool looks
-through them to the face behind.
+texture gives it. That wall may be one an instance places, such as a building's: in the
+compiled map an instance is part of the world, so a decal in your map lands on it there,
+and the views show it so. Both blend by the texture's alpha, show as an outline in the 2D
+and wireframe views, and can be clicked like any other object, while the texture tool
+looks through them to the face behind. An overlay cannot go on an instance's wall, as it
+lists its faces by id and those faces are not in your map.
 
 The Overlay tool (Shift+O) places an overlay on the face you click, upright on walls and
 with its top to the north on floors, and lists that face and the faces beside it in the
@@ -583,7 +586,7 @@ faces it no longer reaches stay listed until you take them off.
 Copying an overlay together with its wall keeps it on the copied wall.
 As in Hammer++, the Selection tool picks an overlay or decal only by its node (the
 OVERLAY sign or the decal's box), not by its picture, so clicking a wall selects the
-wall; the Decal tool still selects a decal by clicking its picture.
+wall.
 
 Any keyvalue that lists brush faces, such as an overlay's Brush faces, the faces an
 `env_cubemap` applies to, or both sides of an `info_overlay_transition`, has a Pick button
@@ -599,9 +602,13 @@ itself. With texture scale lock it stretches with a resized brush; without, it k
 size and only moves with the spot it was on. With texture lock off it stays where it is,
 like the textures. An overlay that also lies on a brush you leave behind stays put.
 
-The Decal tool (Shift+D) places a decal on the face you click. The game decides a decal's
-size from its texture and always draws it upright, so a decal has no handles; use an
-overlay when you need a set size or angle.
+The Decal tool (Shift+D) places a decal on the face you click, whether the map's own or
+one an instance places. Like the Overlay tool it shows the current texture faded under
+the cursor first, as large as the game will draw it, and a click places a new decal on
+top of the ones already there too; click a decal's node to select it, or Shift+click its
+picture. The game decides a decal's size from its texture and always draws it upright, so
+a decal has no handles; use an overlay when you need a set size or angle. A decal inside
+an instance still shows only on that instance's own brushes.
 
 ## Transforming
 

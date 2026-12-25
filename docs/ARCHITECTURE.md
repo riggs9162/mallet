@@ -969,6 +969,25 @@ once per material) and runs on over faces in the same plane. Meshes marked `deca
 skipped by `pick_face` and `surface_hit`, so the texture tool and the tools that place
 things on surfaces look through them.
 
+A decal also lands on the brush faces an instance places, as it does in the compiled
+map, where instances are part of the world. Those faces have no side id, so
+`decal_targets` knows a brush's faces another way: a face with a material on a mesh that
+is instanced and is neither a picture nor a prop. `nearest_target` finds the face for a
+decal among all of them; `Scene::nearest_face`, which overlays use, keeps to the map's
+own, since an overlay lists faces by id. The map's decals are cut in `Scene::build`,
+before `add_instances` brings the instances' meshes, so `add_instances` ends with
+`land_decals_on_instances`, which cuts again the decals within reach of an instance.
+`Scene::patch` needs nothing more: a moved instance notes its old and new bounds like any
+changed brush, and the decals near them are cut again against every mesh. A decal inside
+an instance is still cut only against that instance's own brushes, as its part is built
+as a map of its own.
+
+The Decal tool follows the Overlay tool. `Editor::decal_aim` is a decal's node or else
+the point where the ray meets a brush face, found with `Scene::surface_where`, which
+counts instance faces; `decal_ghost` cuts the picture a click would place with the same
+`decal_pieces` the scene uses, after `ensure_decal_size` has looked up a texture no decal
+in the map uses yet, and `MalletApp::decal_tool_3d` shows it under the cursor.
+
 The renderer treats `decal` faces as blended whatever their material says: they join the
 translucent faces, sorted back to front, with texture coordinates taken as they are
 instead of divided by the texture's size, lifted a sixteenth of a unit off their face.
@@ -2042,7 +2061,7 @@ Tools:
 | `merge_brushes` | Merge Brushes: with `mode` set to `exact` (the default), one brush when the selected brushes fill a convex shape, else a failure that says how much a hull would add; `hull` wraps them in their convex hull; `parts` merges only the groups that do form convex shapes. Returns the selection and a message |
 | `clip_selection` | Cut the selected brushes along the plane through three points, keeping both halves, the front or the back, like the Clipping tool |
 | `create_entity` | Point entity of any class at a position, with extra keyvalues, like the Entity tool |
-| `create_overlay`, `create_decal` | Place an overlay or decal on a brush face, like the Overlay and Decal tools; overlays get their basis and the faces they reach filled in |
+| `create_overlay`, `create_decal` | Place an overlay or decal on a brush face, like the Overlay and Decal tools; overlays get their basis and the faces they reach filled in, and a decal may go on a face an instance places |
 | `create_displacement`, `destroy_displacement`, `get_displacement` | Hammer's Create and Destroy on brush faces, and a displacement's power, corners, bounds, collapsed vertices and, on request, every vertex's position, alpha and blend weights |
 | `paint_displacement` | Paint Geometry and Paint Alpha: a stroke of brush dabs at world points, one undo step |
 | `sculpt_displacement` | Hammer's Sculpt tool: Push, Carve, Smooth or Blend along points of the camera viewport, one undo step |
