@@ -57,15 +57,25 @@ const DISPLACEMENT_THICKNESS: f64 = 2.0;
 /// The most convex pieces one displacement's collision is split into.
 const MAX_DISPLACEMENT_PIECES: usize = 48;
 
-/// Keys of the shaders that blend two textures on displacements, which a model's shader
-/// has no use for.
-const BLEND_KEYS: [&str; 6] = [
+/// Keys of the shaders that blend two or four textures on displacements, which a model's
+/// shader has no use for.
+const BLEND_KEYS: [&str; 16] = [
     "$basetexture2",
+    "$basetexture3",
+    "$basetexture4",
     "$basetexturetransform2",
     "$surfaceprop2",
+    "$surfaceprop3",
+    "$surfaceprop4",
     "$blendmodulatetexture",
     "$detail2",
     "$envmapmask2",
+    "$lumblendfactor2",
+    "$lumblendfactor3",
+    "$lumblendfactor4",
+    "$detailblendfactor2",
+    "$detailblendfactor3",
+    "$detailblendfactor4",
 ];
 
 /// The most vertices one mesh file of a model holds; the compiler takes no more than
@@ -1717,10 +1727,26 @@ fn model_look(loader: &MaterialLoader, material: &str) -> Material {
     look
 }
 
+/// Whether a material mixes four textures on displacements.
+fn four_way(block: &Block) -> bool {
+    block.name.eq_ignore_ascii_case("lightmapped_4wayblend")
+}
+
 /// Whether a material's shader is one for brushes, which models cannot be drawn with.
 fn lightmapped(block: &Block) -> bool {
     let shader = block.name.to_ascii_lowercase();
-    shader == "lightmappedgeneric" || shader == "worldvertextransition" || shader.starts_with("water")
+    shader == "lightmappedgeneric"
+        || shader == "worldvertextransition"
+        || shader.starts_with("water")
+        || four_way(block)
+}
+
+/// Whether `key` is one of the `$textureN_` keys that set how a four-texture material mixes
+/// its textures, such as `$texture2_uvscale`.
+fn mixes_texture(key: &str) -> bool {
+    key.strip_prefix("$texture")
+        .and_then(|rest| rest.strip_prefix(['1', '2', '3', '4']))
+        .is_some_and(|rest| rest.starts_with('_'))
 }
 
 /// Makes a brush material one a model can use, as the settings ask: the shader renamed
@@ -1745,7 +1771,9 @@ fn convert_material(block: &mut Block, options: &PropperOptions) -> bool {
         let Item::Pair(pair) = item else { return true };
         let key = pair.key.to_ascii_lowercase();
         let bump = key.starts_with("$bumpmap") || key.starts_with("$phong") || key == "$normalmap" || key == "$ssbump";
-        let blend = BLEND_KEYS.contains(&key.as_str());
+        let blend = BLEND_KEYS.contains(&key.as_str())
+            || mixes_texture(&key)
+            || four_way(&before) && key == "$bumpmap2";
         !(key.starts_with('%') || options.remove_bump && bump || renamed && blend)
     });
     *block != before
@@ -2110,6 +2138,85 @@ mod tests {
         assert_eq!(block.get("$bumptransform"), None, "the bump map lies as the texture does");
         let mask = transform(&block, "$envmapmasktransform").unwrap();
         assert_eq!(mask.apply(baked.apply([0.5, 0.25])), [0.5, 0.25], "the mask was not scaled");
+    }
+
+    /// The keys left of a material with `shader`, sorted, after it is converted for models.
+    fn converted(shader: &str, keys: &[(&str, &str)], options: &PropperOptions) -> (String, Vec<String>) {
+        let mut block = material(keys);
+        block.name = shader.to_owned();
+        assert!(convert_material(&mut block, options));
+        let mut left: Vec<String> = keys
+            .iter()
+            .filter(|(key, _)| block.get(key).is_some())
+            .map(|(key, _)| (*key).to_owned())
+            .collect();
+        left.sort();
+        (block.name, left)
+    }
+
+    const FOUR_TEXTURES: [(&str, &str); 18] = [
+        ("$basetexture", "road/a"),
+        ("$basetexture2", "road/b"),
+        ("$basetexture3", "road/c"),
+        ("$basetexture4", "road/d"),
+        ("$bumpmap", "road/a_normal"),
+        ("$bumpmap2", "road/b_normal"),
+        ("$surfaceprop", "concrete"),
+        ("$surfaceprop2", "dirt"),
+        ("$surfaceprop4", "grass"),
+        ("$Texture1_LumStart", "0.16"),
+        ("$texture2_uvscale", "[2 2]"),
+        ("$texture3_blendmode", "1"),
+        ("$texture4_bumpblendfactor", "0.3"),
+        ("$lumblendfactor2", "0.15"),
+        ("$lumblendfactor4", "0.45"),
+        ("$detailblendfactor3", "0.2"),
+        ("$detail", "detail/noise"),
+        ("$detailblendfactor", "0.5"),
+    ];
+
+    #[test]
+    fn four_texture_ground_becomes_a_plain_model_material() {
+        let (shader, left) = converted("Lightmapped_4WayBlend", &FOUR_TEXTURES, &PropperOptions::default());
+        assert_eq!(shader, "VertexLitGeneric");
+        assert_eq!(left, ["$basetexture", "$detail", "$detailblendfactor", "$surfaceprop"]);
+        let bumped = PropperOptions {
+            remove_bump: false,
+            ..PropperOptions::default()
+        };
+        let (_, left) = converted("Lightmapped_4WayBlend", &FOUR_TEXTURES, &bumped);
+        assert_eq!(left, ["$basetexture", "$bumpmap", "$detail", "$detailblendfactor", "$surfaceprop"]);
+    }
+
+    #[test]
+    fn four_texture_ground_keeps_its_keys_with_its_shader() {
+        let options = PropperOptions {
+            rename_shaders: false,
+            remove_bump: false,
+            ..PropperOptions::default()
+        };
+        let mut block = material(&FOUR_TEXTURES);
+        block.name = "Lightmapped_4WayBlend".to_owned();
+        assert!(!convert_material(&mut block, &options));
+    }
+
+    #[test]
+    fn two_texture_ground_is_converted_as_before() {
+        let keys = [
+            ("$basetexture", "nature/dirt"),
+            ("$basetexture2", "nature/grass"),
+            ("$blendmodulatetexture", "nature/edge"),
+            ("$bumpmap2", "nature/grass_normal"),
+            ("$surfaceprop2", "grass"),
+            ("$texturescale", "2"),
+        ];
+        let bumped = PropperOptions {
+            remove_bump: false,
+            ..PropperOptions::default()
+        };
+        let (shader, left) = converted("WorldVertexTransition", &keys, &bumped);
+        assert_eq!(shader, "VertexLitGeneric");
+        assert_eq!(left, ["$basetexture", "$bumpmap2", "$texturescale"]);
     }
 
     #[test]
