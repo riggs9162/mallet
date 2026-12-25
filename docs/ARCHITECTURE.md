@@ -1490,13 +1490,19 @@ changes, never for selection changes or camera moves:
   selection builds nothing. Tool previews are small and rebuilt every frame.
 - Selected props are not tinted but glow, as in Hammer++ (`render3d/glow.rs`): they are
   drawn into a one-channel mask the size of the viewport, with cut-out texels left out so
-  foliage keeps its shape, and a full-screen pass paints a fading band in the 3D selection
-  colour within three pixels outside the mask. Selected editor icons, text and game
-  sprites are drawn into the same mask, by their texture's alpha, or for a sprite that
-  adds light by its brightness, so the band follows the icon's picture, each letter or
-  the bright part of the sprite. They keep their red tint, and icons and text get no box
-  in the textured views, where the band shows what is selected; a frame with nothing of
-  the kind selected skips both passes. Smoke is tinted only, as its brush is outlined.
+  foliage keeps its shape, and a full-screen pass paints a fading band within three pixels
+  outside the mask. Selected editor icons, text and game sprites are drawn into the same
+  mask, by their texture's alpha, or for a sprite that adds light by its brightness, so
+  the band follows the icon's picture, each letter or the bright part of the sprite. They
+  keep their red tint, and icons and text get no box in the textured views, where the band
+  shows what is selected; a frame with nothing of the kind selected skips both passes.
+  Smoke is tinted only, as its brush is outlined.
+  Each kind glows in its own colour (`glow_props`, `glow_icons`, `glow_sprites` and
+  `glow_text` in the colour options): a shape is drawn into the mask with a value that
+  names its kind, set through the pipelines' blend constant so the mask shaders stay
+  shared, and the full-screen pass paints each pixel of the band in the colour of the
+  nearest shape's kind. With `glow_by_kind` off, the view's style gives all four kinds
+  the 3D selection colour, so the renderer needs no second path for one colour.
 
 `get_status` reports per-frame timings and how many chunks and triangles the camera drew,
 and View > Net Graph shows the same numbers in the camera view's bottom-right corner.
