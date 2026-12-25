@@ -53,6 +53,7 @@ mod cameras;
 mod carve;
 mod clipboard;
 mod cordon;
+mod disk;
 mod displacements;
 mod drop;
 mod entity_ghost;
@@ -80,6 +81,7 @@ use self::selection_history::SelectionHistory;
 pub use agent::{AgentView, HistoryMark};
 pub use autosave::{AutosaveState, Rescued};
 pub use brush_entities::DEFAULT_SOLID_ENTITY;
+pub use disk::{AfterSave, SaveOver};
 pub use face_push::{FacePush, PushRefusal};
 pub use seat::Seat;
 pub use displacements::{
@@ -454,6 +456,9 @@ pub struct MapState {
     face_selection: BTreeSet<u32>,
     visgroups: VisGroupList,
     selection_history: SelectionHistory,
+    /// Whether the document was replaced in the background, so the scene has to be built
+    /// again before the tab shows.
+    stale: bool,
 }
 
 /// What a tab shows in the tab strip.
@@ -467,6 +472,9 @@ pub struct TabInfo {
     pub dirty: bool,
     /// The autosaved copy that holds the map's unsaved changes, if one has been made.
     pub backup: Option<PathBuf>,
+    /// Whether another program wrote a newer version of the map's file while the map has
+    /// unsaved changes.
+    pub newer_on_disk: bool,
 }
 
 fn default_views() -> [View2D; 3] {
@@ -693,6 +701,9 @@ pub struct Editor {
     pub sound: crate::sound::SoundPreview,
     /// When maps were last autosaved and which copies hold unsaved changes.
     pub autosave: AutosaveState,
+    /// A save the window asks about, as it would replace a version of the map's file that
+    /// another program wrote.
+    pub save_over: Option<SaveOver>,
     /// The vertex tool's brushes and selected vertices.
     pub vertex: crate::vertex_tool::VertexState,
     /// The Displacement tab's tool and paint brush settings.
@@ -838,6 +849,7 @@ impl Default for Editor {
             texture_lights: Arc::new(TextureLights::new()),
             sound: crate::sound::SoundPreview::default(),
             autosave: AutosaveState::default(),
+            save_over: None,
             vertex: Default::default(),
             displacement: DisplacementTool::default(),
             collapsed_points: None,
@@ -892,6 +904,7 @@ impl Editor {
                     .as_ref()
                     .filter(|_| document.dirty)
                     .map(|backup| backup.file.clone()),
+                newer_on_disk: document.dirty && document.file.newer.is_some(),
             },
             None => TabInfo {
                 id,
@@ -899,6 +912,7 @@ impl Editor {
                 path: String::new(),
                 dirty: false,
                 backup: None,
+                newer_on_disk: false,
             },
         };
         self.tabs
@@ -1081,6 +1095,7 @@ impl Editor {
             face_selection: std::mem::take(&mut self.face_selection),
             visgroups: std::mem::take(&mut self.visgroups),
             selection_history: std::mem::take(&mut self.selection_history),
+            stale: false,
         }
     }
 
@@ -1098,7 +1113,7 @@ impl Editor {
         self.face_selection = map.face_selection;
         self.visgroups = map.visgroups;
         self.selection_history = map.selection_history;
-        if self.scene.has_instances() && self.scene.instances_read != self.instances.generation() {
+        if map.stale || (self.scene.has_instances() && self.scene.instances_read != self.instances.generation()) {
             self.rebuild_scene();
         }
         self.refresh_face_marks();
@@ -1120,30 +1135,6 @@ impl Editor {
                 Err(self.message.clone())
             }
         }
-    }
-
-    /// Reads the open map's file again in place of what is open, as another program left
-    /// it. The camera, the 2D views and the grid stay where they are; the selection and
-    /// the undo history start over, and unsaved changes are gone. Returns the file.
-    pub fn reload(&mut self) -> Result<PathBuf, String> {
-        let open = self.document.as_ref().ok_or("no map is open")?;
-        let path = open
-            .path
-            .clone()
-            .ok_or("the map has never been saved, so there is no file to read it from")?;
-        let document = Document::load(&path).map_err(|error| {
-            self.message = format!("Could not read {} again: {error}", path.display());
-            self.message.clone()
-        })?;
-        self.document = Some(document);
-        self.selection.clear();
-        self.selection_history = SelectionHistory::default();
-        self.face_selection.clear();
-        self.overlay = Overlay::default();
-        self.reload_texture_lights();
-        self.rebuild_scene();
-        self.message = format!("Read {} again", path.display());
-        Ok(path)
     }
 
     /// Makes a map that was just read the open one, with the grid it was saved with, and
@@ -1210,8 +1201,17 @@ impl Editor {
 
     /// Saves the open map, first moving it to `path` when one is given. A map that has
     /// never been saved needs a path. The extension picks the format: `.mallet` for
-    /// Mallet's own, anything else for VMF.
+    /// Mallet's own, anything else for VMF. When another program has changed the map's
+    /// file since it was read or saved, nothing is written and this fails;
+    /// [`Editor::save_over`] saves all the same.
     pub fn save(&mut self, path: Option<PathBuf>) -> Result<PathBuf, String> {
+        self.check_save(path.as_deref())?;
+        self.save_over(path)
+    }
+
+    /// Saves the open map as [`Editor::save`] does, also over a version of its file that
+    /// another program wrote. Ask the user before calling this for such a file.
+    pub fn save_over(&mut self, path: Option<PathBuf>) -> Result<PathBuf, String> {
         let document = self.store_view()?;
         let folder_before = document.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
         if let Some(path) = path {
@@ -1244,15 +1244,22 @@ impl Editor {
     }
 
     /// Writes a copy of the open map to `path`, in the format its extension names,
-    /// leaving the map's own file and unsaved state alone.
+    /// leaving the map's own file and unsaved state alone. A copy written to the map's own
+    /// file counts as Mallet's own version of it, and like a save it does not replace one
+    /// another program wrote.
     pub fn export_copy(&mut self, path: &Path) -> Result<(), String> {
+        self.check_save(Some(path))?;
         let document = self.store_view()?;
+        let own = document.path.as_deref().is_some_and(|open| disk::same_file(open, path));
         let result = document.export(path);
+        if let (true, Ok(Some(version))) = (own, &result) {
+            document.file = crate::disk::FileNotes::of(*version);
+        }
         self.message = match &result {
-            Ok(()) => format!("Exported a copy to {}", path.display()),
+            Ok(_) => format!("Exported a copy to {}", path.display()),
             Err(error) => format!("Could not export {}: {error}", path.display()),
         };
-        result.map_err(|_| self.message.clone())
+        result.map(|_| ()).map_err(|_| self.message.clone())
     }
 
     /// Whether the open map has never been saved, so saving needs a path.

@@ -14,6 +14,8 @@ use mallet_vmf::edit::History;
 use mallet_vmf::{TopLevel, Vmf, VmfError};
 use serde::{Deserialize, Serialize};
 
+use crate::disk::{self, FileNotes, FileState, FileVersion};
+
 /// The two kinds of map file Mallet reads and writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapFormat {
@@ -143,13 +145,14 @@ impl Snapshot {
     /// [`Document::export`].
     pub fn write(&self, path: &Path) -> Result<(), DocumentError> {
         match MapFormat::for_path(path) {
-            MapFormat::Mallet => write_file(path, &self.bytes, true),
+            MapFormat::Mallet => write_file(path, &self.bytes, true)?,
             MapFormat::Vmf => {
                 let file = mallet_format::read(&self.bytes)?;
                 let encoding = text_encoding(file.meta.as_deref());
-                write_file(path, &encode(&file.vmf, encoding, MapFormat::Vmf), true)
+                write_file(path, &encode(&file.vmf, encoding, MapFormat::Vmf), true)?
             }
-        }
+        };
+        Ok(())
     }
 }
 
@@ -168,6 +171,9 @@ pub struct Document {
     pub dirty: bool,
     /// The latest autosaved copy of the map's unsaved changes, if one has been made.
     pub backup: Option<Backup>,
+    /// Which version of its file the map stands for, and what another program made of
+    /// that file since.
+    pub file: FileNotes,
     encoding: TextEncoding,
     serial: u64,
 }
@@ -175,8 +181,13 @@ pub struct Document {
 impl Document {
     /// Reads and parses a map file. The format is told by the file's first bytes, not
     /// its extension, so a renamed file still opens.
+    ///
+    /// The file's version is taken before it is read, so a file that another program
+    /// writes in the meantime counts as changed.
     pub fn load(path: &Path) -> Result<Self, DocumentError> {
+        let stamp = disk::stamp(path);
         let bytes = fs::read(path)?;
+        let file = stamp.map_or_else(FileNotes::default, |stamp| FileNotes::of(FileVersion::new(stamp, &bytes)));
         let (vmf, encoding) = if mallet_format::is_mallet(&bytes) {
             let file = mallet_format::read(&bytes)?;
             let encoding = text_encoding(file.meta.as_deref());
@@ -197,6 +208,7 @@ impl Document {
             history: History::default(),
             dirty: false,
             backup: None,
+            file,
             encoding,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
         })
@@ -210,21 +222,53 @@ impl Document {
             history: History::default(),
             dirty: false,
             backup: None,
+            file: FileNotes::default(),
             encoding: TextEncoding::Utf8,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
         }
     }
 
     /// Writes the map to [`Document::path`], in the format its extension names.
-    pub fn save(&self) -> Result<(), DocumentError> {
-        let path = self.path.as_ref().ok_or(DocumentError::Untitled)?;
-        self.export(path)
+    ///
+    /// The version it wrote is the one the map stands for from then on, so the save does
+    /// not look like another program's.
+    pub fn save(&mut self) -> Result<(), DocumentError> {
+        let path = self.path.clone().ok_or(DocumentError::Untitled)?;
+        let version = self.export(&path)?;
+        self.file = version.map_or_else(FileNotes::default, FileNotes::of);
+        Ok(())
+    }
+
+    /// Whether another program has changed the map's file since it was read or last saved,
+    /// so saving would replace a version the map does not have. A file that was written
+    /// again with the same bytes has not changed, and its new time is remembered. A file
+    /// that is gone has nothing to replace.
+    pub fn changed_on_disk(&mut self) -> bool {
+        let Some(path) = &self.path else {
+            return false;
+        };
+        if matches!(self.file.state(disk::stamp(path)), FileState::Same | FileState::Missing) {
+            return false;
+        }
+        match (FileVersion::of_file(path), self.file.version) {
+            (Some(now), Some(known)) if now.same_bytes(&known) => {
+                self.file = FileNotes::of(now);
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// How the map's file stands to the map right now, or `None` for a map that has never
+    /// been saved.
+    pub fn file_state(&self) -> Option<FileState> {
+        Some(self.file.state(disk::stamp(self.path.as_deref()?)))
     }
 
     /// Writes a copy of the map to `path`, in the format its extension names, without
     /// making it the document's file. The copy goes through a temporary file, so a failed
-    /// write never leaves a half-written map behind.
-    pub fn export(&self, path: &Path) -> Result<(), DocumentError> {
+    /// write never leaves a half-written map behind. Returns the version it wrote.
+    pub fn export(&self, path: &Path) -> Result<Option<FileVersion>, DocumentError> {
         let bytes = encode(&self.vmf, self.encoding, MapFormat::for_path(path));
         write_file(path, &bytes, false)
     }
@@ -241,7 +285,8 @@ impl Document {
             _ => cut,
         };
         let bytes = encode(&cut, self.encoding, MapFormat::Vmf);
-        write_file(path, &bytes, false)
+        write_file(path, &bytes, false)?;
+        Ok(())
     }
 
     /// Whether a cordon is in effect, so a compile takes only part of the map.
@@ -253,7 +298,8 @@ impl Document {
     /// for copies made to keep a map from being lost.
     pub fn export_durable(&self, path: &Path) -> Result<(), DocumentError> {
         let bytes = encode(&self.vmf, self.encoding, MapFormat::for_path(path));
-        write_file(path, &bytes, true)
+        write_file(path, &bytes, true)?;
+        Ok(())
     }
 
     /// The map as it is now, to write to a file later.
@@ -377,7 +423,10 @@ fn encode(vmf: &Vmf, encoding: TextEncoding, format: MapFormat) -> Vec<u8> {
 /// Writes a file through a temporary one beside it, so a failed write never leaves a
 /// half-written map behind. With `durable` it also waits until the bytes are on the disk,
 /// so the file is whole even when the computer loses power right after.
-fn write_file(path: &Path, bytes: &[u8], durable: bool) -> Result<(), DocumentError> {
+///
+/// Returns the version it wrote. Its time is read from the temporary file, as renaming
+/// keeps it, so a write by another program right after the rename is not taken for this one.
+fn write_file(path: &Path, bytes: &[u8], durable: bool) -> Result<Option<FileVersion>, DocumentError> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let temporary = PathBuf::from(temporary);
@@ -387,8 +436,9 @@ fn write_file(path: &Path, bytes: &[u8], durable: bool) -> Result<(), DocumentEr
         file.sync_all()?;
     }
     drop(file);
+    let version = disk::stamp(&temporary).map(|stamp| FileVersion::new(stamp, bytes));
     fs::rename(&temporary, path)?;
-    Ok(())
+    Ok(version)
 }
 
 #[cfg(test)]

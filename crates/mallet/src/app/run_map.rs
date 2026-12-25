@@ -7,7 +7,7 @@ use eframe::egui::{self, RichText};
 use super::{save_as_dialog, MalletApp};
 use crate::compile::{RunBsp, RunPass};
 use crate::dock_layout::DockPane;
-use crate::editor::Editor;
+use crate::editor::{AfterSave, Editor};
 
 impl MalletApp {
     /// F9 and File > Run Map: the normal Run Map dialog, or the compile window when the
@@ -111,6 +111,9 @@ impl MalletApp {
             }
             if editor.is_untitled() {
                 editor.message = "Save the map first, then run it".to_owned();
+                return;
+            }
+            if editor.compile_saves_first() && editor.ask_before_saving_over(AfterSave::RunMap) {
                 return;
             }
             match editor.run_map() {

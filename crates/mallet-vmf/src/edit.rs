@@ -1065,6 +1065,16 @@ pub struct History {
 }
 
 impl History {
+    /// An empty history whose count of changes goes on after `changes`, for a map that takes
+    /// the place of an open one. Whatever was worked out for the map before then sees that
+    /// the map has changed since.
+    pub fn after(changes: u64) -> Self {
+        Self {
+            changes: changes + 1,
+            ..Self::default()
+        }
+    }
+
     /// Applies an edit, records it for undo and clears the redo stack.
     pub fn apply(&mut self, vmf: &mut Vmf, edit: &Edit) -> Result<(), EditError> {
         let inverse = edit.apply(vmf)?;

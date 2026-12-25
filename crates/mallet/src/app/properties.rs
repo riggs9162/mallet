@@ -48,8 +48,10 @@ pub(super) struct PropertiesState {
     filter: String,
     /// Text being typed into a field, by field, until it loses focus.
     drafts: HashMap<String, String>,
-    /// The entities the drafts belong to; drafts are dropped when this changes.
-    drafts_for: Vec<u32>,
+    /// The map, by its document's serial number, and the entities the drafts belong to;
+    /// drafts are dropped when this changes. A map read again is another document, whose
+    /// ids may stand for other entities.
+    drafts_for: (Option<u64>, Vec<u32>),
     io: io::IoState,
     new_key: (String, String),
     /// The Frame slider's place while it is dragged; the `cycle` key is set when it is let go.
@@ -181,10 +183,11 @@ impl MalletApp {
                 _ => Tab::Keyvalues,
             };
         }
-        if state.drafts_for != snapshot.ids {
+        let shown = (editor.document.as_ref().map(|document| document.serial()), snapshot.ids.clone());
+        if state.drafts_for != shown {
             state.drafts.clear();
             state.io.reset();
-            state.drafts_for = snapshot.ids.clone();
+            state.drafts_for = shown;
         }
         let title = match (&snapshot.classname, snapshot.ids.len()) {
             (_, 0) => "Object Properties".to_owned(),

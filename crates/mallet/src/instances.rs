@@ -6,17 +6,16 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use mallet_content::parallel_map;
 use mallet_vmf::instance::{self, Placement, MAX_DEPTH};
 use mallet_vmf::{Entity, TopLevel, Vmf};
 
+use crate::disk::{stamp, Stamp};
+
 /// How often the files of placed instances are checked for changes.
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
-
-/// When a file was last written and how long it was, to tell when it changes.
-type Stamp = (SystemTime, u64);
 
 /// One instance map read from disk.
 struct LoadedFile {
@@ -301,11 +300,6 @@ impl InstanceLibrary {
     pub fn watching(&self) -> bool {
         !self.files.is_empty() || !self.missing.is_empty()
     }
-}
-
-fn stamp(path: &Path) -> Option<Stamp> {
-    let metadata = std::fs::metadata(path).ok()?;
-    Some((metadata.modified().ok()?, metadata.len()))
 }
 
 #[cfg(test)]

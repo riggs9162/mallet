@@ -577,6 +577,7 @@ fn glyph(pane: DockPane) -> &'static str {
         DockPane::MoveToVisgroup => icon::STACK,
         DockPane::TieToEntity => icon::LINK,
         DockPane::CloseUnsaved | DockPane::QuitUnsaved => icon::FLOPPY_DISK,
+        DockPane::ChangedOnDisk => icon::FILE_ARROW_DOWN,
         DockPane::Recovery => icon::ARROW_COUNTER_CLOCKWISE,
         DockPane::Unknown => "",
     }

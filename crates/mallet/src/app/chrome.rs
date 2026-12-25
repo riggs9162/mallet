@@ -31,6 +31,8 @@ const TEXTURE_PREVIEW_SIZE: f32 = 72.0;
 const FIELD_NAME_WIDTH: f32 = 54.0;
 const ACTIVE_TAB: Color32 = Color32::from_gray(58);
 const INACTIVE_TAB: Color32 = Color32::from_gray(36);
+/// The mark on the tab of a map whose file another program changed.
+const NEWER_ON_DISK: Color32 = Color32::from_rgb(230, 180, 70);
 
 /// Previews of materials for the side panel, by material name. `None` when the material
 /// has no texture.
@@ -541,6 +543,10 @@ impl MalletApp {
                                 let label = ui
                                     .add(egui::Label::new(RichText::new(title).color(text_color)).sense(Sense::click()))
                                     .on_hover_text(&tab.path);
+                                if tab.newer_on_disk {
+                                    ui.label(RichText::new(icon::WARNING).size(12.0).color(NEWER_ON_DISK))
+                                        .on_hover_text("Another program changed this map's file while it has unsaved changes here");
+                                }
                                 if label.clicked() {
                                     switch = Some(index);
                                 }
@@ -794,7 +800,8 @@ impl MalletApp {
         }
     }
 
-    /// The "unsaved changes" question shown while a dirty tab is being closed.
+    /// The "unsaved changes" question shown while a dirty tab is being closed. For a map
+    /// whose file is newer it says so, and its Save replaces that file.
     pub(super) fn close_dialog(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         let Some(index) = self.closing else { return };
         let Some(tab) = editor.tabs().into_iter().nth(index) else {
@@ -810,6 +817,9 @@ impl MalletApp {
             |window| window.collapsible(false).resizable(false),
             |ui| {
                 ui.label(format!("Save changes to {} before closing it?", tab.title));
+                if tab.newer_on_disk {
+                    super::disk_dialogs::newer_warning(ui);
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     for choice in ["Save", "Don't save", "Cancel"] {
@@ -826,7 +836,11 @@ impl MalletApp {
                 if editor.switch_tab(index).is_err() {
                     return;
                 }
-                save_map(editor);
+                if tab.newer_on_disk {
+                    let _ = editor.save_over(None);
+                } else {
+                    save_map(editor);
+                }
                 if !editor.tabs()[editor.active_tab()].dirty {
                     let _ = editor.close_tab(editor.active_tab());
                 }
@@ -884,7 +898,7 @@ impl MalletApp {
                     self.open_compile_window(editor);
                     editor.message = "Save the map first, then compile it".to_owned();
                 } else {
-                    match editor.start_compile(&preset) {
+                    match super::compile_or_ask(editor, &preset) {
                         Ok(()) => self.compile.tab = super::compile_window::Tab::Output,
                         Err(error) => {
                             self.open_compile_window(editor);

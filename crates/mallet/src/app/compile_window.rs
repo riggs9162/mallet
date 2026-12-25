@@ -195,7 +195,7 @@ impl MalletApp {
         }
         for command in commands {
             match command {
-                Command::Compile(preset) => match editor.start_compile(&preset) {
+                Command::Compile(preset) => match super::compile_or_ask(editor, &preset) {
                     Ok(()) => self.compile.tab = Tab::Output,
                     Err(error) => editor.message = error,
                 },

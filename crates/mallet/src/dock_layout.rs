@@ -68,6 +68,7 @@ pub enum DockPane {
     Update,
     Recovery,
     QuitUnsaved,
+    ChangedOnDisk,
     PasteSpecial,
     TieToEntity,
     About,
@@ -94,7 +95,7 @@ impl DockPane {
 
     /// The dialogs, all of which can be docked, in the order menus list them: the tool
     /// dialogs first, then the ones that inform or take a few settings, then the questions.
-    pub const DIALOGS: [DockPane; 36] = [
+    pub const DIALOGS: [DockPane; 37] = [
         Self::Properties,
         Self::FaceEdit,
         Self::EntityReport,
@@ -130,6 +131,7 @@ impl DockPane {
         Self::TieToEntity,
         Self::CloseUnsaved,
         Self::QuitUnsaved,
+        Self::ChangedOnDisk,
         Self::Recovery,
     ];
 
@@ -169,6 +171,7 @@ impl DockPane {
             Self::Update => "Update Mallet",
             Self::Recovery => "Restore unsaved maps",
             Self::QuitUnsaved => "Unsaved changes on exit",
+            Self::ChangedOnDisk => "Map changed on disk",
             Self::PasteSpecial => "Paste Special",
             Self::TieToEntity => "Tie to Entity",
             Self::About => "About Mallet",
@@ -235,12 +238,13 @@ impl DockPane {
     }
 
     /// How much a question presses, which decides the one in front when a group holds
-    /// several open ones: quitting first, then closing a tab, then the maps to restore,
-    /// then the rest. Nothing else presses at all.
+    /// several open ones: quitting first, then closing a tab, then a map that changed on
+    /// disk, then the maps to restore, then the rest. Nothing else presses at all.
     pub fn urgency(self) -> u8 {
         match self {
-            Self::QuitUnsaved => 4,
-            Self::CloseUnsaved => 3,
+            Self::QuitUnsaved => 5,
+            Self::CloseUnsaved => 4,
+            Self::ChangedOnDisk => 3,
             Self::Recovery => 2,
             _ => u8::from(self.is_question()),
         }
@@ -255,7 +259,7 @@ impl DockPane {
     /// The dialogs as the Panels menu lists them, a submenu for each kind: the tool
     /// dialogs, the ones that inform or take a few settings, and the questions.
     pub fn dialog_menus() -> [(&'static str, &'static [DockPane]); 3] {
-        const DIALOGS: &[DockPane; 36] = &DockPane::DIALOGS;
+        const DIALOGS: &[DockPane; 37] = &DockPane::DIALOGS;
         [("Tool dialogs", &DIALOGS[..16]), ("Other dialogs", &DIALOGS[16..24]), ("Questions", &DIALOGS[24..])]
     }
 
@@ -949,7 +953,7 @@ mod tests {
             assert!(!(pane.is_question() && pane.has_cross()));
         }
         let questions = DockPane::DIALOGS.into_iter().filter(|pane| pane.is_question()).count();
-        assert_eq!(questions, 12);
+        assert_eq!(questions, 13);
         let [(_, tools), (_, others), (_, asked)] = DockPane::dialog_menus();
         assert_eq!(tools.len() + others.len() + asked.len(), DockPane::DIALOGS.len());
         assert!(asked.iter().all(|pane| pane.is_question()));

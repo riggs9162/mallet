@@ -39,6 +39,21 @@ pub struct SelectionHistory {
     seen_changes: u64,
 }
 
+impl SelectionHistory {
+    /// The history of a map that was just read with this already selected, which is where
+    /// its steps begin. `changes` is the count its edit history starts from.
+    pub(super) fn starting_with(objects: &BTreeSet<Owner>, faces: &BTreeSet<u32>, changes: u64) -> Self {
+        Self {
+            seen: Picked {
+                objects: objects.clone(),
+                faces: faces.clone(),
+            },
+            seen_changes: changes,
+            ..Self::default()
+        }
+    }
+}
+
 impl Editor {
     /// What is selected now, objects and faces.
     fn picked(&self) -> Picked {

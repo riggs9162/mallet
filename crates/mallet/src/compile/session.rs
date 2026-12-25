@@ -227,13 +227,19 @@ impl Editor {
         shown
     }
 
+    /// Whether compiling the open map saves it first: it has unsaved changes and a file,
+    /// and Mallet Options say so.
+    pub fn compile_saves_first(&self) -> bool {
+        let dirty = self.document.as_ref().is_some_and(|document| document.dirty);
+        dirty && self.config.compile.save_before && !self.is_untitled()
+    }
+
     /// Starts compiling with a preset; `remember` makes it the one Compile Again uses.
     fn start_compile_with(&mut self, preset: &Preset, remember: bool) -> Result<(), String> {
         if self.compile_running() {
             return Err("a compile is already running".to_owned());
         }
-        let dirty = self.document.as_ref().is_some_and(|document| document.dirty);
-        if dirty && self.config.compile.save_before && !self.is_untitled() {
+        if self.compile_saves_first() {
             self.save(None)?;
         }
         let context = self.compile_context()?;

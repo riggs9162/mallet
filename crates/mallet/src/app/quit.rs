@@ -27,12 +27,20 @@ fn next_unsaved(tabs: &[TabInfo], discard: &[u64]) -> Option<usize> {
     tabs.iter().position(|tab| tab.dirty && !discard.contains(&tab.id))
 }
 
+impl Quit {
+    /// Whether Mallet is closing and may still have something to ask.
+    pub(super) fn is_active(&self) -> bool {
+        self.active
+    }
+}
+
 impl MalletApp {
     /// Keeps the window open while maps have unsaved changes and asks what to do with each
     /// one, bringing its tab to the front and keeping the question above every other
     /// window. Once none is left to ask about, the window closes. A map that could not be
     /// saved, or whose Save As was cancelled, calls the closing off, like Cancel does. The
-    /// question about closing one tab makes way while this one is asked.
+    /// question about closing one tab makes way while this one is asked. For a map whose file
+    /// is newer the question says so, and its Save replaces that file.
     pub(super) fn quit_dialog(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         let requested = ctx.input(|input| input.viewport().close_requested());
         if requested && !self.quit.active {
@@ -69,6 +77,9 @@ impl MalletApp {
             |window| window.id(egui::Id::new("quit_unsaved_changes")).collapsible(false).resizable(false),
             |ui| {
                 ui.label(format!("Save changes to {} before Mallet closes?", tab.title));
+                if tab.newer_on_disk {
+                    super::disk_dialogs::newer_warning(ui);
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     for choice in ["Save", "Don't save", "Cancel"] {
@@ -85,7 +96,11 @@ impl MalletApp {
         match answer {
             Some("Save") => {
                 if editor.switch_tab(index).is_ok() {
-                    save_map(editor);
+                    if tab.newer_on_disk {
+                        let _ = editor.save_over(None);
+                    } else {
+                        save_map(editor);
+                    }
                 }
                 if editor.tabs().get(index).is_none_or(|tab| tab.dirty) {
                     self.quit = Quit::default();
@@ -114,6 +129,7 @@ mod tests {
             path: String::new(),
             dirty,
             backup: None,
+            newer_on_disk: false,
         }
     }
 

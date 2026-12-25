@@ -12,6 +12,7 @@ mod context_menu;
 mod brush_tools;
 mod decal_tools;
 mod dialogs;
+mod disk_dialogs;
 mod displacement_tool;
 mod docks;
 mod entity_report;
@@ -74,7 +75,9 @@ use crate::config::{self, Config};
 use crate::decals::{DecalClick, OverlayClick};
 use crate::dock_layout::DockPane;
 use crate::document::MapFormat;
-use crate::editor::{self, Edge, Editor, LayoutPreset, PasteCursor, SelectMode, SplitAxis, Tool, ViewMode, WindowShot, SLOTS};
+use crate::editor::{
+    self, AfterSave, Edge, Editor, LayoutPreset, PasteCursor, SelectMode, SplitAxis, Tool, ViewMode, WindowShot, SLOTS,
+};
 use crate::gizmo::{Change as GizmoChange, Gizmo, GizmoDrag, Part as GizmoPart};
 use crate::keymap::{self, Action, KeyMap};
 use crate::look_buttons::{self, LookButtons};
@@ -604,6 +607,8 @@ impl MalletApp {
         drop(editor);
         let ctx = cc.egui_ctx.clone();
         crate::autosave::start(Arc::clone(&app.editor), move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        crate::disk::start(Arc::clone(&app.editor), move || ctx.request_repaint());
         app
     }
 
@@ -2959,6 +2964,7 @@ impl MalletApp {
         self.tool_palette(ctx, editor);
         self.quit_dialog(ctx, editor);
         self.close_dialog(ctx, editor);
+        self.disk_dialogs(ctx, editor);
         self.recovery_window(ctx, editor);
         self.tie_prompt_window(ctx, editor);
         self.hollow_window(ctx, editor);
@@ -4415,12 +4421,24 @@ fn on_off(on: bool) -> &'static str {
 
 /// File > Save: saves the open map, asking where to when it has never been saved. The map
 /// keeps its unsaved changes when that question is cancelled or the file cannot be written.
+/// When another program has changed the file since, the window asks first and nothing is
+/// saved yet.
 fn save_map(editor: &mut Editor) {
     if editor.is_untitled() {
         save_as_dialog(editor);
-    } else {
+    } else if !editor.ask_before_saving_over(AfterSave::Nothing) {
         let _ = editor.save(None);
     }
+}
+
+/// Compiles the open map with a preset. When that saves the map first and would replace a
+/// version of its file that another program wrote, the window asks about that instead and
+/// compiles after the answer.
+fn compile_or_ask(editor: &mut Editor, preset: &str) -> Result<(), String> {
+    if editor.compile_saves_first() && editor.ask_before_saving_over(AfterSave::Compile(preset.to_owned())) {
+        return Err("The map's file has changed on disk; answer the question to go on".to_owned());
+    }
+    editor.start_compile(preset)
 }
 
 /// File > Save As. The map's own format is offered first (for a new map, the one chosen
@@ -4438,7 +4456,11 @@ fn save_as_dialog(editor: &mut Editor) {
         MapFormat::Vmf
     };
     if let Some(path) = map_save_dialog(&document.file_name(), format, "Save As") {
-        let _ = editor.save(Some(path));
+        if editor.saves_over_newer(Some(&path)) {
+            editor.ask_before_saving_over(AfterSave::Nothing);
+        } else {
+            let _ = editor.save(Some(path));
+        }
     }
 }
 

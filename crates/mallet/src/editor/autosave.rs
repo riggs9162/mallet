@@ -56,12 +56,12 @@ fn copy_format(document: &Document, untitled: MapFormat) -> MapFormat {
 
 impl Editor {
     /// Every open map: the one being edited and those in the other tabs.
-    fn documents(&self) -> impl Iterator<Item = &Document> {
+    pub(super) fn documents(&self) -> impl Iterator<Item = &Document> {
         let parked = self.tabs.iter().flatten().filter_map(|map| map.document.as_ref());
         self.document.iter().chain(parked)
     }
 
-    fn documents_mut(&mut self) -> impl Iterator<Item = &mut Document> {
+    pub(super) fn documents_mut(&mut self) -> impl Iterator<Item = &mut Document> {
         let parked = self.tabs.iter_mut().flatten().filter_map(|map| map.document.as_mut());
         self.document.iter_mut().chain(parked)
     }
@@ -247,6 +247,7 @@ impl Editor {
             }
         };
         document.path = map.original.clone();
+        Self::restored_file(&mut document, &map.copy);
         document.dirty = true;
         document.backup = Some(Backup {
             file: map.copy.clone(),
