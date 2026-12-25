@@ -597,7 +597,9 @@ fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool, g
 
 // A normal tilted by a bump map's pixel, with the surface's tangents worked out from
 // how its place and its texture coordinates change across the screen: models carry no
-// tangents of their own here.
+// tangents of their own here. The screen counts its rows downwards, so on a surface that
+// faces the camera these changes turn the other way round than its normal, and the
+// tangents with them.
 fn bumped(normal: vec3<f32>, tilt: vec3<f32>, world_x: vec3<f32>, world_y: vec3<f32>, uv_x: vec2<f32>, uv_y: vec2<f32>) -> vec3<f32> {
     let across = cross(world_y, normal);
     let along = cross(normal, world_x);
@@ -607,7 +609,8 @@ fn bumped(normal: vec3<f32>, tilt: vec3<f32>, world_x: vec3<f32>, world_y: vec3<
     if (longest <= 0.0) {
         return normal;
     }
-    let scale = inverseSqrt(longest);
+    let mirrored = dot(cross(world_x, world_y), normal) < 0.0;
+    let scale = select(1.0, -1.0, mirrored) * inverseSqrt(longest);
     return normalize(tangent * (scale * tilt.x) + bitangent * (scale * tilt.y) + normal * tilt.z);
 }
 
