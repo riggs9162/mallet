@@ -76,6 +76,30 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 
+/// Where the main window starts when `MALLET_OFFSCREEN` is set, in points: left of and
+/// above every monitor. It stays within what Windows can report in a move message at
+/// 250% scaling.
+const OFFSCREEN: [f32; 2] = [-12000.0, -12000.0];
+
+/// The main window as it starts. With `offscreen` it is put at [`OFFSCREEN`] and does not
+/// take the keyboard, so a copy driven by a program never opens over your work; it still
+/// draws, so screenshots of it and input fed to it work as usual. The caller must then
+/// neither centre the window nor restore its remembered place, since both bring it back
+/// onto a monitor.
+fn main_window(app_id: &str, offscreen: bool) -> egui::ViewportBuilder {
+    let window = egui::ViewportBuilder::default()
+        .with_title("Mallet")
+        .with_app_id(app_id)
+        .with_icon(std::sync::Arc::new(branding::window_icon()))
+        .with_inner_size([1600.0, 1000.0])
+        .with_drag_and_drop(true);
+    if offscreen {
+        window.with_position(OFFSCREEN).with_active(false)
+    } else {
+        window
+    }
+}
+
 fn main() -> eframe::Result {
     crash::install_hook();
     #[cfg(windows)]
@@ -110,15 +134,11 @@ fn main() -> eframe::Result {
     // %APPDATA%\<app id>\data. MALLET_PROFILE picks a separate store, so test copies do
     // not move your windows around.
     let app_id = config::app_folder();
+    let offscreen = config::starts_offscreen();
     let options = eframe::NativeOptions {
-        persist_window: true,
-        centered: true,
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Mallet")
-            .with_app_id(app_id.clone())
-            .with_icon(std::sync::Arc::new(branding::window_icon()))
-            .with_inner_size([1600.0, 1000.0])
-            .with_drag_and_drop(true),
+        persist_window: !offscreen,
+        centered: !offscreen,
+        viewport: main_window(&app_id, offscreen),
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             present_mode,
             desired_maximum_frame_latency: latency,

@@ -1515,6 +1515,13 @@ pub fn profile() -> Option<String> {
         .filter(|profile| !profile.is_empty())
 }
 
+/// Whether `MALLET_OFFSCREEN` asks for the main window to start off the screen and
+/// without taking the keyboard, as test copies driven by a program do, so they never
+/// open over your work. Any value turns it on except an empty one, `0` and `off`.
+pub fn starts_offscreen() -> bool {
+    std::env::var("MALLET_OFFSCREEN").is_ok_and(|value| !matches!(value.trim(), "" | "0" | "off"))
+}
+
 /// The name of Mallet's folder in `%APPDATA%`: `Mallet`, or `Mallet-<profile>`.
 pub fn app_folder() -> String {
     match profile() {
