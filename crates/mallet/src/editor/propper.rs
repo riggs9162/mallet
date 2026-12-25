@@ -1709,7 +1709,7 @@ fn flat_material(loader: &MaterialLoader, material: &str, depth: usize) -> Optio
 }
 
 /// A material measured as the game measures it: by its `$basetexture`, where the editor
-/// goes by the `%tooltexture` it shows instead, which can be another size.
+/// goes by a `%tooltexture` that stands in for it, which can be another size.
 fn model_look(loader: &MaterialLoader, material: &str) -> Material {
     let mut look = loader.measure(material);
     let Some(block) = flat_material(loader, material, 0) else {

@@ -492,16 +492,27 @@ carrying every brush of a city's instance maps into the map was most of the time
 map took to open. The maps read are shared under a lock taken only to find and read a
 file, so each instance map is still read once.
 
-`Materials` turns a material name into the texture
-Hammer shows: `%tooltexture` first, then `$basetexture`, following `patch` materials. It
-caches what each material is and how large its texture is, read from the texture file's
-header, but no pixels: the viewports keep theirs on the graphics card. A
-VTF keeps its picture at many sizes, smallest first, and only its header and the sizes no
-bigger than 512 pixels are read from the file (`GameFs::open` reads a file a part at a
-time). DXT pictures go to the graphics card as the file stores them when it can sample
-them, which takes a quarter to an eighth of the memory of decoded pixels; other formats
-are decoded, and a texture stored without small sizes is scaled down to fit. Materials
-that cannot be found render as Hammer's pink and black checkers.
+`Materials` turns a material name into the texture the 3D views show: `%tooltexture`
+first, then `$basetexture`, following `patch` materials.
+Blends are the exception (`Properties::draws_base_texture`): `WorldVertexTransition` and
+`Lightmapped_4WayBlend` materials always show `$basetexture`, and are measured by it, as
+their `%tooltexture` is a picture of the finished mix for the texture browser. Valve's
+shader for `WorldVertexTransition` draws the two base textures in Hammer too, the material
+system reads `%tooltexture` only for the preview picture and its size, and VBSP turns such a
+material on a plain brush face into `LightmappedGeneric` with `$basetexture` alone. The
+engine divides texture coordinates by `GetMappingWidth`, the size of `$basetexture`, as it
+draws, so that is the size that counts even though Hammer and VBSP ask for the preview
+picture's. Other materials keep the stand-in, as the base texture of a monitor, for one, is
+only there while the game runs. Thumbnails always go by the `%tooltexture`.
+
+`Materials` caches what each material is and how large its texture is, read from the texture
+file's header, but no pixels: the viewports keep theirs on the graphics card. A VTF keeps
+its picture at many sizes, smallest first, and only its header and the sizes no bigger than
+512 pixels are read from the file (`GameFs::open` reads a file a part at a time). DXT
+pictures go to the graphics card as the file stores them when it can sample them, which
+takes a quarter to an eighth of the memory of decoded pixels; other formats are decoded, and
+a texture stored without small sizes is scaled down to fit. Materials that cannot be found
+render as Hammer's pink and black checkers.
 
 `load_model` reads a studio model's `.mdl`, `.dx90.vtx` and `.vvd` through `vmdl` with
 skin 0: the first level of detail as `meshes`, and each lower one in `lods` with its switch
@@ -1219,7 +1230,10 @@ changes, never for selection changes or camera moves:
   on coordinates scaled by `$detailscale`; mode 0's texture is uploaded as plain numbers
   and the others as colours, as the engine samples them. Modes 5 and 6 are added after
   lighting. `WorldTwoTextureBlend` is drawn as mode 2 at full strength.
-- A blend's second texture carries its `$blendmodulatetexture` in the seventh binding;
+- A blend's second texture is read at the first one's coordinates, `$basetexturetransform`
+  and its proxies included, and has the same `$detail` pattern over it, as the engine lays
+  that over the finished mix (`MaterialLoader::load_blend_maps`, `MaterialFacts::blend_layer`).
+  It carries its `$blendmodulatetexture` in the seventh binding;
   `blend_edge` turns a displacement vertex's blend share into the engine's
   `smoothstep(g - r, g + r, share)`.
 - `Lightmapped_4WayBlend` is mixed by `render3d/four_way.wgsl`, which is added to the end of
@@ -1272,7 +1286,7 @@ changes, never for selection changes or camera moves:
 - `UnlitTwoTexture` materials multiply their base texture by `$texture2`, which takes the
   place of the gloss mask in the material's bind group and is read at its own
   coordinates, moved by the uniform's second matrix. A material shown by a `%tooltexture`
-  other than its base texture keeps to that one texture and runs no proxies.
+  that stands in for its base texture keeps to that one texture and runs no proxies.
 - Materials carry their alpha mode from the VMT: `$alphatest` faces are cut out in the
   shader at `$alphatestreference`, and `$translucent` faces (or `$alpha` below 1) are kept
   out of the chunks, sorted back to front each frame and blended without writing depth.
@@ -1913,7 +1927,7 @@ Tools:
 | `get_faces`, `select_faces`, `pick_face` | Brush faces: details, texture tool selection, and the face under a camera pixel, which `pick_face` can also put on an entity's side list |
 | `set_faces` | Material, scale, shift, rotation, lightmap scale, alignment and justify, as one undo step |
 | `replace_material` | Replace a material in the map or the selected faces |
-| `preview_materials`, `describe_material` | A picture of material thumbnails to choose from, and everything about one material: size, alpha, sky, nodraw or tool, surface property, texture light, source and VMT |
+| `preview_materials`, `describe_material` | A picture of material thumbnails to choose from, and everything about one material: its textures, the one the texture browser shows for a blend, size, alpha, sky, nodraw or tool, surface property, texture light, source and VMT |
 | `show_texture_browser` | Open the texture browser with a search |
 | `list_models` | The game's models, filtered, or the ones the map's entities use with counts |
 | `preview_models`, `describe_model` | A picture of models to choose from, and everything about one model: its box around the origin, the prop classes it works as, skins, body groups, the sequence it is posed in (`sequence` picks another) and materials, with pictures from four sides |
