@@ -194,6 +194,12 @@ pub struct LightingOptions {
     /// times slower on a map with many lights and lets lights without shadow maps shine
     /// through walls.
     pub light_sight: bool,
+    /// After an edit, faces keep showing the light baked before it until the new bake
+    /// is ready, and only the edited faces are lit per pixel meanwhile. Off, every face
+    /// is lit per pixel as soon as something changes: new shadows show at once, but the
+    /// light looks different until the bake is done and the frames after an edit are
+    /// slower.
+    pub keep_baked_light: bool,
 }
 
 impl Default for LightingOptions {
@@ -230,6 +236,7 @@ impl Default for LightingOptions {
             cutoff: 0.004,
             lights_per_area: 64,
             light_sight: true,
+            keep_baked_light: true,
         }
     }
 }

@@ -813,6 +813,12 @@ pub(super) fn lighting(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) 
             "Props are lit only by the lights that reach them past walls, found in the background. Many times faster where there are many lights, and lights no longer shine through walls onto props. Turned off, every pixel of a prop adds up every light in range.",
             &mut lighting.light_sight,
         );
+        form.toggle(
+            ui,
+            "Keep baked light while editing",
+            "After an edit, faces keep the light baked before it until the new bake is ready, and only the edited faces are lit live. Turned off, every face is lit live as soon as something changes: new shadows show at once, but the light looks different until the bake is done and the frames after an edit are slower.",
+            &mut lighting.keep_baked_light,
+        );
     });
     if reload {
         editor.reload_texture_lights();

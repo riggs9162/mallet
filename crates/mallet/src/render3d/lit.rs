@@ -2802,7 +2802,7 @@ impl LitState {
         }
         self.update_props(scene, renderer, options);
         let luxel_mode = options.detail == LightingDetail::Luxels && !scene.bounds.is_empty();
-        self.update_luxels(scene, renderer, settled, luxel_mode);
+        self.update_luxels(scene, renderer, settled, (luxel_mode, options.keep_baked_light));
         let appearance = |light: &PreviewLight| match (&light.light.pattern, options.animate) {
             (Some(pattern), true) => pattern_brightness(pattern, seconds),
             _ => 1.0,
@@ -2849,10 +2849,10 @@ impl LitState {
             luxels.group = None;
         }
         let luxels_shown = luxel_mode
-            && self
-                .luxels
-                .as_ref()
-                .is_some_and(|luxels| luxels.shown.is_some() && luxels.shown_lights == Some(bake_lights));
+            && self.luxels.as_ref().is_some_and(|luxels| match options.keep_baked_light {
+                true => luxels.shown.is_some() && luxels.shown_lights == Some(bake_lights),
+                false => luxels.shown == Some(bake_key),
+            });
         self.changes.follow(scene);
         let casters = self.casters.as_ref();
         let props = self.props.as_ref().filter(|_| options.prop_shadows);
@@ -3462,13 +3462,13 @@ impl LitState {
     /// Lays the luxels out again on a worker thread when the lightmapped faces or their
     /// textures changed, once they have stayed as they are for [`LAYOUT_DELAY`]; an edit
     /// that changes none of those faces, such as moving a prop, keeps the layout and only
-    /// has the light baked again. The bake on show stays on show meanwhile: the faces of
-    /// the meshes that changed since it was laid out are struck from it and lit per
-    /// pixel, and the new layout is baked in the background as [`Self::luxels_next`].
-    /// Only when the scene does not say what changed, or the textures did, are all faces
-    /// lit per pixel until the new bake is done. Lets the luxels go when faces are not
-    /// `wanted` lit from them.
-    fn update_luxels(&mut self, scene: &Scene, renderer: &Renderer3D, settled: u64, wanted: bool) {
+    /// has the light baked again. With `keep`, the bake on show stays on show
+    /// meanwhile: the faces of the meshes that changed since it was laid out are struck
+    /// from it and lit per pixel, and the new layout is baked in the background as
+    /// [`Self::luxels_next`]. Without it, or when the scene does not say what changed or
+    /// the textures did, all faces are lit per pixel until the new bake is done. Lets the
+    /// luxels go when faces are not `wanted` lit from them.
+    fn update_luxels(&mut self, scene: &Scene, renderer: &Renderer3D, settled: u64, (wanted, keep): (bool, bool)) {
         if !wanted {
             self.luxel_loading = None;
             self.luxel_due = None;
@@ -3490,9 +3490,10 @@ impl LitState {
             }
             return;
         }
-        let kept = self.luxels.as_mut().is_some_and(|luxels| {
-            luxels.shown.is_some() && luxels.settled == settled && luxels.strike_changed(scene, &renderer.queue)
-        });
+        let kept = keep
+            && self.luxels.as_mut().is_some_and(|luxels| {
+                luxels.shown.is_some() && luxels.settled == settled && luxels.strike_changed(scene, &renderer.queue)
+            });
         if !kept && self.luxels.take().is_some() {
             self.group = None;
         }
