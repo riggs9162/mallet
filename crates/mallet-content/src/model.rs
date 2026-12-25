@@ -73,6 +73,12 @@ impl Model {
         self.rays.nearest(&self.vertices, &self.meshes, origin, direction, reach)
     }
 
+    /// As [`Model::ray_hit`], with the unit normal of the triangle the ray meets, in the
+    /// model's own space and on the side the ray comes from.
+    pub fn ray_face(&self, origin: DVec3, direction: DVec3, reach: f64) -> Option<(f64, DVec3)> {
+        self.rays.nearest_face(&self.vertices, &self.meshes, origin, direction, reach)
+    }
+
     /// Whether a ray in the model's own space meets any triangle of the highest level of
     /// detail nearer than `reach`, which takes less work than finding the nearest.
     pub fn ray_blocked(&self, origin: DVec3, direction: DVec3, reach: f64) -> bool {

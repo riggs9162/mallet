@@ -98,9 +98,9 @@ impl Tree {
     }
 
     /// How far along a ray, in lengths of `direction`, it meets a triangle from either
-    /// side nearer than `reach`: the nearest such distance, or with `first` the first one
-    /// found, which is enough to know that the ray is blocked.
-    fn hit(&self, origin: DVec3, direction: DVec3, reach: f64, first: bool) -> Option<f64> {
+    /// side nearer than `reach`, and which triangle that is: the nearest one, or with
+    /// `first` the first one found, which is enough to know that the ray is blocked.
+    fn hit(&self, origin: DVec3, direction: DVec3, reach: f64, first: bool) -> Option<(f64, usize)> {
         if self.triangles.is_empty() {
             return None;
         }
@@ -121,18 +121,31 @@ impl Tree {
                 continue;
             }
             let leaf = node.first as usize..(node.first + node.count) as usize;
-            for triangle in &self.triangles[leaf] {
-                let [a, b, c] = triangle.map(|corner| DVec3::from_array(corner.map(f64::from)));
+            for index in leaf {
+                let [a, b, c] = self.corners(index);
                 if let Some(distance) = ray_triangle(origin, direction, a, b, c).filter(|distance| *distance < nearest) {
                     if first {
-                        return Some(distance);
+                        return Some((distance, index));
                     }
                     nearest = distance;
-                    found = Some(distance);
+                    found = Some((distance, index));
                 }
             }
         }
         found
+    }
+
+    /// The corners of the triangle numbered `index`.
+    fn corners(&self, index: usize) -> [DVec3; 3] {
+        self.triangles[index].map(|corner| DVec3::from_array(corner.map(f64::from)))
+    }
+
+    /// The unit normal of the triangle numbered `index`, on the side a ray along
+    /// `direction` meets it from. `None` for a triangle without an area.
+    fn normal_towards(&self, index: usize, direction: DVec3) -> Option<DVec3> {
+        let [a, b, c] = self.corners(index);
+        let normal = (b - a).cross(c - a).try_normalize()?;
+        Some(if normal.dot(direction) > 0.0 { -normal } else { normal })
     }
 }
 
@@ -218,7 +231,24 @@ impl RayCache {
         direction: DVec3,
         reach: f64,
     ) -> Option<f64> {
-        self.tree(vertices, meshes).hit(origin, direction, reach, false)
+        self.tree(vertices, meshes)
+            .hit(origin, direction, reach, false)
+            .map(|(distance, _)| distance)
+    }
+
+    /// As [`RayCache::nearest`], with the unit normal of the triangle the ray meets, on
+    /// the side the ray comes from.
+    pub(crate) fn nearest_face(
+        &self,
+        vertices: &[ModelVertex],
+        meshes: &[ModelMesh],
+        origin: DVec3,
+        direction: DVec3,
+        reach: f64,
+    ) -> Option<(f64, DVec3)> {
+        let tree = self.tree(vertices, meshes);
+        let (distance, triangle) = tree.hit(origin, direction, reach, false)?;
+        Some((distance, tree.normal_towards(triangle, direction)?))
     }
 
     /// Whether a ray meets any triangle of `meshes` over `vertices` nearer than `reach`.
@@ -371,6 +401,10 @@ mod tests {
         assert!(!cache.blocked(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, 10.0));
         assert!(cache.blocked(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, 10.5));
         assert_eq!(cache.nearest(&vertices, &meshes, DVec3::new(-10.0, 8.0, 4.0), DVec3::X, f64::INFINITY), None);
+        let front = cache.nearest_face(&vertices, &meshes, DVec3::new(-10.0, -24.0, 4.0), DVec3::X, f64::INFINITY);
+        assert_eq!(front, Some((10.0, DVec3::NEG_X)));
+        let back = cache.nearest_face(&vertices, &meshes, DVec3::new(10.0, -24.0, 4.0), DVec3::NEG_X, f64::INFINITY);
+        assert_eq!(back, Some((10.0, DVec3::X)));
         assert_eq!(cache.extent(&vertices), ([0.0, -32.0, 0.0], [0.0, 0.0, 32.0]));
         let empty = RayCache::default();
         assert_eq!(empty.nearest(&[], &[], DVec3::ZERO, DVec3::X, f64::INFINITY), None);
