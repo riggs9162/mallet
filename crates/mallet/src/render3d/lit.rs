@@ -270,6 +270,9 @@ const NO_SIGHT: u32 = u32::MAX;
 /// search for the lights that reach props starts.
 const SIGHT_DELAY: Duration = Duration::from_millis(400);
 
+/// How long the map must stay as it is before bounced light's patches are made again.
+const BOUNCE_DELAY: Duration = Duration::from_millis(400);
+
 /// How many of the sun's and the sky light's shadow maps have their changed part drawn
 /// again in one frame; the others follow in the next frames.
 const REDRAW_FLAT: usize = 4;
@@ -2379,28 +2382,54 @@ impl LitState {
     }
 
     /// Starts making bounced light's patches on a worker thread when the geometry or its
-    /// textures changed and no worker is busy with an earlier change, so an edit dragged
-    /// over many frames starts one at a time; the bounced light shown stays until they are
-    /// made. Lets it all go when bounced light is off.
+    /// textures changed and then stayed as they are for [`BOUNCE_DELAY`], so a run of
+    /// edits makes them once; a worker busy with an earlier change is stopped. Patches
+    /// count as made for a change only while some are held or on their way, so that
+    /// coming back to a map whose patches were let go makes them again. The
+    /// bounced light on show stays until the new patches have their light: the faces of
+    /// the meshes that changed are struck from it meanwhile, and take their bounced light
+    /// from the ambient cubes. Lets it all go when bounced light is off.
     fn update_bounce(&mut self, scene: &Scene, renderer: &Renderer3D, options: &LightingOptions, settled: u64) {
         if !options.bounced_light || scene.bounds.is_empty() {
-            if self.bounce.key.is_some() || self.bounce.gpu.is_some() {
+            if self.bounce.key.is_some() || self.bounce.gpu.is_some() || self.bounce.due.is_some() {
                 self.bounce.clear();
                 self.group = None;
                 self.version += 1;
             }
             return;
         }
+        let shown = self.bounce.gpu.as_mut();
+        if shown.is_some_and(|gpu| !gpu.strike_changed(scene, &renderer.queue)) {
+            self.bounce.gpu = None;
+            self.bounce.shown = None;
+            self.group = None;
+        }
         let key = signature(|hasher| (scene.geometry_generation, settled).hash(hasher));
-        if settled == 0 || self.bounce.key == Some(key) || self.bounce.loading.is_some() {
+        let held = self.bounce.gpu.is_some() || self.bounce.next.is_some() || self.bounce.loading.is_some();
+        if settled == 0 || (self.bounce.key == Some(key) && held) {
+            self.bounce.due = None;
             return;
         }
         let Some((_, zones)) = self.zones else {
             return;
         };
-        self.bounce.cancel.store(true, Ordering::Relaxed);
-        self.bounce.cancel = Arc::new(AtomicBool::new(false));
+        let since = match self.bounce.due {
+            Some((due, since)) if due == key => since,
+            _ => Instant::now(),
+        };
+        if self.bounce.due.is_none_or(|(due, _)| due != key) {
+            self.bounce.cancel.store(true, Ordering::Relaxed);
+            self.bounce.cancel = Arc::new(AtomicBool::new(false));
+            self.bounce.loading = None;
+        }
+        self.bounce.due = Some((key, since));
+        self.version += 1;
+        if since.elapsed() < BOUNCE_DELAY {
+            return;
+        }
+        self.bounce.due = None;
         self.bounce.key = Some(key);
+        self.bounce.made_at = scene.geometry_generation;
         let faces = LuxelFaces::follow(&mut self.luxel_faces, scene, renderer, settled);
         let (meshes, total) = (faces.meshes.clone(), faces.total);
         let cells = self.casters.iter().flat_map(|casters| casters.cells.values());
@@ -2418,7 +2447,6 @@ impl LitState {
                 let _ = sender.send(build_bounce(faces, total, (triangles, reflectivity), zones.map, &cancel));
             });
         self.bounce.loading = spawned.ok().map(|_| (key, receiver));
-        self.version += 1;
     }
 
     /// What the direct light at the patches comes from: the patches, what casts shadows,
@@ -2470,15 +2498,19 @@ impl LitState {
     /// lights have shadow maps around the camera.
     fn draw_bounce(&mut self, renderer: &Renderer3D, encoder: &mut wgpu::CommandEncoder, wanted: u64, ready: bool) {
         self.bounce.wanted = Some(wanted);
-        let (Some(gpu), Some(group)) = (self.bounce.gpu.as_ref(), self.group.as_ref()) else {
-            return;
-        };
-        let busy = !matches!(self.bounce.stage, BounceStage::Idle) || self.bounce.loading.is_some();
+        let busy = !matches!(self.bounce.stage, BounceStage::Idle)
+            || self.bounce.loading.is_some()
+            || self.bounce.due.is_some();
         if busy || self.bounce.shown == Some(wanted) || !ready {
             return;
         }
+        let (Some(gpu), Some(group)) = (self.bounce.worked_on(), self.group.as_ref()) else {
+            return;
+        };
         if gpu.count == 0 {
-            self.bounce.shown = Some(wanted);
+            if self.show_bounce(wanted) {
+                self.group = Some(self.bind_group(&renderer.device, self.luxels.as_ref()));
+            }
             return;
         }
         {
@@ -2523,17 +2555,24 @@ impl LitState {
         if let Some((key, receiver)) = self.bounce.loading.take() {
             match receiver.try_recv() {
                 Ok(ready) => {
-                    self.bounce.gpu = ready.map(|ready| BounceGpu::new(device, queue, ready));
+                    let made = ready.map(|ready| BounceGpu::new(device, queue, ready, self.bounce.made_at));
+                    if self.bounce.showing() && made.is_some() {
+                        self.bounce.next = made;
+                    } else {
+                        self.bounce.gpu = made;
+                        self.bounce.next = None;
+                        self.bounce.shown = None;
+                        self.group = None;
+                    }
                     self.bounce.stage = BounceStage::Idle;
-                    self.bounce.shown = None;
-                    self.group = None;
                     self.version += 1;
                 }
                 Err(mpsc::TryRecvError::Empty) => self.bounce.loading = Some((key, receiver)),
                 Err(mpsc::TryRecvError::Disconnected) => {}
             }
         }
-        let Some(gpu) = &self.bounce.gpu else {
+        let mut solved = None;
+        let Some(gpu) = self.bounce.next.as_ref().or(self.bounce.gpu.as_ref()) else {
             return;
         };
         loop {
@@ -2576,8 +2615,7 @@ impl LitState {
                         Ok(Some(bounced)) => {
                             gpu.upload(queue, &bounced);
                             self.bounce.average = bounced.average;
-                            self.bounce.shown = Some(key);
-                            self.version += 1;
+                            solved = Some(key);
                             break;
                         }
                         Err(mpsc::TryRecvError::Empty) => {
@@ -2590,6 +2628,26 @@ impl LitState {
                 }
             }
         }
+        if let Some(key) = solved {
+            let _ = self.show_bounce(key);
+        }
+    }
+
+    /// Puts the bounced light that was just worked out for `key` on show: the newer
+    /// patches take the place of those shown until now. Returns whether they did: the
+    /// bind groups are let go then, and the one faces draw with has to be made again
+    /// before anything is drawn.
+    fn show_bounce(&mut self, key: u64) -> bool {
+        let newer = self.bounce.next.take();
+        let replaced = newer.is_some();
+        if let Some(next) = newer {
+            self.bounce.gpu = Some(next);
+            self.group = None;
+            self.bake_group = None;
+        }
+        self.bounce.shown = Some(key);
+        self.version += 1;
+        replaced
     }
 
     /// Starts loading the projected textures the map asks for, when they are not loaded or
@@ -4159,6 +4217,10 @@ struct BounceReady {
 struct BounceGpu {
     setup: Arc<BounceSetup>,
     faces: Storage,
+    /// How many faces `faces` holds, and the scene's geometry generation up to which the
+    /// faces of meshes that changed since the patches were made have been struck from it.
+    held: usize,
+    followed: u64,
     /// One vertex for each patch, drawn as a point onto its texel of `target`.
     points: wgpu::Buffer,
     count: u32,
@@ -4188,7 +4250,15 @@ struct BounceState {
     loading: Loading<u64, Option<BounceReady>>,
     /// Tells the workers to stop when what they work on is no longer wanted.
     cancel: Arc<AtomicBool>,
+    /// The patches that are to be made next and since when they have been wanted: the
+    /// worker starts once that is [`BOUNCE_DELAY`] ago. With them, the scene's geometry
+    /// generation the patches being made were started at.
+    due: Option<(u64, Instant)>,
+    made_at: u64,
     gpu: Option<BounceGpu>,
+    /// Newer patches than those of `gpu`, whose light is still being worked out while
+    /// `gpu` stays on show; they take its place once their light is in.
+    next: Option<BounceGpu>,
     stage: BounceStage,
     /// The lights the bounced light should come from, and those it shows.
     wanted: Option<u64>,
@@ -4203,7 +4273,10 @@ impl BounceState {
             key: None,
             loading: None,
             cancel: Arc::new(AtomicBool::new(false)),
+            due: None,
+            made_at: 0,
             gpu: None,
+            next: None,
             stage: BounceStage::Idle,
             wanted: None,
             shown: None,
@@ -4220,8 +4293,15 @@ impl BounceState {
     /// Whether bounced light is still being worked out for what is wanted.
     fn pending(&self) -> bool {
         self.loading.is_some()
+            || self.due.is_some()
+            || self.next.is_some()
             || !matches!(self.stage, BounceStage::Idle)
             || (self.gpu.is_some() && self.wanted.is_some() && self.wanted != self.shown)
+    }
+
+    /// The patches whose light is being worked out: the newer ones when there are any.
+    fn worked_on(&self) -> Option<&BounceGpu> {
+        self.next.as_ref().or(self.gpu.as_ref())
     }
 
     /// Whether a worker thread is making the patches or bouncing the light.
@@ -4289,7 +4369,31 @@ fn build_bounce(
 }
 
 impl BounceGpu {
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue, ready: BounceReady) -> Self {
+    /// Strikes the faces of the meshes that changed since the patches were made from the
+    /// faces that take their bounced light from patches, so those take it from the
+    /// ambient cubes instead of from where their patches used to be. `false` when the
+    /// scene does not say which meshes changed.
+    fn strike_changed(&mut self, scene: &Scene, queue: &wgpu::Queue) -> bool {
+        if self.followed == scene.geometry_generation {
+            return true;
+        }
+        let Some((changed, _)) = super::changed_meshes(scene, self.followed) else {
+            return false;
+        };
+        let size = std::mem::size_of::<GpuLuxelFace>();
+        for mesh in changed.iter().filter_map(|at| scene.meshes.get(*at)) {
+            let first = mesh.first_face.map_or(self.held, |first| first as usize);
+            let end = (first + mesh.faces.len()).min(self.held);
+            if first < end {
+                let none = vec![GpuLuxelFace::default(); end - first];
+                queue.write_buffer(&self.faces.buffer, (first * size) as u64, bytemuck::cast_slice(&none));
+            }
+        }
+        self.followed = scene.geometry_generation;
+        true
+    }
+
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, ready: BounceReady, made_at: u64) -> Self {
         let setup = ready.setup;
         let count = setup.patches.len() as u32;
         let width = PATCH_ROW;
@@ -4383,6 +4487,8 @@ impl BounceGpu {
         Self {
             setup: Arc::new(setup),
             faces,
+            held: ready.faces.len(),
+            followed: made_at,
             points,
             count,
             target,
