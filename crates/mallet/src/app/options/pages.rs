@@ -1134,7 +1134,7 @@ pub(super) fn colors(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
             ui,
             form,
             "Selection in the 3D view",
-            "Outlines of selected brushes, displacements and boxed entities.",
+            "Outlines of selected brushes, displacements and boxed entities, and the glow while it has one colour.",
             &mut colors.selection_3d,
         );
         swatch(ui, form, "Selected prop boxes in the 3D view", "", &mut colors.prop_box_3d);
@@ -1144,16 +1144,29 @@ pub(super) fn colors(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
         swatch(ui, form, "3D camera in the 2D views", "", &mut colors.camera);
     });
     form.card(ui, "Selection glow in the 3D view", |ui, form| {
-        swatch(ui, form, "Props", "The glow around selected props.", &mut colors.glow_props);
-        swatch(
+        form.toggle(
+            ui,
+            "A colour for each kind",
+            "Off, everything selected glows in the colour of Selection in the 3D view, as in Hammer++.",
+            &mut colors.glow_by_kind,
+        );
+        let by_kind = colors.glow_by_kind;
+        let glow = |ui: &mut egui::Ui, form: &mut Form, name: &str, help: &str, color: &mut config::Rgb| {
+            form.row(ui, name, help, |ui| {
+                ui.add_enabled_ui(by_kind, |ui| ui.color_edit_button_srgb(color).changed())
+                    .inner
+            });
+        };
+        glow(ui, form, "Props", "The glow around selected props.", &mut colors.glow_props);
+        glow(
             ui,
             form,
             "Entity icons",
             "The glow around a selected entity's icon and its name.",
             &mut colors.glow_icons,
         );
-        swatch(ui, form, "Sprites", "The glow around the bright part of a selected sprite.", &mut colors.glow_sprites);
-        swatch(ui, form, "Text", "The glow around the letters of selected text.", &mut colors.glow_text);
+        glow(ui, form, "Sprites", "The glow around the bright part of a selected sprite.", &mut colors.glow_sprites);
+        glow(ui, form, "Text", "The glow around the letters of selected text.", &mut colors.glow_text);
     });
 }
 

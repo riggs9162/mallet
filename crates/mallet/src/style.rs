@@ -29,7 +29,8 @@ pub struct ViewStyle {
     pub selection_3d: Color32,
     /// Boxes around selected props in the 3D view.
     pub prop_box_3d: Color32,
-    /// The glow around selected props in the 3D view.
+    /// The glow around selected props in the 3D view. The four glow colours are all the
+    /// outline's when the settings give the glow one colour.
     pub glow_props: Color32,
     /// The glow around selected editor icons in the 3D view.
     pub glow_icons: Color32,
@@ -87,6 +88,7 @@ impl ViewStyle {
     /// The style the settings describe, with spacings kept in a usable range.
     pub fn from_options(colors: &ColorOptions, view: &ViewOptions) -> Self {
         let color = |[r, g, b]: Rgb| Color32::from_rgb(r, g, b);
+        let glow = |kind: Rgb| color(if colors.glow_by_kind { kind } else { colors.selection_3d });
         let spacing = |units: f64| {
             if units.is_finite() {
                 units.clamp(0.0, 65_536.0) as u32
@@ -112,10 +114,10 @@ impl ViewStyle {
             camera: color(colors.camera),
             selection_3d: color(colors.selection_3d),
             prop_box_3d: color(colors.prop_box_3d),
-            glow_props: color(colors.glow_props),
-            glow_icons: color(colors.glow_icons),
-            glow_sprites: color(colors.glow_sprites),
-            glow_text: color(colors.glow_text),
+            glow_props: glow(colors.glow_props),
+            glow_icons: glow(colors.glow_icons),
+            glow_sprites: glow(colors.glow_sprites),
+            glow_text: glow(colors.glow_text),
             map_border: color(colors.map_border),
             grid_min_pixels: min_pixels,
             grid_highlight_every: spacing(view.grid_highlight),
