@@ -880,7 +880,12 @@ toggles, as do editor helpers. Lights that start dark are
 left off, and flickering or pulsing appearances can play. Shadows come from the sun,
 from sky light and from the lights nearest and brightest around the camera, and many
 more lights past those get small shadow maps, drawn a few each frame; only lights past
-those shine through walls. Lights stop at sky faces, as VRAD stops them, while sunlight
+those shine through walls. Props add up only the lights that reach them: rays find, in
+the background, which lights walls hide from the props in each part of the map, and those
+are left out. That keeps the preview quick on a street with dozens of lamps and stops
+lights without shadow maps shining through walls onto props; Mallet Options > Lighting
+preview > Props skip hidden lights turns it off. Lights stop at sky faces, as VRAD stops
+them, while sunlight
 and sky light come in through them, whatever is behind the sky: a ceiling textured with
 the 2D or 3D sky lights the room below even when the rest of its brush is nodraw. Props and brush entities with Disable Shadows set
 (`disableshadows`) cast none, and neither do brush entities whose `vrad_brush_cast_shadows`
@@ -1497,7 +1502,8 @@ by action or by key.
   faces are lit per luxel or every pixel, and whether luxels are filtered; exposure, tone mapping, fill light, bounced
   light, fake bounce,
   fog, glows and light helpers; and how far lights
-  reach and how many may light one spot.
+  reach, how many may light one spot and whether props skip the lights that walls hide
+  from them.
 - **Sound preview**: the preview's volume, whether soundscapes and ambient generics play,
   whether walls make sounds quieter, whether it falls silent while another window is
   active, and whether the 3D view names the soundscape.

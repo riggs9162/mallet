@@ -2122,7 +2122,41 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   `lights.rad` lists, split into patches about 128 units apart. Suns and lights being
   dragged go first and light every pixel; the rest are sorted into a grid of up to 64
   cells a side, each listing the brightest lights that reach it, which pixels look up by
-  where they are. Dragged lights move with the drag without sorting the grid again.
+  where they are. Dragged lights move with the drag without sorting the grid again, and
+  so does every edit that leaves the lights as they are: the grid is sorted from the
+  lights' places, colours and reach, not from the geometry. Each cell lists the lights
+  that are not baked into luxels first and keeps their number above the count of all its
+  lights (`CELL_LIVE_SHIFT`), so a face that shows its luxels adds up only those, where
+  it used to walk the whole list to skip the baked ones.
+- The camera's pass starts with a depth pre-pass. Faces and props whose material is
+  neither see-through nor alpha-tested (`fills_depth`) are drawn into the depth buffer
+  alone by `vs_depth_face` and `vs_depth_model`, runs of them in one draw (`joined`),
+  and the lit pipelines then test `LessEqual`, so the costly lighting runs once for the
+  nearest surface of a pixel and not for what it hides. Both passes mark their
+  positions `@invariant`, so they agree to the last bit.
+- A prop has no luxels, so every pixel of it adds up lights live. `render3d::sight`
+  keeps that to the lights that reach it. When the lights, the props or what blocks
+  light have changed and then stayed as they are for `SIGHT_DELAY`, a worker thread
+  (`Sight::find`) puts the opaque and sky faces of the shadow casters
+  (`Casters::blockers`) in a bounding volume tree, cuts each cell that holds props and
+  lights into parts no longer than `PART` units (`SightGrid`), puts points in and
+  around each prop's box in each part, and sends a ray from every light the cell lists
+  to those points (`Tracer::blocked`). `cells_with_sight` gives each such cell a table
+  after the light lists: for each part the list of the lights that reach a point
+  there, or `NO_SIGHT` where nobody looked, where props add up the cell's own list.
+  `gather` in the shader finds the part from where the pixel is. Lights are told apart
+  by their keys, so an older answer stays in use while the next search runs; a light it
+  did not look at for a cell, a new one or one the cell did not list then
+  (`Sight::listed`), stays in the lists of that cell's parts. The search waits until
+  edits pause, so a run of them is not slowed down by searches nobody sees the end of.
+  Props block no ray, as their shadows come from
+  the shadow maps, so a light is left out only where brushwork hides it, which also
+  ends lights without shadow maps shining through walls onto props. On a street of a
+  city map a cell lists about 59 lights and the props there add up 15, and the lit
+  frame went from 41 to 18 ms; measured against rays from the props' own vertices, the
+  search left out between 0.01 and 0.14 percent of the light that arrives.
+  `LightingOptions::light_sight` (Mallet Options > Lighting preview > Props skip hidden
+  lights, on at first) turns it off.
 - Shadows are depth maps in texture arrays: one per sun covering the whole map, one per
   direction sky light is traced from (sky light is the share of those directions that see
   the sky, weighted by how much the surface faces them), and cube maps or single spot maps

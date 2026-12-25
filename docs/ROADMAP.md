@@ -248,6 +248,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Props past their fade distance hidden, and distant props drawn with their models' lower levels of detail, as the game does. Mallet
 - [x] Occlusion culling in the textured and lighting views: brushes and props wholly behind what is in front of them are not drawn. Mallet
 - [x] Glow sprites hide behind the walls that instances place, as in the game, with a switch in the options to see them through. Mallet
+- [x] A much quicker lighting preview where there are many lights: props add up only the lights that reach them past walls, found in the background, which also stops lights shining through walls onto props, with a switch in the options; hidden surfaces are no longer lit, and faces showing their luxels skip the lights baked into them. Mallet
 - [x] The 2D views can show, and let be clicked, only what the 3D camera sees, so large maps stay workable in 2D. Mallet
 - [x] A toolbar toggle hides displacements in the 2D views, so terrain does not bury the brushwork of large outdoor maps. Mallet
 - [x] Prop models load in the background, so a large map opens at once however slow the disk is. Mallet
