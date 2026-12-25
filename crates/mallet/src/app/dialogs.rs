@@ -131,8 +131,20 @@ pub(super) fn float_at(ctx: &egui::Context, pane: DockPane, at: Pos2) {
 }
 
 /// The dialogs that opened and the window that was dragged since this was last asked.
+///
+/// Room a dock kept in this frame for a dialog that then did not draw itself, because it
+/// has closed, would stay empty on screen until something else made Mallet draw again, so
+/// another frame is asked for when there is such room.
 pub(super) fn take_news(ctx: &egui::Context) -> (Vec<DockPane>, Option<DraggedWindow>) {
-    with_hosts(ctx, |hosts| (std::mem::take(&mut hosts.opened), hosts.dragged.take()))
+    let now = ctx.cumulative_pass_nr();
+    let (opened, dragged, left_empty) = with_hosts(ctx, |hosts| {
+        let left_empty = hosts.slots.keys().any(|pane| hosts.seen.get(pane) != Some(&now));
+        (std::mem::take(&mut hosts.opened), hosts.dragged.take(), left_empty)
+    });
+    if left_empty {
+        ctx.request_repaint();
+    }
+    (opened, dragged)
 }
 
 /// Shows a dialog where the dock layout has it.
@@ -153,7 +165,7 @@ pub(super) fn show<'open, R>(
 ) -> Option<InnerResponse<Option<R>>> {
     let title = title.into();
     let now = ctx.cumulative_pass_nr();
-    let (grouped, slot, closing, float_at) = with_hosts(ctx, |hosts| {
+    let (grouped, slot, closing, float_at, was_open) = with_hosts(ctx, |hosts| {
         let was_open = hosts.seen.insert(pane, now).is_some_and(|seen| seen + 1 >= now);
         if !was_open {
             hosts.opened.push(pane);
@@ -167,6 +179,7 @@ pub(super) fn show<'open, R>(
             hosts.slots.get(&pane).copied(),
             closing.is_some(),
             hosts.float_at.remove(&pane),
+            was_open,
         )
     });
     if grouped {
@@ -174,7 +187,9 @@ pub(super) fn show<'open, R>(
             *open = false;
         }
         let Some(slot) = slot else {
-            ctx.request_repaint();
+            if !was_open {
+                ctx.request_repaint();
+            }
             return None;
         };
         return Some(show_docked(ctx, pane, title, slot, add_contents));
