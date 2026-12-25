@@ -1262,6 +1262,14 @@ pub(super) fn editing(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
             "Arrow keys move the selection in the 2D view under the mouse, one grid step at a time; hold Ctrl for one unit.",
             &mut transform.arrow_nudge,
         );
+        form.toggle(
+            ui,
+            "Nudge with the arrow keys in the 3D view too",
+            "While something is selected, the arrow keys over the 3D view move it the way they point on screen instead \
+             of turning the camera: across the floor when you look down, up and sideways when you look level. With \
+             nothing selected they turn the camera as before.",
+            &mut transform.arrow_nudge_3d,
+        );
         form.row(ui, "3D gizmo", "Handles for moving, turning and scaling in the 3D view.", |ui| {
             let mut changed = false;
             ui.horizontal_wrapped(|ui| {

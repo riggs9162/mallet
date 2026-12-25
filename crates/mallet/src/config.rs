@@ -323,6 +323,9 @@ pub struct TransformOptions {
     pub gizmo_space: crate::transform::GizmoSpace,
     /// Arrow keys over a 2D view nudge the selection by one grid step (Ctrl: one unit).
     pub arrow_nudge: bool,
+    /// Arrow keys over a 3D view nudge the selection too, instead of turning the camera,
+    /// while there is something for them to move.
+    pub arrow_nudge_3d: bool,
     /// Snap to half the grid size, for finer control than the grid gives.
     pub half_grid_snap: bool,
 }
@@ -355,6 +358,7 @@ impl Default for TransformOptions {
             gizmo_mode: crate::transform::GizmoMode::Move,
             gizmo_space: crate::transform::GizmoSpace::World,
             arrow_nudge: true,
+            arrow_nudge_3d: false,
             half_grid_snap: false,
         }
     }

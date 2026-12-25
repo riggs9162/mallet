@@ -115,6 +115,9 @@ pub(super) struct HintState<'a> {
     /// The texture tool paints displacements instead of picking faces.
     pub sculpting: bool,
     pub clip: ClipStage<'a>,
+    /// The world axes the arrow keys nudge along in this view, the right arrow's first,
+    /// when they nudge here at all: the option is on and there is something to move.
+    pub nudge: Option<[char; 2]>,
     pub keys: &'a KeyMap,
 }
 
@@ -388,7 +391,7 @@ pub(super) fn tool_hints(state: &HintState) -> Vec<Hint> {
         hints.push(hint(leave, "leave mouselook"));
         return hints;
     }
-    match state.tool {
+    let mut hints = match state.tool {
         Tool::Select => select_hints(state),
         Tool::Block if state.pending_block => {
             let mut hints = vec![hint("Drag a handle", "resize the box")];
@@ -440,7 +443,13 @@ pub(super) fn tool_hints(state: &HintState) -> Vec<Hint> {
             hints
         }
         Tool::Magnify | Tool::Cordon => vec![remark("This tool works in the 2D views"), pair(LOOK)],
+    };
+    if let Some([across, upward]) = state.nudge {
+        let aside = matches!(state.over, Over::Gizmo(_) | Over::Unselected);
+        let at = if aside { hints.len() } else { hints.len().min(2) };
+        hints.insert(at, hint("Arrows", format!("nudge along {across} and {upward}")));
     }
+    hints
 }
 
 impl MalletApp {
@@ -527,6 +536,12 @@ impl MalletApp {
             Over::Nothing
         };
         let shown = editor.tool == Tool::Select && editor.config.transform.gizmo && !editor.selection.is_empty();
+        let nudging = editor.config.transform.arrow_nudge_3d && super::nudges(editor);
+        let letter = |axis: glam::DVec3| {
+            let along = axis.abs();
+            let most = (0..3).fold(0, |best, index| if along[index] > along[best] { index } else { best });
+            ['X', 'Y', 'Z'][most]
+        };
         tool_hints(&HintState {
             tool: editor.tool,
             looking,
@@ -546,6 +561,7 @@ impl MalletApp {
                 points: editor.clipper.points.len(),
                 keep: editor.clipper.keep.label(),
             },
+            nudge: nudging.then(|| editor.camera.nudge_axes().map(letter)),
             keys: &self.keymap,
         })
     }
@@ -624,6 +640,7 @@ mod tests {
                 points: 0,
                 keep: "the front half",
             },
+            nudge: None,
             keys,
         }
     }
@@ -727,6 +744,18 @@ mod tests {
         assert!(text(&tool_hints(&state)).starts_with("Enter clip | Click or Shift+X keep another side"));
         state.doing = Doing::DrawingClip;
         assert!(text(&tool_hints(&state)).starts_with(" Let go to place the clip line"));
+    }
+
+    #[test]
+    fn arrows_that_nudge_are_named_with_their_axes() {
+        let keys = KeyMap::hammer_plus_plus_defaults();
+        let mut state = state(&keys, Tool::Select);
+        state.selected = 1;
+        assert!(!text(&tool_hints(&state)).contains("Arrows"));
+        state.nudge = Some(['Y', 'Z']);
+        assert!(text(&tool_hints(&state)).contains("Arrows nudge along Y and Z"));
+        state.looking = true;
+        assert!(!text(&tool_hints(&state)).contains("Arrows"));
     }
 
     #[test]

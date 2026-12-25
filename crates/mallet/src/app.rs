@@ -32,6 +32,7 @@ mod map_dialogs;
 mod asset_browser;
 mod model_browser;
 mod new_objects;
+mod nudge_3d;
 mod options;
 mod paint_select;
 mod panels;
@@ -410,6 +411,9 @@ pub struct MalletApp {
     block_drag: Option<block_tool::BlockDrag>,
     /// The clip line being drawn on a face in a 3D view, if any.
     clip_drag: Option<clip_3d::ClipDrag>,
+    /// The arrow keys that went down as nudges in a 3D view and are still held, which
+    /// keep nudging as they repeat and never turn the camera.
+    nudge_keys: std::collections::HashSet<egui::Key>,
     /// The Selection tool's push or pull of a brush face in a 3D view in progress, if any.
     face_push: Option<face_push::PushDrag>,
     /// The faces a push would move under the mouse, remembered while the mouse stays put.
@@ -564,6 +568,7 @@ impl MalletApp {
             vertex_drag: None,
             block_drag: None,
             clip_drag: None,
+            nudge_keys: std::collections::HashSet::new(),
             face_push: None,
             push_hover: None,
             overlay_drag: None,
@@ -1537,6 +1542,7 @@ impl MalletApp {
         let typing = ctx.wants_keyboard_input() && !was_looking;
         if !*camera_updated && !typing && (response.hovered() || was_looking) {
             *camera_updated = true;
+            self.nudge_3d(ui, editor, pointer);
             moving |= editor
                 .camera
                 .update(&ctx, response.hovered() || was_looking, &self.keymap);
@@ -4361,27 +4367,46 @@ fn nudge(ui: &egui::Ui, view_index: usize, rect: Rect, editor: &mut Editor) {
             })
             .collect::<Vec<_>>()
     });
-    for presses in arrows.chunk_by(|a, b| a.1 == b.1) {
-        let modifiers = presses[0].1;
-        let mut offset = DVec2::ZERO;
-        for (key, direction) in ARROWS {
-            if presses.contains(&(key, modifiers)) {
-                offset += direction;
-            }
-        }
-        if offset != DVec2::ZERO {
-            let step = if modifiers.ctrl || !editor.snap_to_grid {
-                1.0
-            } else {
-                editor.snap_step()
-            };
-            let offset = editor.views[view_index].axis.lift(offset * step);
-            nudge_by(editor, view_index, rect, offset, modifiers.shift);
-        }
+    for (direction, modifiers) in arrow_directions(&arrows) {
+        let offset = editor.views[view_index].axis.lift(direction * nudge_step(editor, modifiers));
+        nudge_by(editor, Some((view_index, rect)), offset, modifiers.shift);
     }
 }
 
-fn nudge_by(editor: &mut Editor, view_index: usize, rect: Rect, offset: DVec3, clone: bool) {
+/// Arrow presses turned into nudges: presses that came together with the same modifiers
+/// make one, with x to the right and y up, so two arrows at once move diagonally.
+fn arrow_directions(presses: &[(egui::Key, Modifiers)]) -> Vec<(DVec2, Modifiers)> {
+    let mut nudges = Vec::new();
+    for together in presses.chunk_by(|a, b| a.1 == b.1) {
+        let modifiers = together[0].1;
+        let mut direction = DVec2::ZERO;
+        for (key, way) in ARROWS {
+            if together.contains(&(key, modifiers)) {
+                direction += way;
+            }
+        }
+        if direction != DVec2::ZERO {
+            nudges.push((direction, modifiers));
+        }
+    }
+    nudges
+}
+
+/// How far one arrow press nudges: one grid step while Snap to Grid is on, or one unit
+/// with Ctrl or without snapping.
+fn nudge_step(editor: &Editor, modifiers: Modifiers) -> f64 {
+    if modifiers.ctrl || !editor.snap_to_grid {
+        1.0
+    } else {
+        editor.snap_step()
+    }
+}
+
+/// Nudges what the arrow keys move by `offset`: the selected corners and edges with the
+/// Vertex tool, else the selection, or a copy of it with `clone`. A nudge from a 2D view
+/// names that view and its rectangle, and the view scrolls along with the selection as
+/// [`nudge`] describes.
+fn nudge_by(editor: &mut Editor, view: Option<(usize, Rect)>, offset: DVec3, clone: bool) {
     if editor.nudges_vertices() {
         editor.nudge_vertices(offset);
         return;
@@ -4393,6 +4418,9 @@ fn nudge_by(editor: &mut Editor, view_index: usize, rect: Rect, offset: DVec3, c
         editor.move_selection(offset)
     };
     report(result, editor);
+    let Some((view_index, rect)) = view else {
+        return;
+    };
     let after = editor.scene.selection_bounds();
     let view = &mut editor.views[view_index];
     if !before.is_empty() && !after.is_empty() && view.shows_all(rect, &before, 0.0) {

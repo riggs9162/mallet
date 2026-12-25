@@ -115,7 +115,7 @@ impl MalletApp {
 
     /// Whether the mouse rests in a 3D view with nothing pressed or dragged, so that what
     /// is under it may be outlined.
-    fn hover_is_quiet(&self, pointer: &PointerState) -> bool {
+    pub(super) fn hover_is_quiet(&self, pointer: &PointerState) -> bool {
         !pointer.primary_down
             && self.press_3d.is_none()
             && self.live_move.is_none()

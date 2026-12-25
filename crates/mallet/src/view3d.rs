@@ -11,6 +11,7 @@ use crate::canvas::Canvas;
 use crate::keymap::{Action, KeyMap};
 use crate::scene::{box_edges, cordon_color, Overlay, Remap, Scene, AGENT_CAMERA_COLOR};
 use crate::style;
+use crate::translation_plane::TranslationPlane;
 
 /// The fastest the movement keys fly, in world units per second, matching Hammer's
 /// default forward speed.
@@ -507,6 +508,31 @@ impl Camera3D {
         f64::from(rect.width()) * 0.5 / (self.fov.to_radians() * 0.5).tan()
     }
 
+    /// Keeps a key from moving or turning the camera until it is let go, as a key that
+    /// went down as part of a shortcut is kept from it: for a key something else has
+    /// taken, such as an arrow that nudges the selection.
+    pub fn block_key(&mut self, key: egui::Key) {
+        self.shortcut_keys.insert(key);
+    }
+
+    /// The two world directions the arrow keys nudge along in this view: where the right
+    /// arrow and the up arrow move things. They are the two world axes most square to
+    /// the view, the plane a free drag slides on ([`TranslationPlane::facing`]), each
+    /// pointed the way it runs on screen. Looking down, that is the floor, and the up
+    /// arrow moves away from the camera; looking level, the up arrow moves up and the
+    /// right arrow moves sideways.
+    pub fn nudge_axes(&self) -> [DVec3; 2] {
+        let plane = TranslationPlane::facing(DVec3::ZERO, self.forward());
+        let (right, up) = (self.right(), self.up());
+        let (across, upward) = if plane.horizontal.dot(right).abs() >= plane.vertical.dot(right).abs() {
+            (plane.horizontal, plane.vertical)
+        } else {
+            (plane.vertical, plane.horizontal)
+        };
+        let toward = |axis: DVec3, way: DVec3| if axis.dot(way) < 0.0 { -axis } else { axis };
+        [toward(across, right), toward(upward, up)]
+    }
+
     /// How far in front of the camera a point is, along the view direction.
     pub fn depth(&self, point: DVec3) -> f64 {
         (point - self.position).dot(self.forward())
@@ -686,6 +712,51 @@ mod tests {
     use eframe::egui::vec2;
 
     use super::*;
+
+    fn looking(yaw: f64, pitch: f64) -> Camera3D {
+        let mut camera = Camera3D::new();
+        camera.set_yaw(yaw);
+        camera.set_pitch(pitch);
+        camera
+    }
+
+    #[test]
+    fn arrows_nudge_the_way_they_point_on_screen_when_looking_level() {
+        let cases = [
+            (0.0, DVec3::NEG_Y),
+            (90.0, DVec3::X),
+            (180.0, DVec3::Y),
+            (270.0, DVec3::NEG_X),
+        ];
+        for (yaw, right) in cases {
+            assert_eq!(looking(yaw, -10.0).nudge_axes(), [right, DVec3::Z], "yaw {yaw}");
+        }
+    }
+
+    #[test]
+    fn looking_down_the_up_arrow_nudges_away_across_the_floor() {
+        let cases = [
+            (0.0, DVec3::NEG_Y, DVec3::X),
+            (90.0, DVec3::X, DVec3::Y),
+            (180.0, DVec3::Y, DVec3::NEG_X),
+            (270.0, DVec3::NEG_X, DVec3::NEG_Y),
+        ];
+        for (yaw, right, away) in cases {
+            assert_eq!(looking(yaw, -70.0).nudge_axes(), [right, away], "yaw {yaw}");
+        }
+    }
+
+    #[test]
+    fn nudge_axes_are_always_two_different_world_axes() {
+        for yaw in [30.0, 45.0, 135.0, 225.0, 315.0] {
+            for pitch in [-89.0, -45.0, 0.0, 45.0] {
+                let [right, up] = looking(yaw, pitch).nudge_axes();
+                assert_eq!(right.length(), 1.0);
+                assert_eq!(up.length(), 1.0);
+                assert_eq!(right.dot(up), 0.0, "yaw {yaw} pitch {pitch}");
+            }
+        }
+    }
 
     #[test]
     fn dragging_right_turns_the_camera_right() {

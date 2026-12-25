@@ -377,8 +377,9 @@ impl KeyMap {
     /// Hammer++'s bindings for the actions Mallet supports so far, as its keybindings
     /// file sets them. Actions Hammer++ has no key for keep Mallet's own, unless that key
     /// does something else in Hammer++: closing a tab uses Ctrl+F4 because Hammer++ puts
-    /// group ignore on Ctrl+W. In the 3D view the arrow keys turn the camera and R and
-    /// F fly it straight up and down. Stock Hammer's keys that the Valve Developer Community tutorials
+    /// group ignore on Ctrl+W. In the 3D view the arrow keys turn the camera, unless
+    /// Mallet Options lets them nudge the selection there, and R and F fly it straight up
+    /// and down. Stock Hammer's keys that the Valve Developer Community tutorials
     /// teach work as well where nothing else uses them: `[` and `]` (or Alt+A and Alt+S)
     /// for the grid size and Shift+R to show or hide the grid.
     pub fn hammer_plus_plus_defaults() -> Self {
