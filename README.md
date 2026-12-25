@@ -1432,7 +1432,10 @@ but Mallet offers its latest autosave copies when it starts again.
 Where you leave the main window and every panel (Face Edit, the texture browser, Compile,
 Options and the rest), and their sizes, are remembered between runs in
 `%APPDATA%\Mallet\data` on Windows or `~/.local/share/mallet` on Linux. Set
-`MALLET_PROFILE` to keep a separate layout, as test copies do.
+`MALLET_PROFILE` to keep a separate layout, as test copies do. Set `MALLET_OFFSCREEN=1` as
+well to start a copy with its window off the screen and without taking the keyboard: a
+program can still drive it and take screenshots of it, and it never opens over your work.
+Such a copy does not remember where its main window was.
 The viewport layout, each viewport's view type, the places of the toolbar, map tabs and tool
 palette, the places of the object panel's parts and the docked dialogs, their tabs, and the dock
 widths and heights are remembered in the settings (`config.json`). A floating window's position

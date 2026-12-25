@@ -2180,6 +2180,16 @@ The editor starts an MCP server at `http://127.0.0.1:7414/mcp` (Streamable HTTP 
 JSON responses). Mallet Options > Automation chooses another port or turns it off;
 `MALLET_MCP_PORT` overrides the port, and `0` or `off` disables it. Mallet Options > Automation and the About window show the address while it runs.
 
+A copy started only to be driven through this server, such as a test copy with its own
+`MALLET_PROFILE` and port, should also set `MALLET_OFFSCREEN=1` (`config::starts_offscreen`).
+`main_window` in `main.rs` then puts the main window left of and above every monitor and
+does not activate it, so it never opens over the user's work, takes no keyboard focus and
+receives no stray clicks from the desktop. The window stays visible to the system, so it
+keeps drawing: `screenshot` with `viewport: window` and `send_input` work as usual. In this
+mode `persist_window` and `centered` are off, because eframe applies both after the
+requested position and either would bring the window back onto a monitor. `input.focused`
+stays false, so mouselook, which clips the real cursor, ends at once in such a copy.
+
 Security:
 
 - It listens on loopback only.
