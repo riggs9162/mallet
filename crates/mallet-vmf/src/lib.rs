@@ -22,6 +22,7 @@ pub mod merge;
 mod model;
 pub mod overlay;
 pub mod primitive;
+pub mod push;
 pub mod sides;
 pub mod smoke;
 pub mod sound;

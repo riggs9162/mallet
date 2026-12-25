@@ -482,7 +482,7 @@ fn plane_points(corners: &[DVec3], normal: DVec3) -> Option<[DVec3; 3]> {
 }
 
 /// Removes Hammer++'s `vertices_plus` block, which would describe the old shape.
-fn drop_precise_vertices(side: &mut Side) {
+pub(crate) fn drop_precise_vertices(side: &mut Side) {
     let mut index = 0;
     while index < side.extra.len() {
         let stale =
