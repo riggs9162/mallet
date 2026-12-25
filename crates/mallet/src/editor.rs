@@ -465,6 +465,17 @@ pub struct MapState {
     show_grid_3d: bool,
 }
 
+/// A brush face under a ray from a 3D view, as [`Editor::face_under`] finds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceUnder {
+    /// Where the ray meets the face.
+    pub point: DVec3,
+    /// The surface's outward normal there: a displacement's where it is sculpted.
+    pub normal: DVec3,
+    /// The flat face's own outward normal.
+    pub flat: DVec3,
+}
+
 /// What a tab shows in the tab strip.
 pub struct TabInfo {
     /// The tab's lasting id, which stays its own while tabs before it open or close.
@@ -3270,6 +3281,21 @@ impl Editor {
     ) -> Option<Landing> {
         self.with_sight(slot, |sight| {
             self.scene.landing(origin, direction, &self.models, sight, wanted)
+        })
+    }
+
+    /// The brush face a ray from the 3D view in `slot` meets first among the faces that
+    /// view draws, the faces instances place among them, for tools that work on a face:
+    /// the Block tool draws on it and the Clip tool draws its line on it. A hidden tool,
+    /// nodraw or sky face lets the ray through to what shows behind it.
+    pub fn face_under(&self, slot: usize, origin: DVec3, direction: DVec3) -> Option<FaceUnder> {
+        self.with_sight(slot, |sight| {
+            let hit = self.scene.surface_seen(origin, direction, sight, |_| true)?;
+            Some(FaceUnder {
+                point: hit.point,
+                normal: hit.normal,
+                flat: hit.face.normal,
+            })
         })
     }
 

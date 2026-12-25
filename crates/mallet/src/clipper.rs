@@ -256,20 +256,18 @@ impl Editor {
         1
     }
 
-    /// Starts a two-point line on the brush face a ray from a 3D view hits, at the
-    /// nearest place on it where the grid's lines cross, replacing any line placed
-    /// before. The line's end starts on the same place and follows
-    /// [`Editor::drag_clip_line_on_face`]. Returns whether the ray hit a face.
-    pub fn start_clip_line_on_face(&mut self, origin: DVec3, direction: DVec3) -> bool {
+    /// Starts a two-point line on the brush face a ray from the 3D view in `slot` meets
+    /// among the faces that view draws ([`Editor::face_under`]), at the nearest place on
+    /// it where the grid's lines cross, replacing any line placed before. The line's end
+    /// starts on the same place and follows [`Editor::drag_clip_line_on_face`]. Returns
+    /// whether the ray met a face.
+    pub fn start_clip_line_on_face(&mut self, slot: usize, origin: DVec3, direction: DVec3) -> bool {
         let step = self.snap_step();
-        let Some((point, normal)) = self
-            .scene
-            .surface_where(origin, direction, |_| true)
-            .map(|hit| (hit.point, hit.face.normal))
-        else {
+        let Some(face) = self.face_under(slot, origin, direction) else {
             self.message = "Start the clip line on a brush face".to_owned();
             return false;
         };
+        let (point, normal) = (face.point, face.flat);
         let start = snapped_on_plane(point, point, normal, step);
         self.clipper.points = vec![start, start];
         self.clipper.line = Some(ClipLine::Face(normal));
@@ -708,7 +706,7 @@ mod tests {
     #[test]
     fn a_line_on_the_top_face_cuts_as_the_same_line_in_the_top_view() {
         let (mut on_face, _) = editor_with_block();
-        assert!(on_face.start_clip_line_on_face(DVec3::new(47.0, 2.0, 300.0), DVec3::NEG_Z));
+        assert!(on_face.start_clip_line_on_face(0, DVec3::new(47.0, 2.0, 300.0), DVec3::NEG_Z));
         on_face.drag_clip_line_on_face(DVec3::new(49.0, 61.0, 300.0), DVec3::NEG_Z);
         assert_eq!(on_face.clipper.points, [DVec3::new(48.0, 0.0, 64.0), DVec3::new(48.0, 64.0, 64.0)]);
         assert!(on_face.finish_clip_line_on_face());
@@ -730,7 +728,7 @@ mod tests {
     fn a_line_on_a_wall_cuts_straight_into_it_and_may_run_past_its_edge() {
         let (mut editor, _) = editor_with_block();
         editor.clipper.keep = Keep::Both;
-        assert!(editor.start_clip_line_on_face(DVec3::new(62.0, -300.0, 60.0), DVec3::Y));
+        assert!(editor.start_clip_line_on_face(0, DVec3::new(62.0, -300.0, 60.0), DVec3::Y));
         assert_eq!(editor.clipper.points[0], DVec3::new(64.0, 0.0, 64.0));
         editor.drag_clip_line_on_face(DVec3::new(66.0, -300.0, -40.0), DVec3::Y);
         assert_eq!(editor.clipper.points[1], DVec3::new(64.0, 0.0, -48.0));
@@ -744,7 +742,7 @@ mod tests {
     #[test]
     fn the_end_holds_while_the_ray_runs_along_the_face() {
         let (mut editor, _) = editor_with_block();
-        assert!(editor.start_clip_line_on_face(DVec3::new(32.0, 32.0, 300.0), DVec3::NEG_Z));
+        assert!(editor.start_clip_line_on_face(0, DVec3::new(32.0, 32.0, 300.0), DVec3::NEG_Z));
         editor.drag_clip_line_on_face(DVec3::new(96.0, 32.0, 300.0), DVec3::NEG_Z);
         let end = editor.clipper.points[1];
         editor.drag_clip_line_on_face(DVec3::new(0.0, 0.0, 300.0), DVec3::X);
@@ -755,12 +753,25 @@ mod tests {
     #[test]
     fn a_line_that_never_left_its_start_is_dropped_and_nothing_starts_off_a_face() {
         let (mut editor, _) = editor_with_block();
-        assert!(!editor.start_clip_line_on_face(DVec3::new(500.0, 500.0, 300.0), DVec3::NEG_Z));
+        assert!(!editor.start_clip_line_on_face(0, DVec3::new(500.0, 500.0, 300.0), DVec3::NEG_Z));
         assert!(editor.clipper.points.is_empty());
-        assert!(editor.start_clip_line_on_face(DVec3::new(32.0, 32.0, 300.0), DVec3::NEG_Z));
+        assert!(editor.start_clip_line_on_face(0, DVec3::new(32.0, 32.0, 300.0), DVec3::NEG_Z));
         assert!(!editor.finish_clip_line_on_face());
         assert!(editor.clipper.points.is_empty());
         assert_eq!(editor.clipper.line, None);
+    }
+
+    #[test]
+    fn dropping_the_points_ends_a_line_that_is_being_drawn() {
+        let (mut editor, _) = editor_with_block();
+        assert!(editor.start_clip_line_on_face(0, DVec3::new(32.0, 32.0, 300.0), DVec3::NEG_Z));
+        editor.drag_clip_line_on_face(DVec3::new(96.0, 32.0, 300.0), DVec3::NEG_Z);
+        assert!(editor.clip_line_on_face());
+        assert!(editor.clear_clip_points());
+        assert!(!editor.clip_line_on_face());
+        editor.drag_clip_line_on_face(DVec3::new(96.0, 48.0, 300.0), DVec3::NEG_Z);
+        assert!(editor.clipper.points.is_empty());
+        assert!(!editor.finish_clip_line_on_face());
     }
 
     #[test]

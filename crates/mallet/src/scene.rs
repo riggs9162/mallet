@@ -2379,7 +2379,7 @@ impl Scene {
         direction: DVec3,
         wanted: impl Fn(&WireMesh) -> bool,
     ) -> Option<(FaceHit, DVec3)> {
-        let hit = self.first_surface(origin, direction, false, wanted)?;
+        let hit = self.first_surface(origin, direction, false, None, wanted)?;
         let face_hit = FaceHit {
             side: hit.face.side?,
             solid: hit.face.solid?,
@@ -2396,16 +2396,31 @@ impl Scene {
         direction: DVec3,
         wanted: impl Fn(&WireMesh) -> bool,
     ) -> Option<SurfaceHit<'_>> {
-        self.first_surface(origin, direction, true, wanted)
+        self.first_surface(origin, direction, true, None, wanted)
+    }
+
+    /// [`Scene::surface_where`] among the faces `sight` says the 3D view draws: the ray
+    /// goes on through a brush whose face it would enter by is hidden, such as a trigger
+    /// or a hint brush while tool textures are off, to the face that shows behind it.
+    pub fn surface_seen(
+        &self,
+        origin: DVec3,
+        direction: DVec3,
+        sight: &Sight,
+        wanted: impl Fn(&WireMesh) -> bool,
+    ) -> Option<SurfaceHit<'_>> {
+        self.first_surface(origin, direction, true, Some(sight), wanted)
     }
 
     /// The first face a ray hits among the brush faces of meshes `wanted` lets count,
-    /// with instanced brush faces among them when `instanced` is set.
+    /// with instanced brush faces among them when `instanced` is set, and only faces
+    /// that `sight` sees when one is given.
     fn first_surface(
         &self,
         origin: DVec3,
         direction: DVec3,
         instanced: bool,
+        sight: Option<&Sight>,
         wanted: impl Fn(&WireMesh) -> bool,
     ) -> Option<SurfaceHit<'_>> {
         let brush_face = |mesh: &WireMesh, face: &SceneFace| {
@@ -2417,6 +2432,10 @@ impl Scene {
             .filter(|mesh| wanted(mesh))
             .filter(|mesh| mesh.model.is_none() && !mesh.decal && mesh.faces.iter().any(|face| brush_face(mesh, face)))
             .filter_map(|mesh| {
+                if let Some(sight) = sight {
+                    let (distance, plane) = seen_face_hit(mesh, origin, direction, sight)?;
+                    return Some((mesh, distance, plane?));
+                }
                 if let Some((distance, face)) = displacement_hit(mesh, origin, direction) {
                     return Some((mesh, distance, face));
                 }
@@ -2498,7 +2517,7 @@ impl Scene {
     /// The brush face of the map itself that a ray hits first, with its mesh, seeing
     /// through what [`Scene::surface_face`] sees through.
     pub fn surface_on_map(&self, origin: DVec3, direction: DVec3) -> Option<SurfaceHit<'_>> {
-        self.first_surface(origin, direction, false, |_| true)
+        self.first_surface(origin, direction, false, None, |_| true)
     }
 
     /// The overlay or decal of the map whose node a ray enters first among those `wanted`

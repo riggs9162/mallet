@@ -48,7 +48,7 @@ impl MalletApp {
         if response.drag_started_by(PointerButton::Primary) {
             if let Some(press) = pointer.press_origin {
                 let (origin, direction) = editor.camera.build_ray(rect, press);
-                if editor.start_clip_line_on_face(origin, direction) {
+                if editor.start_clip_line_on_face(slot, origin, direction) {
                     self.clip_drag = Some(ClipDrag { slot });
                 }
             }

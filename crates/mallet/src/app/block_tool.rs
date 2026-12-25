@@ -128,11 +128,12 @@ impl BlockDrag {
     }
 }
 
-/// The plane a block drawn from a mouse ray lies on: that of the brush face the ray hits
-/// first, faces placed by instances included, or the ground when it hits none.
-fn work_plane(editor: &Editor, origin: DVec3, direction: DVec3) -> WorkPlane {
-    match editor.scene.surface_where(origin, direction, |_| true) {
-        Some(hit) => WorkPlane::on_surface(hit.point, hit.normal, editor.snap_step()),
+/// The plane a block drawn from a mouse ray in the 3D view in `slot` lies on: that of
+/// the brush face the ray meets first among those the view draws, faces placed by
+/// instances included, or the ground when it meets none.
+fn work_plane(editor: &Editor, slot: usize, origin: DVec3, direction: DVec3) -> WorkPlane {
+    match editor.face_under(slot, origin, direction) {
+        Some(face) => WorkPlane::on_surface(face.point, face.normal, editor.snap_step()),
         None => WorkPlane::ground(editor.camera.position),
     }
 }
@@ -155,7 +156,7 @@ fn begin_drag(slot: usize, rect: Rect, press: Pos2, editor: &mut Editor) -> Opti
         });
     }
     let (origin, direction) = editor.camera.build_ray(rect, press);
-    let plane = work_plane(editor, origin, direction);
+    let plane = work_plane(editor, slot, origin, direction);
     let Some(start) = plane.corner(origin, direction, editor.snap_step()) else {
         editor.message = "Drag on a brush face or on the ground to draw a block".to_owned();
         return None;
@@ -265,7 +266,7 @@ impl MalletApp {
         }
         if let Some(position) = response.hover_pos() {
             let (origin, direction) = editor.camera.build_ray(rect, position);
-            let plane = work_plane(editor, origin, direction);
+            let plane = work_plane(editor, slot, origin, direction);
             if let Some(corner) = plane.corner(origin, direction, editor.snap_step()) {
                 draw_start_mark(painter, &editor.camera, rect, &plane, corner, editor.grid);
             }
