@@ -658,10 +658,10 @@ fn objects(count: usize) -> String {
 
 /// The least a face normal's largest part can be for the face to count as square to a
 /// world axis, so objects pasted on it sit exactly on it even when it is off the grid.
-const SQUARE_FACE: f64 = 0.999;
+pub(super) const SQUARE_FACE: f64 = 0.999;
 
 /// The world axis a normal points along most, by its number.
-fn main_axis(normal: DVec3) -> usize {
+pub(super) fn main_axis(normal: DVec3) -> usize {
     let facing = normal.abs();
     (0..3).fold(0, |best, index| if facing[index] > facing[best] { index } else { best })
 }

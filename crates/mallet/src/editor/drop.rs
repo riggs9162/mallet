@@ -33,6 +33,8 @@ const BELOW_TOP: f64 = 0.01;
 /// What Drop to Floor moves as one: an object, or the selected members of a group.
 #[derive(Default)]
 struct Unit {
+    /// How many selected objects the unit holds.
+    members: usize,
     solids: Vec<u32>,
     origins: EntityOrigins,
     /// The box that comes to rest on the floor, or `None` before any member has one.
@@ -69,7 +71,7 @@ impl Editor {
             if drop == 0.0 {
                 continue;
             }
-            moved += unit.solids.len() + unit.origins.len();
+            moved += unit.members;
             let offset = DVec3::new(0.0, 0.0, drop);
             let matrix = DMat4::from_translation(offset);
             if lock {
@@ -85,7 +87,10 @@ impl Editor {
                     lock: TextureLock::Off,
                 });
             }
-            edits.extend(origin_edits(unit.origins, |origin| origin + offset));
+            edits.extend(origin_edits(unit.origins, |origin| {
+                let height = ((origin.z + drop) * FLOOR_STEPS).round() / FLOOR_STEPS;
+                DVec3::new(origin.x, origin.y, height)
+            }));
         }
         if edits.is_empty() {
             self.message = if floors == 0 {
@@ -133,12 +138,16 @@ impl Editor {
             }
         }
         if seat.is_empty() {
-            let own = |mesh: &&crate::scene::WireMesh| mesh.owner == Some(owner) && !mesh.instanced;
+            let own = |mesh: &&crate::scene::WireMesh| match owner {
+                Owner::Solid(id) => mesh.solid == Some(id),
+                Owner::Entity(_) => mesh.owner == Some(owner) && !mesh.instanced,
+            };
             for mesh in self.scene.meshes.iter().filter(own) {
                 seat.add_bounds(&mesh.bounds);
             }
         }
         if !seat.is_empty() {
+            unit.members += 1;
             let rested = unit.seat.get_or_insert(seat);
             rested.add_bounds(&seat);
         }
@@ -251,6 +260,27 @@ mod tests {
         assert_eq!(editor.drop_to_floor(), Ok(2));
         assert_eq!(bounds(&editor, low).min.z, 16.0);
         assert_eq!(bounds(&editor, high).min.z, 80.0);
+    }
+
+    #[test]
+    fn a_brush_picked_out_of_a_brush_entity_drops_by_itself() {
+        let mut editor = editor_with_floor();
+        let first = block(
+            &mut editor,
+            DVec3::new(-128.0, -32.0, 200.0),
+            DVec3::new(-64.0, 32.0, 232.0),
+        );
+        let second = block(
+            &mut editor,
+            DVec3::new(-128.0, 64.0, 300.0),
+            DVec3::new(-64.0, 128.0, 332.0),
+        );
+        editor.select([Owner::Solid(first), Owner::Solid(second)], SelectMode::Replace);
+        editor.tie_to_new_entity("func_detail").unwrap();
+        editor.select([Owner::Solid(second)], SelectMode::Replace);
+        assert_eq!(editor.drop_to_floor(), Ok(1));
+        assert_eq!(bounds(&editor, second).min.z, 16.0);
+        assert_eq!(bounds(&editor, first).min.z, 200.0);
     }
 
     #[test]
