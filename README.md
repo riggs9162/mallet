@@ -444,6 +444,7 @@ These follow Hammer++'s default keybindings.
 | Ctrl+J | Switch the 3D gizmo between the world's axes and the selection's own (local) axes |
 | Drag the centre of the move gizmo (3D) | Carries the selection over whatever the mouse points at in the 3D view (floors, walls, ceilings, props, instances and other entities' boxes) and sets it down there, resting on the surface and kept to the grid along it (Alt moves freely). Over empty space it stays where it is, and the selection never turns to match the surface. The move applies as you drag and is one undo step; hold Shift as the drag starts to drag a copy, and Escape takes the move back |
 | Drag the centre of the rotate gizmo (3D) | In rotate mode the centre is the pivot the rings turn around, and dragging it puts the pivot on whatever the mouse points at, including the selected object's own faces, kept to the grid along the surface (Alt moves freely). Over empty space it stays where it is, Escape puts it back, and a plain click on the centre still switches the mode |
+| Rest the mouse (3D) | With the Selection and Vertex tools a light blue outline shows the object a click would select: a brush by its edges, a prop by the box of its model, and in Groups select mode the whole group. Of something very large, such as an instance of a whole building, only the piece under the mouse is outlined, and an outline that would box the camera in, such as that of a tree you stand under, is left out. With the texture tool it shows the face a click would pick or a right-click would texture. Objects that are already selected get no outline, and none shows while a button is held, something is dragged, the mouse is over the gizmo, in mouselook or while the camera flies; View > Outline Under the Mouse in 3D switches it off |
 | Click | In 2D, click a brush's centre × or its outline to select it; in 3D, click it (or aim the crosshair at it in mouselook). Props are hit where their model is, so clicks through gaps reach what is behind; only when nothing else is hit does a prop's box count. In the textured and lighting views a click only hits what the view draws: tool, nodraw and sky faces hidden from the toolbar, hidden helpers and props past their fade distance let the click through to what shows behind them. The wireframe view still hits everything. Entities are selected whole; Ctrl+click adds or removes and Shift+click adds |
 | Hold the left button on an object (3D) | Every half second the selection steps to the next object behind it, under the cursor, so stacked objects can be reached without clicking again |
 | Click a selected object (3D) | Select only that object when others are selected too; otherwise, while the gizmo is shown, switch it between moving and scaling |
@@ -740,6 +741,14 @@ an instance still shows only on that instance's own brushes.
 Besides moving and resizing, the selection can be rotated, skewed and mirrored, with one
 undo step per change. Rotating or mirroring an entity turns its `angles` with it;
 displacements turn with their brushes.
+
+A hint line at the bottom left of every 3D view says what the mouse and keys do right now, and
+it follows what is going on, not only the tool. While something is dragged it says what the
+drag does, for example "Point at a surface to set the selection down on it", with "Alt off the
+grid" and "Escape cancel"; over the gizmo it names the part under the mouse, for example "Drag
+move along this axis" or "Shift+drag a copy". Keys that can be rebound are named as the key map
+has them, so a rebound key shows its new name, and the most useful hint comes first, with the hints that
+do not fit in a narrow view left off the end. View > Tool Hints in 3D switches the line off.
 
 Map > Show 3D Grid (P) draws the grid on brush faces in the 3D views at the grid size you are
 working at, so `[` and `]` change it too. A face shows the lines of the two world axes that
@@ -1452,7 +1461,8 @@ by action or by key.
   how far the mouse wheel moves the camera, mouselook sensitivity, drawing the plane a
   move drag slides along (for debugging),
   how far the wheel zooms the 2D views, how close a click must be to select a brush, the
-  grid of new maps, how dense the grid may get and how often grid lines are highlighted.
+  grid of new maps, how dense the grid may get and how often grid lines are highlighted, and
+  whether the 3D view outlines what the mouse is over and shows tool hints.
 - **Lighting preview**: HDR or LDR light values; the sun, sky light, dynamic lights, texture
   lights, self-illumination, lights that start dark and appearances; sun and light
   shadows with their sizes, softness, how many lights cast them, how many more get small

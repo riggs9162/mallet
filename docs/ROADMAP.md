@@ -89,6 +89,8 @@ The tools a mapper reaches for every few minutes.
 - [x] `[` and `]` (and Alt+A, Alt+S) for the grid size. Hammer
 - [ ] Microgrid sizes 0.125, 0.25 and 0.5, and a custom grid size (View > Set Grid Size). H++
 - [x] 3D grid on brush faces (P), at the grid size with the 2D grid's highlighted and major lines, in the textured, shaded and lighting views. Hammer, overhauled in H++
+- [x] Outline what the mouse is over in the 3D view: what a click would select, or the face the texture tool would pick.
+- [x] A tool hint line in the 3D view that follows the tool, the gizmo, drags and what the mouse is on, with keys named as they are bound.
 - [x] Maximise and restore a viewport (Shift+Z). Hammer
 - [x] Resizable viewports: drag any line between them, or the point where they cross; double-click a line to centre it. The layout is remembered. Hammer
 - [x] Autosize Views (Ctrl+A) puts every line between the viewports back in the middle. Hammer
