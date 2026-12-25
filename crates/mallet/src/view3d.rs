@@ -515,6 +515,14 @@ impl Camera3D {
         self.shortcut_keys.insert(key);
     }
 
+    /// Lets a key move or turn the camera again: for a key that goes down afresh after
+    /// [`Self::block_key`], when its release was never seen here because the mouse had
+    /// left the 3D view. A key that goes down as part of a shortcut is kept from the
+    /// camera again by [`Self::update`] itself.
+    pub fn unblock_key(&mut self, key: egui::Key) {
+        self.shortcut_keys.remove(&key);
+    }
+
     /// The two world directions the arrow keys nudge along in this view: where the right
     /// arrow and the up arrow move things. They are the two world axes most square to
     /// the view, the plane a free drag slides on ([`TranslationPlane::facing`]), each

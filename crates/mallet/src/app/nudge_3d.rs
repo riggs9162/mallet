@@ -16,7 +16,7 @@ use std::collections::HashSet;
 
 use eframe::egui::{self, Key, Modifiers};
 
-use super::{arrow_directions, nudge_by, nudge_step, nudges, MalletApp, PointerState, ARROWS};
+use super::{arrow_directions, nudge_by, nudge_step, nudgeable, MalletApp, PointerState, ARROWS};
 use crate::editor::Editor;
 
 /// One arrow key event of a frame: the key, whether it went down, whether that is the
@@ -30,15 +30,20 @@ type ArrowEvent = (Key, bool, bool, Modifiers);
 ///
 /// An arrow goes down as a nudge only while `active`, and not with Alt, which is never
 /// part of a nudge. Its repeats nudge as long as `active` holds. An arrow that went down
-/// otherwise is the camera's until it is let go.
+/// otherwise is the camera's until it is let go. Every fresh press decides anew, so a
+/// key whose release was never seen here, because the mouse had left the view, cannot
+/// carry an old answer over.
 fn owned_presses(events: &[ArrowEvent], active: bool, held: &mut HashSet<Key>) -> (Vec<(Key, Modifiers)>, Vec<Key>) {
     let (mut presses, mut taken) = (Vec::new(), Vec::new());
     for &(key, pressed, repeat, modifiers) in events {
-        if !pressed {
+        if !pressed || !repeat {
             held.remove(&key);
+        }
+        if !pressed {
             continue;
         }
-        if !repeat && active && !modifiers.alt && held.insert(key) {
+        if !repeat && active && !modifiers.alt {
+            held.insert(key);
             taken.push(key);
         }
         if active && held.contains(&key) {
@@ -57,7 +62,7 @@ impl MalletApp {
             || editor.propper.picking_origin
             || editor.paste_placing.is_some();
         editor.config.transform.arrow_nudge_3d
-            && nudges(editor)
+            && nudgeable(editor)
             && !editor.camera.mouse_look()
             && !picking
             && self.hover_is_quiet(pointer)
@@ -83,11 +88,18 @@ impl MalletApp {
                 })
                 .collect()
         });
+        let down = ui.input(|input| input.keys_down.clone());
+        self.nudge_keys.retain(|key| down.contains(key));
         if events.is_empty() {
             return;
         }
         let active = self.nudges_in_3d(editor, pointer);
         let (presses, taken) = owned_presses(&events, active, &mut self.nudge_keys);
+        for &(key, pressed, repeat, _) in &events {
+            if pressed && !repeat && !taken.contains(&key) {
+                editor.camera.unblock_key(key);
+            }
+        }
         for key in taken {
             editor.camera.block_key(key);
         }
@@ -138,6 +150,23 @@ mod tests {
         assert!(presses.is_empty() && taken.is_empty());
         let (presses, taken) = owned_presses(&[event(Key::ArrowUp, DOWN, Modifiers::ALT)], true, &mut held);
         assert!(presses.is_empty() && taken.is_empty());
+    }
+
+    #[test]
+    fn a_fresh_press_decides_anew_after_a_release_that_was_never_seen() {
+        let mut held = HashSet::from([Key::ArrowRight]);
+        let (presses, taken) = owned_presses(&[event(Key::ArrowRight, DOWN, Modifiers::NONE)], true, &mut held);
+        assert_eq!(presses.len(), 1);
+        assert_eq!(taken, [Key::ArrowRight], "the camera has to be told again");
+
+        let mut held = HashSet::from([Key::ArrowLeft]);
+        let (presses, taken) = owned_presses(&[event(Key::ArrowLeft, DOWN, Modifiers::NONE)], false, &mut held);
+        assert!(presses.is_empty() && taken.is_empty());
+        let (presses, _) = owned_presses(&[event(Key::ArrowLeft, REPEAT, Modifiers::NONE)], true, &mut held);
+        assert!(
+            presses.is_empty(),
+            "a turn does not become a nudge when something gets selected"
+        );
     }
 
     #[test]

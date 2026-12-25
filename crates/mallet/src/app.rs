@@ -4333,9 +4333,14 @@ const ARROWS: [(egui::Key, DVec2); 4] = [
 
 /// Whether the arrow keys have something to move: the selection with the Selection tool,
 /// or the selected corners and edges with the Vertex tool.
+fn nudgeable(editor: &Editor) -> bool {
+    editor.nudges_vertices() || (editor.tool == Tool::Select && !editor.selection.is_empty())
+}
+
+/// Whether the arrow keys nudge in the 2D views: the option for it is on and they have
+/// something to move.
 fn nudges(editor: &Editor) -> bool {
-    editor.config.transform.arrow_nudge
-        && (editor.nudges_vertices() || (editor.tool == Tool::Select && !editor.selection.is_empty()))
+    editor.config.transform.arrow_nudge && nudgeable(editor)
 }
 
 /// Moves the selection with the arrow keys in a hovered 2D view, along the view's axes

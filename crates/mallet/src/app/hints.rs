@@ -536,7 +536,7 @@ impl MalletApp {
             Over::Nothing
         };
         let shown = editor.tool == Tool::Select && editor.config.transform.gizmo && !editor.selection.is_empty();
-        let nudging = editor.config.transform.arrow_nudge_3d && super::nudges(editor);
+        let nudging = editor.config.transform.arrow_nudge_3d && super::nudgeable(editor);
         let letter = |axis: glam::DVec3| {
             let along = axis.abs();
             let most = (0..3).fold(0, |best, index| if along[index] > along[best] { index } else { best });
