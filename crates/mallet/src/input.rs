@@ -83,6 +83,16 @@ pub fn key_press(
     Ok(sequence)
 }
 
+/// Moves the pointer to a screen position and leaves it there, with no button down, so
+/// whatever shows under a resting mouse can be looked at. The second frame gives the
+/// window one more look at the pointer where it now is.
+pub fn move_to(at: Pos2, modifiers: Modifiers) -> Vec<InputFrame> {
+    vec![
+        InputFrame::new(modifiers, vec![Event::PointerMoved(at)]),
+        InputFrame::new(modifiers, Vec::new()),
+    ]
+}
+
 /// Moves the pointer to a screen position, presses and releases a button there.
 pub fn click(at: Pos2, button: PointerButton, modifiers: Modifiers) -> Vec<InputFrame> {
     let press = |pressed| Event::PointerButton {

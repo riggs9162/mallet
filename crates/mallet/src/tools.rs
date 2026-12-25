@@ -1349,7 +1349,9 @@ fn editor_definitions() -> Value {
              drags need \"viewport\" (camera, top, front, side or window); in 2D views coordinates are world \
              units on the view's axes, in the camera view they are pixels from its top-left corner, and for \
              window they are pixels of a window screenshot, to reach menus, panels and dialogs. Any action may add \
-             \"modifiers\" (ctrl, shift, alt) and clicks and drags may add \"button\" (primary, secondary, middle).",
+             \"modifiers\" (ctrl, shift, alt) and clicks and drags may add \"button\" (primary, secondary, middle). \
+             {\"move\": [x, y]} puts the pointer somewhere without pressing anything and leaves it there, to see what \
+             the editor shows under a resting mouse in a window screenshot taken next.",
             json!({
                 "actions": {
                     "type": "array",
@@ -1360,6 +1362,7 @@ fn editor_definitions() -> Value {
                             "hold_frames": { "type": "integer", "minimum": 1, "description": "Frames to hold the key before releasing it; default 1." },
                             "modifier_frames": { "type": "integer", "minimum": 1, "description": "Frames the modifiers stay held, to let go of them before the key; default until the key is released." },
                             "click": vec2,
+                            "move": vec2,
                             "drag": { "type": "array", "items": vec2, "minItems": 2, "maxItems": 2 },
                             "viewport": { "type": "string", "enum": ["camera", "top", "front", "side", "window"] },
                             "modifiers": { "type": "array", "items": { "type": "string", "enum": ["ctrl", "shift", "alt"] } },
@@ -3359,9 +3362,12 @@ fn input_action(editor: &Editor, action: &Value) -> Result<Vec<InputFrame>, Stri
         let at = to_screen(DVec2::from_array(at))?;
         return Ok(input::click(at, button, modifiers));
     }
+    if let Some(at) = optional_numbers::<2>(action, "move")? {
+        return Ok(input::move_to(to_screen(DVec2::from_array(at))?, modifiers));
+    }
     let path = match action.get("drag").and_then(Value::as_array) {
         Some(points) if points.len() == 2 => points,
-        _ => return Err("an action needs \"key\", \"click\" or \"drag\" with two points".to_owned()),
+        _ => return Err("an action needs \"key\", \"click\", \"move\" or \"drag\" with two points".to_owned()),
     };
     let point = |value: &Value| -> Result<Pos2, String> {
         let pair = match value.as_array().map(Vec::as_slice) {
