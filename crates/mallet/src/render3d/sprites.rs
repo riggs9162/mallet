@@ -524,7 +524,19 @@ impl Renderer3D {
         if quads.iter().any(|quad| quad.sight.is_some()) {
             let mut cache = self.sight_blockers.borrow_mut();
             let made_from = (scene.geometry_generation, models.generation(), instance_walls);
-            if cache.as_ref().is_none_or(|(known, _)| *known != made_from) {
+            let kept = match cache.as_mut() {
+                Some((known, _)) if *known == made_from => true,
+                Some((known, blockers)) if (known.1, known.2) == (made_from.1, made_from.2) => {
+                    let followed = super::changed_meshes(scene, known.0)
+                        .is_some_and(|(changed, _)| blockers.loosen(&changed));
+                    if followed {
+                        *known = made_from;
+                    }
+                    followed
+                }
+                _ => false,
+            };
+            if !kept {
                 *cache = Some((made_from, scene.blockers(models, instance_walls)));
             }
             if let Some((_, blockers)) = cache.as_ref() {

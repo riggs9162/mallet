@@ -2208,6 +2208,7 @@ impl Scene {
                 .filter(|(_, mesh)| blocks_lines(mesh, instances))
                 .filter_map(|(index, mesh)| Some((index as u32, blocker_box(mesh, models)?)))
                 .collect(),
+            instances,
         )
     }
 
@@ -2238,11 +2239,17 @@ impl Scene {
                 max: from.max(to),
             },
         };
-        blockers.any_along(&line, |index| {
+        let sorted = blockers.any_along(&line, |index| {
             self.meshes
                 .get(index)
                 .is_some_and(|mesh| blocks_line(mesh, &line, models, &drawn))
-        })
+        });
+        sorted
+            || blockers.loose.iter().any(|index| {
+                self.meshes.get(*index as usize).is_some_and(|mesh| {
+                    blocks_lines(mesh, blockers.instances) && blocks_line(mesh, &line, models, &drawn)
+                })
+            })
     }
 
     /// Whether a brush stands between `from` and `to`, as a brush-only trace in the game:
@@ -2967,15 +2974,31 @@ struct BlockerNode {
 /// scene's meshes, sorted into a tree of boxes. A line then tries the few meshes whose
 /// boxes it passes instead of every mesh of the map: a city has tens of thousands of
 /// meshes and hundreds of glows, each asking every frame the camera moves.
+///
+/// Sorting the tree takes milliseconds on such a map, too long to do after every edit,
+/// so an edit only sets the meshes it changed loose ([`Blockers::loosen`]): the tree no
+/// longer speaks for those, and a line tries each of them itself.
 #[derive(Default)]
 pub struct Blockers {
     nodes: Vec<BlockerNode>,
     meshes: Vec<u32>,
+    /// Whether the brushes that instances place were sorted in.
+    instances: bool,
+    /// The meshes that changed since the tree was sorted, by number.
+    loose: Vec<u32>,
+    /// Whether each mesh number is in `loose`. It is as long as the largest loose number
+    /// needs; a number past its end is not loose.
+    is_loose: Vec<bool>,
 }
 
 impl Blockers {
-    /// Sorts meshes, each with its number and its box, into a tree.
-    fn new(mut boxes: Vec<(u32, Bounds)>) -> Self {
+    /// The most meshes that can be loose before sorting the tree again is the better
+    /// deal: every line tries all of them.
+    const LOOSE_MOST: usize = 256;
+
+    /// Sorts meshes, each with its number and its box, into a tree. `instances` says
+    /// whether the brushes that instances place are among them.
+    fn new(mut boxes: Vec<(u32, Bounds)>, instances: bool) -> Self {
         let mut nodes = vec![BlockerNode {
             min: [0.0; 3],
             max: [0.0; 3],
@@ -3026,11 +3049,29 @@ impl Blockers {
         Self {
             nodes,
             meshes: boxes.into_iter().map(|(mesh, _)| mesh).collect(),
+            instances,
+            loose: Vec::new(),
+            is_loose: Vec::new(),
         }
     }
 
+    /// Sets the meshes numbered `changed` loose, after an edit that changed only them,
+    /// so the tree need not be sorted again. Returns `false` when too many meshes are
+    /// loose by now, and the scene's [`Scene::blockers`] should be made anew.
+    pub fn loosen(&mut self, changed: &[usize]) -> bool {
+        for &index in changed {
+            if self.is_loose.len() <= index {
+                self.is_loose.resize(index + 1, false);
+            }
+            if !std::mem::replace(&mut self.is_loose[index], true) {
+                self.loose.push(index as u32);
+            }
+        }
+        self.loose.len() <= Self::LOOSE_MOST
+    }
+
     /// Whether `blocks` says yes for any of the meshes whose boxes `line` passes, given
-    /// each one's number among the scene's meshes.
+    /// each one's number among the scene's meshes. Loose meshes are left to the caller.
     fn any_along(&self, line: &Line, mut blocks: impl FnMut(usize) -> bool) -> bool {
         if self.meshes.is_empty() {
             return false;
@@ -3050,7 +3091,10 @@ impl Blockers {
                 continue;
             }
             let leaf = node.first as usize..(node.first + node.count) as usize;
-            if self.meshes[leaf].iter().any(|mesh| blocks(*mesh as usize)) {
+            let sorted = self.meshes[leaf]
+                .iter()
+                .filter(|mesh| !self.is_loose.get(**mesh as usize).is_some_and(|loose| *loose));
+            if sorted.into_iter().any(|mesh| blocks(*mesh as usize)) {
                 return true;
             }
         }
@@ -4120,29 +4164,53 @@ mod tests {
         scene.meshes.push(decal);
         scene.meshes.push(box_mesh(Owner::Solid(1), DVec3::splat(-3000.0), DVec3::splat(3000.0)));
 
-        let blockers = scene.blockers(&models, true);
-        let mut blocked = 0;
-        for index in 0..3000u32 {
-            let (from, to) = (place(50_000 + index * 6), place(50_003 + index * 6));
-            let offset = to - from;
-            let line = Line {
-                from,
-                direction: offset / offset.length(),
-                length: offset.length(),
-                bounds: Bounds {
-                    min: from.min(to),
-                    max: from.max(to),
-                },
-            };
-            let expected = scene
-                .meshes
-                .iter()
-                .filter(|mesh| blocks_lines(mesh, true))
-                .any(|mesh| blocks_line(mesh, &line, &models, &|_| true));
-            assert_eq!(scene.line_blocked(&blockers, from, to, &models, |_| true), expected, "line {index}");
-            blocked += usize::from(expected);
-        }
+        let agree = |scene: &Scene, blockers: &Blockers| {
+            let mut blocked = 0;
+            for index in 0..3000u32 {
+                let (from, to) = (place(50_000 + index * 6), place(50_003 + index * 6));
+                let offset = to - from;
+                let line = Line {
+                    from,
+                    direction: offset / offset.length(),
+                    length: offset.length(),
+                    bounds: Bounds {
+                        min: from.min(to),
+                        max: from.max(to),
+                    },
+                };
+                let expected = scene
+                    .meshes
+                    .iter()
+                    .filter(|mesh| blocks_lines(mesh, true))
+                    .any(|mesh| blocks_line(mesh, &line, &models, &|_| true));
+                assert_eq!(scene.line_blocked(blockers, from, to, &models, |_| true), expected, "line {index}");
+                blocked += usize::from(expected);
+            }
+            blocked
+        };
+        let mut blockers = scene.blockers(&models, true);
+        let blocked = agree(&scene, &blockers);
         assert!(blocked > 100 && blocked < 2900, "{blocked} of 3000 lines were blocked");
+
+        let moved: Vec<usize> = (0..scene.meshes.len()).step_by(7).take(40).collect();
+        for &index in &moved {
+            let mesh = &mut scene.meshes[index];
+            let shift = DVec3::new(noise(index as u32 + 70_000) * 900.0 - 450.0, 300.0, 0.0);
+            if let Some(instance) = mesh.model.as_mut() {
+                instance.transform = DMat4::from_translation(shift) * instance.transform;
+            }
+            mesh.bounds = Bounds {
+                min: mesh.bounds.min + shift,
+                max: mesh.bounds.max + shift,
+            };
+            mesh.geometry_bounds = mesh.bounds;
+            mesh.planes = box_planes(&mesh.bounds);
+        }
+        assert!(blockers.loosen(&moved), "a few changed meshes need no new tree");
+        let after = agree(&scene, &blockers);
+        assert!(after > 100 && after != blocked, "{after} lines were blocked after the move, {blocked} before");
+        let every: Vec<usize> = (0..scene.meshes.len()).collect();
+        assert!(!blockers.loosen(&every), "a change to most of the map does");
         assert!(!Scene::default().line_blocked(&Blockers::default(), DVec3::ZERO, DVec3::X, &models, |_| true));
     }
 

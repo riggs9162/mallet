@@ -1222,8 +1222,9 @@ pub struct Renderer3D {
     /// not depend on the camera, and a map can show thousands of letters.
     text_cache: Option<((u64, u64, bool), Arc<Vec<TranslucentFace>>)>,
     /// What can hide a glow from the camera, sorted for sight lines, with the geometry
-    /// and model generations it was made from. It is made when a frame first has a
-    /// glow in view, as a map without glows never needs it.
+    /// and model generations it was made from and whether instances' brushes are in it.
+    /// It is made when a frame first has a glow in view, as a map without glows never
+    /// needs it, and follows edits that change a few meshes without being made anew.
     sight_blockers: RefCell<Option<((u64, u64, bool), Blockers)>>,
     /// Uploaded prop models by model key; `None` when the model could not be loaded.
     gpu_models: HashMap<String, Option<GpuModel>>,
