@@ -465,6 +465,7 @@ These follow Hammer++'s default keybindings.
 | Rotate handles | Drag a corner to turn the selection around the yellow pivot, which you can drag elsewhere (in the 3D view, by the centre of the rotate gizmo); hold Shift to snap to 15°. The pivot starts at the centre of the selection, or at the origin of an entity selected on its own |
 | Skew handles | Drag an edge along itself to shear the selection; the opposite edge stays put |
 | Arrow keys over a 2D view | Nudge the selection one grid step along the view's axes (Ctrl, or with Snap to Grid off: one unit). Shift nudges a copy and leaves the original. A selection that was wholly in view stays in view |
+| Arrow keys over the 3D view | By default they turn the camera left and right and look up and down. Turn on "Nudge with the arrow keys in the 3D view" in Mallet Options > Editing (it is off by default, and does not depend on the option for the 2D views) and, while there is something to move (the Selection tool with a selection, or the Vertex tool with corners or edges selected), they nudge it instead. The arrows move it the way they point on screen, along the two world axes most square to the view: when the camera looks down, right moves it sideways across the floor and up moves it away from the camera; when the camera looks level, up moves it up and right moves it sideways. The pair switches past 45 degrees, and the hint line names the two axes in use. One press is one grid step with Snap to Grid on, or one unit with Ctrl or snapping off. Shift nudges a copy. Holding an arrow repeats, and each press is one undo step. Alt+arrow does not nudge. With nothing selected the arrows turn the camera, and they never nudge in mouselook, during a drag, or while a paste follows the mouse |
 | Page Down / Page Up | With the Selection tool, step forward / back through the objects under the last click, wrapping at either end. In 2D, centre crosses come before outlines, smallest first within each. In 3D, the nearest hit comes first |
 | Ctrl+M | Transform dialog: rotate, scale or move by typed amounts around the selection's centre, the pivot or the world origin |
 | Ctrl+B / Ctrl+Shift+B | Snap the selection to the grid / snap each selected object on its own |
@@ -521,7 +522,7 @@ These follow Hammer++'s default keybindings.
 | Drag the name of a part of the object panel | Onto another part's name: share its place as a tab. Between parts or onto a dock: stand on its own there. Anywhere else: float in a window of its own |
 | Drag a dialog by its title bar | Onto the names of a dock group: become a tab there. Onto an edge of the viewports: start or join the dock on that side. Anywhere else: the window only moves |
 | W A S D, R / F | Fly the 3D camera forward, back and sideways along its view, and R / F straight up and down. It speeds up to the camera speed and stops the moment the keys are let go. A key pressed with Ctrl or Alt, such as the S of Ctrl+S, does not move it until released |
-| Arrow keys over the 3D view | Turn the camera left and right and look up and down |
+| Arrow keys over the 3D view | Turn the camera left and right and look up and down, unless Mallet Options lets them nudge the selection there |
 | Alt (in mouselook) | Crouch: fly at a third of the camera speed. Alt with W A S D moves instead of starting a shortcut |
 
 As in Hammer, 3D Textured shows every texture at full brightness, and 3D Shaded Textured
@@ -1492,8 +1493,8 @@ by action or by key.
   the 3D camera in the 2D views and the colour of the map border.
 - **Editing**: the texture new brushes get, the Entity tool's class, how many recent
   textures are listed, texture lock and texture scale lock, the rotation snap step,
-  arrow-key nudging, the 3D gizmo and whether it follows the world's axes or the
-  selection's own.
+  arrow-key nudging in the 2D views and, if you want it, in the 3D view, the 3D gizmo
+  and whether it follows the world's axes or the selection's own.
 - **Files**: the format new maps are saved in, how many recent maps are kept, autosave
   (how often, how many copies of each map, how much space and which folder), and the
   Windows file types.
