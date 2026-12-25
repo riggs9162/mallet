@@ -1119,7 +1119,8 @@ worth it. The physics filter reads only the models that have a `.phy`. Thumbnail
 the preview are drawn on the CPU by `model_render.rs`, a small depth-buffered triangle
 filler with perspective-correct texturing, half-Lambert lighting and alpha test and blend.
 It leaves out faces seen from behind as the 3D views do, by the way their corners turn in
-the picture.
+the picture, and works out `$selfillum` and `$EmissiveBlendEnabled` in linear light, with
+their proxies as they stand when the game starts.
 That keeps model pictures off the graphics card and away from the 3D views' renderer:
 worker threads paint thumbnails newest request first, and one preview thread keeps the
 selected model loaded and redraws it for the newest camera angle only, at a lower quality
@@ -1751,7 +1752,22 @@ changes, never for selection changes or camera moves:
   `$phong`, whose engine shader never reads the mask; the mask is the
   seventh binding of the material's bind group. `$selfillumfresnel` packs
   `$selfillumfresnelminmaxexp` as the engine does and scales the glow by the angle the
-  surface is seen at.
+  surface is seen at. `$selfillum_envmapmask_alpha` binds `$envmapmask` there instead and
+  takes eight times its alpha (`GlowMask`). A material that names no mask glows only when
+  the header of its base texture says that it has alpha (`MaterialLoader::look`), as the
+  engine's shaders decide it.
+  `self_illum.wgsl` holds the sums for both 3D shaders: the lighting preview puts the glow
+  in place of the light, and the textured one puts it in place of the shading, on models.
+- `$EmissiveBlendEnabled` is a pass of its own (`emissive.rs`), as the game's
+  `emissive_scroll_blended_pass` is: `VertexLitGeneric` and `EyeRefract` materials have a
+  second bind group with their three textures, and once a view's opaque props are drawn,
+  or right after a see-through one, the meshes with such a material are drawn again at the
+  same depth and their light is added. It takes no light, no fog and no `$color2`, and goes
+  through the lighting preview's exposure and tone mapping. A strength of 0, which is what
+  the shader takes when the key is left out, skips the pass. The scroll runs on
+  `$time` when a proxy sets it and else on the renderer's clock, and keeps the view drawing
+  only when `$EmissiveBlendTexture` is more than one colour. Materials without the pass
+  carry none of it: neither shader nor bind group knows about it.
 - `$detail` textures are the sixth binding of the material's bind group. Both fragment
   shaders run the engine's `TextureCombine` for `$detailblendmode` 0 to 9 in `detailed`,
   on coordinates scaled by `$detailscale`; mode 0's texture is uploaded as plain numbers
@@ -1802,7 +1818,7 @@ changes, never for selection changes or camera moves:
   that ends up unknown is left as the VMT set it. Each frame
   `Renderer3D::animate_materials` asks it for `$basetexturetransform`,
   `$texture2transform`, `$alpha`, `$color` and `$selfillumtint` and writes them into the
-  material uniform: two 2 by 2 matrices and their offsets, which the vertex shaders apply
+  material uniform (what drives an emissive blend goes into that pass's own): two 2 by 2 matrices and their offsets, which the vertex shaders apply
   to the texture coordinates, and a pulse the fragment shaders multiply by. A material
   whose proxies drive its base transform leaves the static one out of its faces'
   coordinates. `AnimatedTexture` on `$basetexture` becomes a frame rate;

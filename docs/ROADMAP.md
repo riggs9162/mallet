@@ -258,6 +258,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] Fog preview in the textured view, with View > Set Fog Preview choosing the controller. H++
 - [x] Material proxies: animated, scrolling, turning and pulsing textures, for every proxy that time alone drives. H++
 - [x] Detail textures, blend modulate textures, self-illum masks, refracting glass and modulate materials in the 3D views.
+- [x] Models that glow through `$EmissiveBlendEnabled`, as converted Half-Life: Alyx models do, and `$selfillum` on models in the shaded view and the model browser as well as the lighting preview. Mallet
 - [ ] Render effects: `rendercolor`, `renderamt`, render modes and bodygroups. Game sprites already use the colour, amount and render mode. Props already respect body groups. H++
 - [ ] Particle systems drawn for `info_particle_system`, all or only selected ones. H++
 - [x] Smoke drawn for `func_smokevolume`, moving and fading near walls as in the game.
