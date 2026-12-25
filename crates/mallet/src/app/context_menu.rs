@@ -209,7 +209,7 @@ impl MalletApp {
         }
     }
 
-    /// Opens the block tool's menu on a right-click in a 2D view, before the box is made:
+    /// Opens the block tool's menu on a right-click in a view, before the box is made:
     /// Create Object makes the pending box (as Enter does) and Cancel Box drops it (as
     /// Escape does). Both need a box drawn first.
     pub(super) fn block_context_menu(&mut self, response: &Response, editor: &mut Editor) {
@@ -223,7 +223,7 @@ impl MalletApp {
                 menu_item(ui, keymap, "Cancel Box", Action::ClearSelection, &mut chosen);
             });
             if !pending {
-                ui.label("Drag out a box in a 2D view first.");
+                ui.label("Drag out a box in a view first.");
             }
         });
         if let Some(action) = chosen {

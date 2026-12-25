@@ -1509,6 +1509,9 @@ impl MalletApp {
             };
             self.selection_context_menu(response, hit, editor);
         }
+        if editor.tool == Tool::Block && !looking {
+            self.block_context_menu(response, editor);
+        }
         if editor.tool == Tool::Texture && !painting && !texture_painting {
             let applied = if looking {
                 std::mem::take(&mut self.look_clicks[1])
