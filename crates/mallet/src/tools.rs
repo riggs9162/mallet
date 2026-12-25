@@ -1457,7 +1457,8 @@ fn editor_definitions() -> Value {
              slots are 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right; in the window the user can split, \
              close and move viewports, so a slot of theirs may lie elsewhere or be closed. In the window each map \
              tab keeps its own 3D type (textured, shaded, wireframe or lighting) for a slot that shows the camera, \
-             so this changes the tab on show only; a 2D type is the same in every tab. shaded is 3D Shaded Textured: textures darkened by which \
+             so this changes the tab on show only; a 2D type is the same in every tab. save_map keeps the window's 3D types for the \
+             map in its file, never those of your own view, and opening the map brings them back. shaded is 3D Shaded Textured: textures darkened by which \
              way each face points, as strongly as \"view\": {\"shade_strength\"} in set_settings says. lighting is the 3D Lighting Preview: the map lit by its \
              lights with shadows, sky light, texture lights, the skybox and fog, set up in Mallet Options > \
              Lighting preview (get_settings and set_settings under \"lighting\").",
