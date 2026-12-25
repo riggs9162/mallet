@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{self, ToolKind};
 
 pub use run_map::{RunBsp, RunMapOptions, RunPass};
-pub use runner::{CompileJob, Outcome, Severity, StepStatus};
+pub use runner::{CompileJob, CompileRequest, Outcome, Severity, StepStatus};
 pub use session::COMPILE_FOLDER;
 
 /// What a step does.

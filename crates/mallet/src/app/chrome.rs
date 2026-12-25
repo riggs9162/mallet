@@ -455,12 +455,14 @@ impl MalletApp {
                     chosen = Some(Action::Compile);
                 }
                 if running {
-                    let job = editor
+                    let (progress, map) = editor
                         .compile_job
                         .as_ref()
-                        .map(|job| job.lock().progress())
-                        .unwrap_or(0.0);
-                    ui.add(egui::ProgressBar::new(job).desired_width(60.0).desired_height(10.0));
+                        .map(|job| job.lock())
+                        .map(|job| (job.progress(), job.title()))
+                        .unwrap_or_default();
+                    ui.add(egui::ProgressBar::new(progress).desired_width(60.0).desired_height(10.0))
+                        .on_hover_text(format!("Compiling {map}"));
                 } else {
                     let preset = editor.config.compile.last_preset.clone();
                     if self
@@ -920,17 +922,13 @@ impl MalletApp {
     /// Reacts to a compile that just ended: flashes the taskbar and shows the problems
     /// when there are errors.
     pub(super) fn finish_compile(&mut self, ctx: &egui::Context, editor: &mut Editor) {
-        let Some(outcome) = editor.poll_compile() else { return };
+        let Some(finished) = editor.poll_compile() else { return };
         if editor.config.compile.notify {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                 egui::UserAttentionType::Informational,
             ));
         }
-        let leak_shown = editor.last_compile_was_leak_check() && editor.pointfile.is_some();
-        if !matches!(outcome, crate::compile::Outcome::Succeeded)
-            && !matches!(outcome, crate::compile::Outcome::Cancelled)
-            && !leak_shown
-        {
+        if matches!(finished.outcome, crate::compile::Outcome::Failed(_)) && !finished.leak_shown {
             editor.compile_open = true;
             self.compile.tab = super::compile_window::Tab::Problems;
         }

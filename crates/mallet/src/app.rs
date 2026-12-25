@@ -3275,11 +3275,11 @@ fn compile_status(ui: &mut egui::Ui, editor: &Editor) {
                     .desired_width(90.0)
                     .desired_height(12.0),
             );
-            format!("Compiling: {step} {:.0}%", job.progress() * 100.0)
+            format!("Compiling {}: {step} {:.0}%", job.title(), job.progress() * 100.0)
         }
-        Some(crate::compile::Outcome::Succeeded) => format!("Compiled {}", job.map),
-        Some(crate::compile::Outcome::Failed(_)) => format!("Compile of {} failed", job.map),
-        Some(crate::compile::Outcome::Cancelled) => "Compile cancelled".to_owned(),
+        Some(crate::compile::Outcome::Succeeded) => format!("Compiled {}", job.title()),
+        Some(crate::compile::Outcome::Failed(_)) => format!("Compile of {} failed", job.title()),
+        Some(crate::compile::Outcome::Cancelled) => format!("Compile of {} cancelled", job.title()),
     };
     ui.label(text);
 }

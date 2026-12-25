@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use glam::DVec3;
 
-use super::{plan, save_presets, CompileJob, Context, Outcome, Preset, Step, StepKind};
+use super::{plan, save_presets, CompileJob, CompileRequest, Context, Outcome, Preset, Step, StepKind};
 use crate::config::{self, ToolKind};
 use crate::document::{Document, MapFormat};
 use crate::editor::Editor;
@@ -50,6 +50,13 @@ fn leak_check_step(own: Option<&Step>) -> Step {
 fn leak_check_vmf(vmf: &Path) -> PathBuf {
     let stem = vmf.file_stem().unwrap_or_default().to_string_lossy();
     vmf.with_file_name(format!("{stem}{LEAK_CHECK_SUFFIX}.vmf"))
+}
+
+/// A compile that has just ended, as [`Editor::poll_compile`] reports it once.
+pub struct FinishedCompile {
+    pub outcome: Outcome,
+    /// Whether the Leak panel shows what a leak check found, so the compile window need not.
+    pub leak_shown: bool,
 }
 
 impl Editor {
@@ -164,6 +171,7 @@ impl Editor {
             fs::create_dir_all(folder).map_err(|error| format!("could not create {}: {error}", folder.display()))?;
         }
         let document = self.document.as_ref().ok_or("no map is open")?;
+        let file = document.path.clone().unwrap_or_else(|| real.vmf.clone());
         document
             .export_for_compile(&copy)
             .map_err(|error| format!("could not write {} for VBSP: {error}", copy.display()))?;
@@ -184,27 +192,36 @@ impl Editor {
         };
         let steps = plan(&preset, &context, &|tool| self.tool_path(tool))?;
         let notes = self.leak_check_notes();
-        self.compile_job = Some(CompileJob::start(
-            real.map_name(),
-            preset.name,
+        self.compile_job = Some(CompileJob::start(CompileRequest {
+            file,
+            map: real.map_name(),
+            preset: preset.name,
             steps,
-            copy.with_extension("lin"),
-            self.config.compile.low_priority,
-            self.config.compile.line_limit(),
+            pointfile: copy.with_extension("lin"),
+            low_priority: self.config.compile.low_priority,
+            max_lines: self.config.compile.line_limit(),
             notes,
-            self.compile_environment(),
-        ));
-        self.compile_map = document.path.clone();
+            environment: self.compile_environment(),
+        }));
         self.message = format!("Checking {} for leaks", real.map_name());
         Ok(())
     }
 
-    /// Whether the compile run last was a leak check, whose leak the Leak panel shows
-    /// instead of the compile window.
-    pub fn last_compile_was_leak_check(&self) -> bool {
-        self.compile_job
-            .as_ref()
-            .is_some_and(|job| job.lock().preset == LEAK_CHECK_NAME)
+    /// Whether the map in `file` is the one being edited.
+    pub fn is_open_map(&self, file: &Path) -> bool {
+        self.document.as_ref().and_then(|document| document.path.as_deref()) == Some(file)
+    }
+
+    /// Brings the tab of the map in `file` to the front, or says why it cannot.
+    pub fn show_compiled_map(&mut self, file: &Path) -> Result<(), String> {
+        if self.is_open_map(file) {
+            return Ok(());
+        }
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let tab = self
+            .tab_of_path(file)
+            .ok_or_else(|| format!("{name} is not open. Open it to see the place"))?;
+        self.switch_tab(tab)
     }
 
     /// Tidies up after a leak check: moves its pointfile to where VBSP puts the map's own,
@@ -256,17 +273,22 @@ impl Editor {
             Vec::new()
         };
         self.clear_pointfile();
-        self.compile_map = self.document.as_ref().and_then(|document| document.path.clone());
-        self.compile_job = Some(CompileJob::start(
-            context.map_name(),
-            preset.name.clone(),
+        let file = self
+            .document
+            .as_ref()
+            .and_then(|document| document.path.clone())
+            .unwrap_or_else(|| context.vmf.clone());
+        self.compile_job = Some(CompileJob::start(CompileRequest {
+            file,
+            map: context.map_name(),
+            preset: preset.name.clone(),
             steps,
             pointfile,
-            self.config.compile.low_priority,
-            self.config.compile.line_limit(),
+            low_priority: self.config.compile.low_priority,
+            max_lines: self.config.compile.line_limit(),
             notes,
-            self.compile_environment(),
-        ));
+            environment: self.compile_environment(),
+        }));
         if remember && self.config.compile.last_preset != preset.name {
             self.config.compile.last_preset = preset.name.clone();
             let _ = self.config.save();
@@ -346,9 +368,9 @@ impl Editor {
 
     /// Reacts once to a compile that has just ended: writes its log, shows the leak line
     /// and reports the outcome. Returns the outcome the first time it is seen.
-    pub fn poll_compile(&mut self) -> Option<Outcome> {
+    pub fn poll_compile(&mut self) -> Option<FinishedCompile> {
         let job = self.compile_job.as_ref()?;
-        let (outcome, leaked, pointfile, log, map, errors, warnings, seconds, leak_check) = {
+        let (outcome, leaked, pointfile, log, file, map, errors, warnings, seconds, leak_check) = {
             let mut state = job.lock();
             if state.handled {
                 return None;
@@ -363,6 +385,7 @@ impl Editor {
                     .compile
                     .keep_logs
                     .then(|| (state.log_text(), state.started_at)),
+                state.file.clone(),
                 state.map.clone(),
                 state.errors(),
                 state.warnings(),
@@ -386,7 +409,8 @@ impl Editor {
         } else {
             pointfile
         };
-        let here = self.document.as_ref().and_then(|document| document.path.as_ref()) == self.compile_map.as_ref();
+        job.lock().pointfile = pointfile.clone();
+        let here = self.is_open_map(&file);
         if here && leak_check && !leaked && matches!(outcome, Outcome::Succeeded) {
             self.clear_pointfile();
         }
@@ -408,7 +432,10 @@ impl Editor {
             self.show_leak(points, Some(pointfile), true);
             self.message = format!("{}. {}", outcome_message.trim_end_matches('.'), self.message);
         }
-        Some(outcome)
+        Some(FinishedCompile {
+            outcome,
+            leak_shown: leak_check && leaked && here && self.pointfile.is_some(),
+        })
     }
 
     pub fn save_compile_presets(&mut self) {

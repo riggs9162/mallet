@@ -12,7 +12,9 @@ use glam::DVec3;
 
 use super::MalletApp;
 use crate::compile::runner::{JobState, LineKind, Severity, StepStatus};
-use crate::compile::{default_presets, plan_step, Build, Context, OptionSpec, Preset, Step, StepKind, VARIABLES};
+use crate::compile::{
+    default_presets, plan_step, Build, Context, OptionSpec, Outcome, Preset, Step, StepKind, VARIABLES,
+};
 use crate::config::{self, ToolKind};
 use crate::dock_layout::DockPane;
 use crate::editor::{Editor, SelectMode};
@@ -85,7 +87,10 @@ struct Facts {
     tools: Vec<(ToolKind, Option<PathBuf>)>,
     job: Option<Arc<Mutex<JobState>>>,
     running: bool,
+    /// Whether the compiled map is the one being edited, whose leak line the views show.
+    job_here: bool,
     has_leak: bool,
+    /// The file name of the map being edited, which Compile takes.
     map_title: String,
     untitled: bool,
 }
@@ -139,6 +144,10 @@ impl MalletApp {
         }
         let state = &mut self.compile;
         state.preset = state.preset.min(editor.compile_presets.len() - 1);
+        let job_here = editor
+            .compile_job
+            .as_ref()
+            .is_none_or(|job| editor.is_open_map(&job.lock().file));
         let facts = Facts {
             context: editor.compile_context(),
             tools: ToolKind::ALL
@@ -147,7 +156,8 @@ impl MalletApp {
                 .collect(),
             job: editor.compile_job.as_ref().map(|job| job.shared()),
             running: editor.compile_running(),
-            has_leak: editor.pointfile.is_some(),
+            job_here,
+            has_leak: job_here && editor.pointfile.is_some(),
             map_title: editor
                 .document
                 .as_ref()
@@ -175,6 +185,7 @@ impl MalletApp {
                 let width = ui.available_width();
                 header(ui, state, editor, &facts, &mut commands, &mut changed);
                 ui.add_space(4.0);
+                job_banner(ui, &facts, &mut commands);
                 tabs(ui, state, &facts);
                 ui.separator();
                 match state.tab {
@@ -216,6 +227,10 @@ impl MalletApp {
                     editor.options_section = Some("tools".to_owned());
                 }
                 Command::SelectBrush(id) => {
+                    if let Err(error) = show_job_map(editor, &facts) {
+                        editor.message = error;
+                        continue;
+                    }
                     editor.select([Owner::Solid(id)], SelectMode::Replace);
                     let bounds = editor.scene.selection_bounds();
                     if !bounds.is_empty() {
@@ -226,12 +241,20 @@ impl MalletApp {
                     }
                 }
                 Command::GoTo(position) => {
+                    if let Err(error) = show_job_map(editor, &facts) {
+                        editor.message = error;
+                        continue;
+                    }
                     editor.center_2d_on(position);
                     editor.camera.position = position + DVec3::new(-128.0, -128.0, 96.0);
                     editor.camera.yaw = 45.0;
                     editor.camera.pitch = -30.0;
                 }
-                Command::GoToLeak => editor.go_to_leak(),
+                Command::GoToLeak => {
+                    if let Err(error) = go_to_job_leak(editor, &facts) {
+                        editor.message = error;
+                    }
+                }
                 Command::ClearLeak => editor.clear_pointfile(),
                 Command::Normal => self.run_map_normal(editor),
             }
@@ -239,7 +262,31 @@ impl MalletApp {
     }
 }
 
-/// Map name, preset picker and the compile button.
+/// Brings the compiled map's tab to the front, so what a problem names is looked for in the
+/// map it is about.
+fn show_job_map(editor: &mut Editor, facts: &Facts) -> Result<(), String> {
+    let Some(job) = &facts.job else { return Ok(()) };
+    let file = job.lock().unwrap_or_else(PoisonError::into_inner).file.clone();
+    editor.show_compiled_map(&file)
+}
+
+/// Goes to the hole the compiled map leaks through. When another map is being edited, its
+/// tab comes to the front first and reads the leak line of this compile.
+fn go_to_job_leak(editor: &mut Editor, facts: &Facts) -> Result<(), String> {
+    match &facts.job {
+        Some(job) if !facts.has_leak => {
+            show_job_map(editor, facts)?;
+            let pointfile = job.lock().unwrap_or_else(PoisonError::into_inner).pointfile.clone();
+            editor.load_pointfile(&pointfile)
+        }
+        _ => {
+            editor.go_to_leak();
+            Ok(())
+        }
+    }
+}
+
+/// The map being edited, the preset picker and the compile button.
 fn header(
     ui: &mut egui::Ui,
     state: &mut CompileWindowState,
@@ -257,10 +304,14 @@ fn header(
             commands.push(Command::Normal);
         }
         ui.label(RichText::new(icon::FILE).size(18.0));
-        let map = ui.label(RichText::new(&facts.map_title).strong());
-        if let Ok(context) = &facts.context {
-            map.on_hover_text(context.vmf.display().to_string());
-        }
+        let map = ui.label(format!("This tab: {}", short(&facts.map_title)));
+        match &facts.context {
+            Ok(context) => map.on_hover_text(format!(
+                "The map Compile takes: the one being edited.\n{}",
+                context.vmf.display()
+            )),
+            Err(_) => map.on_hover_text(&facts.map_title),
+        };
         ui.add_space(12.0);
         ui.label("Preset");
         let presets = &mut editor.compile_presets;
@@ -392,55 +443,31 @@ fn header(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let preset = editor.compile_presets[state.preset].name.clone();
-            if facts.running {
-                let button = egui::Button::new(
-                    RichText::new(format!("{} Cancel", icon::STOP))
-                        .size(15.0)
-                        .color(Color32::WHITE),
-                )
-                .fill(ERROR)
-                .min_size(egui::vec2(110.0, 28.0));
-                if ui.add(button).clicked() {
-                    commands.push(Command::Cancel);
-                }
-            } else {
-                let ready = facts.context.is_ok() || (facts.untitled && editor.document.is_some());
-                let button = egui::Button::new(
-                    RichText::new(format!("{} Compile", icon::PLAY))
-                        .size(15.0)
-                        .color(Color32::WHITE),
-                )
-                .fill(ACCENT)
-                .min_size(egui::vec2(110.0, 28.0));
-                let response = ui.add_enabled(ready, button);
-                let response = match &facts.context {
-                    Ok(_) => response.on_hover_text(format!(
-                        "Compile with \"{preset}\" (F9 opens this window, Shift+F9 compiles again)"
-                    )),
-                    Err(error) => response.on_hover_text(error).on_disabled_hover_text(error),
-                };
-                if response.clicked() {
-                    commands.push(if facts.untitled {
-                        Command::SaveAsThenCompile(preset)
-                    } else {
-                        Command::Compile(preset)
-                    });
-                }
-            }
-            if let Some(job) = &facts.job {
-                let job = job.lock().unwrap_or_else(PoisonError::into_inner);
-                let (text, color) = match &job.outcome {
-                    None => (
-                        format!("{:.0}%  {}", job.progress() * 100.0, clock(job.elapsed())),
-                        ACCENT,
-                    ),
-                    Some(crate::compile::Outcome::Succeeded) => {
-                        (format!("{} Done in {}", icon::CHECK_CIRCLE, clock(job.elapsed())), GOOD)
-                    }
-                    Some(crate::compile::Outcome::Failed(_)) => (format!("{} Failed", icon::X_CIRCLE), ERROR),
-                    Some(crate::compile::Outcome::Cancelled) => (format!("{} Cancelled", icon::MINUS_CIRCLE), MUTED),
-                };
-                ui.label(RichText::new(text).color(color));
+            let ready =
+                !facts.running && (facts.context.is_ok() || (facts.untitled && editor.document.is_some()));
+            let button = egui::Button::new(
+                RichText::new(format!("{} Compile", icon::PLAY))
+                    .size(15.0)
+                    .color(Color32::WHITE),
+            )
+            .fill(ACCENT)
+            .min_size(egui::vec2(110.0, 28.0));
+            let response = ui.add_enabled(ready, button);
+            let response = match &facts.context {
+                Ok(_) => response
+                    .on_hover_text(format!(
+                        "Compile {} with \"{preset}\" (F9 opens this window, Shift+F9 compiles again)",
+                        facts.map_title
+                    ))
+                    .on_disabled_hover_text("A compile is already running"),
+                Err(error) => response.on_hover_text(error).on_disabled_hover_text(error),
+            };
+            if response.clicked() {
+                commands.push(if facts.untitled {
+                    Command::SaveAsThenCompile(preset)
+                } else {
+                    Command::Compile(preset)
+                });
             }
         });
     });
@@ -448,6 +475,52 @@ fn header(
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{} {error}", icon::WARNING)).color(WARNING));
         });
+    }
+}
+
+/// The map the running or last compile is of, with its preset, progress and Cancel. It
+/// stays on that map whichever tab is being edited.
+fn job_banner(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
+    let Some(job) = &facts.job else { return };
+    let job = job.lock().unwrap_or_else(PoisonError::into_inner);
+    let (glyph, verb, color) = outcome_look(job.outcome.as_ref());
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(glyph).size(18.0).color(color));
+            ui.label(RichText::new(verb).color(color));
+            ui.label(RichText::new(short(&job.title())).size(15.0).strong())
+                .on_hover_text(job.file.display().to_string());
+            ui.label(RichText::new(format!("with {}", short(&job.preset))).color(MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if job.is_running() {
+                    let cancel = egui::Button::new(
+                        RichText::new(format!("{} Cancel", icon::STOP)).color(Color32::WHITE),
+                    )
+                    .fill(ERROR);
+                    if ui.add(cancel).on_hover_text("Stop this compile").clicked() {
+                        commands.push(Command::Cancel);
+                    }
+                    ui.label(
+                        RichText::new(format!("{:.0}%  {}", job.progress() * 100.0, clock(job.elapsed())))
+                            .color(ACCENT),
+                    );
+                } else {
+                    ui.label(RichText::new(clock(job.elapsed())).color(MUTED));
+                }
+            });
+        });
+    });
+    ui.add_space(4.0);
+}
+
+/// The icon, word and colour for how a compile went, or for one still running.
+fn outcome_look(outcome: Option<&Outcome>) -> (&'static str, &'static str, Color32) {
+    match outcome {
+        None => (icon::HAMMER, "Compiling", ACCENT),
+        Some(Outcome::Succeeded) => (icon::CHECK_CIRCLE, "Compiled", GOOD),
+        Some(Outcome::Failed(_)) => (icon::X_CIRCLE, "Failed", ERROR),
+        Some(Outcome::Cancelled) => (icon::MINUS_CIRCLE, "Cancelled", MUTED),
     }
 }
 
@@ -1066,6 +1139,7 @@ fn problems_tab(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
         });
         ui.add_space(6.0);
     }
+    leak_elsewhere(ui, facts, commands);
     let Some(job) = &facts.job else {
         ui.label(RichText::new("Problems from the last compile show here.").color(MUTED));
         return;
@@ -1119,6 +1193,35 @@ fn problems_tab(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
                     }
                 });
         });
+}
+
+/// Says that the compiled map leaks when another map is being edited, whose views cannot
+/// show the leak line.
+fn leak_elsewhere(ui: &mut egui::Ui, facts: &Facts, commands: &mut Vec<Command>) {
+    let Some(job) = facts.job.as_ref().filter(|_| !facts.job_here) else {
+        return;
+    };
+    let job = job.lock().unwrap_or_else(PoisonError::into_inner);
+    if !job.leaked || job.is_running() {
+        return;
+    }
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{} {} leaks.", icon::DROP, job.title()))
+                    .color(ERROR)
+                    .strong(),
+            );
+            if ui
+                .button(format!("{} Go to the hole", icon::CROSSHAIR))
+                .on_hover_text("Switches to the map's tab and shows its leak line")
+                .clicked()
+            {
+                commands.push(Command::GoToLeak);
+            }
+        });
+    });
+    ui.add_space(6.0);
 }
 
 /// A path field with a browse button. Returns whether the path changed. The file dialog
@@ -1201,6 +1304,11 @@ pub(crate) fn count(number: usize, noun: &str) -> String {
     } else {
         format!("{number} {noun}s")
     }
+}
+
+/// A map or preset name cut to what fits beside the window's buttons.
+fn short(name: &str) -> String {
+    truncate(name, 36)
 }
 
 fn truncate(text: &str, limit: usize) -> String {

@@ -102,9 +102,33 @@ impl StepRun {
     }
 }
 
+/// All a compile needs, worked out before it starts, so that the map's tab can go to the
+/// back or be closed while it runs.
+#[derive(Debug, Clone)]
+pub struct CompileRequest {
+    /// The map's own file, which tells the tab the compile is of.
+    pub file: PathBuf,
+    /// The map's name without its extension.
+    pub map: String,
+    pub preset: String,
+    pub steps: Vec<PlannedStep>,
+    /// Where VBSP writes the leak line.
+    pub pointfile: PathBuf,
+    /// Run the programs below normal priority.
+    pub low_priority: bool,
+    /// How many of the latest lines the log keeps.
+    pub max_lines: usize,
+    /// Warnings found before compiling, listed first with the place they name.
+    pub notes: Vec<(String, Option<DVec3>)>,
+    /// Variables every program the steps run is given.
+    pub environment: Vec<(String, PathBuf)>,
+}
+
 /// Everything about a compile, shared between the runner and the window.
 #[derive(Debug, Clone)]
 pub struct JobState {
+    /// The map's own file.
+    pub file: PathBuf,
     pub map: String,
     pub preset: String,
     pub steps: Vec<StepRun>,
@@ -132,6 +156,13 @@ pub struct JobState {
 impl JobState {
     pub fn is_running(&self) -> bool {
         self.outcome.is_none()
+    }
+
+    /// The map's file name, as its tab shows it.
+    pub fn title(&self) -> String {
+        self.file
+            .file_name()
+            .map_or_else(|| self.map.clone(), |name| name.to_string_lossy().into_owned())
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -234,21 +265,21 @@ pub struct CompileJob {
 }
 
 impl CompileJob {
-    /// Starts running `steps` on a background thread. `notes` are warnings found before
-    /// compiling, listed first with the place they name. The log keeps the latest
-    /// `max_lines` lines. `environment` holds variables every program the steps run is
-    /// given.
-    pub fn start(
-        map: String,
-        preset: String,
-        steps: Vec<PlannedStep>,
-        pointfile: PathBuf,
-        low_priority: bool,
-        max_lines: usize,
-        notes: Vec<(String, Option<DVec3>)>,
-        environment: Vec<(String, PathBuf)>,
-    ) -> Self {
+    /// Starts running a compile's steps on a background thread.
+    pub fn start(request: CompileRequest) -> Self {
+        let CompileRequest {
+            file,
+            map,
+            preset,
+            steps,
+            pointfile,
+            low_priority,
+            max_lines,
+            notes,
+            environment,
+        } = request;
         let state = JobState {
+            file,
             map,
             preset,
             steps: steps
@@ -949,16 +980,17 @@ mod tests {
             step("second", "exit 3"),
             step("third", "echo never"),
         ];
-        let job = CompileJob::start(
-            "test".to_owned(),
-            "p".to_owned(),
+        let job = CompileJob::start(CompileRequest {
+            file: PathBuf::from("test.vmf"),
+            map: "test".to_owned(),
+            preset: "p".to_owned(),
             steps,
-            PathBuf::from("none.lin"),
-            false,
-            1000,
-            vec![("checked first".to_owned(), None)],
-            Vec::new(),
-        );
+            pointfile: PathBuf::from("none.lin"),
+            low_priority: false,
+            max_lines: 1000,
+            notes: vec![("checked first".to_owned(), None)],
+            environment: Vec::new(),
+        });
         let deadline = Instant::now() + Duration::from_secs(20);
         while job.is_running() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(20));
