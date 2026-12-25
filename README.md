@@ -231,13 +231,13 @@ What is selected stands out in the 3D views by what it is. Brushes, displacement
 overlays and ropes turn red with a yellow outline. Props keep their colours and glow
 around their shape inside a blue box, as in Hammer++. Entity icons, text and game
 sprites turn red with a glow around their own shape: an icon's picture and name, each
-letter, or the bright part of a sprite. Each kind glows in a colour of its own, yellow
-for props, orange for icons, pink for sprites and green for text, so a mixed selection
-can be told apart at a glance. The glow shows through walls, so a selected light or
-prop behind one can still be found. The wireframe view shows the outlines and boxes
-alone. Mallet Options > Colours sets the outline colour, the four glow colours and the
-prop box colour; with A colour for each kind switched off there, everything glows in
-the outline's colour, as in Hammer++.
+letter, or the bright part of a sprite. The glow has the outline's colour, as in
+Hammer++, and shows through walls, so a selected light or prop behind one can still be
+found. The wireframe view shows the outlines and boxes alone. Mallet Options > Colours
+sets the outline colour and the prop box colour; with A colour for each kind switched
+on there, each kind glows in a colour of its own instead, yellow for props, orange for
+icons, pink for sprites and green for text at first, so a mixed selection can be told
+apart at a glance.
 
 Behind everything, where no face covers the view, the 3D views show the 2D skybox
 worldspawn's sky name picks (or Garry's Mod's painted sky), as the void past the map
@@ -1218,8 +1218,8 @@ by action or by key.
   active, and whether the 3D view names the soundscape.
 - **Colours**: the background, grid, axis, selection, tool, handle and texture-face
   colours of the views, Hammer's by default, the colour of the selection's outline in
-  the 3D view and of the boxes around selected props, the glow colours of selected
-  props, entity icons, sprites and text, or one glow colour for them all, the colour of
+  the 3D view and of the boxes around selected props, whether selected props, entity
+  icons, sprites and text each glow in a colour of their own and which, the colour of
   the 3D camera in the 2D views and the colour of the map border.
 - **Editing**: the texture new brushes get, the Entity tool's class, how many recent
   textures are listed, texture lock and texture scale lock, the rotation snap step,

@@ -237,7 +237,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Rope preview with simulated sag for `move_rope` and `keyframe_rope`, draped over the brushes a `Collide` rope falls against. H++
 - [x] Selection glow around selected models. H++
 - [x] Selection glow around the shape of selected entity icons, sprites and text, in place of a box. Mallet
-- [x] A glow colour of its own for selected props, entity icons, sprites and text, set in Mallet Options > Colours, or one colour for them all. Mallet
+- [x] A glow colour of its own for selected props, entity icons, sprites and text, switched on and set in Mallet Options > Colours; one colour for them all at first. Mallet
 - [ ] Lightmap grid view with luxels tinted by brightness, including static prop luxels. The lighting preview can show unfiltered brush luxels. Hammer, improved in H++
 - [x] Model hotloading: models and materials reload when they change on disk. H++
 - [x] Load and show a portal file (`.prt`). Hammer

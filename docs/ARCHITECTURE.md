@@ -1497,12 +1497,13 @@ changes, never for selection changes or camera moves:
   keep their red tint, and icons and text get no box in the textured views, where the band
   shows what is selected; a frame with nothing of the kind selected skips both passes.
   Smoke is tinted only, as its brush is outlined.
-  Each kind glows in its own colour (`glow_props`, `glow_icons`, `glow_sprites` and
+  Each kind can glow in its own colour (`glow_props`, `glow_icons`, `glow_sprites` and
   `glow_text` in the colour options): a shape is drawn into the mask with a value that
   names its kind, set through the pipelines' blend constant so the mask shaders stay
   shared, and the full-screen pass paints each pixel of the band in the colour of the
-  nearest shape's kind. With `glow_by_kind` off, the view's style gives all four kinds
-  the 3D selection colour, so the renderer needs no second path for one colour.
+  nearest shape's kind. With `glow_by_kind` off, as it is at first, the view's style
+  gives all four kinds the 3D selection colour, so the renderer needs no second path
+  for one colour.
 
 `get_status` reports per-frame timings and how many chunks and triangles the camera drew,
 and View > Net Graph shows the same numbers in the camera view's bottom-right corner.
