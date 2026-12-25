@@ -48,6 +48,11 @@ const FLOATING_HEIGHT: f32 = 300.0;
 const UNMEASURED_HEIGHT: f32 = 160.0;
 /// How wide the cross on a dialog's tab is, in points.
 const CROSS_WIDTH: f32 = 16.0;
+/// The room kept beside the names of a floating part for the cross that hides it, in
+/// points.
+const HIDE_CROSS_ROOM: f32 = 22.0;
+/// The least width a name is cut down to in a group that is narrower still, in points.
+const SHORTEST_NAME: f32 = 24.0;
 /// Where under the pointer the corner of a newly floating group goes, so its name stays
 /// in the hand.
 const FLOAT_GRIP: egui::Vec2 = egui::vec2(40.0, 14.0);
@@ -557,11 +562,6 @@ fn glyph(pane: DockPane) -> &'static str {
         DockPane::Soundscapes => icon::WAVEFORM,
         DockPane::Skies => icon::CLOUD_SUN,
         DockPane::Instances => icon::PUZZLE_PIECE,
-        DockPane::Unknown => "",
-    }
-}
-
-/// The names of a group's panes on show, in a row: the one name of a group with a single
         DockPane::Options => icon::GEAR,
         DockPane::TransformDialog => icon::ARROWS_OUT_CARDINAL,
         DockPane::PasteSpecial => icon::CLIPBOARD_TEXT,
@@ -578,15 +578,24 @@ fn glyph(pane: DockPane) -> &'static str {
         DockPane::TieToEntity => icon::LINK,
         DockPane::CloseUnsaved | DockPane::QuitUnsaved => icon::FLOPPY_DISK,
         DockPane::Recovery => icon::ARROW_COUNTER_CLOCKWISE,
+        DockPane::Unknown => "",
+    }
+}
+
+/// The names of a group's panes on show, in a row: the one name of a group with a single
 /// pane, or a tab for each. A click shows a pane's tab, or folds a group of a side dock
 /// whose pane is in front already; a drag moves the pane; a right-click opens the menu of
-/// its places. A dialog's name ends in a cross that closes the dialog. Where each name was
-/// drawn is added to `rects`.
+/// its places. A dialog's name ends in a cross when its window has one, which closes the
+/// dialog. Where each name was drawn is added to `rects`.
+///
+/// The names never take more width than the group has: they go on to a further row when
+/// one is full, and a name longer than a whole row is cut short. A row that reached past
+/// its group would make the dock lay itself out wider than it is drawn.
 ///
 /// Every name answers to the pane it stands for, wherever it is drawn, so a drag is not
 /// lost when the row is laid out anew under it.
 fn pane_names(
-    ui: &mut egui::Ui,
+    group: &mut egui::Ui,
     shown: &Shown<'_>,
     place: GroupPlace,
     docks: &DockLayout,
@@ -599,7 +608,15 @@ fn pane_names(
     } else {
         egui::vec2(6.0, 2.0)
     };
-    ui.spacing_mut().item_spacing.x = 2.0;
+    group.spacing_mut().item_spacing.x = 2.0;
+    let hides = place == GroupPlace::Floating && !shown.front.is_dialog();
+    let room = group.available_rect_before_wrap();
+    let width = (room.width() - if hides { HIDE_CROSS_ROOM } else { 0.0 }).max(0.0);
+    let rows = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
+    let across = Rect::from_min_size(room.min, egui::vec2(width, 0.0));
+    let mut names = group.new_child(egui::UiBuilder::new().max_rect(across).layout(rows));
+    names.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+    let ui = &mut names;
     let font = egui::TextStyle::Body.resolve(ui.style());
     for pane in shown.tabs.iter().copied() {
         let front = pane == shown.front;
@@ -611,9 +628,14 @@ fn pane_names(
         let closes = pane.has_cross();
         let cross = if closes { CROSS_WIDTH } else { 0.0 };
         let text = format!("{}  {}", glyph(pane), pane.label());
-        let galley = ui.painter().layout_no_wrap(text, font.clone(), color);
+        let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), color);
+        let longest = (width - padding.x * 2.0 - cross).max(SHORTEST_NAME);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(longest);
+        let galley = ui.fonts(|fonts| fonts.layout_job(job));
         let size = galley.size() + padding * 2.0 + egui::vec2(cross, 0.0);
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let row = egui::vec2(size.x, size.y.max(ui.spacing().interact_size.y));
+        let (row, _) = ui.allocate_exact_size(row, Sense::hover());
+        let rect = Rect::from_center_size(row.center(), size);
         let response = ui.interact(rect, Id::new(("dock_tab", pane)), Sense::click_and_drag());
         if !alone && (front || response.hovered()) {
             let fill = if front { SHOWN_TAB } else { HOVERED_TAB };
@@ -667,6 +689,8 @@ fn pane_names(
             place_entries(ui, pane, docks, &mut frame.changes);
         });
     }
+    let used = names.min_rect().size();
+    group.allocate_rect(Rect::from_min_size(room.min, egui::vec2(used.x.min(width), used.y)), Sense::hover());
 }
 
 /// The edge a dock turns to the viewports, which drags to set the dock's size, up to
