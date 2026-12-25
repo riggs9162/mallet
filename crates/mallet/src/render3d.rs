@@ -1878,7 +1878,7 @@ impl Renderer3D {
         } else {
             Arc::default()
         };
-        self.update_selection_edges_3d(scene, overlay, &look);
+        self.update_selection_edges_3d(scene, overlay, &look, textured && filter.helpers);
         if culling && filter.brush_cells {
             self.update_brush_cells(scene);
         }
@@ -2333,16 +2333,20 @@ impl Renderer3D {
 
     /// Keeps [`Self::selection_edges_3d`] matching the selection and the drag it is in, as
     /// Hammer++ outlines it: brushes and displacements in the 3D selection colour, and the
-    /// boxes of props, whose models glow instead, in the prop box colour.
-    fn update_selection_edges_3d(&mut self, scene: &Scene, overlay: &Overlay, look: &ViewStyle) {
+    /// boxes of props, whose models glow instead, in the prop box colour. With `shapes`
+    /// set, the view draws editor icons and text, and the selected among them get no box:
+    /// the selection glow goes around their own shape instead.
+    fn update_selection_edges_3d(&mut self, scene: &Scene, overlay: &Overlay, look: &ViewStyle, shapes: bool) {
         let key = signature(|hasher| {
             (selection_key(scene, overlay, look.selection_3d), look.prop_box_3d).hash(hasher);
+            (shapes, self.textures_version).hash(hasher);
         });
         if self.selection_edges_3d.as_ref().is_some_and(|(built, _)| *built == key) {
             return;
         }
         let mut vertices = Vec::new();
-        for mesh in scene.meshes.iter().filter(|mesh| mesh.selected) {
+        let boxed = |mesh: &&WireMesh| mesh.selected && !(shapes && self.shows_own_shape(mesh));
+        for mesh in scene.meshes.iter().filter(boxed) {
             let color = if mesh.model.is_some() {
                 look.prop_box_3d
             } else {
@@ -3329,6 +3333,16 @@ impl Renderer3D {
             return None;
         }
         self.textures.get(&key)?.as_ref()
+    }
+
+    /// Whether the textured view draws a mesh as its own shape instead of a box: an editor
+    /// icon whose texture has loaded, or text with letters to show. The selection glow
+    /// goes around such a shape, so it needs no box to show that it is selected.
+    fn shows_own_shape(&self, mesh: &WireMesh) -> bool {
+        let icon = mesh.sprite.as_ref().is_some_and(|sprite| sprite.game.is_none());
+        let lettered = matches!(self.textures.get(world_text::TEXTURE_KEY), Some(Some(_)))
+            && mesh.text.as_ref().is_some_and(|text| !text.glyphs().is_empty());
+        (icon && self.sprite_texture(mesh).is_some()) || lettered
     }
 
     /// Builds the editor icons of point entities as quads facing the camera, parallel
