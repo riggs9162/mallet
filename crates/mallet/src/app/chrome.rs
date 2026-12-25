@@ -23,6 +23,8 @@ const PALETTE_ICON_SIZE: f32 = 21.0;
 const PALETTE_WIDTH: f32 = 46.0;
 /// How wide the toolbar starts when it floats over the window, in points.
 const FLOATING_TOOLBAR_WIDTH: f32 = 520.0;
+/// How far from the edges of the viewports a floating bar starts, in points.
+const FLOATING_BAR_MARGIN: f32 = 16.0;
 const TEXTURE_PREVIEW_SIZE: f32 = 72.0;
 /// Width of the name column of the object panel's rows, in points.
 const FIELD_NAME_WIDTH: f32 = 54.0;
@@ -485,7 +487,7 @@ impl MalletApp {
         let docked = match bar_panel("toolbar", place).filter(|_| !floating) {
             Some(bar) => Some(bar.show(ctx, contents).response.rect),
             None => {
-                floating_bar(ctx, Panel::Toolbar, area)
+                floating_bar(ctx, Panel::Toolbar)
                     .resizable([true, false])
                     .default_width(FLOATING_TOOLBAR_WIDTH)
                     .show(ctx, contents);
@@ -628,7 +630,7 @@ impl MalletApp {
                 side.resizable(false).exact_width(PALETTE_WIDTH).show(ctx, contents);
             }
             None => {
-                floating_bar(ctx, Panel::ToolPalette, area)
+                floating_bar(ctx, Panel::ToolPalette)
                     .resizable(false)
                     .min_width(PALETTE_WIDTH)
                     .max_width(PALETTE_WIDTH)
@@ -933,15 +935,22 @@ impl MalletApp {
     }
 }
 
-/// The window a bar floats in: without a title bar, as the bar's own grip moves it, and
-/// starting in the middle of the viewport `area`. A bar that was just let go of to float
-/// is put where its grip was let go.
-fn floating_bar(ctx: &egui::Context, panel: Panel, area: egui::Rect) -> egui::Window<'static> {
+/// The window a bar floats in: without a title bar, as the bar's own grip moves it. It
+/// starts near the top of the room the bars drawn so far have left, the toolbar in the
+/// middle and the tool palette on the left, clear of the middle where a floating part of
+/// the object panel starts. A bar that was just let go of to float is put where its grip
+/// was let go.
+fn floating_bar(ctx: &egui::Context, panel: Panel) -> egui::Window<'static> {
+    let area = ctx.available_rect();
+    let left = match panel {
+        Panel::ToolPalette => area.left() + FLOATING_BAR_MARGIN,
+        _ => area.center().x - FLOATING_TOOLBAR_WIDTH * 0.5,
+    };
     let window = egui::Window::new(panel.label())
         .id(egui::Id::new(("floating_bar", panel)))
         .title_bar(false)
         .collapsible(false)
-        .default_pos(area.center() - Vec2::new(FLOATING_TOOLBAR_WIDTH * 0.5, 60.0));
+        .default_pos(egui::pos2(left, area.top() + FLOATING_BAR_MARGIN));
     match panels::take_float_at(ctx, panel) {
         Some(at) => window.current_pos(at),
         None => window,
