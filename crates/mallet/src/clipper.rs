@@ -211,6 +211,18 @@ impl Editor {
         self.add_clip_point(point)
     }
 
+    /// A click along a ray from the 3D view in `slot` while placing three-point clip
+    /// points: adds a point where the ray lands, on whatever that view shows there, as
+    /// [`Editor::landing_in`] finds it.
+    pub fn clip_point_click(&mut self, slot: usize, origin: DVec3, direction: DVec3) {
+        match self.landing_in(slot, origin, direction, |_| true) {
+            Some(landing) => {
+                self.add_clip_point_3d(landing.point);
+            }
+            None => self.message = "Click on a surface to place a clip point".to_owned(),
+        }
+    }
+
     /// Adds a three-point clip point where the 3D view's ray meets a surface, on the grid.
     /// Once three points exist the next one starts over.
     pub fn add_clip_point_3d(&mut self, point: DVec3) -> usize {

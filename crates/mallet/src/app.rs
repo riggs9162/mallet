@@ -1554,12 +1554,7 @@ impl MalletApp {
                     editor.texture_click(hit, pointer.modifiers);
                 }
                 Tool::Clip if editor.clipper.three_point && !editor.clipper.placed() => {
-                    match editor.scene.surface_hit(origin, direction) {
-                        Some(point) => {
-                            editor.add_clip_point_3d(point);
-                        }
-                        None => editor.message = "Click on a brush face to place a clip point".to_owned(),
-                    }
+                    editor.clip_point_click(slot, origin, direction);
                 }
                 Tool::Clip => editor.cycle_clip_keep(),
                 Tool::Vertex => {

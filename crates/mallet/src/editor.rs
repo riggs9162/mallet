@@ -3466,6 +3466,20 @@ mod landing_tests {
         assert_eq!(placed(&editor).len(), 2);
         assert_eq!(editor.message, "Click on a surface to place the entity");
     }
+
+    #[test]
+    fn clip_points_land_on_the_floor_or_on_an_entity_under_the_click() {
+        let mut editor = editor_with_floor();
+        editor.grid = 8.0;
+        editor.create_entity("light", DVec3::new(64.0, 0.0, 32.0), &[]).unwrap();
+
+        editor.clip_point_click(0, DVec3::new(64.0, 0.0, 512.0), DVec3::NEG_Z);
+        editor.clip_point_click(0, DVec3::new(-64.0, 0.0, 512.0), DVec3::NEG_Z);
+        assert_eq!(editor.clipper.points, [DVec3::new(64.0, 0.0, 40.0), DVec3::new(-64.0, 0.0, 0.0)]);
+        editor.clip_point_click(0, DVec3::new(64.0, 0.0, 512.0), DVec3::Z);
+        assert_eq!(editor.clipper.points.len(), 2);
+        assert_eq!(editor.message, "Click on a surface to place a clip point");
+    }
 }
 
 #[cfg(test)]
