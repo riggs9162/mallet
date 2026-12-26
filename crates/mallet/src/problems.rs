@@ -65,12 +65,14 @@ fn displacement_lightmap_problem(solid: &Solid, faces: &[Face], object: Option<O
     let [width, height] = largest;
     let detail = match sides.len() {
         1 => format!(
-            "Displacement face {first} of brush {id} needs a {width} by {height} luxel lightmap; VBSP squeezes it to \
-             {MAX_DISPLACEMENT_LUXELS} a side, blurring its shadows"
+            "Displacement face {first} of brush {id} is too large for shadows this sharp, so they will look blurred in \
+             the game. Fix raises its luxel scale just enough, or split it into smaller displacements (its lightmap \
+             needs {width} by {height} luxels, and {MAX_DISPLACEMENT_LUXELS} a side is the most)"
         ),
         count => format!(
-            "{count} displacement faces of brush {id} need lightmaps of up to {width} by {height} luxels; VBSP \
-             squeezes them to {MAX_DISPLACEMENT_LUXELS} a side, blurring their shadows"
+            "{count} displacement faces of brush {id} are too large for shadows this sharp, so they will look blurred \
+             in the game. Fix raises their luxel scale just enough, or split them into smaller displacements (their \
+             lightmaps need up to {width} by {height} luxels, and {MAX_DISPLACEMENT_LUXELS} a side is the most)"
         ),
     };
     Some(Problem {
@@ -130,8 +132,8 @@ impl ProblemKind {
             Self::UnknownInput => "Unknown input",
             Self::BadParameter => "Output parameter",
             Self::UnusedKeys => "Unused keyvalues",
-            Self::BadLightmapScale => "Invalid lightmap scale",
-            Self::DisplacementLightmapTooBig => "Displacement lightmap too big",
+            Self::BadLightmapScale => "Shadow detail not set (luxel scale 0)",
+            Self::DisplacementLightmapTooBig => "Displacement too large for its shadow detail",
             Self::DuplicateId => "Duplicate id",
             Self::WrongPropClass => "Wrong prop class",
             Self::UnknownClass => "Unknown class",
@@ -364,7 +366,12 @@ impl Editor {
                     problems.push(Problem {
                         kind: ProblemKind::BadLightmapScale,
                         object: solid_owner,
-                        detail: format!("{} faces of brush {} have a lightmap scale of 0", bad_scales.len(), solid.id().unwrap_or(0)),
+                        detail: format!(
+                            "Brush {} has {} with a luxel scale of 0, which gives the compiler no size for its \
+                             shadows. Fix sets {DEFAULT_LIGHTMAP_SCALE}, the usual value; Face Edit can change it",
+                            solid.id().unwrap_or(0),
+                            crate::app::count(bad_scales.len(), "face")
+                        ),
                         items: bad_scales,
                     });
                 }
