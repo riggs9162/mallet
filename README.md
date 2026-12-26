@@ -122,6 +122,36 @@ opens instead of stopping Mallet.
 Without a path it starts with a new, empty map, like Hammer. You can also open a map with
 File > Open or by dropping a `.vmf` or `.mallet` file onto the window.
 
+## Debug mode
+
+Every Mallet has a debug mode built in; there is no separate program to download. It turns on
+by itself when you start Mallet from a terminal, and then logs there what it does:
+
+```powershell
+mallet.exe --overlays chunks path\to\map.vmf
+```
+
+You can also turn it on with Help > Debug Mode while Mallet runs. It adds a Debug menu with
+overlays for the 3D and 2D views, windows with measurements, and a console to type commands
+into; type `help` there for all of them. On Windows a terminal does not wait for a program with
+a window, so commands go into that console and not into the terminal.
+
+| Option | What it does |
+| --- | --- |
+| `--debug` | Turns debug mode on, and opens the map in a Mallet of its own even when one is running |
+| `--no-debug` | Leaves debug mode off, also in a terminal |
+| `--overlays <a,b>` | Starts with these overlays on |
+| `--windows <a,b>` | Starts with these debug windows open |
+| `--verbose` | Also logs details meant for developers |
+| `--help`, `--version` | Shows the options or the version |
+
+`MALLET_DEBUG=0` or `MALLET_DEBUG=1` decides it for every start. The log can go to a file, as in
+`mallet.exe --debug 2> mallet.log`, which is useful to attach when you report a problem.
+
+On Windows, closing the terminal closes the Mallet started from it. Maps with unsaved changes are
+copied to the autosave folder first, and the next start offers them back. Ctrl+C in that terminal
+does nothing to Mallet.
+
 ## Updates
 
 Mallet checks the releases at github.com/riggs9162/mallet when it starts and every five

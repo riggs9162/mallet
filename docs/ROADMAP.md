@@ -333,4 +333,5 @@ left. See the [README](../README.md) for how each one works.
 - CompilePal-style compile window with presets, a separate thread, a Problems tab, a queue that runs compiles one at a time, SourceCubemap and leak lines (Load and Unload Pointfile).
 - A Pack content compile step that finds the custom materials, models, sounds, particles and scripts a map uses and puts them into the BSP with BSPZip, as CompilePal's PACK step does.
 - Editable key bindings, Mallet Options for every setting (grouped pages of explained settings with switches, per-page reset and a search across every page), and a local automation interface (MCP).
+- A debug mode in every build, on by itself in a terminal: a log, overlays for rendering and geometry, performance windows and a console.
 - Update checks against GitHub releases when Mallet starts and every five minutes while it is open, and an Update Mallet window that installs a newer version in place.

@@ -530,6 +530,28 @@ when it is on. The editor is not touched after such a fault, so no maps are resc
 session marker makes the next start offer the autosave copies. Setting
 `MALLET_TEST_NATIVE_CRASH` makes Mallet read a null pointer at startup to test this.
 
+## Debug mode
+
+`debug.rs` and the files in `debug/` hold debug mode, which is part of every build. One flag,
+`debug::on()`, decides whether any of it runs. `launch.rs` reads the options and sets the flag:
+an option decides first, then `MALLET_DEBUG`, then whether Mallet was started from a terminal.
+A release build is a window program and gets no console, so `terminal.rs` joins the one of the
+program that started it with `AttachConsole`. Output that was sent to a file stays there. A
+program that joins a console also gets its events, so the same file ignores Ctrl+C and calls
+`Editor::rescue_maps` before Windows ends Mallet with the terminal.
+
+Each kind of tool is an `Area` in a file of its own: `performance.rs`, `rendering.rs`,
+`geometry.rs` and `console.rs`. An area lists its overlays, windows and commands by name, and
+`Debug` builds the Debug menu, `--overlays`, `--windows` and the console's `help` from those
+lists, so a new tool needs no other change. Overlays get a `View`, which projects, draws lines
+and writes labels the same way in a 3D and a 2D view. `render3d/debug_info.rs` answers what they
+ask about the renderer; it only reads.
+
+`log.rs` keeps the latest 2,000 entries whether debug mode is on or not, so turning it on shows
+what led up to it, and prints them only while it is on. It also takes in what libraries such as
+wgpu log, each different message once. `timing::scope` times a piece of work on any thread until
+its result is dropped, and costs one read of the flag while debug mode is off.
+
 ## Window layout
 
 The chrome around the viewports lives in `app/chrome.rs`, laid out like Hammer++ by
