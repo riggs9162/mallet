@@ -124,7 +124,7 @@ impl ProblemKind {
             Self::NoPlayerStart => "No player start",
             Self::NoClass => "Entity with no class",
             Self::EmptyBrushEntity => "Brush entity with no brushes",
-            Self::InvalidSolid => "Invalid solid structure",
+            Self::InvalidSolid => "Brush with a gap or no thickness",
             Self::MissingTarget => "Missing target",
             Self::BrokenOutput => "Broken output",
             Self::UnsafeText => "Text that breaks the map file",
@@ -134,7 +134,7 @@ impl ProblemKind {
             Self::UnusedKeys => "Unused keyvalues",
             Self::BadLightmapScale => "Shadow detail not set (luxel scale 0)",
             Self::DisplacementLightmapTooBig => "Displacement too large for its shadow detail",
-            Self::DuplicateId => "Duplicate id",
+            Self::DuplicateId => "Same number used twice",
             Self::WrongPropClass => "Wrong prop class",
             Self::UnknownClass => "Unknown class",
             Self::MissingParent => "Missing parent",
@@ -439,7 +439,9 @@ impl Editor {
                 problems.push(Problem {
                     kind: ProblemKind::DuplicateId,
                     object: None,
-                    detail: format!("{count} {noun} share the id {id}"),
+                    detail: format!(
+                        "{count} {noun} share the number {id}, so editing one of them may change another instead"
+                    ),
                     items: Vec::new(),
                 });
             }

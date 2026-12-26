@@ -187,7 +187,7 @@ pub fn fetch_latest() -> Result<Release, String> {
             ureq::Error::Transport(transport) => unreachable_github(&transport),
         })?;
     let answer: Answer = serde_json::from_reader(response.into_reader().take(4 << 20))
-        .map_err(|error| format!("Could not read GitHub's answer: {error}"))?;
+        .map_err(|error| format!("GitHub sent an answer Mallet does not understand. Try again later. [{error}]"))?;
     let release = Release {
         tag: answer.tag_name,
         notes: answer.body.unwrap_or_default(),
@@ -322,7 +322,9 @@ fn install(
     let name = asset_name(&release.tag).ok_or_else(|| "Mallet publishes no download for this system.".to_owned())?;
     let checksum = get(&download_url(&release.tag, &format!("{name}.sha256")))?
         .into_string()
-        .map_err(|error| format!("Could not read the checksum: {error}"))?;
+        .map_err(|error| {
+            format!("The file that proves the download is genuine could not be read. Try again later. [{error}]")
+        })?;
     let expected = parse_checksum(&checksum).ok_or_else(|| {
         "The file that proves the download is genuine cannot be read. Try again later, or \
          download the new version from the release page."

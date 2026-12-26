@@ -24,7 +24,7 @@ impl fmt::Display for VmfError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Syntax(error) => write!(f, "the file's text is broken at {error}"),
-            Self::Invalid { context, message } => write!(f, "{context}: {message}"),
+            Self::Invalid { context, message } => write!(f, "a part of the map is damaged ({context}: {message})"),
         }
     }
 }

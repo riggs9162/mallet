@@ -302,7 +302,8 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
         Ok(bsp) => bsp,
         Err(BspError::Compressed) => {
             return Err(
-                "The map is compressed, and BSPZip cannot add files to a compressed map. Put the pack step before the repack step."
+                "Files cannot be added to this map, because it is already compressed. In the compile preset, move Pack \
+                 content above Repack, then compile again."
                     .to_owned(),
             )
         }

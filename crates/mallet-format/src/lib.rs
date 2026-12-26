@@ -96,16 +96,16 @@ pub enum FormatError {
 impl fmt::Display for FormatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotMallet => write!(f, "not a Mallet map"),
+            Self::NotMallet => write!(f, "this is not a Mallet map"),
             Self::NewerVersion(version) => write!(
                 f,
                 "the map was saved by a newer Mallet; update this one with Help > Check for Updates to open it (map \
                  format {version}, this Mallet reads up to {VERSION})"
             ),
-            Self::Damaged(what) => write!(f, "the map file is damaged: {what}"),
+            Self::Damaged(what) => write!(f, "the map file is damaged; an autosave copy may still open ({what})"),
             Self::Checksum(tag) => write!(
                 f,
-                "the map file is damaged: its contents changed after it was saved (part {})",
+                "the map file is damaged: it changed after it was saved; an autosave copy may still open (part {})",
                 String::from_utf8_lossy(tag).trim()
             ),
             Self::NoMap => write!(f, "the file holds no map"),
