@@ -623,6 +623,118 @@ mod tests {
     use crate::editor::SelectMode;
     use crate::scene::Owner;
 
+    /// The top face of the brush `solid`, by side id.
+    fn top_of(editor: &Editor, solid: u32) -> u32 {
+        editor
+            .scene
+            .meshes
+            .iter()
+            .flat_map(|mesh| &mesh.faces)
+            .find(|face| face.solid == Some(solid) && face.normal.z > 0.5)
+            .and_then(|face| face.side)
+            .unwrap()
+    }
+
+    /// The segments the displacement `side` is drawn with along the line x = 128, in
+    /// thousandths of a unit.
+    fn seam(editor: &Editor, side: u32) -> BTreeSet<[[i64; 3]; 2]> {
+        let face = editor
+            .scene
+            .meshes
+            .iter()
+            .flat_map(|mesh| &mesh.faces)
+            .find(|face| face.side == Some(side))
+            .unwrap();
+        let surface = face.displacement.as_ref().unwrap();
+        let mut segments = BTreeSet::new();
+        for &[a, b, c] in surface.drawn_triangles().iter() {
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                if surface.flat[from].x == 128.0 && surface.flat[to].x == 128.0 {
+                    let key = |vertex: usize| (surface.positions[vertex] * 1000.0).round().as_i64vec3().to_array();
+                    segments.insert([key(from).min(key(to)), key(from).max(key(to))]);
+                }
+            }
+        }
+        segments
+    }
+
+    #[test]
+    fn displacements_of_different_power_are_drawn_joined_while_the_map_stays_as_it_is() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let left = editor
+            .create_block(DVec3::ZERO, DVec3::new(128.0, 128.0, 64.0))
+            .unwrap();
+        let right = editor
+            .create_block(DVec3::new(128.0, 0.0, 0.0), DVec3::new(256.0, 128.0, 64.0))
+            .unwrap();
+        let (fine, coarse) = (top_of(&editor, left), top_of(&editor, right));
+        editor.create_displacements(&BTreeSet::from([fine]), 3).unwrap();
+        editor.create_displacements(&BTreeSet::from([coarse]), 3).unwrap();
+        editor
+            .edit_patches(&BTreeSet::from([fine, coarse]), |patches| {
+                for patch in patches.iter_mut() {
+                    for vertex in 0..patch.surface.flat.len() {
+                        let flat = patch.surface.flat[vertex];
+                        patch.move_vertex(vertex, flat + DVec3::Z * (flat.y * 0.1).sin() * 20.0);
+                    }
+                    patch.refresh();
+                }
+                Ok(vec![0, 1])
+            })
+            .unwrap();
+        assert_eq!(seam(&editor, fine).len(), 8, "neighbours of one power keep every vertex");
+        let saved = |editor: &Editor| {
+            let vmf = &editor.document.as_ref().unwrap().vmf;
+            vmf.solid_with_owner(left).unwrap().1.clone()
+        };
+        let before = saved(&editor);
+        let generation = editor.scene.geometry_generation;
+
+        editor.set_displacement_power(&BTreeSet::from([coarse]), 2).unwrap();
+        assert_eq!(seam(&editor, coarse).len(), 4);
+        assert_eq!(seam(&editor, fine), seam(&editor, coarse), "no gap opens");
+        assert_eq!(saved(&editor), before, "the finer displacement's data is left alone");
+        let finer_mesh = editor
+            .scene
+            .meshes
+            .iter()
+            .position(|mesh| mesh.solid == Some(left))
+            .unwrap();
+        assert!(
+            editor.scene.geometry_generation != generation
+                && editor.scene.retextures.last().unwrap().meshes.contains(&finer_mesh),
+            "the neighbour that was not edited is drawn again"
+        );
+
+        editor
+            .edit_patches(&BTreeSet::from([fine]), |patches| {
+                let middle = patches[0].surface.flat.len() / 2;
+                let raised = patches[0].surface.positions[middle] + DVec3::Z * 8.0;
+                patches[0].move_vertex(middle, raised);
+                patches[0].refresh();
+                Ok(vec![0])
+            })
+            .unwrap();
+        assert_eq!(seam(&editor, fine), seam(&editor, coarse), "still joined after painting");
+
+        editor.set_displacement_power(&BTreeSet::from([fine]), 4).unwrap();
+        let (_, finer) = editor.displacement_patches(&BTreeSet::from([fine])).remove(0);
+        for (flat, position) in finer.surface.flat.iter().zip(&finer.surface.positions) {
+            if flat.x == 128.0 && flat.y % 16.0 == 0.0 {
+                let height = flat.z + (flat.y * 0.1).sin() * 20.0;
+                assert!((position.z - height).abs() < 0.01, "an edit keeps the vertices left out where they were");
+            }
+        }
+        assert!(editor.undo().unwrap());
+
+        editor.select([Owner::Solid(right)], SelectMode::Replace);
+        editor.delete_selection().unwrap();
+        assert_eq!(seam(&editor, fine).len(), 8, "every vertex is back without the neighbour");
+        editor.undo().unwrap();
+        assert_eq!(seam(&editor, fine), seam(&editor, coarse), "joined again by undo");
+    }
+
     /// A block with a displacement on its top face raised 48 units above it.
     fn raised_displacement() -> (Editor, u32) {
         let mut editor = Editor::default();

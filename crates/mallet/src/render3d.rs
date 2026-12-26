@@ -5350,7 +5350,7 @@ fn displacement_triangles(
             weights: surface.weights.as_ref().map_or([0; 4], |weights| painted_weights(&weights[index])),
         }
     };
-    for [a, b, c] in surface.triangles() {
+    for &[a, b, c] in surface.drawn_triangles().iter() {
         if layer
             .opacity
             .is_some_and(|opacity| [a, b, c].iter().all(|index| opacity[*index] <= 0.0))

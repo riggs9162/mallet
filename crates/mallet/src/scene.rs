@@ -10,7 +10,7 @@ use eframe::egui::Color32;
 use glam::{DMat3, DMat4, DVec2, DVec3};
 use mallet_content::model::ModelVariant;
 use mallet_content::{parallel_map, EntityClass, GameData, Model};
-use mallet_vmf::displacement::Surface;
+use mallet_vmf::displacement::{collapsed_vertices, Surface};
 use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Plane};
 use mallet_vmf::edit::Touched;
 use mallet_vmf::instance;
@@ -1144,6 +1144,17 @@ pub struct Scene {
     /// Leaves brushes with displacements out of the 2D views and their picking, unless
     /// they are selected.
     pub hide_displacements_2d: bool,
+    /// The vertices left out of the displacements beside coarser neighbours.
+    seams: Seams,
+}
+
+/// What [`Scene::join_displacements`] last found: the vertices left out of each
+/// displacement of the scene, in order.
+#[derive(Default)]
+struct Seams {
+    /// Stands for the corners and powers of the displacements, which alone decide it.
+    key: u64,
+    left_out: Vec<Vec<usize>>,
 }
 
 /// The meshes of a scene the 2D views show while they show only what the 3D camera sees.
@@ -1285,6 +1296,62 @@ impl Scene {
             faces = faces.saturating_add(mesh.faces.len() as u32);
         }
         scene.next_face = faces;
+        scene.join_displacements(&mut PatchStep::default());
+    }
+
+    /// Joins displacements to coarser neighbours as the game does at run time: vertices a
+    /// neighbour along an edge lacks are left out of what is drawn, so no gap opens
+    /// between them, and the map itself stays as it is. Displacements that instances
+    /// place count too, as they are part of the world in the compiled map. The meshes
+    /// this changes are noted in `step`.
+    ///
+    /// Which vertices are left out follows from corners and powers alone, so painting
+    /// and sculpting work nothing out anew.
+    fn join_displacements(&mut self, step: &mut PatchStep) {
+        let mut faces: Vec<(usize, usize)> = Vec::new();
+        let mut surfaces: Vec<&Surface> = Vec::new();
+        for (at, mesh) in self.meshes.iter().enumerate() {
+            for (index, face) in mesh.faces.iter().enumerate() {
+                if let Some(surface) = &face.displacement {
+                    faces.push((at, index));
+                    surfaces.push(surface);
+                }
+            }
+        }
+        let mut hasher = DefaultHasher::new();
+        for surface in &surfaces {
+            surface.size.hash(&mut hasher);
+            for corner in surface.corners {
+                corner.to_array().map(f64::to_bits).hash(&mut hasher);
+            }
+        }
+        let key = hasher.finish();
+        if self.seams.key != key || self.seams.left_out.len() != surfaces.len() {
+            self.seams = Seams {
+                key,
+                left_out: collapsed_vertices(&surfaces),
+            };
+        }
+        let mut joined: BTreeSet<usize> = BTreeSet::new();
+        for (&(at, index), left_out) in faces.iter().zip(&self.seams.left_out) {
+            let Some(surface) = &mut self.meshes[at].faces[index].displacement else {
+                continue;
+            };
+            if surface.left_out() != left_out.as_slice() {
+                Arc::make_mut(surface).leave_out(left_out.clone());
+                joined.insert(at);
+            }
+        }
+        let noted: HashSet<usize> = step.changed.iter().copied().collect();
+        for at in joined {
+            let mesh = &mut self.meshes[at];
+            mesh.edges = displaced_edges(mesh.faces.iter().filter_map(|face| face.displacement.as_deref()));
+            if !noted.contains(&at) {
+                step.changed.push(at);
+                step.previous.push(mesh.bounds);
+                step.places.push(mesh.bounds);
+            }
+        }
     }
 
     /// Adds the pictures of the map's overlays and decals, each cut to the brush faces
@@ -1369,6 +1436,7 @@ impl Scene {
                 self.meshes.push(mesh);
             }
         }
+        self.join_displacements(&mut PatchStep::default());
         self.land_decals_on_instances(vmf, game_data, decals, own);
         self.merge_instance_lighting();
         self.sounds.merge(&self.instance_sounds);
@@ -1754,6 +1822,7 @@ impl Scene {
             self.merge_instance_lighting();
             self.sounds.merge(&self.instance_sounds);
         }
+        self.join_displacements(&mut step);
         self.note_changed(step.changed, step.previous, step.places);
         true
     }
@@ -2345,8 +2414,7 @@ impl Scene {
             .enumerate()
             .filter_map(|(at, mesh)| Some((mesh.faces.first()?.solid?, at)))
             .collect();
-        let mut changed = Vec::with_capacity(solids.len());
-        let mut previous = Vec::with_capacity(solids.len());
+        let mut step = PatchStep::default();
         for solid in solids {
             let Some(&at) = solid.id().and_then(|id| index.get(&id)) else {
                 return false;
@@ -2364,13 +2432,14 @@ impl Scene {
             for (face, old_face) in mesh.faces.iter_mut().zip(&old.faces) {
                 face.selected = old_face.selected;
             }
-            previous.push(old.bounds);
+            step.previous.push(old.bounds);
+            step.places.push(old.bounds);
+            step.changed.push(at);
             self.bounds.add_bounds(&mesh.bounds);
             self.meshes[at] = mesh;
-            changed.push(at);
         }
-        let places = previous.clone();
-        self.note_changed(changed, previous, places);
+        self.join_displacements(&mut step);
+        self.note_changed(step.changed, step.previous, step.places);
         true
     }
 
@@ -3653,6 +3722,22 @@ fn decal_pieces(
     (placed, pieces)
 }
 
+/// Each edge once, by the places of its ends, whichever way it runs.
+fn unique_edges(edges: impl Iterator<Item = [DVec3; 2]>) -> Vec<[DVec3; 2]> {
+    let mut seen = HashSet::new();
+    edges
+        .filter(|&[a, b]| {
+            let (from, to) = (quantize(a), quantize(b));
+            seen.insert(if from <= to { (from, to) } else { (to, from) })
+        })
+        .collect()
+}
+
+/// The edges a brush with these displacements shows: those of the triangles drawn.
+fn displaced_edges<'a>(surfaces: impl Iterator<Item = &'a Surface>) -> Vec<[DVec3; 2]> {
+    unique_edges(surfaces.flat_map(Surface::edges))
+}
+
 /// The mesh of a brush. A brush with displacements shows only them, as VBSP leaves its
 /// other faces out of the game: their surfaces are its faces, their triangles its edges,
 /// and rays are tested against the triangles instead of the brush's planes.
@@ -3670,27 +3755,14 @@ fn brush_mesh(solid: &Solid, color: Color32, owner: Option<Owner>) -> Option<Wir
         })
         .collect();
     let displaced = surfaces.iter().any(Option::is_some);
-    let mut seen = HashSet::new();
-    let mut edges = Vec::new();
-    let mut add_edge = |[a, b]: [DVec3; 2]| {
-        let (qa, qb) = (quantize(a), quantize(b));
-        let key = if qa <= qb { (qa, qb) } else { (qb, qa) };
-        if seen.insert(key) {
-            edges.push([a, b]);
-        }
-    };
-    if displaced {
-        for surface in surfaces.iter().flatten() {
-            surface.edges().into_iter().for_each(&mut add_edge);
-        }
+    let edges = if displaced {
+        displaced_edges(surfaces.iter().flatten().map(Arc::as_ref))
     } else {
-        for face in &faces {
+        unique_edges(faces.iter().flat_map(|face| {
             let count = face.vertices.len();
-            for index in 0..count {
-                add_edge([face.vertices[index], face.vertices[(index + 1) % count]]);
-            }
-        }
-    }
+            (0..count).map(move |index| [face.vertices[index], face.vertices[(index + 1) % count]])
+        }))
+    };
     let geometry_bounds = faces_bounds(&faces);
     let mut bounds = geometry_bounds;
     for surface in surfaces.iter().flatten() {

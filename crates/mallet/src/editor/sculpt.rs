@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use eframe::egui::{Pos2, Rect};
 use glam::{DVec2, DVec3};
-use mallet_vmf::displacement::{self, collapsed_vertices, SculptBrush, SculptMode, StrokeMemory, CARVE_PROFILE};
+use mallet_vmf::displacement::{self, SculptBrush, SculptMode, StrokeMemory, CARVE_PROFILE};
 
 use super::displacements::split;
 use super::Editor;
@@ -211,22 +211,13 @@ impl Editor {
                 return Arc::clone(points);
             }
         }
-        let surfaces: Vec<&displacement::Surface> = self
+        let points: Vec<DVec3> = self
             .scene
             .meshes
             .iter()
             .flat_map(|mesh| &mesh.faces)
             .filter_map(|face| face.displacement.as_deref())
-            .collect();
-        let points: Vec<DVec3> = surfaces
-            .iter()
-            .zip(collapsed_vertices(&surfaces))
-            .flat_map(|(surface, collapsed)| {
-                collapsed
-                    .into_iter()
-                    .map(|vertex| surface.positions[vertex])
-                    .collect::<Vec<_>>()
-            })
+            .flat_map(|surface| surface.left_out().iter().map(|&vertex| surface.positions[vertex]))
             .collect();
         let points = Arc::new(points);
         self.collapsed_points = Some((generation, Arc::clone(&points)));
@@ -236,18 +227,11 @@ impl Editor {
     /// The vertices of each displacement among `sides` the compiler collapses, by side
     /// id, worked out over every displacement of the map that shows.
     pub fn collapsed_vertices_by_side(&self) -> std::collections::HashMap<u32, Vec<usize>> {
-        let faces: Vec<(u32, &displacement::Surface)> = self
-            .scene
+        self.scene
             .meshes
             .iter()
             .flat_map(|mesh| &mesh.faces)
-            .filter_map(|face| Some((face.side?, face.displacement.as_deref()?)))
-            .collect();
-        let surfaces: Vec<&displacement::Surface> = faces.iter().map(|(_, surface)| *surface).collect();
-        faces
-            .iter()
-            .map(|(side, _)| *side)
-            .zip(collapsed_vertices(&surfaces))
+            .filter_map(|face| Some((face.side?, face.displacement.as_deref()?.left_out().to_vec())))
             .filter(|(_, collapsed)| !collapsed.is_empty())
             .collect()
     }
