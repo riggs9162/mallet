@@ -146,7 +146,30 @@ a window, so commands go into that console and not into the terminal.
 | `--help`, `--version` | Shows the options or the version |
 
 `MALLET_DEBUG=0` or `MALLET_DEBUG=1` decides it for every start. The log can go to a file, as in
-`mallet.exe --debug 2> mallet.log`, which is useful to attach when you report a problem.
+`mallet.exe --debug 2> mallet.log`, which is useful to attach when you report a problem. It names the maps you
+opened and their folders, so look through it first.
+
+The overlays, by the names the options and the console use:
+
+| Overlay | What it shows |
+| --- | --- |
+| `chunks`, `props` | The boxes brush faces are drawn in, and the props, coloured by what became of them: drawn, hidden behind something, out of view or too far away |
+| `cost-triangles`, `cost-calls` | The same boxes from cheap to expensive, by triangles or draw calls |
+| `frustum` | What the 3D camera takes in, in the 2D views |
+| `lights`, `light-count` | How far each light of the lighting preview reaches and which have shadow maps, and how many lights share a place |
+| `bounds`, `ids`, `normals`, `vertices`, `axes`, `displacements` | Boxes, ids, face directions, numbered corners, texture directions and displacement triangles, of the selection or of what is near |
+| `suspects` | Tiny faces, very short edges, plane points off their face and brushes that are not convex |
+| `events` | The latest log entries in a corner of the 3D view |
+
+The windows are `timings` and `frames` (where frame time goes, with slow frames kept to look at
+later), `memory`, `system`, `renderer`, `inspector` (everything Mallet holds about the selected
+object), `suspects`, `state` and `console`. System has a Copy report button for bug reports; the
+report names no maps, folders or people.
+
+Some commands: `freeze` keeps the culling results of one moment, so you can fly around and see what
+was left out; `select` and `goto` find a brush, entity or side by its id; `camera` shows or sets
+the camera's place; `slow 30` counts frames of 30 ms and more as slow; `savelog` writes the log to
+a new file. Which light has a shadow map and how much memory textures take are estimates.
 
 On Windows, closing the terminal closes the Mallet started from it. Maps with unsaved changes are
 copied to the autosave folder first, and the next start offers them back. Ctrl+C in that terminal
