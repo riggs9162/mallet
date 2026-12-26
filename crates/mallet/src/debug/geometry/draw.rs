@@ -162,20 +162,23 @@ impl<'a> Pen<'a> {
         self.place(point).filter(|at| self.view.rect.contains(*at))
     }
 
-    /// Draws a line while there are any left.
+    /// Draws a line while there are any left. Those out of view cost nothing.
     fn line(&mut self, a: DVec3, b: DVec3, stroke: Stroke) {
         if self.lines_left == 0 {
             return;
         }
-        self.lines_left -= 1;
         match (self.place(a), self.place(b)) {
             (Some(a), Some(b)) => {
                 if self.view.rect.intersects(Rect::from_two_pos(a, b)) {
+                    self.lines_left -= 1;
                     self.view.painter.line_segment([a, b], stroke);
                 }
             }
             (None, None) => {}
-            _ => self.view.line(a, b, stroke),
+            _ => {
+                self.lines_left -= 1;
+                self.view.line(a, b, stroke);
+            }
         }
     }
 
@@ -329,7 +332,8 @@ impl<'a> Pen<'a> {
     }
 
     /// Each brush's corners with their numbers, coloured by how they sit on the grid. Those
-    /// in one place of the view share a marker, which shows the worst of them.
+    /// of one brush that a view shows in the same place share a marker, which has the colour
+    /// of the worst of them.
     pub fn vertices(&mut self, focus: &Focus) {
         let mut marks: Vec<(Pos2, Seat, String)> = Vec::new();
         for (order, (mesh, remap)) in self.meshes(focus).into_iter().enumerate() {

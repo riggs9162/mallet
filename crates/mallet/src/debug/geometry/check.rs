@@ -67,7 +67,9 @@ impl Kind {
     pub fn about(self) -> &'static str {
         match self {
             Self::NotConvex => "Two sides were saved cutting into each other, so the brush lost part of its shape",
-            Self::LostFace => "A side of the brush makes no face: its points are in one line, or other sides cut it all away",
+            Self::LostFace => {
+                "A side of the brush makes no face: its points are in one line, or other sides cut it all away"
+            }
             Self::TinyFace => "A face narrower than a quarter of a unit",
             Self::ShortEdge => "An edge shorter than a quarter of a unit",
             Self::PlanePoints => {

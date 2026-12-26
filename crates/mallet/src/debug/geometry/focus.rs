@@ -14,7 +14,7 @@ use mallet_vmf::geometry::{Bounds, Plane};
 
 use crate::debug::view::{Kind, View};
 use crate::editor::Editor;
-use crate::scene::{Scene, WireMesh};
+use crate::scene::{Remap, Scene, WireMesh};
 use crate::view2d::View2D;
 use crate::view3d::Camera3D;
 
@@ -62,18 +62,23 @@ struct Stamp {
     eye: DVec3,
     /// The camera's yaw, pitch and field of view, or the 2D view's scale.
     aim: DVec3,
+    /// Where a drag has moved the selection.
+    moved: Option<Remap>,
 }
 
 /// Finds the meshes to draw on and remembers them by view.
 #[derive(Default)]
 pub struct Finder {
-    /// The geometry generation and 2D filter `entries` is about.
-    listed: Option<(u64, Option<u64>)>,
+    /// The geometry generation `entries` is about, and the 2D filter and selection
+    /// generation while there is a filter, which always shows the selection.
+    listed: Option<(u64, Option<(u64, u64)>)>,
     entries: Vec<Entry>,
     /// The generations `selection` is about.
     marked: Option<(u64, u64)>,
     /// The places in `entries` of the selection.
     selection: Vec<usize>,
+    /// Where a drag has moved the selection.
+    moved: Option<Remap>,
     faces_only: bool,
     /// What each viewport showed last, for all meshes and for displacements alone.
     seen: HashMap<(usize, bool), (Stamp, Rc<Focus>)>,
@@ -94,6 +99,7 @@ impl Finder {
             rect: view.rect,
             eye,
             aim,
+            moved: editor.overlay.transform,
         };
         let slot = (view.slot, displaced);
         if let Some((_, focus)) = self.seen.get(&slot).filter(|(seen, _)| *seen == stamp) {
@@ -101,6 +107,7 @@ impl Finder {
         }
         self.list(scene);
         self.mark(scene);
+        self.moved = editor.overlay.transform.filter(|_| !self.faces_only);
         let focus = Rc::new(match view.kind {
             Kind::Camera(camera, _) => self.in_camera(scene, &Cone::new(camera, view.rect), displaced),
             Kind::Flat(flat) => self.in_flat(flat, view.rect, displaced),
@@ -118,7 +125,8 @@ impl Finder {
 
     /// Lists the scene's meshes again when they changed.
     fn list(&mut self, scene: &Scene) {
-        let key = (scene.geometry_generation, scene.key_2d());
+        let filter = scene.key_2d().map(|key| (key, scene.selection_generation));
+        let key = (scene.geometry_generation, filter);
         if self.listed == Some(key) {
             return;
         }
@@ -164,13 +172,21 @@ impl Finder {
     /// The selected entries, or without any every entry that `near` lets count, each with
     /// how far away `distance` says it is, nearest first. `distance` answers `None` for
     /// what is out of view.
-    fn sorted(&self, displaced: bool, near: impl Fn(&Entry, f64) -> bool, distance: impl Fn(&Bounds) -> Option<f64>) -> Vec<(f64, &Entry)> {
+    fn sorted(
+        &self,
+        displaced: bool,
+        near: impl Fn(&Entry, f64) -> bool,
+        distance: impl Fn(&Bounds) -> Option<f64>,
+    ) -> Vec<(f64, &Entry)> {
         let all = self.selection.is_empty();
         let count = if all { self.entries.len() } else { self.selection.len() };
         let mut found: Vec<(f64, &Entry)> = (0..count)
             .map(|index| &self.entries[if all { index } else { self.selection[index] }])
             .filter(|entry| entry.displaced || !displaced)
-            .filter_map(|entry| Some((distance(&entry.bounds)?, entry)))
+            .filter_map(|entry| {
+                let moved = self.moved.filter(|_| !all).map(|moved| moved.map_bounds(&entry.bounds));
+                Some((distance(&moved.unwrap_or(entry.bounds))?, entry))
+            })
             .filter(|(distance, entry)| !all || near(entry, *distance))
             .collect();
         found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
@@ -198,7 +214,12 @@ impl Finder {
         } else {
             &found
         };
-        let walls: Vec<&Entry> = walls.iter().map(|(_, entry)| *entry).filter(|entry| entry.solid).take(MOST_TRIED).collect();
+        let walls: Vec<&Entry> = walls
+            .iter()
+            .map(|(_, entry)| *entry)
+            .filter(|entry| entry.solid)
+            .take(MOST_TRIED)
+            .collect();
         let meshes = found
             .iter()
             .take(MOST_TRIED)

@@ -27,6 +27,8 @@ use crate::scene::Owner;
 
 /// How much of a frame looking for suspect geometry may take.
 const SCAN_TIME: Duration = Duration::from_millis(4);
+/// The most selected objects the `inspect` command prints.
+const MOST_INSPECTED: usize = 8;
 /// The most findings the `suspects` command prints.
 const MOST_PRINTED: usize = 40;
 
@@ -94,8 +96,8 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "inspect",
-        arguments: "[[brush|entity|side] <id>]",
-        about: "Print everything about an object, or about the selection",
+        arguments: "[[brush|entity|side] <id>...]",
+        about: "Print everything about objects, or about the selection",
     },
     Command {
         name: "suspects",
@@ -115,7 +117,10 @@ enum IdKind {
 /// The text the Inspector shows, and what it was written from.
 #[derive(Default)]
 struct Written {
-    of: Option<(u64, u64, Option<Owner>)>,
+    of: Option<(u64, u64)>,
+    /// The objects there are to choose from, and the one the text is about.
+    owners: Vec<Owner>,
+    owner: Option<Owner>,
     text: String,
 }
 
@@ -136,7 +141,13 @@ pub struct Geometry {
 
 impl Geometry {
     fn inspector(&mut self, ui: &mut egui::Ui, editor: &Editor) {
-        let owners = inspectable(editor);
+        let of = Some((editor.scene.geometry_generation, editor.scene.selection_generation));
+        let changed = self.written.of != of;
+        if changed {
+            self.written.of = of;
+            self.written.owners = inspectable(editor);
+        }
+        let owners = &self.written.owners;
         self.inspected = self.inspected.min(owners.len().saturating_sub(1));
         ui.horizontal(|ui| {
             if owners.len() > 1 {
@@ -153,15 +164,14 @@ impl Geometry {
             }
             let owner = owners.get(self.inspected).copied();
             ui.strong(owner.map_or_else(|| "Nothing is selected".to_owned(), inspector::name));
-            let scene = &editor.scene;
-            let of = Some((scene.geometry_generation, scene.selection_generation, owner));
-            if self.written.of != of {
+            if changed || self.written.owner != owner {
                 let mut text = owner.map(|owner| inspector::describe(editor, owner)).unwrap_or_default();
                 if !text.is_empty() {
                     text.push('\n');
                 }
                 text.push_str(&inspector::scene(editor));
-                self.written = Written { of, text };
+                self.written.owner = owner;
+                self.written.text = text;
             }
             if ui.button("Copy").clicked() {
                 ui.ctx().copy_text(self.written.text.clone());
@@ -192,7 +202,8 @@ impl Geometry {
                 }
             }
         });
-        let mut rows: Vec<&Finding> = self.scan.findings().filter(|finding| !self.hidden.contains(&finding.kind)).collect();
+        let shown = |finding: &&Finding| !self.hidden.contains(&finding.kind);
+        let mut rows: Vec<&Finding> = self.scan.findings().filter(shown).collect();
         rows.sort_by_key(|finding| finding.kind);
         if ui.add_enabled(!rows.is_empty(), egui::Button::new("Copy List")).clicked() {
             let lines: Vec<String> = rows.iter().map(|finding| line(finding)).collect();
@@ -204,7 +215,8 @@ impl Geometry {
         }
         let height = ui.spacing().interact_size.y;
         let mut picked = None;
-        egui::ScrollArea::both().max_height(320.0).auto_shrink([false, true]).show_rows(ui, height, rows.len(), |ui, range| {
+        let list = egui::ScrollArea::both().max_height(320.0).auto_shrink([false, true]);
+        list.show_rows(ui, height, rows.len(), |ui, range| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             for finding in &rows[range] {
                 let selected = editor.selection.contains(&Owner::Solid(finding.solid));
@@ -330,10 +342,15 @@ impl Area for Geometry {
                     let found = resolve_all(map(editor)?, arguments)?;
                     found.into_iter().map(|(owner, _)| owner).collect()
                 };
-                match owners.first() {
-                    Some(&owner) => Ok(inspector::describe(editor, owner)),
-                    None => Ok(inspector::scene(editor)),
+                if owners.is_empty() {
+                    return Ok(inspector::scene(editor));
                 }
+                let shown = owners.iter().take(MOST_INSPECTED);
+                let mut sheets: Vec<String> = shown.map(|owner| inspector::describe(editor, *owner)).collect();
+                if owners.len() > MOST_INSPECTED {
+                    sheets.push(format!("and {} more objects", owners.len() - MOST_INSPECTED));
+                }
+                Ok(sheets.join("\n"))
             }
             "suspects" => self.print_suspects(editor),
             _ => Ok(String::new()),
