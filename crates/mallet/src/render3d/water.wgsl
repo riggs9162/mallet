@@ -188,6 +188,11 @@ fn scene_at(uv: vec2<f32>) -> vec3<f32> {
     return sum / 25.0;
 }
 
+// The shader reads $refracttint only where it blurs the refraction.
+fn refraction_tint() -> vec3<f32> {
+    return select(vec3<f32>(1.0), material.refract_tint.rgb, has(FLAG_BLURS));
+}
+
 // The mirrored picture in a direction rather than at a place, as a cubemap is read; where
 // the direction leaves the picture, its edge. A distant view has no better answer.
 fn reflected_from(direction: vec3<f32>, fallback: vec2<f32>) -> vec2<f32> {
@@ -248,7 +253,7 @@ fn fs_water(input: Surface) -> @location(0) vec4<f32> {
 
     var color = murk;
     if (has(FLAG_REFRACTS)) {
-        let under = mix(scene_at(bent), murk, depth) * material.refract_tint.rgb;
+        let under = mix(scene_at(bent), murk, depth) * refraction_tint();
         color = mix(under, murk, clamp(depth - 0.05, 0.0, 1.0));
     }
     let mirrored = vec2<f32>(here.x, 1.0 - here.y);
@@ -298,7 +303,7 @@ fn fs_water_below(input: Surface) -> @location(0) vec4<f32> {
     let murk = exposed(material.fog.rgb);
     let range = max(material.amounts.x - material.fog.w, 0.001);
     let hidden = clamp((distance - material.fog.w) / range, 0.0, 1.0);
-    let above = select(murk, scene_at(bent) * material.refract_tint.rgb, has(FLAG_REFRACTS));
+    let above = select(murk, scene_at(bent) * refraction_tint(), has(FLAG_REFRACTS));
     return finished(mix(above, murk, hidden), input, per_pixel);
 }
 

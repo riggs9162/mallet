@@ -1871,7 +1871,7 @@ changes, never for selection changes or camera moves:
   winding stays, and lays the near plane into the surface instead of using a clip plane.
   Water at another height, and cheap water, read that picture by direction as a cubemap is
   read. As in the engine the mirror shows the 2D skybox alone, and props only with
-  `$reflectentities`, for cheap water, whose cubemaps hold props, or when
+  `$reflectentities` or when
   `ViewOptions::water_reflections` asks for all. Water writes depth, so occlusion culling
   asks against the copied depth instead: what is under water must not count as hidden. Water
   keeps a view redrawing only while it is in sight. It casts no shadow and stops no bounced
