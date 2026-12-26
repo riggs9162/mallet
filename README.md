@@ -1563,7 +1563,8 @@ When a file cannot be read or written, Mallet says why in plain words and what t
 closing the program that uses the file or freeing space on the drive. The system's own
 message follows in square brackets; include it when you report a problem.
 
-If an error ever closes Mallet, it writes what went wrong to `%APPDATA%\Mallet\crash.log`
+If an error ever closes Mallet, a message says what happened to your maps and what may help,
+with the technical details last. Mallet also writes what went wrong to `%APPDATA%\Mallet\crash.log`
 on Windows or `~/.config/Mallet/crash.log` on Linux. Attach that file when you report the
 problem. Your unsaved maps are copied to the autosave folder first; see
 [Autosave and crash recovery](#autosave-and-crash-recovery).
