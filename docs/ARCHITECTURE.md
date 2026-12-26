@@ -1472,14 +1472,33 @@ texture weights and scales them back to a sum of 1. A `StrokeMemory` keeps how f
 vertex has moved in the stroke, which Attenuated density caps at one step's worth.
 
 `displacement::collapsed_vertices` ports VBSP's `SetupAllowedVerts` from the Source SDK's
-`disp_common.cpp`, for Displacement Edge Collapse. `PowerInfo` rebuilds VBSP's node tree for
-powers 2 to 4: each node depends on two of its parent's side vertices and its four side
-vertices depend on it. Neighbours are found as `SetupEdgeNeighbors` finds them, by corners
+`disp_common.cpp`, for joined edges and Displacement Edge Collapse. `PowerInfo` rebuilds
+VBSP's node tree for powers 2 to 4: each node depends on two of its parent's side vertices
+and its four side vertices depend on it. Neighbours are found as `SetupEdgeNeighbors` finds them, by corners
 within 0.01 units along every axis: a whole edge, half of a longer edge, or one of two
 shorter edges meeting at its middle, with spans named running up or to the right. A side
 vertex on an edge whose neighbour, its power shifted by the spans, lacks it, or has removed
 it, is removed with everything that depends on it, and the passes repeat until nothing
-changes. `Editor::collapsed_vertex_points` caches the result by geometry generation for the
+changes. VBSP starts from every vertex and ignores the `allowed_verts` a map file holds, so
+joining belongs in what is drawn and nothing is saved.
+
+`Surface::leave_out` takes those vertices out of a surface. `reduced_triangles` makes the
+triangles that are left as `TesselateDisplacement` in `disp_tesselate.h` does: each node of
+the tree is a fan over the kept vertices around it, except in quarters covered by a child.
+The vertices left out move onto those triangles, as `SnapRemainingVertsToSurface` in VBSP
+moves them, and their own places are kept so that they can come back. Kept vertices never
+move, so two that differ in height stay apart, as in the game. `Surface::drawn_triangles`
+gives the triangles to draw and to test rays against, while `Surface::triangles` is always
+the whole grid, which triangle tags are stored by.
+
+`Scene::join_displacements` applies this to every displacement of the scene, those that
+instances place included, after a build, a patch and a retexture. The result depends on
+corners and powers alone, so it is kept with a hash of them, and painting or sculpting works
+nothing out anew. A neighbour that changes without being edited itself joins the step noted in
+`Scene::retextures`, so the renderer draws it again. Editing tools work on `Patch`es read
+from the map, whose surfaces are never reduced.
+
+`Editor::collapsed_vertex_points` caches the result by geometry generation for the
 pink squares the window draws, and `get_displacement` reports it by vertex index.
 `Editor::walkable_triangle_overlay` (`editor/walkable.rs`) caches the same way the
 triangles the Walkable Displacement Triangles view tints, rated from their normals by

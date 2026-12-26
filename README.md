@@ -1222,13 +1222,23 @@ Hidden displacements are left out.
   right-dragging sideways resizes the brush. Each stroke is one undo step.
 - **Sew** joins the edges and corners that the selected displacements share, so no gaps
   open between them; an edge next to a displacement of lower power follows its vertices.
+  Displacements of different power join by themselves in the views, as described below; Sew
+  is for edges whose vertices are at different heights.
 - **Subdivide** smooths the selected displacements as one surface: Create on all six
   faces of a box, then Subdivide, and it becomes a rounded boulder. Painted heights stay on
   top. **Noise** raises every vertex by a smooth random amount between Min and Max, rougher
   as Rockiness goes up.
 
-View > Displacement Edge Collapse marks in pink the vertices the compiler will leave out
-where a displacement meets a neighbour of a lower power, so no cracks open there, as
+Displacements of different power that share an edge are drawn joined, as in Hammer++ and in
+the game: the finer one leaves out the vertices its neighbour does not have, so no gap opens
+between them. This also works where one long edge meets two displacements half as long, but
+not where edges only partly overlap in another way, which the game leaves open too. Only the
+picture changes. The map file keeps every vertex as you made it, because the compiler
+works out the join again by itself, and the vertices come back once the neighbour is gone or
+has the same power. Where both sides have a vertex at the same spot but at different
+heights, the game shows a gap, and so does Mallet: Sew closes it.
+
+View > Displacement Edge Collapse marks in pink the vertices that are left out this way, as
 Hammer's toolbar button of that name does. View > Walkable Displacement Triangles tints
 the triangles of displacements near the camera red where they are too steep to walk on and
 yellow where they are too steep to build on, as Hammer tags them. Like the pink squares,
