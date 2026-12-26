@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use mallet_content::plain_io_error;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -183,7 +184,7 @@ pub fn fetch_latest() -> Result<Release, String> {
             }
             ureq::Error::Status(404, _) => "No release of Mallet has been published yet.".to_owned(),
             ureq::Error::Status(code, _) => format!("GitHub answered with error {code}."),
-            ureq::Error::Transport(transport) => format!("Could not reach GitHub: {transport}"),
+            ureq::Error::Transport(transport) => unreachable_github(&transport),
         })?;
     let answer: Answer = serde_json::from_reader(response.into_reader().take(4 << 20))
         .map_err(|error| format!("Could not read GitHub's answer: {error}"))?;
@@ -192,7 +193,10 @@ pub fn fetch_latest() -> Result<Release, String> {
         notes: answer.body.unwrap_or_default(),
     };
     if release.version().is_none() {
-        return Err(format!("The newest release has an unexpected tag, {}.", release.tag));
+        return Err(format!(
+            "The newest release has a version Mallet does not understand, {}. See the release page.",
+            release.tag
+        ));
     }
     Ok(release)
 }
@@ -258,7 +262,12 @@ pub fn spawn_install(release: Release, wake: impl Fn() + Send + 'static) -> Rece
                 wake();
             };
             let result = std::env::current_exe()
-                .map_err(|error| Failure::Failed(format!("Could not find Mallet's program file: {error}")))
+                .map_err(|error| {
+                    Failure::Failed(format!(
+                        "Could not find Mallet's program file: {}",
+                        plain_io_error(&error)
+                    ))
+                })
                 .and_then(|exe| install(&release, exe, &sender, &wake));
             report(match result {
                 Ok(exe) => InstallEvent::Installed { exe },
@@ -282,12 +291,20 @@ impl From<String> for Failure {
     }
 }
 
+/// What to do when GitHub cannot be reached, with the technical reason last.
+fn unreachable_github(reason: &ureq::Transport) -> String {
+    format!(
+        "Could not reach GitHub. Check your internet connection and that no firewall blocks Mallet, or download new \
+         versions from the release page. [{reason}]"
+    )
+}
+
 /// Fetches `url`; a missing file means the release is not complete yet.
 fn get(url: &str) -> Result<ureq::Response, Failure> {
     agent().get(url).call().map_err(|error| match error {
         ureq::Error::Status(404, _) => Failure::NotReady,
         ureq::Error::Status(code, _) => Failure::Failed(format!("GitHub answered with error {code}.")),
-        ureq::Error::Transport(transport) => Failure::Failed(format!("Could not reach GitHub: {transport}")),
+        ureq::Error::Transport(transport) => Failure::Failed(unreachable_github(&transport)),
     })
 }
 
@@ -306,14 +323,19 @@ fn install(
     let checksum = get(&download_url(&release.tag, &format!("{name}.sha256")))?
         .into_string()
         .map_err(|error| format!("Could not read the checksum: {error}"))?;
-    let expected = parse_checksum(&checksum).ok_or_else(|| "The release's checksum file is not valid.".to_owned())?;
+    let expected = parse_checksum(&checksum).ok_or_else(|| {
+        "The file that proves the download is genuine cannot be read. Try again later, or \
+         download the new version from the release page."
+            .to_owned()
+    })?;
     let response = get(&download_url(&release.tag, &name))?;
     let total = response.header("Content-Length").and_then(|length| length.parse().ok());
     let download = folder.join(DOWNLOAD_NAME);
     let mut file = File::create(&download).map_err(|error| {
         format!(
-            "Mallet cannot write to its folder, {}: {error}. Download the new version from the release page.",
-            folder.display()
+            "Mallet cannot write to its folder, {}: {}. Download the new version from the release page.",
+            folder.display(),
+            plain_io_error(&error)
         )
     })?;
     let written = copy_hashed(&mut response.into_reader(), &mut file, |done| {
@@ -328,14 +350,14 @@ fn install(
     let hash = written.map_err(|error| discard(format!("The download stopped: {error}")))?;
     if hash != expected {
         return Err(discard(
-            "The download does not match the release's checksum, so nothing was replaced.".to_owned(),
+            "The download is incomplete or changed on the way, so nothing was replaced. Try again.".to_owned(),
         ));
     }
-    let staged =
-        unpack(&download, &folder).map_err(|error| discard(format!("Could not unpack the download: {error}")))?;
+    let staged = unpack(&download, &folder)
+        .map_err(|error| discard(format!("Could not unpack the download: {}", plain_io_error(&error))))?;
     swap(&exe, &staged).map_err(|error| {
         let _ = std::fs::remove_file(&staged);
-        format!("Could not replace Mallet's program file: {error}")
+        format!("Could not replace Mallet's program file: {}", plain_io_error(&error))
     })?;
     Ok(exe)
 }

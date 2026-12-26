@@ -94,7 +94,7 @@ pub enum DocumentError {
 impl fmt::Display for DocumentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(error) => error.fmt(f),
+            Self::Io(error) => f.write_str(&mallet_content::plain_io_error(error)),
             Self::Vmf(error) => error.fmt(f),
             Self::Mallet(error) => error.fmt(f),
             Self::Untitled => write!(f, "the map has never been saved; choose where to save it"),

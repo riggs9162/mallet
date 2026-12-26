@@ -38,7 +38,7 @@ impl Editor {
             return Err("open the map the portal file belongs to first".to_owned());
         };
         let changes = document.history.changes();
-        let file = PortalFile::read(path).map_err(|error| format!("{} is not a portal file: {error}", path.display()))?;
+        let file = PortalFile::read(path).map_err(|error| format!("{} cannot be used: {error}", path.display()))?;
         self.message = match file.busiest_areas(512.0, 1).first() {
             Some((center, count)) => format!(
                 "Loaded {}; the most, {count}, are around {:.0} {:.0} {:.0}",

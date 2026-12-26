@@ -649,7 +649,10 @@ impl MalletApp {
         match mcp::start(port, tools::definitions(), handler) {
             Ok(url) => self.mcp_url = Some(url),
             Err(error) => {
-                editor::lock(&self.editor).message = format!("MCP server could not start on port {port}: {error}");
+                editor::lock(&self.editor).message = format!(
+                    "AI tools cannot connect to Mallet, since port {port} is not free. Close other copies of Mallet, \
+                     or choose another port in Options > Automation and restart. [{error}]"
+                );
             }
         }
     }

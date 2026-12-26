@@ -19,6 +19,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use mallet_content::plain_io_error;
 use mallet_content::vpk::VpkArchive;
 
 use self::bsp::{Bsp, BspError};
@@ -207,7 +208,8 @@ fn packed_material_references(job: &PackJob, folder: &Path, host: &mut dyn Host)
         folder.display().to_string(),
     ]);
     let _ = fs::remove_dir_all(folder);
-    fs::create_dir_all(folder).map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
+    fs::create_dir_all(folder)
+        .map_err(|error| format!("Could not create {}: {}", folder.display(), plain_io_error(&error)))?;
     let ran = host.run(&command, &[("VPROJECT", &job.game_dir)], job.options.verbose);
     let mut materials = Vec::new();
     for file in files_below(folder) {
@@ -304,7 +306,7 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
                     .to_owned(),
             )
         }
-        Err(BspError::Io(error)) => return Err(format!("Could not read {}: {error}", job.bsp.display())),
+        Err(BspError::Io(error)) => return Err(format!("Could not read {}: {}", job.bsp.display(), plain_io_error(&error))),
     };
     let mut content = MapContent::gather(&bsp, &map_name, &mut sources);
     if cancelled() {
@@ -356,8 +358,10 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
     }
 
     let list_file = job.list_file();
-    fs::create_dir_all(&work_folder).map_err(|error| format!("Could not create {}: {error}", work_folder.display()))?;
-    fs::write(&list_file, list_text).map_err(|error| format!("Could not write {}: {error}", list_file.display()))?;
+    fs::create_dir_all(&work_folder)
+        .map_err(|error| format!("Could not create {}: {}", work_folder.display(), plain_io_error(&error)))?;
+    fs::write(&list_file, list_text)
+        .map_err(|error| format!("Could not write {}: {}", list_file.display(), plain_io_error(&error)))?;
     if options.dry_run {
         host.note(Note::Info, &format!("File list saved as {}", list_file.display()));
     } else if !entries.is_empty() {

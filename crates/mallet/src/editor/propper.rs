@@ -18,7 +18,9 @@ use std::thread;
 
 use glam::{DMat4, DVec2, DVec3};
 use mallet_content::vtf::{self, WriteFormat};
-use mallet_content::{load_collision, Material, MaterialLoader, Model, ModelVariant, Surface, TextureTransform};
+use mallet_content::{
+    load_collision, plain_io_error, Material, MaterialLoader, Model, ModelVariant, Surface, TextureTransform,
+};
 use mallet_kv::{Block, Item};
 use mallet_vmf::geometry::{solid_faces, Bounds};
 use mallet_vmf::hull::{convex_hull, convex_parts};
@@ -384,7 +386,7 @@ impl PendingBake {
         let baked = self.atlas.finish(self.occlusion, progress, cancel)?;
         let write = |path: &Path, pixels: &[u8], format: WriteFormat| {
             fs::write(path, vtf::encode(width, height, pixels, format))
-                .map_err(|error| format!("could not write {}: {error}", path.display()))
+                .map_err(|error| format!("could not write {}: {}", path.display(), plain_io_error(&error)))
         };
         write(&self.texture, &baked.rgba, self.format)?;
         match (&self.occlusion_texture, &baked.occlusion) {
@@ -607,7 +609,7 @@ impl Editor {
         let base = base.replace(' ', "_");
         let folder = in_folder(&game_dir, &expand(&options.source_dir));
         let material_dir = expand(&options.material_dir).trim_matches('/').to_ascii_lowercase();
-        let writing = |error: std::io::Error| format!("could not write the model's files: {error}");
+        let writing = |error: std::io::Error| format!("could not write the model's files: {}", plain_io_error(&error));
         fs::create_dir_all(&folder).map_err(writing)?;
         let loader = self.materials.as_ref().ok_or("choose a game folder first")?.loader();
         let mut looks: HashMap<String, Material> = HashMap::new();
@@ -1500,7 +1502,9 @@ impl Editor {
                     let short = format!("{}_decal", material.replace('/', "_"));
                     let folder = game_dir.join("materials").join(material_dir);
                     let path = folder.join(format!("{short}.vtf"));
-                    let writing = |error: std::io::Error| format!("could not write {}: {error}", path.display());
+                    let writing = |error: std::io::Error| {
+                        format!("could not write {}: {}", path.display(), plain_io_error(&error))
+                    };
                     fs::create_dir_all(&folder).map_err(writing)?;
                     let pixels = vtf::encode(image.pixel_width, image.pixel_height, &image.rgba, WriteFormat::Dxt5);
                     fs::write(&path, pixels).map_err(writing)?;
@@ -1527,7 +1531,8 @@ impl Editor {
         };
         if relocate || changed {
             let path = game_dir.join("materials").join(&directory).join(format!("{short}.vmt"));
-            let writing = |error: std::io::Error| format!("could not write {}: {error}", path.display());
+            let writing =
+                |error: std::io::Error| format!("could not write {}: {}", path.display(), plain_io_error(&error));
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(writing)?;
             }
@@ -2059,7 +2064,7 @@ fn run_compiler_once(
         hide_window(&mut command);
         let mut child = command
             .spawn()
-            .map_err(|error| format!("could not start {}: {error}", program.display()))?;
+            .map_err(|error| format!("could not start {}: {}", program.display(), plain_io_error(&error)))?;
         thread::scope(|scope| {
             if let Some(errors) = child.stderr.take() {
                 scope.spawn(|| read_lines(errors, log));

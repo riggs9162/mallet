@@ -560,7 +560,7 @@ fn scan(map: &Path, instance_folders: Vec<PathBuf>) -> Listing {
 
 /// Reads the map at `path` and gathers what the preview draws and lists.
 fn read_preview(path: &Path) -> Result<Preview, String> {
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let bytes = std::fs::read(path).map_err(|error| mallet_content::plain_io_error(&error))?;
     let vmf = Vmf::parse(&String::from_utf8_lossy(&bytes)).map_err(|error| error.to_string())?;
     let mut preview = Preview {
         edges: Vec::new(),

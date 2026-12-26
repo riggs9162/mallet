@@ -14,6 +14,7 @@ mod steam_launch;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use mallet_content::plain_io_error;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{self, ToolKind};
@@ -1529,10 +1530,10 @@ pub fn load_presets() -> Vec<Preset> {
 pub fn save_presets(presets: &[Preset]) -> Result<(), String> {
     let path = presets_path().ok_or("Mallet's settings folder is unavailable, so presets cannot be saved")?;
     if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        fs::create_dir_all(folder).map_err(|error| plain_io_error(&error))?;
     }
     let text = serde_json::to_string_pretty(presets).map_err(|error| error.to_string())?;
-    fs::write(path, text).map_err(|error| error.to_string())
+    fs::write(path, text).map_err(|error| plain_io_error(&error))
 }
 
 /// The variables steps may use, with what they mean.

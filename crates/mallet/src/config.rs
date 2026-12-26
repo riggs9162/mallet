@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use mallet_content::plain_io_error;
 use serde::{Deserialize, Serialize};
 
 use crate::dock_layout::DockLayout;
@@ -1535,12 +1536,12 @@ impl Config {
     /// cut short, such as when Mallet is closed mid-save, never leaves half a file.
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
         if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+            fs::create_dir_all(folder).map_err(|error| plain_io_error(&error))?;
         }
         let text = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
         let partial = path.with_extension("json.partial");
-        fs::write(&partial, text).map_err(|error| error.to_string())?;
-        fs::rename(&partial, path).map_err(|error| error.to_string())
+        fs::write(&partial, text).map_err(|error| plain_io_error(&error))?;
+        fs::rename(&partial, path).map_err(|error| plain_io_error(&error))
     }
 }
 

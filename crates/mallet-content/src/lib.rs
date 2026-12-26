@@ -13,6 +13,7 @@ pub mod material;
 pub mod model;
 mod motion;
 pub mod physics;
+mod plain;
 pub mod pose;
 mod ray_tree;
 pub mod sound;
@@ -35,5 +36,6 @@ pub use model::{
     PropData, PropTraits, PROP_CLASSES,
 };
 pub use physics::{load_collision, parse_collision, CollisionModel, CollisionSolid};
+pub use plain::plain_io_error;
 pub use ray_tree::RayCache;
 pub use sound::{decode_sound, load_sound, SoundData};

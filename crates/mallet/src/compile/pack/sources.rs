@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf, MAIN_SEPARATOR};
 
 use mallet_content::filesystem::mounted_games;
+use mallet_content::plain_io_error;
 use mallet_content::vpk::{normalize, VpkArchive};
 use mallet_kv::{Block, Item};
 
@@ -579,9 +580,9 @@ impl Mounted {
             .and_then(|data| data.ok_or_else(|| "the file is not in the archive".to_owned()))
             .and_then(|data| {
                 if let Some(folder) = destination.parent() {
-                    fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+                    fs::create_dir_all(folder).map_err(|error| plain_io_error(&error))?;
                 }
-                fs::write(&destination, data).map_err(|error| error.to_string())
+                fs::write(&destination, data).map_err(|error| plain_io_error(&error))
             });
         match written {
             Ok(()) => {

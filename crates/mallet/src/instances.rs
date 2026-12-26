@@ -246,7 +246,7 @@ impl InstanceLibrary {
         }
         let stamp = stamp(path);
         let contents = std::fs::read(path)
-            .map_err(|error| error.to_string())
+            .map_err(|error| mallet_content::plain_io_error(&error))
             .and_then(|bytes| Vmf::parse(&String::from_utf8_lossy(&bytes)).map_err(|error| error.to_string()))
             .map(Arc::new);
         self.files.insert(
