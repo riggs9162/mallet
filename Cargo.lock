@@ -1935,6 +1935,7 @@ dependencies = [
  "flate2",
  "glam",
  "libc",
+ "log",
  "lzma-rs",
  "mallet-content",
  "mallet-format",

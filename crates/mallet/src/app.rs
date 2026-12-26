@@ -85,6 +85,7 @@ use crate::editor::{
 use crate::gizmo::{Change as GizmoChange, Gizmo, GizmoDrag, Part as GizmoPart};
 use crate::keymap::{self, Action, KeyMap};
 use crate::look_buttons::{self, LookButtons};
+use crate::debug::{self, timing};
 use crate::netgraph::{NetGraph, NetGraphExtra};
 use crate::presence::{Presence, Status};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D};
@@ -360,6 +361,8 @@ pub struct MalletApp {
     texture_previews: chrome::TexturePreviews,
     /// Frame timing overlay in the camera viewport's bottom-right corner.
     net_graph: NetGraph,
+    /// Debug mode's overlays, windows and commands.
+    debug: debug::Debug,
     /// The frame rate limit's time between frames, as the last frame read it from the
     /// options, and when the next frame may start under it.
     frame_budget: Option<Duration>,
@@ -518,6 +521,7 @@ impl MalletApp {
         path: Option<PathBuf>,
         editor: Arc<Mutex<Editor>>,
         content: thread::JoinHandle<()>,
+        launch: &debug::launch::Launch,
     ) -> Self {
         // Always dark, like Hammer++, whatever Windows uses or a saved layout says.
         cc.egui_ctx.set_theme(egui::Theme::Dark);
@@ -543,6 +547,7 @@ impl MalletApp {
             closing: None,
             texture_previews: chrome::TexturePreviews::new(),
             net_graph: NetGraph::default(),
+            debug: debug::Debug::new(launch),
             frame_budget: None,
             next_frame: Instant::now(),
             frame_wait_ms: 0.0,
@@ -745,9 +750,10 @@ impl MalletApp {
     }
 
     fn update_title(&mut self, ctx: &egui::Context, editor: &Editor) {
+        let name = if debug::on() { "Mallet (debug)" } else { "Mallet" };
         let title = match &editor.document {
-            Some(document) => format!("Mallet - {}", document.file_name()),
-            None => "Mallet".to_owned(),
+            Some(document) => format!("{name} - {}", document.file_name()),
+            None => name.to_owned(),
         };
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
@@ -1163,11 +1169,26 @@ impl MalletApp {
                         join_discord = true;
                         ui.close_menu();
                     }
+                    let mut debugging = debug::on();
+                    if ui
+                        .checkbox(&mut debugging, "Debug Mode")
+                        .on_hover_text(
+                            "Add a Debug menu with overlays, measurements and a console, until Mallet closes. It turns \
+                             on by itself when Mallet starts from a terminal.",
+                        )
+                        .changed()
+                    {
+                        debug::set_on(debugging);
+                        ui.close_menu();
+                    }
                     if ui.button("About Mallet").clicked() {
                         editor.about_open = true;
                         ui.close_menu();
                     }
                 });
+                if debug::on() {
+                    self.debug.menu(ui);
+                }
                 self.update_notice(ui, editor);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let label = format!("{} Discord", egui_phosphor::regular::DISCORD_LOGO);
@@ -1486,6 +1507,18 @@ impl MalletApp {
                     views_ms += elapsed_ms(started);
                 }
                 (None, None) => {}
+            }
+            if debug::on() {
+                let editor = &*editor;
+                let kind = match (mode.camera_style(), mode.view_index()) {
+                    (Some(style), _) => Some(debug::Kind::Camera(&editor.camera, style)),
+                    (None, Some(view)) => Some(debug::Kind::Flat(&editor.views[view])),
+                    (None, None) => None,
+                };
+                if let Some(kind) = kind {
+                    let painter = &ui.painter_at(rect);
+                    self.debug.draw(&debug::View { painter, rect, slot, kind }, editor);
+                }
             }
             change = viewport_menu(ui, slot, rect, &rects, editor).or(change);
         }
@@ -2280,6 +2313,7 @@ impl MalletApp {
         slot: usize,
         style: CameraStyle,
     ) -> egui::TextureId {
+        let _time = timing::scope("draw 3D view");
         let overlay = editor.display_overlay();
         let size = editor.slot_pixels(slot);
         let lighting = LightingInput {
@@ -2312,6 +2346,7 @@ impl MalletApp {
         view_index: usize,
         rect: Rect,
     ) -> egui::TextureId {
+        let _time = timing::scope("draw 2D view");
         let overlay = editor.display_overlay();
         let pixels = editor.slot_pixels(slot);
         let grid = editor.shown_grid();
@@ -2974,6 +3009,7 @@ impl MalletApp {
     }
 
     fn frame(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame, editor: &mut Editor) {
+        let frame_time = timing::scope("frame");
         let update_started = Instant::now();
         let waited = std::mem::take(&mut self.last_frame_wait_ms);
         editor.timings.previous_frame_cpu_ms =
@@ -2995,7 +3031,9 @@ impl MalletApp {
         editor.timings.recent_intervals_ms = self.net_graph.recent_intervals(40);
         editor.snap_suspended = ctx.input(|input| input.modifiers.alt);
         editor.autosave.pointer_held = ctx.input(|input| input.pointer.any_down());
+        let content_time = timing::scope("changed content");
         self.take_content_changes(ctx, editor);
+        drop(content_time);
         if std::mem::take(&mut self.models_shown) {
             let cost = editor.timings.previous_frame_cpu_ms.max(0.0) / 1000.0;
             editor.pace_loaded_models(Duration::from_secs_f64(cost.into()));
@@ -3006,10 +3044,13 @@ impl MalletApp {
         }
         self.read_texture_browser_keys(ctx, editor);
         self.read_model_browser_keys(ctx, editor);
+        let input_time = timing::scope("input");
         self.handle_input(ctx, editor);
+        drop(input_time);
         take_window_shot(ctx, editor);
         self.update_title(ctx, editor);
         self.presence.set(presence_status(editor));
+        let panels_time = timing::scope("menus and panels");
         self.menu_bar(ctx, editor);
         self.status_bar(ctx, editor);
         self.toolbar(ctx, editor);
@@ -3017,6 +3058,8 @@ impl MalletApp {
         self.key_hints(ctx, editor);
         self.docks(ctx, editor);
         self.tool_palette(ctx, editor);
+        drop(panels_time);
+        let windows_time = timing::scope("windows");
         self.quit_dialog(ctx, editor);
         self.close_dialog(ctx, editor);
         self.disk_dialogs(ctx, editor);
@@ -3050,6 +3093,7 @@ impl MalletApp {
         self.transform_window(ctx, editor);
         self.paste_special_window(ctx, editor);
         self.finish_docks(ctx, editor);
+        drop(windows_time);
         if let Some(text) = editor.system_clipboard.take() {
             ctx.copy_text(text);
         }
@@ -3062,14 +3106,18 @@ impl MalletApp {
             .response
             .rect;
         draw_festive(ctx, editor, viewports);
+        let sound_time = timing::scope("sound");
         if editor.update_sound(ctx.input(|input| input.focused)) {
             ctx.request_repaint_after(SOUND_UPDATE_INTERVAL);
         }
+        drop(sound_time);
         if !ctx.input(|input| input.pointer.any_down()) {
             editor.observe_selection();
         }
         editor.timings.update_ms = elapsed_ms(update_started);
         editor.frames_drawn += 1;
+        drop(frame_time);
+        self.debug.frame(ctx, editor);
     }
 }
 

@@ -12,6 +12,7 @@
 //! on the CPU.
 
 mod bounce;
+pub mod debug_info;
 mod emissive;
 mod glow;
 mod lit;
@@ -2047,7 +2048,7 @@ impl Renderer3D {
             .find_map(|scope| ready(scope).flatten());
         match refused {
             Some(error) => {
-                eprintln!("texture upload failed: {error}");
+                crate::debug::log::error("textures", format!("A texture could not be uploaded: {error}"));
                 None
             }
             None => Some(texture),
@@ -3733,6 +3734,7 @@ impl Renderer3D {
                 .name("mallet textures".to_owned())
                 .spawn(move || {
                     while let Some(key) = keys.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let _time = crate::debug::timing::scope("load material");
                         if let Some((material, layer)) = split_layer_key(key) {
                             let (facts, maps) = (layer == 2)
                                 .then(|| loader.load_blend_maps(material, blocks))

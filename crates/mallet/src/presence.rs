@@ -47,7 +47,7 @@ impl Presence {
             .name("discord-presence".to_owned())
             .spawn(move || run(receiver, started));
         if let Err(error) = spawned {
-            eprintln!("Discord presence could not start: {error}");
+            crate::debug::log::error("discord", format!("Discord presence could not start: {error}"));
         }
         Self { sender, last: None }
     }

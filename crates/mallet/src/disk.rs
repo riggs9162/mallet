@@ -274,7 +274,7 @@ pub fn start(editor: Arc<Mutex<Editor>>, wake: impl Fn() + Send + 'static) {
         }
     });
     if let Err(error) = spawned {
-        eprintln!("The files of open maps could not be watched: {error}");
+        crate::debug::log::error("files", format!("The files of open maps could not be watched: {error}"));
     }
 }
 

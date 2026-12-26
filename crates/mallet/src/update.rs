@@ -449,6 +449,7 @@ pub fn remove_leftovers() {
 /// process to exit before it starts.
 pub fn relaunch(exe: &Path, map: Option<&Path>) -> io::Result<()> {
     std::process::Command::new(exe)
+        .args(crate::debug::on().then_some("--debug"))
         .args(map)
         .env(RESTART_ENV, std::process::id().to_string())
         .spawn()

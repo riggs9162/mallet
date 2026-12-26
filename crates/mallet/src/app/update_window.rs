@@ -74,7 +74,10 @@ impl Updates {
             return;
         };
         if let Err(error) = update::relaunch(&exe, map.as_deref()) {
-            eprintln!("Could not start the updated Mallet at {}: {error}", exe.display());
+            crate::debug::log::error(
+                "update",
+                format!("Could not start the updated Mallet at {}: {error}", exe.display()),
+            );
         }
     }
 

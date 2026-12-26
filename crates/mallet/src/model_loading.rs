@@ -178,6 +178,7 @@ impl ModelLoads {
 /// none is left or nobody waits for them any more.
 fn load_all(keys: &[String], next: &AtomicUsize, loader: &MaterialLoader, load: u64, sender: &mpsc::Sender<Arrival>) {
     while let Some(key) = keys.get(next.fetch_add(1, Ordering::Relaxed)) {
+        let _time = crate::debug::timing::scope("load model");
         let arrival = Arrival {
             key: key.clone(),
             load,

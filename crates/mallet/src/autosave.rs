@@ -490,7 +490,7 @@ pub fn start(editor: Arc<Mutex<Editor>>, wake: impl Fn() + Send + 'static) {
         }));
     });
     if let Err(error) = spawned {
-        eprintln!("Autosave could not start: {error}");
+        crate::debug::log::error("autosave", format!("Autosave could not start: {error}"));
     }
 }
 

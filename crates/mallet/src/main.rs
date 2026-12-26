@@ -8,6 +8,7 @@
 //! AI agents can drive the editor through its MCP server; see `mcp`.
 //! When an error stops Mallet, every map with unsaved changes is copied to the autosave
 //! folder first; see `crash`.
+//! Started from a terminal, it turns on its debug mode and logs there; see `debug`.
 //! Mallet looks for newer releases and can install one in place of itself; see `update`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -23,6 +24,7 @@ mod config;
 mod content_watch;
 mod crash;
 mod cursor_clip;
+mod debug;
 mod decals;
 mod disk;
 mod dock_layout;
@@ -72,7 +74,6 @@ mod view3d;
 mod world_text;
 
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
@@ -109,13 +110,19 @@ fn main() -> eframe::Result {
         native_crash::install();
         native_crash::fault_if_asked();
     }
-    let path = std::env::args_os().nth(1).map(PathBuf::from);
+    let launch = debug::launch::begin();
+    let path = launch.path.clone();
     let settings = config::Config::load();
     let restarted = update::wait_for_previous();
     update::remove_leftovers();
     // A map opened from Explorer while Mallet runs goes to that Mallet, as in Hammer.
-    if let (false, Some(path), Ok(Some(port))) = (restarted, &path, mcp::configured_port(&settings.agents)) {
+    let stays_apart = restarted || launch.asks_for_debug();
+    if let (false, Some(path), Ok(Some(port))) = (stays_apart, &path, mcp::configured_port(&settings.agents)) {
         if handoff::hand_off(path, port) {
+            debug::log::info(
+                "debug",
+                "The Mallet already running opened the map. mallet --debug opens it in one of its own.",
+            );
             return Ok(());
         }
     }
@@ -150,12 +157,14 @@ fn main() -> eframe::Result {
     };
     let editor = Arc::new(Mutex::new(editor::Editor::default()));
     let content = app::load_game_content_in_background(Arc::clone(&editor));
+    #[cfg(windows)]
+    debug::launch::protect_maps(&editor);
     let shared = Arc::clone(&editor);
     let run = move || {
         eframe::run_native(
             &app_id,
             options,
-            Box::new(move |cc| Ok(Box::new(app::MalletApp::new(cc, path, shared, content)))),
+            Box::new(move |cc| Ok(Box::new(app::MalletApp::new(cc, path, shared, content, &launch)))),
         )
     };
     match panic::catch_unwind(AssertUnwindSafe(run)) {

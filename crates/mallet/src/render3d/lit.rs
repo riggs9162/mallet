@@ -2302,6 +2302,7 @@ impl LitState {
         let spawned = std::thread::Builder::new()
             .name("mallet light sight".to_owned())
             .spawn(move || {
+                let _time = crate::debug::timing::scope("light sight lines");
                 let _ = sender.send(Sight::find(input, &cancel));
             });
         match spawned {
@@ -2441,6 +2442,7 @@ impl LitState {
         let spawned = std::thread::Builder::new()
             .name("mallet bounced light".to_owned())
             .spawn(move || {
+                let _time = crate::debug::timing::scope("bounce patches");
                 let faces = all_faces(&meshes, BOUNCE_PATCH);
                 let triangles = met.iter().flat_map(|(triangles, _)| triangles.iter().copied()).collect();
                 let reflectivity = met.iter().flat_map(|(_, reflects)| reflects.iter().copied()).collect();
@@ -2596,6 +2598,7 @@ impl LitState {
                             let spawned = std::thread::Builder::new()
                                 .name("mallet bouncing light".to_owned())
                                 .spawn(move || {
+                                    let _time = crate::debug::timing::scope("bounced light");
                                     let _ = sender.send(setup.solve(&direct, &cancel));
                                 });
                             if spawned.is_ok() {
@@ -2677,6 +2680,7 @@ impl LitState {
             let spawned = std::thread::Builder::new()
                 .name("mallet projected textures".to_owned())
                 .spawn(move || {
+                    let _time = crate::debug::timing::scope("projected textures");
                     let images = wanted
                         .iter()
                         .map(|name| {
@@ -3520,6 +3524,7 @@ impl LitState {
             let spawned = std::thread::Builder::new()
                 .name("mallet luxel layout".to_owned())
                 .spawn(move || {
+                    let _time = crate::debug::timing::scope("luxel layout");
                     let faces = all_faces(&meshes, 1.0);
                     let _ = sender.send(LuxelLayout::build(&faces, total, key, (MAX_LUXELS, MAX_LUXELS)));
                 });
