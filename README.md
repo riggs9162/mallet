@@ -50,8 +50,8 @@ its `libraryfolders.vdf`. For Half-Life 2 it picks
 of `hl2`. A mod that lives outside its base game, such as a Mapbase mod
 in `steamapps/sourcemods`, works too: Mallet reads the `SteamAppId` in its `gameinfo.txt`,
 finds that game (Source SDK Base 2013, say) in your Steam libraries and mounts the
-Half-Life 2 content the mod lists from there. If the status bar says the base game was
-not found, install it or set the Steam folder in Mallet Options. Games of the Alien
+Half-Life 2 content the mod lists from there. If that game is
+missing, the status bar names it; install it or set the Steam folder in Mallet Options. Games of the Alien
 Swarm engine branch, such as Lambda Wars, work as well: the `pak01_dir.vpk` in each folder
 they search is mounted as the engine does, the FGD their `gameinfo.txt` names with
 `GameData` is read from the game folder, and because they ship neither `base.fgd` nor
@@ -1010,6 +1010,11 @@ file without a loop point plays once however it is started, so a "looping" sound
 falls silent here falls silent in the game as well. The 3D view names the soundscape
 playing and warns about soundscapes no script defines and sound files that are missing.
 
+If nothing can be heard because the system's sound does not work, the 3D view says so in a
+few words and Options > Sound preview says what to try. On Linux, Mallet plays through the
+first of `pw-cat` (PipeWire), `paplay` (PulseAudio) and `aplay` (ALSA) that works, so one of
+them has to be installed.
+
 Room effects (`dsp`), sound mixers, sentences and `ambient_generic` presets and LFOs are
 left out. Saving a soundscape or sound script in a loose folder reads the scripts again
 by itself, and the Soundscape Browser's list follows; View > Reload Sound Scripts does
@@ -1584,7 +1589,12 @@ Settings are saved in `%APPDATA%\Mallet\config.json` on Windows and
 ever cannot be read, Mallet starts with default settings and keeps the old file as
 `config.unreadable.json` beside it, so nothing is lost.
 
-If an error ever closes Mallet, it writes what went wrong to `%APPDATA%\Mallet\crash.log`
+When a file cannot be read or written, Mallet says why in plain words and what to do, such as
+closing the program that uses the file or freeing space on the drive. The system's own
+message follows in square brackets; include it when you report a problem.
+
+If an error ever closes Mallet, a message says what happened to your maps and what may help,
+with the technical details last. Mallet also writes what went wrong to `%APPDATA%\Mallet\crash.log`
 on Windows or `~/.config/Mallet/crash.log` on Linux. Attach that file when you report the
 problem. Your unsaved maps are copied to the autosave folder first; see
 [Autosave and crash recovery](#autosave-and-crash-recovery).

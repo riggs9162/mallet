@@ -115,7 +115,10 @@ pub(super) fn game(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, comm
                 let help = if exists {
                     folder.display().to_string()
                 } else {
-                    format!("Not installed: {}", folder.display())
+                    format!(
+                        "Not installed, so its textures and models are missing. It was looked for in {}",
+                        folder.display()
+                    )
                 };
                 let mut on = exists
                     && !editor
@@ -1123,7 +1126,10 @@ pub(super) fn sound(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
         form.card(ui, "Playing now", |ui, form| {
             form.block(ui, "playing now device soundscape voices", |ui| {
                 if let Some(error) = &status.device_error {
-                    ui.colored_label(WARNING, format!("No sound device: {error}"));
+                    ui.colored_label(WARNING, format!("No sound: {error}."));
+                    if let Some(help) = &status.device_help {
+                        ui.label(help);
+                    }
                 } else if let Some(device) = &status.device {
                     ui.label(format!("Playing on {device}."));
                 }

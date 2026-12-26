@@ -35,7 +35,7 @@ pub struct PortalFile {
 impl PortalFile {
     /// Reads the portal file at `path`.
     pub fn read(path: &Path) -> Result<Self, String> {
-        let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+        let text = fs::read_to_string(path).map_err(|error| mallet_content::plain_io_error(&error))?;
         Self::parse(&text)
     }
 
@@ -43,7 +43,7 @@ impl PortalFile {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
         if !lines.next().is_some_and(|line| line.starts_with("PRT1")) {
-            return Err("it does not start with PRT1".to_owned());
+            return Err("it is not a portal file; choose the .prt file that VBSP writes beside the map".to_owned());
         }
         let mut count = || lines.next().and_then(|line| line.parse::<usize>().ok());
         let leaves = count().ok_or("the number of visleaves is missing")?;

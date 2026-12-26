@@ -24,7 +24,10 @@ impl fmt::Display for HollowError {
         f.write_str(match self {
             Self::NoThickness => "the wall width must not be 0",
             Self::Displacement => "brushes with displacements cannot be hollowed",
-            Self::Invalid => "the brush is not a closed solid",
+            Self::Invalid => {
+                "the brush has a gap or no thickness, so it has no inside; \
+                 Map > Check for Problems can find such brushes"
+            }
             Self::TooThick => "the walls would be thicker than the brush",
         })
     }

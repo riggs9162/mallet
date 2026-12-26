@@ -540,7 +540,13 @@ fn write_gltf(
     pictures: &BTreeSet<String>,
     objects: usize,
 ) -> Result<GltfSummary, String> {
-    let failed = |error: std::io::Error| format!("could not write {}: {error}", path.display());
+    let failed = |error: std::io::Error| {
+        format!(
+            "could not write {}: {}",
+            path.display(),
+            mallet_content::plain_io_error(&error)
+        )
+    };
     let folder = format!("{name}_textures");
     let mut buffer = Buffer::default();
     let mut materials = Vec::new();

@@ -30,7 +30,7 @@ use crate::config::SoundOptions;
 use crate::scene::{Owner, Scene};
 
 use mixer::{Mixer, VoiceLevels};
-use output::Output;
+use output::{Output, OutputError};
 
 /// The shortest time between two updates of the preview.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(40);
@@ -358,13 +358,18 @@ pub(crate) fn load_scripts(filesystem: &GameFs, map_name: &str, game_sounds: boo
     match text("scripts/soundscapes_manifest.txt") {
         Some(manifest) => match SoundscapeLibrary::manifest_files(&manifest) {
             Ok(listed) => files = listed,
-            Err(error) => scripts
-                .errors
-                .push(format!("scripts/soundscapes_manifest.txt: {error}")),
+            Err(error) => scripts.errors.push(format!(
+                "The game's list of soundscapes cannot be read, so its soundscapes do not play. \
+                 (scripts/soundscapes_manifest.txt, {error})"
+            )),
         },
         None => scripts
             .errors
-            .push("The game has no scripts/soundscapes_manifest.txt.".to_owned()),
+            .push(
+                "The game has no list of soundscapes (scripts/soundscapes_manifest.txt), so only the map's own \
+                 soundscapes play. Check the game folder in Edit > Mallet Options > Game."
+                    .to_owned(),
+            ),
     }
     if let Some(map_file) = map_file {
         if !files.iter().any(|file| file.eq_ignore_ascii_case(&map_file)) && filesystem.exists(&map_file) {
@@ -565,6 +570,8 @@ pub struct SoundStatus {
     /// The sound device playing the preview, or why none could be opened.
     pub device: Option<String>,
     pub device_error: Option<String>,
+    /// What to try about `device_error`, with the system's own words.
+    pub device_help: Option<String>,
     /// The loudest sample of the mix lately, 1 being full scale.
     pub peak: f32,
     pub scripts: ScriptStatus,
@@ -587,7 +594,10 @@ impl SoundStatus {
             return None;
         }
         if let Some(error) = &self.device_error {
-            return Some((format!("No sound device: {error}"), true));
+            return Some((
+                format!("No sound: {error}. Options > Sound preview says what to try"),
+                true,
+            ));
         }
         let missing = self.voices.iter().filter(|voice| voice.state == "missing").count();
         let ambients = self.ambient_generics.iter().filter(|ambient| ambient.playing).count();
@@ -740,7 +750,7 @@ pub struct SoundFrame<'a> {
 pub struct SoundPreview {
     mixer: Mixer,
     output: Option<Output>,
-    output_error: Option<String>,
+    output_error: Option<OutputError>,
     output_retry: Option<Instant>,
     files: SoundFiles,
     scripts: Scripts,
@@ -977,7 +987,8 @@ impl SoundPreview {
         self.stop_audition();
         self.listen(None);
         if audition.problem.is_none() && audition.wave.starts_with('!') {
-            audition.problem = Some("Sentences are not previewed.".to_owned());
+            audition.problem =
+                Some("Mallet cannot play sentences, which the game builds from several files.".to_owned());
         }
         self.audition = Some(audition);
     }
@@ -1382,7 +1393,8 @@ impl SoundPreview {
         }
         let (wave, soundlevel) = if spec.is_file() {
             if spec.sound.starts_with('!') {
-                ambient.problem = Some("Sentences are not previewed.".to_owned());
+                ambient.problem =
+                    Some("Mallet cannot play sentences, which the game builds from several files.".to_owned());
                 return;
             }
             (spec.sound.clone(), spec.soundlevel)
@@ -1574,7 +1586,8 @@ impl SoundPreview {
             running: true,
             muted: frame.options.mute_unfocused && !frame.focused,
             device: self.output.as_ref().map(|output| output.device.clone()),
-            device_error: self.output_error.clone(),
+            device_error: self.output_error.as_ref().map(|error| error.message.clone()),
+            device_help: self.output_error.as_ref().map(|error| error.help.clone()),
             peak: self.mixer.take_peak(),
             scripts: self.script_status(),
             listening: self.listening.as_ref().map(|(name, _)| name.clone()),

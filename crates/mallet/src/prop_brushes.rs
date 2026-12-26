@@ -319,7 +319,7 @@ impl Editor {
         let collision = load_collision(materials.filesystem(), path)?;
         if collision.solids.len() > 1 {
             return Err(format!(
-                "{path} is a ragdoll, whose collision parts move with its bones; use the visual mesh"
+                "{path} is a ragdoll, whose collision shapes move with its limbs; use the visual mesh instead"
             ));
         }
         let pieces: Vec<Vec<DVec3>> = collision

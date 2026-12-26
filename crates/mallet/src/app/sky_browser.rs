@@ -496,7 +496,10 @@ impl SkyBrowserState {
             }
             if !missing.is_empty() {
                 ui.label(
-                    RichText::new(format!("Missing sides: {}", missing.join(", ")))
+                    RichText::new(format!(
+                        "This sky lacks the picture for some sides, which will look broken in the game: {}",
+                        missing.join(", ")
+                    ))
                         .small()
                         .color(warning(ui)),
                 );

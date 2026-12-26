@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use mallet_kv::ParseError;
 
+use crate::plain::plain_io_error;
+
 /// Why game content could not be read.
 #[derive(Debug)]
 pub enum ContentError {
@@ -21,10 +23,15 @@ pub enum ContentError {
 impl fmt::Display for ContentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
+            Self::Io { path, error } => write!(f, "{}: {}", path.display(), plain_io_error(error)),
             Self::Syntax { path, error } => write!(f, "{}: {error}", path.display()),
             Self::Format { path, message } => write!(f, "{}: {message}", path.display()),
-            Self::NoGameInfo(path) => write!(f, "{} has no gameinfo.txt", path.display()),
+            Self::NoGameInfo(path) => write!(
+                f,
+                "{} is not a game folder, since it has no gameinfo.txt. Choose the folder inside the game that holds \
+                 that file, such as garrysmod or hl2",
+                path.display()
+            ),
         }
     }
 }

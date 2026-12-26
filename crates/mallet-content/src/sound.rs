@@ -118,15 +118,19 @@ fn decode_wav(bytes: &[u8]) -> Result<SoundData, String> {
         }
         at = at.saturating_add(8).saturating_add(size).saturating_add(size & 1);
     }
-    let format = format.ok_or("the file has no format chunk")?;
+    let format = format.ok_or("the file is damaged: it does not say how its sound is stored")?;
     let data = data.ok_or("the file has no sound data")?;
     if format.channels == 0 || format.rate == 0 {
-        return Err("the file has no channels or no sample rate".to_owned());
+        return Err("the file is damaged: its channels or sample rate are missing".to_owned());
     }
     let mut samples = match format.tag {
         FORMAT_PCM | FORMAT_FLOAT => pcm_samples(data, &format)?,
         FORMAT_ADPCM => adpcm_samples(data, &format, fact_frames)?,
-        other => return Err(format!("the WAV format {other} is not one the engine plays")),
+        other => {
+            return Err(format!(
+                "the game cannot play this kind of WAV file (format {other}); save it as 16 bit PCM"
+            ))
+        }
     };
     let channels = if format.channels > 2 {
         samples = samples
@@ -148,7 +152,7 @@ fn decode_wav(bytes: &[u8]) -> Result<SoundData, String> {
 
 fn wav_format(body: &[u8]) -> Result<WavFormat, String> {
     if body.len() < 16 {
-        return Err("the format chunk is cut short".to_owned());
+        return Err("the file is damaged: it ends too early".to_owned());
     }
     let mut tag = read_u16(body, 0);
     if tag == FORMAT_EXTENSIBLE && body.len() >= 26 {
@@ -194,7 +198,7 @@ fn pcm_samples(data: &[u8], format: &WavFormat) -> Result<Vec<i16>, String> {
                 (value.clamp(-1.0, 1.0) * 32767.0) as i16
             })
             .collect(),
-        (bits, _) => return Err(format!("{bits} bit samples are not supported")),
+        (bits, _) => return Err(format!("the game cannot play {bits} bit WAV files; save it as 16 bit PCM")),
     })
 }
 
@@ -204,7 +208,7 @@ fn adpcm_samples(data: &[u8], format: &WavFormat, fact_frames: Option<usize>) ->
     let channels = format.channels;
     let header = 7 * channels;
     if channels > 2 || format.block_align <= header {
-        return Err("the ADPCM block layout is not one the engine plays".to_owned());
+        return Err("the game cannot play this kind of ADPCM WAV file; save it as 16 bit PCM".to_owned());
     }
     let mut samples = Vec::new();
     for block in data.chunks(format.block_align) {

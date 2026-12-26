@@ -69,8 +69,8 @@ impl fmt::Display for VertexError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Displacement => "a face with a displacement has to stay flat and keep its four corners",
-            Self::InvalidBrush => "the brush is invalid",
-            Self::NotConvex => "the brush would not be convex",
+            Self::InvalidBrush => "a brush must not be flat or have gaps",
+            Self::NotConvex => "the brush would have a dent, and brushes must bulge outwards everywhere (be convex)",
             Self::NotOnOneFace => "the two vertices are not on the same face",
             Self::AlreadyJoined => "the two vertices are already joined by an edge",
         })

@@ -359,7 +359,8 @@ impl MalletApp {
                         editor.camera.look_at(&bounds);
                         editor.center_2d_on(bounds.center());
                     } else {
-                        editor.message = format!("No brush has id {id}");
+                        editor.message =
+                            format!("Brush {id} is not in the map any more; it was deleted after the compile started");
                     }
                 }
                 Command::GoTo(position) => {

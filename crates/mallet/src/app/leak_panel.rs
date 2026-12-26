@@ -127,8 +127,11 @@ fn leak_contents(ui: &mut egui::Ui, leak: &Leak, stale: bool, commands: &mut Vec
         None if leak.source.as_ref().is_some_and(|source| !source.enclosed) => {}
         None => {
             ui.label(
-                RichText::new("Mallet could not place the hole. Walk the line out from the entity to find it.")
-                    .color(MUTED),
+                RichText::new(
+                    "Mallet could not find the hole itself. Follow the line in the 3D view \
+                     from the entity: the hole is where the line leaves the map.",
+                )
+                .color(MUTED),
             );
         }
     }

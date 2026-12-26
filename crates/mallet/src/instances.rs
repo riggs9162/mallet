@@ -181,10 +181,13 @@ impl InstanceLibrary {
         let lock = || library.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(path) = lock().find(file, holder) else {
             let place = match holder {
-                Some(folder) => format!("beside {} or in the game's instance folder", folder.display()),
-                None => "in the game's instance folder, and the map has not been saved".to_owned(),
+                Some(folder) => format!(
+                    "; put it in {} or in the game's instance folder, where the compiler looks",
+                    folder.display()
+                ),
+                None => "; save this map first, since instances are looked for in its folder".to_owned(),
             };
-            gathered.problems.push(format!("could not find {file} {place}, where the compiler looks"));
+            gathered.problems.push(format!("could not find {file}{place}"));
             return;
         };
         if chain.contains(&path) {
@@ -246,7 +249,7 @@ impl InstanceLibrary {
         }
         let stamp = stamp(path);
         let contents = std::fs::read(path)
-            .map_err(|error| error.to_string())
+            .map_err(|error| mallet_content::plain_io_error(&error))
             .and_then(|bytes| Vmf::parse(&String::from_utf8_lossy(&bytes)).map_err(|error| error.to_string()))
             .map(Arc::new);
         self.files.insert(

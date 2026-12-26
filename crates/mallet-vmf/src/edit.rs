@@ -233,23 +233,23 @@ pub enum EditError {
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoSuchEntity(id) => write!(f, "no entity has id {id}"),
-            Self::NoSuchSolid(id) => write!(f, "no brush has id {id}"),
+            Self::NoSuchEntity(id) => write!(f, "entity {id} is not in the map (no entity has id {id})"),
+            Self::NoSuchSolid(id) => write!(f, "brush {id} is not in the map (no brush has id {id})"),
             Self::NoSuchKey { entity, key } => write!(f, "entity {entity} has no key \"{key}\""),
             Self::CannotRemoveWorld => write!(f, "the world cannot be removed"),
             Self::CannotReclassWorld => write!(
                 f,
                 "the world's class cannot be changed; tie the brushes to an entity instead"
             ),
-            Self::MissingId => write!(f, "the added brush or entity has no id"),
+            Self::MissingId => write!(f, "the added brush or entity has no number of its own (id)"),
             Self::InvalidResize => write!(
                 f,
                 "the new size must be larger than zero along every axis the selection spans"
             ),
-            Self::InvalidTransform => write!(f, "the transform would flatten the selection"),
+            Self::InvalidTransform => write!(f, "this would squash the selection flat"),
             Self::NoSuchBlock { entity, index } => write!(f, "entity {entity} has no block at position {index}"),
             Self::CannotHideWorld => write!(f, "the world cannot be hidden"),
-            Self::CannotShow(id) => write!(f, "object {id} is hidden in a form Mallet cannot read"),
+            Self::CannotShow(id) => write!(f, "object {id} was hidden by another program in a way Mallet cannot undo"),
         }
     }
 }

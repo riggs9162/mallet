@@ -191,7 +191,10 @@ mod registry {
             Ok(())
         } else {
             let error = std::io::Error::from_raw_os_error(status);
-            Err(format!("could not {what} HKEY_CURRENT_USER\\{key}: {error}"))
+            Err(format!(
+                "could not {what} the registry key HKEY_CURRENT_USER\\{key}: {}",
+                mallet_content::plain_io_error(&error)
+            ))
         }
     }
 

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use mallet_content::plain_io_error;
 use serde::{Deserialize, Serialize};
 
 use crate::config;
@@ -144,9 +145,10 @@ pub fn write_copy(
     listed: &HashSet<String>,
     write: impl FnOnce(&Path) -> Result<(), DocumentError>,
 ) -> Result<PathBuf, String> {
-    fs::create_dir_all(folder).map_err(|error| format!("could not create {}: {error}", folder.display()))?;
-    let path =
-        reserve(folder, stem, format).map_err(|error| format!("could not write to {}: {error}", folder.display()))?;
+    fs::create_dir_all(folder)
+        .map_err(|error| format!("could not create {}: {}", folder.display(), plain_io_error(&error)))?;
+    let path = reserve(folder, stem, format)
+        .map_err(|error| format!("could not write to {}: {}", folder.display(), plain_io_error(&error)))?;
     if let Err(error) = write(&path) {
         let _ = fs::remove_file(&path);
         return Err(format!("could not write {}: {error}", path.display()));

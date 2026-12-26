@@ -14,6 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use glam::DVec3;
+use mallet_content::plain_io_error;
 
 use super::pack::{self, Note, PackJob};
 use crate::document::write_file;
@@ -378,7 +379,8 @@ fn lock(state: &Mutex<JobState>) -> MutexGuard<'_, JobState> {
 /// Writes the VMF the compilers read, when that is not the map's own file.
 fn write_copy(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder).map_err(|error| format!("could not create {}: {error}", folder.display()))?;
+        fs::create_dir_all(folder)
+            .map_err(|error| format!("could not create {}: {}", folder.display(), plain_io_error(&error)))?;
     }
     write_file(path, bytes, false)
         .map(drop)
@@ -760,7 +762,9 @@ fn run_program(
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
         Err(match status.code() {
-            Some(code) => format!("{name} stopped with exit code {code}"),
+            Some(code) => format!(
+                "{name} stopped because of an error; its last lines in the compile log say why (exit code {code})"
+            ),
             None => format!("{name} was stopped"),
         })
     }
@@ -822,7 +826,7 @@ fn could_not_start(program: &Path, error: &std::io::Error) -> String {
         std::io::ErrorKind::NotFound if program.is_file() => {
             " The file exists, so it was built for another system or its loader is missing.".to_owned()
         }
-        _ => String::new(),
+        _ => return format!("Could not start {shown}: {}", plain_io_error(error)),
     };
     format!("Could not start {shown}: {error}.{advice}")
 }
@@ -851,7 +855,13 @@ fn launch(command: &CommandLine) -> Result<Option<String>, String> {
     process
         .spawn()
         .map(|_| Some(format!("Started {}", command.program.display())))
-        .map_err(|error| format!("Could not start {}: {error}", command.program.display()))
+        .map_err(|error| {
+            format!(
+                "Could not start {}: {}",
+                command.program.display(),
+                plain_io_error(&error)
+            )
+        })
 }
 
 /// Copies a compiled file into place, or does nothing when it is already there.
@@ -866,9 +876,11 @@ fn copy(from: &Path, to: &Path) -> Result<Option<String>, String> {
         return Ok(Some("BSP is already in the game's maps folder; nothing to copy".to_owned()));
     }
     if let Some(folder) = to.parent() {
-        fs::create_dir_all(folder).map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
+        fs::create_dir_all(folder)
+            .map_err(|error| format!("Could not create {}: {}", folder.display(), plain_io_error(&error)))?;
     }
-    let bytes = fs::copy(from, to).map_err(|error| format!("Could not copy to {}: {error}", to.display()))?;
+    let bytes = fs::copy(from, to)
+        .map_err(|error| format!("Could not copy to {}: {}", to.display(), plain_io_error(&error)))?;
     Ok(Some(format!("Copied {:.1} MB to {}", bytes as f64 / 1e6, to.display())))
 }
 

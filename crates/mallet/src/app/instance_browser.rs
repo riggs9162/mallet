@@ -340,7 +340,12 @@ pub(super) fn open_instance_in_tab(editor: &mut Editor, file: &str) -> Result<()
     let lookup = Lookup::of(editor).ok_or_else(|| "Save the map first, so its instances can be found".to_owned())?;
     let path = lookup
         .resolve(file)
-        .ok_or_else(|| format!("Can't find the instance map {file} where the compiler looks for it"))?;
+        .ok_or_else(|| {
+            format!(
+                "Can't find the instance map {file}. Put it in this map's folder or in the game's instance folder, \
+                 where the compiler looks"
+            )
+        })?;
     editor.open_in_tab(&path)
 }
 
@@ -560,7 +565,7 @@ fn scan(map: &Path, instance_folders: Vec<PathBuf>) -> Listing {
 
 /// Reads the map at `path` and gathers what the preview draws and lists.
 fn read_preview(path: &Path) -> Result<Preview, String> {
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let bytes = std::fs::read(path).map_err(|error| mallet_content::plain_io_error(&error))?;
     let vmf = Vmf::parse(&String::from_utf8_lossy(&bytes)).map_err(|error| error.to_string())?;
     let mut preview = Preview {
         edges: Vec::new(),

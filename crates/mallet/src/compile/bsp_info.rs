@@ -442,7 +442,13 @@ pub fn report_bytes(file: &[u8], args: &[String], limits: Limits) -> Result<Repo
 /// Reports on the compiled map at `path`, with the VBSPInfo options in `args`, measured
 /// against `limits`.
 pub fn report(path: &Path, args: &[String], limits: Limits) -> Result<Report, String> {
-    let file = fs::read(path).map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    let file = fs::read(path).map_err(|error| {
+        format!(
+            "Could not read {}: {}",
+            path.display(),
+            mallet_content::plain_io_error(&error)
+        )
+    })?;
     report_bytes(&file, args, limits).map_err(|error| format!("{}: {error}", path.display()))
 }
 

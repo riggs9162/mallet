@@ -158,7 +158,10 @@ impl Editor {
             Err(error) => {
                 open.file.newer = None;
                 open.file.unreadable = Some(stamp);
-                self.message = format!("{title} changed on disk but cannot be read ({error}), so the open map stays");
+                self.message = format!(
+                    "Another program changed {title}, but the new file cannot be read, so Mallet keeps the map \
+                     you have open. Use Save As to keep yours in another file. ({error})"
+                );
                 return true;
             }
         };
