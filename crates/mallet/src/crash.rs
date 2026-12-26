@@ -84,25 +84,27 @@ pub fn stop(editor: &mut Editor) -> ! {
     std::process::exit(EXIT_CODE)
 }
 
-/// The message shown when Mallet stops: the error, each map with unsaved changes with the
-/// copy made of it, and where the copies and the full report are. Folders get lines of
-/// their own, as a message box breaks a long path in the middle wherever a line ends.
-/// `rescued` is `None` when the maps could not even be looked at.
+/// The message shown when Mallet stops: each map with unsaved changes with the copy made
+/// of it, where the copies are, and last the error and the full report, for whoever fixes
+/// it. Folders get lines of their own, as a message box breaks a long path in the middle
+/// wherever a line ends. `rescued` is `None` when the maps could not even be looked at.
 fn message(report: Option<&Report>, rescued: Option<&[Rescued]>) -> String {
-    let mut text = "Mallet ran into an error and has to close.\n".to_owned();
-    if let Some(report) = report {
-        text.push_str(&format!("\n{}\n", report.summary));
-    }
+    let mut text = "Something went wrong inside Mallet and it has to close. This is a mistake in Mallet, \
+                    not in your map.\n"
+        .to_owned();
     match rescued {
-        None => text.push_str("\nThe open maps could not be checked for unsaved changes.\n"),
+        None => text.push_str(
+            "\nThe open maps could not be checked for unsaved changes. When Mallet starts again, it offers the latest \
+             autosave copies it has.\n",
+        ),
         Some([]) => text.push_str("\nNo open map had unsaved changes.\n"),
         Some(maps) => {
-            text.push_str("\nMaps with unsaved changes were copied to the autosave folder first:\n\n");
+            text.push_str("\nYour maps with unsaved changes:\n\n");
             for map in maps {
                 match &map.copy {
                     Ok(copy) => {
                         let name = copy.file_name().unwrap_or(copy.as_os_str()).to_string_lossy();
-                        text.push_str(&format!("    {}  ->  {name}\n", map.title));
+                        text.push_str(&format!("    {} was copied to {name}\n", map.title));
                     }
                     Err(error) => text.push_str(&format!("    {} could not be copied: {error}\n", map.title)),
                 }
@@ -118,8 +120,14 @@ fn message(report: Option<&Report>, rescued: Option<&[Rescued]>) -> String {
             }
         }
     }
+    if let Some(report) = report {
+        text.push_str(&format!(
+            "\nIf this keeps happening, please report it and say what you did last. Technical details:\n{}\n",
+            report.summary
+        ));
+    }
     if let Some(log) = report.and_then(|report| report.log.as_deref()) {
-        text.push_str(&format!("\nThe full report is in:\n{}", log.display()));
+        text.push_str(&format!("\nPlease attach the full report, which is in:\n{}", log.display()));
     }
     text
 }
@@ -150,13 +158,13 @@ mod tests {
         ];
         let text = message(Some(&report), Some(&rescued));
         assert!(text.contains("index out of bounds (crates/mallet/src/scene.rs, line 12)"));
-        assert!(text.contains("    city.vmf  ->  city_autosave_0003.vmf\n"));
+        assert!(text.contains("    city.vmf was copied to city_autosave_0003.vmf\n"));
         assert!(text.contains("untitled could not be copied: the disk is full"));
         assert!(
             text.contains("The copies are in:\nbackups\n\n"),
             "a folder is named once"
         );
-        assert!(text.ends_with("The full report is in:\ncrash.log"));
+        assert!(text.ends_with("the full report, which is in:\ncrash.log"));
 
         let nothing = message(None, Some(&[]));
         assert!(nothing.contains("No open map had unsaved changes."));

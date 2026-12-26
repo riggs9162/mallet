@@ -210,14 +210,14 @@ impl Editor {
         for document in self.documents_mut().filter(|document| document.dirty) {
             let copy = match (&document.backup, &folder) {
                 (Some(backup), _) if !document.needs_backup() => Ok(backup.file.clone()),
-                (_, None) => Err("there is no autosave folder".to_owned()),
+                (_, None) => Err("Mallet found no folder to keep autosaves in".to_owned()),
                 (_, Some(folder)) => panic::catch_unwind(AssertUnwindSafe(|| {
                     let format = copy_format(document, untitled);
                     autosave::write_copy(folder, &copy_stem(document), format, limits, &listed, |path| {
                         document.export_durable(path)
                     })
                 }))
-                .unwrap_or_else(|_| Err("the map could not be written".to_owned())),
+                .unwrap_or_else(|_| Err("writing the copy failed as well".to_owned())),
             };
             if let Ok(file) = &copy {
                 document.backup = Some(Backup {

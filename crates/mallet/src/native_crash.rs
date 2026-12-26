@@ -327,15 +327,41 @@ fn describe(fault: &Fault, thread: u32, dump: Option<&Path>) -> String {
     text
 }
 
+/// The starts of the file names of graphics drivers and of what Windows draws through.
+const GRAPHICS_MODULES: [&str; 10] = [
+    "nv", "ati", "amd", "igd", "igc", "igvk", "d3d", "dxgi", "vulkan", "opengl",
+];
+
+/// What is likely to help, going by the kind of fault and the program file it happened in.
+fn advice(fault: &Fault) -> &'static str {
+    let module = fault
+        .module
+        .as_ref()
+        .and_then(|(path, _)| path.file_name())
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if GRAPHICS_MODULES.iter().any(|start| module.starts_with(start)) {
+        "It happened in the graphics driver. Installing the newest driver for your graphics card often helps."
+    } else if fault.code == 0xC000_0006 {
+        "Windows could not read a file it needed. Check that the drive Mallet or your game is on is still connected \
+         and healthy."
+    } else {
+        "Starting Mallet again is usually enough."
+    }
+}
+
 /// The message shown before Mallet closes.
 fn message(fault: &Fault, log: Option<&Path>) -> String {
     let mut text = format!(
-        "Mallet ran into a fault in native code and has to close.\n\n{}\n\n\
-         Maps are not copied this time, but Mallet offers its latest autosave copies when it starts again.\n",
+        "Mallet crashed and has to close.\n\n{}\n\n\
+         Changes since the last autosave could not be saved. Mallet offers its latest autosave copies when it starts \
+         again.\n\n\
+         If this keeps happening, please report it and say what you did last. Technical details:\n{}\n",
+        advice(fault),
         summary(fault)
     );
     if let Some(log) = log {
-        text.push_str(&format!("\nThe full report is in:\n{}", log.display()));
+        text.push_str(&format!("\nPlease attach the full report, which is in:\n{}", log.display()));
     }
     text
 }
@@ -384,6 +410,8 @@ mod tests {
             module: None,
         };
         assert_eq!(summary(&lost), "stack overflow (0xC00000FD) at 0x42, outside any module");
-        assert!(message(&fault, Some(Path::new("crash.log"))).ends_with("The full report is in:\ncrash.log"));
+        assert!(message(&fault, Some(Path::new("crash.log"))).ends_with("the full report, which is in:\ncrash.log"));
+        assert!(message(&fault, None).contains("graphics driver"));
+        assert!(!message(&lost, None).contains("graphics driver"));
     }
 }
