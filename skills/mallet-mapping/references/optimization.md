@@ -321,7 +321,7 @@ Use the user's presets (`list_compile_presets`). Create missing ones with
 | `Vis decompression overrun` or huge VVIS times | Too many leaves. More `func_detail`, simpler world brushes |
 | `Max leaf faces` | Shattered faces, usually from carving. Rebuild the area cleanly |
 | `WARNING: Cluster portals saw into cluster` | Often from tiny or overlapping world brushes; usually harmless, but clean the spot it names |
-| `Invalid solid` or a brush with coplanar or duplicate planes | `check_for_problems`, rebuild the brush |
+| `Brush with a gap or no thickness` or a brush with coplanar or duplicate planes | `check_for_problems`, rebuild the brush |
 | `Material ... not found` or a pink and black checker | Wrong material name or missing content. `preview_materials` on the name |
 | `Too many light styles on a face` | Fewer named or styled lights overlapping |
 | A prop is missing in game | Wrong prop class for the model. `check_for_problems` |
