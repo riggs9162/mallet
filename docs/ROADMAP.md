@@ -258,6 +258,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [ ] Model fade preview with start and end fade distances. The preview already hides props beyond `fademaxdist`. Hammer
 - [ ] Toggle the 2D skybox itself in the textured view. Both skies render, and the toolbar already toggles the 3D skybox and sky faces. H++
 - [ ] Fog preview in the textured view, with View > Set Fog Preview choosing the controller. H++
+- [x] Water as the game draws it, after the Source SDK's shaders: moving waves, reflections of the world, bent and murky depths, clear shores and the view from below, in the textured views and the lighting preview, with the reflections' detail in the options. H++
 - [x] Material proxies: animated, scrolling, turning and pulsing textures, for every proxy that time alone drives. H++
 - [x] Detail textures, blend modulate textures, self-illum masks, refracting glass and modulate materials in the 3D views.
 - [x] Models that glow through `$EmissiveBlendEnabled`, as converted Half-Life: Alyx models do, and `$selfillum` on models in the shaded view and the model browser as well as the lighting preview. Mallet

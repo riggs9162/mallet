@@ -1854,6 +1854,28 @@ changes, never for selection changes or camera moves:
   Without an atlas a model gets the material with its shader renamed, and
   `convert_material` drops the keys of the other textures, which a model's shader does not
   read. `gltf_export.rs` writes the first texture alone for every blend.
+- Water has a pass of its own (`render3d/water.rs`, `water.wgsl`), ported from the Source
+  SDK's `water.cpp`, `water_ps2x_helper.h` and `WaterCheap_ps2x.fxc`. `mallet_content::Water`
+  (`water.rs`) holds what `SHADER_DRAW` decides for a material: whether it reflects and
+  refracts, and whether the cheap shader draws alone or over the refraction. Only materials
+  whose shader is `Water` count; the `LightmappedGeneric` stand-ins for old cards are drawn
+  as what they are. `$fogcolor` and most tints are screen colours and become light as they are
+  read; the cheap reflection's tint is not, as in the SDK. The drawn texture is the normal
+  map, uploaded as numbers, and its numbers take the rows a four-texture mix would have.
+  Every other pass leaves water out (`Renderer3D::is_water`). When some is in view,
+  `render` draws what lies under the surface first, see-through faces too, and copies the
+  colour and depth of the view. The copy stands in for the engine's refraction picture, and
+  the depth gives `CalcWaterFogAlpha` what the engine keeps in that picture's alpha.
+  See-through faces are split by their lowest point, as a terrain tile can straddle the shore.
+  `MirroredView` mirrors the camera matrix at the nearest surface, flips the picture so the
+  winding stays, and lays the near plane into the surface instead of using a clip plane.
+  Water at another height, and cheap water, read that picture by direction as a cubemap is
+  read. As in the engine the mirror shows the 2D skybox alone, and props only with
+  `$reflectentities`, for cheap water, whose cubemaps hold props, or when
+  `ViewOptions::water_reflections` asks for all. Water writes depth, so occlusion culling
+  asks against the copied depth instead: what is under water must not count as hidden. Water
+  keeps a view redrawing only while it is in sight. It casts no shadow and stops no bounced
+  light. The 3D skybox's water mirrors the 2D sky alone.
 - `Refract` materials without a base texture are given a flat picture of their
   `$refracttint` and blended faintly, and are no longer taken for water. `Modulate`
   materials become alpha blends as `DecalModulate` ones do, with white as the clear colour
