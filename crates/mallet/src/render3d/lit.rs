@@ -921,7 +921,7 @@ impl SkyCut {
 impl CasterCell {
     /// Sorts the opaque, sky and alpha-tested faces of one chunk of the cached map faces
     /// into caster chunks, by zone and by which cube the middle of each triangle falls in.
-    /// Tool, translucent and entity box faces never block light, and are left out, as are
+    /// Tool, translucent, water and entity box faces never block light, and are left out, as are
     /// the `shadowless` faces of brush entities that do not cast shadows. `None` when
     /// nothing in the chunk blocks light.
     fn build(
@@ -935,7 +935,7 @@ impl CasterCell {
         let mut reflects: HashMap<u32, Vec3> = HashMap::new();
         for (texture_key, vertices) in &faces.by_texture {
             let texture = renderer.texture_for(texture_key);
-            let passes = texture.surface == Surface::Tool || texture.alpha.see_through();
+            let passes = texture.surface == Surface::Tool || texture.alpha.see_through() || texture.is_water();
             if texture_key == WHITE_KEY || passes {
                 continue;
             }
@@ -1674,6 +1674,11 @@ pub(super) struct LitState {
     cookie_names: Vec<String>,
     cookie_loading: Loading<Vec<String>>,
     group: Option<wgpu::BindGroup>,
+    /// The latest frame's uniform as it was written, and a copy of it seen from the mirrored
+    /// camera with the bind group that reads that one, for what water reflects.
+    frame_now: GpuFrame,
+    mirror_frame: wgpu::Buffer,
+    mirror_group: Option<wgpu::BindGroup>,
     /// What the gathered lights were made from, and the lights the grid was sorted from:
     /// where they are, how bright, how far they reach and which are baked. An edit that
     /// leaves the lights alone changes the first but not the second, and so does a
@@ -2171,6 +2176,14 @@ impl LitState {
             cookie_names: Vec::new(),
             cookie_loading: None,
             group: None,
+            frame_now: GpuFrame::default(),
+            mirror_frame: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("mallet mirrored frame"),
+                size: std::mem::size_of::<GpuFrame>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            mirror_group: None,
             layout,
             lights_key: None,
             grid_key: None,
@@ -3334,6 +3347,7 @@ impl LitState {
             frame.bounce_size = [grid.size[0], grid.size[1], grid.size[2], 1];
         }
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+        self.frame_now = frame;
         if self.group.is_none() {
             self.group = Some(self.bind_group(device, self.luxels.as_ref()));
             self.bake_group = None;
@@ -3902,6 +3916,23 @@ impl LitState {
     }
 
     fn bind_group(&self, device: &wgpu::Device, luxels: Option<&Luxels>) -> wgpu::BindGroup {
+        self.bind_group_from(device, luxels, &self.frame)
+    }
+
+    /// Makes the preview ready to draw what water mirrors, seen from `eye`, after
+    /// [`Self::prepare`]. The grid on faces does not show there.
+    pub(super) fn prepare_mirror(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, eye: Vec3) {
+        let frame = GpuFrame {
+            eye: eye.extend(self.frame_now.eye[3]).to_array(),
+            face_grid: [0.0; 4],
+            ..self.frame_now
+        };
+        queue.write_buffer(&self.mirror_frame, 0, bytemuck::bytes_of(&frame));
+        self.mirror_group = Some(self.bind_group_from(device, self.luxels.as_ref(), &self.mirror_frame));
+    }
+
+    /// The bind group the preview's shaders read, with `frame` as the frame's uniform.
+    fn bind_group_from(&self, device: &wgpu::Device, luxels: Option<&Luxels>, frame: &wgpu::Buffer) -> wgpu::BindGroup {
         let buffer = buffer_entry;
         let view = view_entry;
         let (luxel_light, luxel_faces, luxel_points) = match luxels {
@@ -3916,7 +3947,7 @@ impl LitState {
             label: Some("mallet lighting"),
             layout: &self.layout,
             entries: &[
-                buffer(0, &self.frame),
+                buffer(0, frame),
                 buffer(1, &self.lights.buffer),
                 buffer(2, &self.cells.buffer),
                 buffer(3, &self.indices.buffer),
@@ -4067,12 +4098,11 @@ impl LitState {
         occluded: &HashSet<[i32; 3]>,
         hidden: &dyn Fn(&str) -> bool,
         tinted: &[&'a FaceMesh],
-        translucent: Option<&'a Translucent>,
         instances: Option<&'a Batches>,
-        glows: Option<&'a (wgpu::Buffer, u32)>,
+        mirrored: bool,
         stats: &mut RenderStats,
     ) {
-        let Some(group) = &self.group else {
+        let Some(group) = (if mirrored { &self.mirror_group } else { &self.group }) else {
             return;
         };
         pass.set_bind_group(2, group, &[]);
@@ -4159,6 +4189,25 @@ impl LitState {
                 pass.draw(range.clone(), 0..1);
             }
         }
+    }
+
+    /// Draws what is see-through in view over what [`Self::draw`] drew, then the glows.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_see_through<'a>(
+        &'a self,
+        renderer: &'a Renderer3D,
+        pass: &mut wgpu::RenderPass<'a>,
+        hidden: &dyn Fn(&str) -> bool,
+        translucent: Option<&'a Translucent>,
+        instances: Option<&'a Batches>,
+        glows: Option<&'a (wgpu::Buffer, u32)>,
+        mirrored: bool,
+        stats: &mut RenderStats,
+    ) {
+        let Some(group) = (if mirrored { &self.mirror_group } else { &self.group }) else {
+            return;
+        };
+        pass.set_bind_group(2, group, &[]);
         if let Some(translucent) = translucent {
             renderer.draw_translucent(
                 pass,

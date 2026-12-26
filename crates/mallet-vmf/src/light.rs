@@ -790,6 +790,9 @@ pub struct MapLighting {
     pub sky: Sky,
     pub glows: Vec<Glow>,
     pub beams: Vec<Beam>,
+    /// The distances between which the map's `water_lod_control` lets cheap water take
+    /// over from the see-through kind.
+    pub cheap_water: Option<[f64; 2]>,
 }
 
 impl MapLighting {
@@ -1045,6 +1048,12 @@ impl MapLighting {
                         dusk_scale: number(entity, "duskscale").unwrap_or(1.0).max(0.0),
                         dusk_intensity: number(entity, "duskintensity").unwrap_or(1.0).max(0.0),
                     });
+                }
+                "water_lod_control" if lighting.cheap_water.is_none() => {
+                    lighting.cheap_water = Some([
+                        number(entity, "cheapwaterstartdistance").unwrap_or(1000.0),
+                        number(entity, "cheapwaterenddistance").unwrap_or(2000.0),
+                    ]);
                 }
                 "env_fog_controller" if lighting.fog.is_none() => {
                     if number(entity, "fogenable").unwrap_or(0.0) == 0.0 {

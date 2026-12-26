@@ -11,7 +11,7 @@ use super::Command;
 use crate::app::compile_window::{open_folder, path_field};
 use crate::compile::default_presets;
 use crate::app::panels::Panel;
-use crate::config::{self, ToolKind};
+use crate::config::{self, ToolKind, WaterReflections};
 use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 use crate::festive::FestiveMode;
@@ -454,6 +454,24 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             "One-sided props",
             "Leave out prop faces seen from behind, as the game does, unless their material has $nocull. Turned off, props show both sides of every face.",
             &mut view.one_sided_props,
+        );
+        form.row(
+            ui,
+            "Water reflections",
+            "What water mirrors in the 3D views, as the game's Water Detail setting: World is the game's Reflect world, where props show only in water whose material asks for them, and World and props its Reflect all.",
+            |ui| {
+                let mut changed = false;
+                egui::ComboBox::from_id_salt("water_reflections")
+                    .selected_text(view.water_reflections.label())
+                    .show_ui(ui, |ui| {
+                        for reflections in WaterReflections::ALL {
+                            changed |= ui
+                                .selectable_value(&mut view.water_reflections, reflections, reflections.label())
+                                .changed();
+                        }
+                    });
+                changed
+            },
         );
         form.row(
             ui,

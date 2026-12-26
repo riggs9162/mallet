@@ -200,7 +200,7 @@ pub struct Motion {
 /// drives.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Moved {
-    /// `$basetexturetransform`.
+    /// `$basetexturetransform`, or `$bumptransform` on water.
     pub base: Option<TextureTransform>,
     /// `$texture2transform`.
     pub second: Option<TextureTransform>,
@@ -357,7 +357,8 @@ impl Motion {
     /// something the editor shows. Proxies the editor cannot run, such as those that ask
     /// the game about a player or an entity, are left out; what they would have written,
     /// and whatever is worked out from that, keeps the value the VMT gives it.
-    pub(crate) fn read(block: &Block) -> Option<Self> {
+    /// `base` is the variable that places the texture the material is drawn with.
+    pub(crate) fn read(block: &Block, base: &str) -> Option<Self> {
         let mut variables = Variables {
             block,
             slots: HashMap::new(),
@@ -373,7 +374,7 @@ impl Motion {
             }
         }
         let motion = Self {
-            base: variables.driven("$basetexturetransform"),
+            base: variables.driven(base),
             second: variables.driven("$texture2transform"),
             alpha: variables.driven("$alpha"),
             color: variables.driven("$color"),

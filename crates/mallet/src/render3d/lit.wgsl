@@ -223,9 +223,8 @@ struct FaceIn {
     @location(4) alpha: vec2<f32>,
     @location(5) normal: vec3<f32>,
     @location(6) face: u32,
-    // As the textured view's shader reads it. Only one thing is read from it here: a face
-    // whose w is 0 and whose x is not is the untextured box of a point entity.
-    @location(7) water: vec4<f32>,
+    // Above 0 on the untextured box of a point entity.
+    @location(7) box_shade: f32,
     // How much of each of four textures is painted here.
     @location(8) weights: vec4<f32>,
 };
@@ -274,7 +273,7 @@ fn vs_lit_face(input: FaceIn) -> LitOut {
     out.alpha = input.alpha;
     out.world = input.position;
     out.normal = input.normal;
-    out.model = select(0.0, ENTITY_BOX, input.water.w == 0.0 && input.water.x > 0.0);
+    out.model = select(0.0, ENTITY_BOX, input.box_shade > 0.0);
     out.face = input.face;
     out.weights = input.weights;
     return out;

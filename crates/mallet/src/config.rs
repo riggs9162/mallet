@@ -643,6 +643,32 @@ pub struct SoundscapeBrowserView {
     pub listen_on_select: bool,
 }
 
+/// What water mirrors in the 3D views, as the game's Water Detail setting has it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaterReflections {
+    /// The 2D skybox alone, which costs next to nothing.
+    Sky,
+    /// The world's brushes and displacements, and props where the material asks for them:
+    /// "Reflect world" in the game, and what it starts with.
+    #[default]
+    World,
+    /// Props on all water: "Reflect all" in the game.
+    Everything,
+}
+
+impl WaterReflections {
+    pub const ALL: [Self; 3] = [Self::Sky, Self::World, Self::Everything];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sky => "Sky only",
+            Self::World => "World",
+            Self::Everything => "World and props",
+        }
+    }
+}
+
 /// Which of the game's sounds the sound browser lists.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1352,6 +1378,8 @@ pub struct ViewOptions {
     /// of models, as the game does, unless their material has `$nocull`. Turned off, every
     /// face of a prop shows from both sides.
     pub one_sided_props: bool,
+    /// What water mirrors in the 3D views.
+    pub water_reflections: WaterReflections,
     /// Draw editor-only helpers in the 3D views: point entity boxes, editor sprites and
     /// the editor models some classes show.
     pub helpers: bool,
@@ -1436,6 +1464,7 @@ impl Default for ViewOptions {
             occlusion_culling: true,
             instances_hide_glows: true,
             one_sided_props: true,
+            water_reflections: WaterReflections::World,
             draw_distance: crate::view3d::DEFAULT_DRAW_DISTANCE,
             fov: crate::view3d::DEFAULT_FOV,
             fps_limit: 0,

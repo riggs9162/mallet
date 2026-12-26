@@ -10,6 +10,7 @@ use crate::four_way::{FourWayKeys, FourWayMix};
 use crate::motion::{Motion, Moved};
 use crate::vpk::normalize;
 use crate::vtf::{self, Image, Mips};
+use crate::water::{Water, WaterKeys};
 use crate::GameFs;
 
 /// Largest side, in pixels, of the textures viewports show.
@@ -18,13 +19,6 @@ const MAX_TEXTURE_SIDE: u32 = 512;
 const MAX_PATCH_DEPTH: usize = 8;
 /// Alpha below which `$alphatest` materials are cut out when they set no reference.
 const DEFAULT_ALPHA_TEST_REFERENCE: f32 = 0.5;
-/// The colour water takes on when its material sets no `$fogcolor`: a deep sea green.
-const DEFAULT_WATER_TINT: [f32; 3] = [0.05, 0.22, 0.26];
-/// How much water reflects the sky when its material sets no `$reflectamount`.
-const DEFAULT_WATER_REFLECTIVITY: f32 = 0.5;
-/// The least reflectivity water is given. Faces store it as their water flag, so zero must
-/// mean that a face is not water.
-const MIN_WATER_REFLECTIVITY: f32 = 0.05;
 /// The sky colour water reflects at the horizon and straight up, for thumbnails. The
 /// textured 3D view uses the same colours.
 const WATER_HORIZON: [f32; 3] = [0.78, 0.86, 0.92];
@@ -164,17 +158,6 @@ impl Default for SpriteLook {
             vertex_alpha: false,
         }
     }
-}
-
-/// How a water material looks: the colour light takes on in the water, and how much of
-/// the sky its surface reflects.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Water {
-    /// The water's colour, from `$fogcolor`; light through the water takes on this tint.
-    pub tint: [f32; 3],
-    /// From 0 to 1, from `$reflectamount`: how strongly the surface mirrors the sky, most
-    /// at grazing angles. Never below [`MIN_WATER_REFLECTIVITY`].
-    pub reflectivity: f32,
 }
 
 /// How a material shines: the highlights from lights that `VertexLitGeneric` gives models
@@ -774,10 +757,11 @@ struct Properties {
     detail_mode: Option<f32>,
     detail_tint: Option<[f32; 3]>,
     envmap: Option<bool>,
-    /// Water materials: the `Water` shader, or one of the keys only water sets.
+    /// Water to the texture browser: the `Water` shader, or one of the keys only water
+    /// sets, such as those of the stand-ins for older graphics cards.
     water: bool,
-    water_tint: Option<[f32; 3]>,
-    reflect_amount: Option<f32>,
+    /// What the `Water` shader reads.
+    water_keys: WaterKeys,
     /// A water material's normal map (`$normalmap`, or `$bumpmap`), which the water's
     /// ripples come from.
     normal_map: Option<String>,
@@ -822,7 +806,7 @@ const MAX_ANIMATION_FRAMES: u32 = 64;
 
 /// The frame rate of an `AnimatedTexture` proxy on the base texture, if the material
 /// has one. The other proxies are [`Motion`]'s.
-fn animation_frame_rate(block: &Block) -> Option<f32> {
+fn animation_frame_rate(block: &Block, texture: &str) -> Option<f32> {
     block
         .blocks_named("proxies")
         .flat_map(Block::blocks)
@@ -830,7 +814,7 @@ fn animation_frame_rate(block: &Block) -> Option<f32> {
         .find(|proxy| {
             proxy
                 .get("animatedtexturevar")
-                .is_some_and(|name| name.trim().eq_ignore_ascii_case("$basetexture"))
+                .is_some_and(|name| name.trim().eq_ignore_ascii_case(texture))
         })
         .map(|proxy| {
             proxy
@@ -1080,7 +1064,7 @@ const DEFAULT_FRESNEL_RANGES: [f32; 3] = [0.0, 0.5, 1.0];
 /// `$rimlightexponent` when a material leaves it out.
 const DEFAULT_RIM_EXPONENT: f32 = 4.0;
 /// The exponent that turns a colour on screen into an amount of light.
-const SCREEN_GAMMA: f32 = 2.2;
+pub(crate) const SCREEN_GAMMA: f32 = 2.2;
 /// How much a `Refract` material without a picture hides of what is behind it. The game
 /// bends the view through it instead, which the editor does not draw.
 const REFRACT_OPACITY: f32 = 0.2;
@@ -1252,12 +1236,27 @@ pub struct MaterialInfo {
     pub error: bool,
 }
 
+/// Whether the engine's `Water` shader, or one of its DirectX forms, is `shader`.
+fn is_water_shader(shader: &str) -> bool {
+    shader.starts_with("water")
+}
+
+/// The key that places the texture a material is drawn with: water's is its normal map.
+fn texture_transform_key(water: bool) -> &'static str {
+    if water {
+        "$bumptransform"
+    } else {
+        "$basetexturetransform"
+    }
+}
+
 impl Properties {
     fn read(block: &Block) -> Self {
         let number = |key: &str| block.get(key).and_then(|value| value.trim().parse::<f32>().ok());
         let flag = |key: &str| number(key).map(|value| value != 0.0);
         let shader = (!block.name.eq_ignore_ascii_case("patch")).then(|| block.name.to_ascii_lowercase());
-        let water = shader.as_deref().is_some_and(|shader| shader.starts_with("water"))
+        let draws_water = shader.as_deref().is_some_and(is_water_shader);
+        let water = draws_water
             || shader.as_deref() != Some("refract")
                 && ["$abovewater", "$underwater", "$refractamount", "$reflectamount"]
                     .iter()
@@ -1271,7 +1270,7 @@ impl Properties {
                 .then(|| texture_key(block, "%tooltexture") != texture_key(block, "$basetexture"))
                 .map(|differs| differs && block.get("%tooltexture").is_some()),
             base_texture: texture_key(block, "$basetexture"),
-            base_transform: block.get("$basetexturetransform").and_then(TextureTransform::parse),
+            base_transform: block.get(texture_transform_key(draws_water)).and_then(TextureTransform::parse),
             second_texture: texture_key(block, "$basetexture2"),
             third_texture: texture_key(block, "$basetexture3"),
             fourth_texture: texture_key(block, "$basetexture4"),
@@ -1296,8 +1295,7 @@ impl Properties {
             detail_tint: block.get("$detailtint").and_then(material_color),
             envmap: block.get("$envmap").map(|value| !value.trim().is_empty()),
             water,
-            water_tint: block.get("$fogcolor").and_then(material_color),
-            reflect_amount: number("$reflectamount"),
+            water_keys: WaterKeys::read(block),
             normal_map: block
                 .get("$normalmap")
                 .or_else(|| block.get("$bumpmap"))
@@ -1325,8 +1323,8 @@ impl Properties {
             blend_modulate: texture_key(block, "$blendmodulatetexture"),
             refract_tint: block.get("$refracttint").and_then(material_color),
             reflectivity: block.get("$reflectivity").and_then(material_color),
-            motion: Motion::read(block).map(Arc::new),
-            frame_rate: animation_frame_rate(block),
+            motion: Motion::read(block, texture_transform_key(draws_water)).map(Arc::new),
+            frame_rate: animation_frame_rate(block, if draws_water { "$normalmap" } else { "$basetexture" }),
             texture2: texture_key(block, "$texture2"),
         }
     }
@@ -1385,8 +1383,7 @@ impl Properties {
             detail_tint: other.detail_tint.or(self.detail_tint),
             envmap: other.envmap.or(self.envmap),
             water: other.water || self.water,
-            water_tint: other.water_tint.or(self.water_tint),
-            reflect_amount: other.reflect_amount.or(self.reflect_amount),
+            water_keys: self.water_keys.overridden_by(other.water_keys),
             normal_map: other.normal_map.or(self.normal_map),
             keywords: other.keywords.or(self.keywords),
             surface: other.surface.or(self.surface),
@@ -1425,10 +1422,18 @@ impl Properties {
         blends && self.base_texture.is_some()
     }
 
+    /// Whether the engine's `Water` shader draws the material.
+    fn draws_water(&self) -> bool {
+        self.shader.as_deref().is_some_and(is_water_shader)
+    }
+
     /// The texture the views draw the material with. A `%tooltexture` stands in for the
-    /// base texture, but not on the blends [`Self::draws_base_texture`] names.
+    /// base texture, but not on the blends [`Self::draws_base_texture`] names. Water is
+    /// drawn from its normal map.
     fn drawn_texture(&self) -> Option<&String> {
-        if self.draws_base_texture() {
+        if self.draws_water() {
+            self.normal_map.as_ref().or(self.texture.as_ref())
+        } else if self.draws_base_texture() {
             self.base_texture.as_ref()
         } else {
             self.texture.as_ref()
@@ -1437,7 +1442,7 @@ impl Properties {
 
     /// Whether the views draw a `%tooltexture` in place of the base texture.
     fn shows_tool_texture(&self) -> bool {
-        self.tool_texture == Some(true) && !self.draws_base_texture()
+        self.tool_texture == Some(true) && !self.draws_base_texture() && !self.draws_water()
     }
 
     /// The colour models multiply the texture by, as [`Material::model_tint`] says. A
@@ -1630,6 +1635,9 @@ impl Properties {
         if self.refracts() {
             return AlphaMode::Blend(REFRACT_OPACITY);
         }
+        if self.draws_water() {
+            return AlphaMode::Opaque;
+        }
         let opacity = self.alpha.unwrap_or(1.0).clamp(0.0, 1.0);
         if self.additive == Some(true) && !self.modulates() {
             AlphaMode::Add {
@@ -1669,13 +1677,7 @@ impl Properties {
             unlit,
             decal_scale: self.decal_scale.unwrap_or(1.0),
             sprite: self.sprite.look(self.shader.as_deref(), self.alpha),
-            water: self.water.then(|| Water {
-                tint: self.water_tint.unwrap_or(DEFAULT_WATER_TINT),
-                reflectivity: self
-                    .reflect_amount
-                    .unwrap_or(DEFAULT_WATER_REFLECTIVITY)
-                    .clamp(MIN_WATER_REFLECTIVITY, 1.0),
-            }),
+            water: self.draws_water().then(|| self.water_keys.water()),
             four_way: self
                 .shader
                 .as_deref()
@@ -1707,14 +1709,9 @@ impl Properties {
     }
 }
 
-/// How strongly a water normal map's xy tilts the surface, for thumbnails. The textured 3D
-/// view uses the same value in its shader.
-const WATER_RIPPLE: f32 = 2.0;
-/// The direction thumbnails are seen from, towards the viewer: a little above the surface
-/// and a little to one side, like a camera looking down at it.
-const WATER_THUMBNAIL_VIEW: [f32; 3] = [0.0, -0.5, 0.6];
-/// The direction the sun glint comes from, the same as the faces' shading.
-const WATER_SUN: [f32; 3] = [0.3, 0.5, 1.0];
+/// The direction water thumbnails are seen from, towards the viewer: low over the surface,
+/// where water mirrors enough of the sky to show its waves.
+const WATER_THUMBNAIL_VIEW: [f32; 3] = [0.0, -0.9, 0.4];
 
 /// Tiles a blended material's layers into one thumbnail with mid-grey lines between the
 /// parts. Two layers split along the diagonal from bottom-left to top-right, the first on
@@ -1774,35 +1771,26 @@ fn composite_blend(layers: &[Image]) -> Image {
     }
 }
 
-/// Renders a water thumbnail from its normal map, the way the surface looks in the game:
-/// the water is the tint, the surface reflects the sky more at grazing angles, and the
-/// normal map's ripples make the reflection shimmer. The map's pixels are read as normals
-/// and replaced; the image is opaque.
-fn render_water_thumbnail(rgba: &mut [u8], water: Water) {
-    let normalise = |v: [f32; 3]| {
-        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
-        v.map(|c| c / length)
-    };
+/// Renders a water thumbnail from its normal map as the engine's cheap water shader would
+/// draw it under a plain sky: the murk where the surface is seen straight on, the sky's
+/// reflection where it is seen at an angle, both by the waves of the normal map. The map's
+/// pixels are read as normals and replaced; the image is opaque.
+fn render_water_thumbnail(rgba: &mut [u8], water: &Water) {
+    let length = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let view = normalise(WATER_THUMBNAIL_VIEW);
-    let sun = normalise(WATER_SUN);
-    let body = water.tint.map(|c| c * 1.5);
+    let view = WATER_THUMBNAIL_VIEW.map(|c| c / length(WATER_THUMBNAIL_VIEW));
+    let horizon = WATER_HORIZON.map(|channel| channel.powf(SCREEN_GAMMA));
+    let zenith = WATER_ZENITH.map(|channel| channel.powf(SCREEN_GAMMA));
     for pixel in rgba.as_chunks_mut::<4>().0 {
-        let tilt = |value: u8| (f32::from(value) / 255.0 * 2.0 - 1.0) * WATER_RIPPLE;
-        let normal = normalise([tilt(pixel[0]), tilt(pixel[1]), 1.0]);
+        let normal = [pixel[0], pixel[1], pixel[2]].map(|value| f32::from(value) / 255.0 * 2.0 - 1.0);
         let facing = dot(normal, view).clamp(0.0, 1.0);
-        let fresnel = 0.02 + 0.98 * (1.0 - facing).powi(5);
-        // The view reflected in the surface: -view + 2 (normal . view) normal.
-        let reflected = normalise(std::array::from_fn(|axis| -view[axis] + 2.0 * facing * normal[axis]));
-        let sky: [f32; 3] = std::array::from_fn(|axis| {
-            let t = reflected[2].clamp(0.0, 1.0);
-            WATER_HORIZON[axis] + (WATER_ZENITH[axis] - WATER_HORIZON[axis]) * t
-        });
-        let glint = dot(reflected, sun).max(0.0).powi(64) * 0.3;
-        let amount = (fresnel * (0.5 + water.reflectivity)).clamp(0.0, 1.0);
+        let fresnel = (1.0 - facing).powi(5);
+        let up = (2.0 * facing * normal[2] - view[2]).clamp(0.0, 1.0);
         for channel in 0..3 {
-            let shaded = body[channel] + (sky[channel] - body[channel]) * amount + glint;
-            pixel[channel] = (shaded.clamp(0.0, 1.0) * 255.0).round() as u8;
+            let sky = horizon[channel] + (zenith[channel] - horizon[channel]) * up;
+            let reflected = sky * water.reflect_tint[channel];
+            let light = water.fog_color[channel] + (reflected - water.fog_color[channel]) * fresnel;
+            pixel[channel] = (light.clamp(0.0, 1.0).powf(1.0 / SCREEN_GAMMA) * 255.0).round() as u8;
         }
         pixel[3] = 255;
     }
@@ -2324,13 +2312,13 @@ impl MaterialLoader {
                 return Some(composite_blend(&layers));
             }
         }
-        let name = match water {
+        let name = match &water {
             Some(_) => properties.normal_map.clone().or_else(|| properties.texture.clone()),
             None => properties.texture.clone(),
         }?;
         let file = self.texture_file(&name)?;
         let mut image = vtf::load(|start, length| file.read(start, length), max_side).ok()?;
-        if let Some(water) = water {
+        if let Some(water) = &water {
             render_water_thumbnail(&mut image.rgba, water);
         }
         Some(image)
@@ -2797,19 +2785,45 @@ mod tests {
     }
 
     #[test]
-    fn water_materials_take_their_tint_and_reflectivity() {
-        let water = properties_of("Water { \"$fogcolor\" \"{ 51 102 128 }\" \"$reflectamount\" \"2\" }")
-            .material()
-            .water
-            .expect("the Water shader is water");
-        assert!((water.tint[0] - 0.2).abs() < 1e-3 && (water.tint[2] - 0.5020).abs() < 1e-3);
-        assert_eq!(water.reflectivity, 1.0, "reflectivity is clamped to 1");
+    fn water_takes_what_the_engines_shader_reads() {
+        let water = |vmt: &str| properties_of(vmt).material().water;
+        let river = water(
+            "Water { \"$fogcolor\" \"{ 51 102 128 }\" \"$reflecttexture\" \"_rt_WaterReflection\" \
+             \"$refracttexture\" \"_rt_WaterRefraction\" \"$envmap\" \"env_cubemap\" \"$reflectamount\" \"2\" \
+             \"$scroll1\" \"[.01 .02 .05]\" \"$scroll2\" \"[-.025 .025 .075]\" }",
+        )
+        .expect("the Water shader is water");
+        assert!(river.reflects && river.refracts && river.cheap.is_none());
+        assert!((river.fog_color[0] - 0.029).abs() < 1e-3, "a screen colour becomes light: {river:?}");
+        assert_eq!(river.reflect_amount, 2.0);
+        assert_eq!(river.scroll, Some([[0.01, 0.02], [-0.025, 0.025]]));
 
-        let plain = properties_of("LightmappedGeneric { \"$basetexture\" \"brick/brick\" }").material();
-        assert!(plain.water.is_none());
+        let cheap = water(
+            "Water { \"$forcecheap\" \"1\" \"$envmap\" \"env_cubemap\" \"$reflecttexture\" \"a\" \
+             \"$refracttexture\" \"b\" }",
+        )
+        .unwrap();
+        assert!(!cheap.reflects && !cheap.refracts && cheap.cheap.is_some_and(|cheap| cheap.opaque));
 
-        let above = properties_of("LightmappedGeneric { \"$abovewater\" \"1\" }").material();
-        assert_eq!(above.water.map(|water| water.tint), Some(DEFAULT_WATER_TINT));
+        let nested = water("Water { \"Water_DX90\" { \"$reflecttexture\" \"a\" } \"Water_DX60\" { \"$refracttexture\" \"b\" } }").unwrap();
+        assert!(nested.reflects && !nested.refracts);
+
+        assert!(water("LightmappedGeneric { \"$abovewater\" \"1\" \"$basetexture\" \"a\" }").is_none());
+    }
+
+    #[test]
+    fn water_is_drawn_from_its_moving_normal_map() {
+        let look = properties_of(
+            "Water { \"%tooltexture\" \"dev/preview\" \"$normalmap\" \"dev/water_normal\" \"$translucent\" \"1\" \"Proxies\" { \
+             \"AnimatedTexture\" { \"animatedtexturevar\" \"$normalmap\" \"animatedtextureframerate\" \"30\" } \
+             \"TextureScroll\" { \"texturescrollvar\" \"$bumptransform\" \"texturescrollrate\" \"1\" } } }",
+        );
+        assert_eq!(look.drawn_texture().map(String::as_str), Some("dev/water_normal"));
+        let material = look.material();
+        assert_eq!(material.frame_rate, 30.0);
+        assert_eq!(material.alpha, AlphaMode::Opaque);
+        let moved = material.motion.expect("the scroll is read").at(0.25).base.expect("it moves the normal map");
+        assert!((moved.offset[0] - 0.25).abs() < 1e-4, "{moved:?}");
     }
 
     #[test]
@@ -3044,14 +3058,11 @@ mod tests {
 
     #[test]
     fn water_thumbnails_are_opaque_and_follow_the_tint() {
-        let water = Water {
-            tint: [0.0, 0.0, 1.0],
-            reflectivity: 0.5,
-        };
+        let water = properties_of("Water { \"$fogcolor\" \"[0 0 1]\" }").material().water.unwrap();
         // A flat normal (128, 128) and a tilted one must both come out opaque; the flat one
         // takes the tint, so blue dominates.
         let mut rgba = vec![128, 128, 255, 37, 40, 200, 255, 9];
-        render_water_thumbnail(&mut rgba, water);
+        render_water_thumbnail(&mut rgba, &water);
         assert_eq!((rgba[3], rgba[7]), (255, 255));
         assert!(rgba[2] > rgba[0], "the blue tint shows through: {rgba:?}");
         assert_ne!(rgba[4..7], rgba[0..3], "the ripples change the surface");

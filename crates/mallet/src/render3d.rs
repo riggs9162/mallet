@@ -22,6 +22,7 @@ mod sky;
 mod skybox3d;
 mod smoke;
 mod sprites;
+mod water;
 mod wire_layer;
 
 pub use lit::{LightingInput, LightingStats};
@@ -46,6 +47,7 @@ use mallet_content::{
 };
 use mallet_vmf::displacement::Surface as DisplacementSurface;
 
+use crate::config::WaterReflections;
 use crate::lighting::TextureLights;
 use crate::model_loading::ModelCache;
 use crate::scene::{
@@ -204,6 +206,8 @@ pub struct ViewFilter {
     /// unless their material shows both sides (`$nocull`). Off, every face shows from
     /// behind too.
     pub one_sided_props: bool,
+    /// What water mirrors.
+    pub water: WaterReflections,
     /// Leave out chunks of brush faces and props that sit wholly behind what the view
     /// already drew. Their return lags a frame or more behind the camera, so only views
     /// that are drawn again until [`Renderer3D::occlusion_pending`] clears may set it.
@@ -232,9 +236,9 @@ struct FaceVertex {
     highlight: f32,
     /// Alpha-test reference (0 for none) and blend opacity (0 for opaque).
     alpha: [f32; 2],
-    /// Water's tint in rgb and its reflectivity in w; all zero for surfaces that are not
-    /// water, so a reflectivity of zero never means water.
-    water: [f32; 4],
+    /// The least the face is shaded by its direction, which only the untextured boxes of
+    /// point entities set.
+    box_shade: f32,
     /// The face's number among all the scene's faces, so the lighting preview can find
     /// its luxels; [`NO_FACE`] when it has none, as for a face being dragged.
     face: u32,
@@ -289,7 +293,7 @@ fn split_layer_key(key: &str) -> Option<(&str, usize)> {
 const DECAL_LIFT: f64 = 0.0625;
 
 /// Where each [`FaceVertex`] field goes in the shaders, in field order.
-const FACE_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![0 => Float32x3, 5 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32, 4 => Float32x2, 7 => Float32x4, 6 => Uint32, 8 => Unorm8x4];
+const FACE_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![0 => Float32x3, 5 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32, 4 => Float32x2, 7 => Float32, 6 => Uint32, 8 => Unorm8x4];
 const MODEL_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
 const MODEL_LINE_ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
@@ -442,8 +446,9 @@ struct MaterialFacts {
 
 /// Numbers in a material's uniform, as the shaders read it.
 const MATERIAL_UNIFORM_LEN: usize = 104;
-/// Where a four-texture mix starts in a material's uniform.
+/// Where a four-texture mix or a water material's numbers start in a material's uniform.
 const FOUR_WAY_UNIFORM: usize = 72;
+const _: () = assert!(MATERIAL_UNIFORM_LEN - FOUR_WAY_UNIFORM == water::WATER_MATERIAL_LEN);
 /// Where what a material's proxies drive starts in its uniform, in bytes: the two
 /// textures' transforms and the pulse.
 const MOTION_UNIFORM_OFFSET: u64 = 32;
@@ -520,7 +525,8 @@ impl MaterialFacts {
     /// with proxies; the detail pattern and its tint; the self-illum tint; the
     /// colour of the texture light it is, if any; how it shines and glows, as `lit.wgsl`
     /// lists it; the transform of the texture on models; then how it mixes four textures,
-    /// as [`four_way_uniform`] puts it. Sky, nodraw and the other tool textures are unlit, so the
+    /// as [`four_way_uniform`] puts it, or how it looks as water, as
+    /// [`water::water_uniform`] does. Sky, nodraw and the other tool textures are unlit, so the
     /// lighting preview draws them full bright as Hammer++ does.
     fn uniform(&self, emissive: Option<DVec3>) -> [f32; MATERIAL_UNIFORM_LEN] {
         let [test, blend] = alpha_uniform(self.alpha);
@@ -600,6 +606,9 @@ impl MaterialFacts {
         let [across, down] = self.base_transform.matrix;
         uniform[64..68].copy_from_slice(&[across[0], across[1], down[0], down[1]]);
         uniform[68..70].copy_from_slice(&self.base_transform.offset);
+        if let Some(water) = &self.water {
+            uniform[FOUR_WAY_UNIFORM..].copy_from_slice(&water::water_uniform(water));
+        }
         if let Some(mix) = &self.four_way_mix {
             uniform[FOUR_WAY_UNIFORM..].copy_from_slice(&four_way_uniform(mix, self.four_way_bumps[1]));
         }
@@ -757,6 +766,7 @@ struct CellFaces {
     max: Vec3,
     by_texture: HashMap<String, Vec<FaceVertex>>,
     translucent: Vec<TranslucentFace>,
+    water: Vec<water::WaterSurface>,
 }
 
 /// How the camera viewport draws the map.
@@ -831,6 +841,8 @@ struct Chunk {
     max: Vec3,
     batches: Vec<(String, Range<u32>)>,
     triangles: usize,
+    /// The surfaces of the chunk's brushes of water.
+    water: Vec<water::WaterSurface>,
     /// The chunk's own vertex buffer, which `batches` then count in: set for a chunk
     /// rebuilt after its mesh's buffer was filled, so a small change uploads little.
     own: Option<wgpu::Buffer>,
@@ -1251,6 +1263,7 @@ struct Target {
     /// The colour image seen without the sRGB curve, for sprites that blend in gamma
     /// space; `None` for 2D views and where the graphics card cannot view it so.
     gamma_view: Option<wgpu::TextureView>,
+    depth: Option<wgpu::Texture>,
     depth_view: Option<wgpu::TextureView>,
     uniform_buffer: wgpu::Buffer,
     uniform_group: wgpu::BindGroup,
@@ -1325,8 +1338,12 @@ pub struct Renderer3D {
     /// When the renderer was made, which animated sprites count their time from.
     started: Instant,
     /// Whether a loaded material scrolls or plays an animation, so the 3D views keep
-    /// drawing.
+    /// drawing. Water does not count: only a view with some of it in sight keeps drawing
+    /// for it.
     materials_animating: bool,
+    water: water::WaterPipelines,
+    /// Each camera slot's pictures for its water, made when it first shows some.
+    water_targets: [Option<water::WaterTarget>; 4],
     /// Which slots drew sprites that change over time in their latest draw.
     animating: [bool; 4],
     /// The queries occlusion culling asks the graphics card, shared by every slot.
@@ -1686,6 +1703,8 @@ impl Renderer3D {
             skybox: None,
             started: Instant::now(),
             materials_animating: false,
+            water: water::WaterPipelines::new(device, &texture_layout),
+            water_targets: Default::default(),
             animating: [false; 4],
             occlusion_queries: occlusion::Queries::new(device, &uniform_layout),
             occlusion: Default::default(),
@@ -1919,6 +1938,7 @@ impl Renderer3D {
         let now = self.started.elapsed().as_secs_f64();
         let mut animating = false;
         for texture in self.textures.values_mut().flatten() {
+            let counts = !texture.is_water();
             let moved = texture.facts.motion.as_ref().map(|motion| motion.at(now));
             if let Some(emissive) = &mut texture.emissive {
                 animating |= emissive.run(&self.queue, moved.as_ref(), now);
@@ -1942,12 +1962,12 @@ impl Renderer3D {
                     self.queue
                         .write_buffer(&texture.material, GLOW_UNIFORM_OFFSET, bytemuck::cast_slice(&glow));
                 }
-                animating = true;
+                animating |= counts;
             }
             if texture.frames.len() > 1 {
                 let frame = (now * f64::from(texture.facts.frame_rate)) as usize % texture.frames.len();
                 texture.bind_group = texture.frames[frame].clone();
-                animating = true;
+                animating |= counts;
             }
         }
         self.materials_animating = animating;
@@ -2356,7 +2376,7 @@ impl Renderer3D {
                     &mut stats,
                 );
             let faces = self.skybox.as_ref().map_or(&[][..], |faces| &faces.translucent[..]);
-            let translucent = self.sorted_translucent(faces.iter(), &see_through, view.eye, &view.planes);
+            let translucent = self.sorted_translucent(faces.iter(), &see_through, view.eye, &view.planes, &|_| true);
             (instances, translucent)
         });
         let (instances, see_through_props) = if textured {
@@ -2379,7 +2399,31 @@ impl Renderer3D {
         };
         self.animating[slot] = game_sprites.animated || self.materials_animating;
         let occluded_chunks = self.occluded_chunks(&planes, occlusion_frame.as_mut(), &mut stats);
-        let translucent = match (&self.faces, textured) {
+        let eye = camera.position.as_vec3();
+        let shows_water = |key: &str| !self.hides(key, filter);
+        let water = if textured {
+            let chunks = self.opaque_faces().into_iter().flat_map(|(mesh, skipped)| {
+                let shown = move |chunk: &&Chunk| skipped.is_none_or(|cells| !cells.contains(&chunk.cell));
+                mesh.chunks.iter().filter(shown)
+            });
+            let tinted = selection.into_iter().flat_map(|selection| &selection.opaque.chunks);
+            let surfaces = chunks
+                .filter(|chunk| !occluded_chunks.contains(&chunk.cell))
+                .chain(tinted)
+                .flat_map(|chunk| &chunk.water);
+            self.water_in_view(surfaces, &planes, eye, &shows_water, filter.water)
+        } else {
+            None
+        };
+        let skybox_water = skybox.as_ref().and_then(|view| {
+            let chunks = self.skybox.as_ref()?.opaque.as_ref()?.chunks.iter();
+            let surfaces = chunks.flat_map(|chunk| &chunk.water);
+            self.water_in_view(surfaces, &view.planes, view.eye, &shows_water, WaterReflections::Sky)
+        });
+        let shows_some_water = water.is_some();
+        let water_moves = [&water, &skybox_water].into_iter().flatten().any(|water| water.moves);
+        let under_water = |point: Vec3| water.as_ref().is_some_and(|water| water.covers(point, eye));
+        let see_through = |takes: &dyn Fn(Vec3) -> bool| match (&self.faces, textured) {
             (Some(faces), true) => {
                 // A selected brush's cached faces give way to its tinted copy, except in a
                 // clone drag, which leaves the original where it is.
@@ -2412,12 +2456,39 @@ impl Renderer3D {
                         .chain(texts.iter())
                         .chain(&ghost),
                     &see_through_props,
-                    camera.position.as_vec3(),
+                    eye,
                     &planes,
+                    takes,
                 )
             }
             _ => None,
         };
+        let translucent = see_through(&|point| !under_water(point));
+        let translucent_below = water.as_ref().and_then(|_| see_through(&under_water));
+        let mirrored = water.as_ref().filter(|water| water.reflects).and_then(|water| {
+            let view = water::MirroredView::new(matrix, eye, water.mirror_at?);
+            let (instances, props) = if water.reflects_entities {
+                let detail = detail.from(view.eye);
+                self.model_instances(scene, overlay, &view.planes, false, None, &detail, None, &mut RenderStats::default())
+            } else {
+                (None, Vec::new())
+            };
+            let translucent = match &self.faces {
+                Some(faces) if filter.water != WaterReflections::Sky => {
+                    let cells = faces.translucent_cells.iter();
+                    let in_view = cells
+                        .filter(|cell| box_visible(&view.planes, cell.min, cell.max))
+                        .flat_map(|cell| &faces.translucent[cell.faces.clone()]);
+                    self.sorted_translucent(in_view, &props, view.eye, &view.planes, &|_| true)
+                }
+                _ => None,
+            };
+            Some((view, instances, translucent))
+        });
+        if water.is_some() || skybox_water.is_some() {
+            self.water
+                .ensure_target(&self.device, &self.uniform_layout, &mut self.water_targets[slot], size);
+        }
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("mallet camera"),
         });
@@ -2435,6 +2506,9 @@ impl Renderer3D {
                 lighting,
             );
             state.set_face_grid(&self.queue, filter.grid.spacings());
+            if let Some((view, ..)) = &mirrored {
+                state.prepare_mirror(&self.device, &self.queue, view.eye);
+            }
             for (edge, color) in state.helper_lines(scene, lighting.options) {
                 push_edges(&mut outline, &[edge], None, color);
             }
@@ -2465,6 +2539,21 @@ impl Renderer3D {
         if textured {
             self.sky.prepare(&self.queue, scene, lit && lighting.options.glows);
         }
+        let water_target = self.water_targets[slot].as_ref();
+        let shows_water = |key: &str| !self.hides(key, filter);
+        let water_look = |matrix: Mat4, eye: Vec3, water: &water::WaterInView, mirror: Option<Mat4>, grid: FaceGrid| {
+            water::WaterLook {
+                matrix,
+                mirror: mirror.unwrap_or(matrix),
+                eye,
+                seconds: self.started.elapsed().as_secs_f64(),
+                tone,
+                grid: grid.spacings(),
+                height: water.mirror_at.unwrap_or(f32::NEG_INFINITY),
+                cheap: scene.lighting.cheap_water,
+                fog: scene.lighting.fog.filter(|_| lit && lighting.options.fog),
+            }
+        };
         if let (Some(view), Some((sky_instances, sky_translucent))) = (&skybox, &skybox_drawn) {
             self.queue.write_buffer(
                 &target.skybox_uniform_buffer,
@@ -2502,6 +2591,45 @@ impl Renderer3D {
                     }
                 }
             }
+            drop(pass);
+            let mesh = self.skybox.as_ref().and_then(|faces| faces.opaque.as_ref());
+            if let (Some(water), Some(into), Some(depth), Some(mesh)) = (&skybox_water, water_target, &target.depth, mesh) {
+                let place = water::Place::Skybox;
+                let mirror = water.mirror_at.map(|height| water::MirroredView::new(view.matrix, view.eye, height));
+                if let Some(mirror) = &mirror {
+                    let uniform = view_uniform(mirror.matrix, Some(mirror.eye), shade, FaceGrid::default(), tone);
+                    into.write_mirror(&self.queue, place, &uniform);
+                    let mut pass = into.begin_reflection(&mut encoder, &look);
+                    pass.set_bind_group(0, into.mirror_group(place), &[]);
+                    self.sky.draw(&mut pass);
+                }
+                into.copy_scene(&mut encoder, &target.color, depth);
+                let mirror = mirror.map(|mirror| mirror.matrix);
+                let seen = water_look(view.matrix, view.eye, water, mirror, FaceGrid::default());
+                into.write_view(&self.queue, place, &seen);
+                let draws = self.water_draws(mesh, |chunk| box_visible(&view.planes, chunk.min, chunk.max), &shows_water);
+                let mut pass = continue_pass(&mut encoder, &target.color_view, target);
+                self.draw_water(&mut pass, into, place, None, &draws);
+            }
+        }
+        if let (Some((view, instances, translucent)), Some(into)) = (&mirrored, water_target) {
+            let place = water::Place::Map;
+            let uniform = view_uniform(view.matrix, Some(view.eye), shade, FaceGrid::default(), tone);
+            into.write_mirror(&self.queue, place, &uniform);
+            let mut pass = into.begin_reflection(&mut encoder, &look);
+            pass.set_bind_group(0, into.mirror_group(place), &[]);
+            self.sky.draw(&mut pass);
+            let hidden = |key: &str| self.hidden_in_skybox(key);
+            let nothing = HashSet::new();
+            let stats = &mut RenderStats::default();
+            if filter.water != WaterReflections::Sky {
+                let (seen, props) = (translucent.as_ref(), instances.as_ref());
+                match &lit_state {
+                    Some(state) => state.draw(self, &mut pass, &view.planes, &nothing, &hidden, &[], props, true, stats),
+                    None => self.draw_opaque(&mut pass, &view.planes, &nothing, &hidden, props, stats),
+                }
+                self.draw_see_through(&mut pass, lit_state.as_ref(), &hidden, seen, props, None, true, stats);
+            }
         }
         {
             let mut pass = if skybox_drawn.is_some() {
@@ -2519,30 +2647,13 @@ impl Renderer3D {
             }
             let hidden = |key: &str| {
                 self.hides(key, filter)
+                    || self.is_water(key)
                     || (opens_on_skybox && key != WHITE_KEY && self.texture_for(key).surface == Surface::Sky)
             };
             match (style, &self.faces) {
                 (CameraStyle::Textured | CameraStyle::Shaded, Some(faces)) => {
-                    let mut set = None;
                     stats.chunks = faces.opaque.chunks.len();
-                    for (mesh, skipped) in self.opaque_faces() {
-                        for chunk in mesh.chunks.iter().filter(|chunk| {
-                            skipped.is_none_or(|cells| !cells.contains(&chunk.cell))
-                                && box_visible(&planes, chunk.min, chunk.max)
-                                && !occluded_chunks.contains(&chunk.cell)
-                        }) {
-                            pass.set_vertex_buffer(0, mesh.buffer_of(chunk).slice(..));
-                            stats.chunks_drawn += 1;
-                            stats.triangles_drawn += chunk.triangles;
-                            for (key, range) in chunk.batches.iter().filter(|(key, _)| !hidden(key)) {
-                                self.face_pipeline.set_for(&mut pass, self.texture_for(key), &mut set);
-                                pass.draw(range.clone(), 0..1);
-                            }
-                        }
-                    }
-                    if let Some(instances) = &instances {
-                        self.draw_models(&mut pass, &self.model_pipeline, instances, &hidden, &mut stats);
-                    }
+                    self.draw_opaque(&mut pass, &planes, &occluded_chunks, &hidden, instances.as_ref(), &mut stats);
                     for tinted in [tinted, face_tinted.as_ref()].into_iter().flatten() {
                         let mut set = None;
                         pass.set_vertex_buffer(0, tinted.buffer.slice(..));
@@ -2551,16 +2662,6 @@ impl Renderer3D {
                             self.overdraw_pipeline.set_for(&mut pass, self.texture_for(key), &mut set);
                             pass.draw(range.clone(), 0..1);
                         }
-                    }
-                    if let Some(translucent) = &translucent {
-                        self.draw_translucent(
-                            &mut pass,
-                            translucent,
-                            instances.as_ref().map(|(buffer, _)| buffer),
-                            (&self.translucent_pipeline, &self.translucent_model_pipeline),
-                            &hidden,
-                            &mut stats,
-                        );
                     }
                 }
                 (CameraStyle::Lit, Some(_)) => {
@@ -2574,9 +2675,8 @@ impl Renderer3D {
                             &occluded_chunks,
                             &hidden,
                             &tinted_meshes,
-                            translucent.as_ref(),
                             instances.as_ref(),
-                            glows.as_ref(),
+                            false,
                             &mut stats,
                         );
                     }
@@ -2588,6 +2688,34 @@ impl Renderer3D {
                     }
                 }
                 (_, None) => {}
+            }
+            let props = instances.as_ref();
+            let lit_view = lit_state.as_ref();
+            if let (Some(water), Some(into), Some(depth)) = (&water, water_target, &target.depth) {
+                self.draw_see_through(&mut pass, lit_view, &hidden, translucent_below.as_ref(), props, None, false, &mut stats);
+                drop(pass);
+                let place = water::Place::Map;
+                into.copy_scene(&mut encoder, &target.color, depth);
+                let mirror = mirrored.as_ref().map(|(view, ..)| view.matrix);
+                into.write_view(&self.queue, place, &water_look(matrix, eye, water, mirror, filter.grid));
+                let mut draws = Vec::new();
+                for (mesh, skipped) in self.opaque_faces() {
+                    let drawn = |chunk: &Chunk| {
+                        skipped.is_none_or(|cells| !cells.contains(&chunk.cell))
+                            && box_visible(&planes, chunk.min, chunk.max)
+                            && !occluded_chunks.contains(&chunk.cell)
+                    };
+                    draws.extend(self.water_draws(mesh, drawn, &shows_water));
+                }
+                for mesh in [tinted, face_tinted.as_ref()].into_iter().flatten() {
+                    draws.extend(self.water_draws(mesh, |_| true, &shows_water));
+                }
+                pass = continue_pass(&mut encoder, &target.color_view, target);
+                self.draw_water(&mut pass, into, place, water.inside.as_deref(), &draws);
+                pass.set_bind_group(0, &target.uniform_group, &[]);
+            }
+            if textured {
+                self.draw_see_through(&mut pass, lit_view, &hidden, translucent.as_ref(), props, glows.as_ref(), false, &mut stats);
             }
             if let Some(border) = &border {
                 pass.set_pipeline(&self.hidden_line_pipeline);
@@ -2621,17 +2749,20 @@ impl Renderer3D {
         }
         let asked = occlusion_frame.map(|frame| {
             let target = self.targets[slot].as_ref().expect("target was just created");
+            let copied = self.water_targets[slot].as_ref().filter(|_| shows_some_water);
+            let depth = copied.map(water::WaterTarget::depth_without_water).or(target.depth_view.as_ref());
             let counts = self.occlusion[slot].counts_buffer(&self.device);
             let (boxes, left_out) = frame.boxes();
             stats.occlusion_asked = boxes.len();
             stats.occlusion_unasked = left_out;
-            self.occlusion_queries
-                .ask((&self.device, &self.queue), &mut encoder, target, boxes, counts)
+            let gpu = (&self.device, &self.queue);
+            depth.and_then(|depth| self.occlusion_queries.ask(gpu, &mut encoder, (target, depth), boxes, counts))
         });
         self.queue.submit([encoder.finish()]);
         if let Some(asked) = asked {
             self.occlusion[slot].submitted(asked, occlusion_view);
         }
+        self.animating[slot] |= water_moves;
         if textured {
             self.stats = stats;
         }
@@ -2845,13 +2976,15 @@ impl Renderer3D {
         props: &'a [PropInView],
         eye: Vec3,
         planes: &[Vec4; 6],
+        takes: &dyn Fn(Vec3) -> bool,
     ) -> Option<Translucent> {
         let mut visible: Vec<(f32, SortedItem<'a>)> = faces
-            .filter(|face| box_visible(planes, face.min, face.max))
+            .filter(|face| box_visible(planes, face.min, face.max) && takes(face.center.with_z(face.min.z)))
             .map(|face| (face.center.distance_squared(eye), SortedItem::Face(face)))
             .chain(
                 props
                     .iter()
+                    .filter(|prop| takes(prop.center))
                     .map(|prop| (prop.center.distance_squared(eye), SortedItem::Prop(prop))),
             )
             .collect();
@@ -2908,6 +3041,67 @@ impl Renderer3D {
             })
         });
         Some(Translucent { faces, indices, draws })
+    }
+
+    /// Draws the map's opaque faces inside `planes`, but for the chunks in `occluded` and the
+    /// materials `hidden` names, with the textured view's pipelines, and the opaque parts of
+    /// the props in `instances`.
+    fn draw_opaque<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        planes: &[Vec4; 6],
+        occluded: &HashSet<[i32; 3]>,
+        hidden: &dyn Fn(&str) -> bool,
+        instances: Option<&'a Batches>,
+        stats: &mut RenderStats,
+    ) {
+        let mut set = None;
+        for (mesh, skipped) in self.opaque_faces() {
+            for chunk in mesh.chunks.iter().filter(|chunk| {
+                skipped.is_none_or(|cells| !cells.contains(&chunk.cell))
+                    && box_visible(planes, chunk.min, chunk.max)
+                    && !occluded.contains(&chunk.cell)
+            }) {
+                pass.set_vertex_buffer(0, mesh.buffer_of(chunk).slice(..));
+                stats.chunks_drawn += 1;
+                stats.triangles_drawn += chunk.triangles;
+                for (key, range) in chunk.batches.iter().filter(|(key, _)| !hidden(key)) {
+                    self.face_pipeline.set_for(pass, self.texture_for(key), &mut set);
+                    pass.draw(range.clone(), 0..1);
+                }
+            }
+        }
+        if let Some(instances) = instances {
+            self.draw_models(pass, &self.model_pipeline, instances, hidden, stats);
+        }
+    }
+
+    /// Draws what is see-through in view, `lit` in the lighting preview, whose `glows` come
+    /// on top. `mirrored` is for the picture water reflects.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_see_through<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        lit: Option<&'a lit::LitState>,
+        hidden: &dyn Fn(&str) -> bool,
+        translucent: Option<&'a Translucent>,
+        instances: Option<&'a Batches>,
+        glows: Option<&'a (wgpu::Buffer, u32)>,
+        mirrored: bool,
+        stats: &mut RenderStats,
+    ) {
+        if let Some(state) = lit {
+            state.draw_see_through(self, pass, hidden, translucent, instances, glows, mirrored, stats);
+        } else if let Some(translucent) = translucent {
+            self.draw_translucent(
+                pass,
+                translucent,
+                instances.map(|(buffer, _)| buffer),
+                (&self.translucent_pipeline, &self.translucent_model_pipeline),
+                hidden,
+                stats,
+            );
+        }
     }
 
     /// Draws everything see-through in view in the order [`Self::sorted_translucent`]
@@ -3749,58 +3943,21 @@ impl Renderer3D {
                             }
                             continue;
                         }
-                        let mut gloss = GlossMaps::default();
-                        let loaded = match sprites::split_frame_key(key) {
-                            Some((material, frame)) => sprites::load_frame(&loader, material, frame, blocks)
-                                .map(|mips| (mips, MaterialFacts::opaque())),
-                            None => {
-                                let (material, mips) = loader.load_mips(key, blocks);
-                                let animated = material.frame_rate > 0.0;
-                                let extra = material.gloss.is_some()
-                                    || animated
-                                    || material.two_textures
-                                    || material.detail.is_some()
-                                    || material.four_way_mix.is_some()
-                                    || material.emissive.is_some()
-                                    || material.glow_mask != GlowMask::BaseAlpha;
-                                if extra && mips.is_some() {
-                                    gloss = loader.load_gloss_maps(key, blocks);
-                                }
-                                let facts = MaterialFacts {
-                                    alpha: material.alpha,
-                                    surface: material.surface,
-                                    self_illum: material.self_illum.filter(|_| {
-                                        material.glow_mask != GlowMask::EnvmapMaskAlpha || gloss.glow_mask.is_some()
-                                    }),
-                                    unlit: material.unlit,
-                                    sprite: material.sprite,
-                                    frames: mips.as_ref().map_or(1, |mips| mips.frames.max(1)),
-                                    water: material.water,
-                                    four_way: material.four_way,
-                                    four_way_mix: material.four_way_mix.map(|mix| shown_layers(mix, &gloss.layers)),
-                                    four_way_bumps: [
-                                        gloss.bump.is_some() && material.four_way_bump,
-                                        gloss.second_bump.is_some(),
-                                    ],
-                                    base_transform: material.base_transform,
-                                    gloss: material.gloss,
-                                    model_tint: material.model_tint,
-                                    tint_by_alpha: material.tint_by_alpha,
-                                    motion: material.motion.clone(),
-                                    frame_rate: material.frame_rate,
-                                    two_textures: material.two_textures,
-                                    detail: material.detail,
-                                    glow_mask: material.glow_mask,
-                                    emissive: material.emissive,
-                                    half_lambert: material.half_lambert,
-                                    two_sided: material.two_sided,
-                                    blend_modulate: false,
-                                    self_illum_fresnel: material.self_illum_fresnel,
-                                    reflectivity: material.reflectivity.unwrap_or(DEFAULT_REFLECTIVITY),
-                                };
-                                mips.map(|mips| (mips, facts))
-                            }
+                        let (loaded, gloss) = match sprites::split_frame_key(key) {
+                            Some((material, frame)) => (
+                                sprites::load_frame(&loader, material, frame, blocks)
+                                    .map(|mips| (mips, MaterialFacts::opaque())),
+                                GlossMaps::default(),
+                            ),
+                            None => load_material(&loader, key, blocks),
                         };
+                        let bottom = loaded.as_ref().and_then(|(_, facts)| facts.water.as_ref()?.bottom.as_deref());
+                        if let Some(bottom) = bottom.map(material_key).filter(|bottom| bottom != key) {
+                            let (loaded, gloss) = load_material(&loader, &bottom, blocks);
+                            if loaded.is_some() && sender.send((bottom, loaded, gloss)).is_err() {
+                                return;
+                            }
+                        }
                         if sender.send((key.clone(), loaded, gloss)).is_err() {
                             return;
                         }
@@ -3869,7 +4026,7 @@ impl Renderer3D {
                     color: [red, green, blue, 1.0],
                     highlight,
                     alpha: [0.0, 1.0],
-                    water: [0.0; 4],
+                    box_shade: 0.0,
                     face: NO_FACE,
                     weights: [0; 4],
                 };
@@ -3966,7 +4123,7 @@ impl Renderer3D {
                         color: [red, green, blue, 1.0],
                         highlight,
                         alpha: [0.0, 1.0],
-                        water: [0.0; 4],
+                        box_shade: 0.0,
                         face: NO_FACE,
                         weights: [0; 4],
                     };
@@ -4393,6 +4550,7 @@ impl Renderer3D {
                 max: Vec3::splat(f32::NEG_INFINITY),
                 by_texture: HashMap::new(),
                 translucent: Vec::new(),
+                water: Vec::new(),
             });
             chunk.min = chunk.min.min(bounds.min.as_vec3());
             chunk.max = chunk.max.max(bounds.max.as_vec3());
@@ -4429,6 +4587,12 @@ impl Renderer3D {
                     .as_deref()
                     .map_or_else(|| WHITE_KEY.to_owned(), material_key);
                 let texture = self.texture_for(&key);
+                if texture.is_water() {
+                    let normal = remap.map_or(face.normal, |remap| remap.matrix.transform_vector3(face.normal));
+                    let heights = face.vertices.iter().map(|point| remap.map_or(*point, |remap| remap.apply(*point)).z);
+                    let top = heights.fold(f64::NEG_INFINITY, f64::max);
+                    chunk.water.extend(water::WaterSurface::of_face(&key, normal, top, (bounds.min, bounds.max)));
+                }
                 chunk
                     .translucent
                     .extend(self.blend_layers(face, &key, texture, tint, highlight, remap, mesh.owner));
@@ -4570,6 +4734,7 @@ impl Renderer3D {
                 max: cell.max,
                 batches,
                 triangles: (written - first) / 3,
+                water: cell.water.clone(),
                 own: None,
             };
             (chunk, written)
@@ -4781,20 +4946,21 @@ fn ensure_target(
             &[]
         },
     });
-    let depth_view = with_depth.then(|| {
-        device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("mallet viewport depth"),
-                size: extent,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            })
-            .create_view(&wgpu::TextureViewDescriptor::default())
+    let depth = with_depth.then(|| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mallet viewport depth"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
     });
+    let depth_view = depth
+        .as_ref()
+        .map(|depth| depth.create_view(&wgpu::TextureViewDescriptor::default()));
     let uniform = |label| {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
@@ -4824,6 +4990,7 @@ fn ensure_target(
             })
         }),
         color,
+        depth,
         depth_view,
         uniform_buffer,
         uniform_group,
@@ -4835,11 +5002,22 @@ fn ensure_target(
 
 /// Starts drawing into a viewport target, cleared to the style's background.
 fn begin_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, target: &'a Target, look: &ViewStyle) -> wgpu::RenderPass<'a> {
+    cleared_pass(encoder, "mallet viewport", &target.color_view, target.depth_view.as_ref(), look)
+}
+
+/// Starts drawing into a picture and its depth buffer, cleared to the style's background.
+fn cleared_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    label: &str,
+    color: &'a wgpu::TextureView,
+    depth: Option<&'a wgpu::TextureView>,
+    look: &ViewStyle,
+) -> wgpu::RenderPass<'a> {
     let background = egui::Rgba::from(look.background);
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("mallet viewport"),
+        label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: &target.color_view,
+            view: color,
             resolve_target: None,
             ops: wgpu::Operations {
                 load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -4851,9 +5029,7 @@ fn begin_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, target: &'a Target, loo
                 store: wgpu::StoreOp::Store,
             },
         })],
-        depth_stencil_attachment: target
-            .depth_view
-            .as_ref()
+        depth_stencil_attachment: depth
             .map(|view| wgpu::RenderPassDepthStencilAttachment {
                 view,
                 depth_ops: Some(wgpu::Operations {
@@ -5058,6 +5234,57 @@ fn texture_view(device: &wgpu::Device, queue: &wgpu::Queue, mips: &Mips, colors:
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+/// Loads what material `key` is and its textures, for [`upload`]; without a texture when it
+/// has none that can be read.
+fn load_material(loader: &MaterialLoader, key: &str, blocks: bool) -> (Option<(Mips, MaterialFacts)>, GlossMaps) {
+    let mut gloss = GlossMaps::default();
+    let (material, mips) = loader.load_mips(key, blocks);
+    let animated = material.frame_rate > 0.0;
+    let extra = material.gloss.is_some()
+        || animated
+        || material.two_textures
+        || material.detail.is_some()
+        || material.four_way_mix.is_some()
+        || material.emissive.is_some()
+        || material.glow_mask != GlowMask::BaseAlpha;
+    if extra && mips.is_some() {
+        gloss = loader.load_gloss_maps(key, blocks);
+    }
+    let facts = MaterialFacts {
+        alpha: material.alpha,
+        surface: material.surface,
+        self_illum: material.self_illum.filter(|_| {
+            material.glow_mask != GlowMask::EnvmapMaskAlpha || gloss.glow_mask.is_some()
+        }),
+        unlit: material.unlit,
+        sprite: material.sprite,
+        frames: mips.as_ref().map_or(1, |mips| mips.frames.max(1)),
+        water: material.water.clone(),
+        four_way: material.four_way,
+        four_way_mix: material.four_way_mix.map(|mix| shown_layers(mix, &gloss.layers)),
+        four_way_bumps: [
+            gloss.bump.is_some() && material.four_way_bump,
+            gloss.second_bump.is_some(),
+        ],
+        base_transform: material.base_transform,
+        gloss: material.gloss,
+        model_tint: material.model_tint,
+        tint_by_alpha: material.tint_by_alpha,
+        motion: material.motion.clone(),
+        frame_rate: material.frame_rate,
+        two_textures: material.two_textures,
+        detail: material.detail,
+        glow_mask: material.glow_mask,
+        emissive: material.emissive,
+        half_lambert: material.half_lambert,
+        two_sided: material.two_sided,
+        blend_modulate: false,
+        self_illum_fresnel: material.self_illum_fresnel,
+        reflectivity: material.reflectivity.unwrap_or(DEFAULT_REFLECTIVITY),
+    };
+    (mips.map(|mips| (mips, facts)), gloss)
+}
+
 /// Uploads a material: its texture and the textures its shine reads, in `maps`, and its
 /// uniform. `emissive` is the light it gives off when `lights.rad` lists its material.
 fn upload(
@@ -5069,7 +5296,8 @@ fn upload(
     emissive: Option<DVec3>,
 ) -> GpuTexture {
     let (width, height) = (mips.width as f32, mips.height as f32);
-    let view = texture_view(device, queue, mips, true);
+    let colors = facts.water.is_none();
+    let view = texture_view(device, queue, mips, colors);
     let bump = gloss.bump.as_ref().map(|mips| texture_view(device, queue, mips, false));
     let mask = match &gloss.second {
         Some(second) => Some(texture_view(device, queue, second, true)),
@@ -5144,7 +5372,7 @@ fn upload(
     } else {
         std::iter::once(bind_group.clone())
             .chain(gloss.frames.iter().map(|mips| {
-                group(&texture_view(device, queue, mips, true), binding.layout, MATERIAL_BINDINGS)
+                group(&texture_view(device, queue, mips, colors), binding.layout, MATERIAL_BINDINGS)
             }))
             .collect()
     };
@@ -5225,11 +5453,7 @@ fn triangulate(
     out: &mut Vec<FaceVertex>,
 ) {
     let color = [tint[0], tint[1], tint[2], 1.0];
-    let water = match (&face.material, texture.facts.water) {
-        (None, _) => [BOX_SHADE, 0.0, 0.0, 0.0],
-        (Some(_), Some(water)) => [water.tint[0], water.tint[1], water.tint[2], water.reflectivity],
-        (Some(_), None) => [0.0; 4],
-    };
+    let box_shade = if face.material.is_none() { BOX_SHADE } else { 0.0 };
     let normal = remap
         .map_or(face.normal, |remap| {
             remap.matrix.transform_vector3(face.normal).normalize_or(face.normal)
@@ -5259,7 +5483,7 @@ fn triangulate(
         color,
         highlight,
         alpha: alpha_uniform(texture.alpha),
-        water,
+        box_shade,
         face: if face.decal { NO_FACE } else { id },
         weights: [0; 4],
     };
@@ -5317,9 +5541,6 @@ fn displacement_triangles(
     out: &mut Vec<FaceVertex>,
 ) {
     let color = [tint[0], tint[1], tint[2], 1.0];
-    let water = layer.texture.facts.water.map_or([0.0; 4], |water| {
-        [water.tint[0], water.tint[1], water.tint[2], water.reflectivity]
-    });
     let coordinate = |point: DVec3, axis: &mallet_vmf::TexAxis, size: f32| {
         let scale = if axis.scale == 0.0 { 1.0 } else { axis.scale };
         ((point.dot(axis.axis) / scale + axis.offset) / f64::from(size)) as f32
@@ -5345,7 +5566,7 @@ fn displacement_triangles(
             color,
             highlight,
             alpha,
-            water,
+            box_shade: 0.0,
             face: id,
             weights: surface.weights.as_ref().map_or([0; 4], |weights| painted_weights(&weights[index])),
         }

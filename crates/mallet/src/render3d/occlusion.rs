@@ -155,19 +155,18 @@ impl Queries {
         }
     }
 
-    /// Draws every box of `asked` against the depth buffer of `target`, as that frame
-    /// left it, and copies the counts into `counts`, a buffer from
+    /// Draws every box of `asked` against `depth`, the depth of what hides things in the
+    /// frame just drawn into `target`, and copies the counts into `counts`, a buffer from
     /// [`SlotOcclusion::counts_buffer`], to be read back. Returns `None` when there is
     /// nothing to ask about.
     pub(super) fn ask(
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         encoder: &mut wgpu::CommandEncoder,
-        target: &Target,
+        (target, depth): (&Target, &wgpu::TextureView),
         asked: Vec<(Occludee, Vec3, Vec3)>,
         counts: wgpu::Buffer,
     ) -> Option<Asked> {
-        let depth_view = target.depth_view.as_ref()?;
         if asked.is_empty() {
             return None;
         }
@@ -198,7 +197,7 @@ impl Queries {
                 label: Some("mallet occlusion"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_view,
+                    view: depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,

@@ -103,13 +103,13 @@ impl Renderer3D {
     }
 
     /// Whether faces of material `key` are left out of the 3D skybox, as the game leaves
-    /// them out: sky, tool and nodraw faces and editor helpers.
+    /// them out: sky, tool and nodraw faces and editor helpers. Water is drawn after the
+    /// rest, by a pass of its own.
     pub(super) fn hidden_in_skybox(&self, key: &str) -> bool {
+        let texture = self.texture_for(key);
         key == WHITE_KEY
-            || matches!(
-                self.texture_for(key).surface,
-                Surface::Sky | Surface::Tool | Surface::Nodraw
-            )
+            || texture.is_water()
+            || matches!(texture.surface, Surface::Sky | Surface::Tool | Surface::Nodraw)
     }
 
     /// Draws the 3D skybox's opaque faces with the textured view's pipeline.
