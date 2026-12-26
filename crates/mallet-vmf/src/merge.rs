@@ -55,7 +55,7 @@ impl fmt::Display for MergeError {
         f.write_str(match self {
             Self::TooFew => "select two or more brushes to merge",
             Self::Displacement => "brushes with displacements cannot be merged",
-            Self::Invalid => "a brush is not a closed solid",
+            Self::Invalid => "one of the brushes has a gap or no thickness; Map > Check for Problems can find it",
             Self::NotConvex => "the brushes do not form a convex shape together",
             Self::NothingFits => "none of the brushes form a convex shape together",
         })

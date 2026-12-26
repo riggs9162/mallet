@@ -59,7 +59,8 @@ pub fn command(program: &Path, args: Vec<String>) -> Result<CommandLine, String>
     }
     let (steam, mut steam_args) = steam_program().ok_or_else(|| {
         format!(
-            "{} is a Windows program, which Mallet starts through Steam, but Steam was not found on PATH.",
+            "{} is a Windows program, which Mallet starts through Steam, but Steam was not found. \
+             Install Steam, or make sure that typing steam in a terminal starts it.",
             program.display()
         )
     })?;

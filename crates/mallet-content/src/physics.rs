@@ -98,7 +98,7 @@ pub fn parse_collision(data: &[u8]) -> Result<CollisionModel, String> {
 fn read_surface(reader: &Reader, surface: usize) -> Result<CollisionSolid, String> {
     let root = reader.i32(surface + 32)?;
     if root < SURFACE_HEADER_SIZE as i32 {
-        return Err("a solid has no ledge tree".to_owned());
+        return Err("the model's collision file is damaged: one of its parts is empty".to_owned());
     }
     let mut leaves = Vec::new();
     collect_leaves(reader, surface + root as usize, 0, &mut leaves)?;
@@ -116,7 +116,7 @@ fn read_surface(reader: &Reader, surface: usize) -> Result<CollisionSolid, Strin
 /// ledge, the hull of everything under them, which is skipped.
 fn collect_leaves(reader: &Reader, node: usize, depth: usize, leaves: &mut Vec<usize>) -> Result<(), String> {
     if depth > MAX_TREE_DEPTH {
-        return Err("the ledge tree is too deep".to_owned());
+        return Err("the model's collision file is damaged: its parts are nested too deeply".to_owned());
     }
     let right = reader.i32(node)?;
     if right == 0 {

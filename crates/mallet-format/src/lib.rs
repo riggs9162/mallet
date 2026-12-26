@@ -99,12 +99,13 @@ impl fmt::Display for FormatError {
             Self::NotMallet => write!(f, "not a Mallet map"),
             Self::NewerVersion(version) => write!(
                 f,
-                "the map was saved by a newer Mallet (format {version}; this one reads up to {VERSION})"
+                "the map was saved by a newer Mallet; update this one with Help > Check for Updates to open it (map \
+                 format {version}, this Mallet reads up to {VERSION})"
             ),
             Self::Damaged(what) => write!(f, "the map file is damaged: {what}"),
             Self::Checksum(tag) => write!(
                 f,
-                "the map file is damaged: its {} section fails its checksum",
+                "the map file is damaged: its contents changed after it was saved (part {})",
                 String::from_utf8_lossy(tag).trim()
             ),
             Self::NoMap => write!(f, "the file holds no map"),

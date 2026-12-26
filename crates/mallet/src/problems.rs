@@ -348,7 +348,10 @@ impl Editor {
                     problems.push(Problem {
                         kind: ProblemKind::InvalidSolid,
                         object: solid_owner,
-                        detail: format!("Brush {} does not close a volume", solid.id().unwrap_or(0)),
+                        detail: format!(
+                            "Brush {} has a gap or no thickness, so the game cannot use it; Fix deletes it",
+                            solid.id().unwrap_or(0)
+                        ),
                         items: solid.id().map(|id| vec![id.to_string()]).unwrap_or_default(),
                     });
                 }

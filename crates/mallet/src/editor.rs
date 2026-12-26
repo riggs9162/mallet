@@ -1431,7 +1431,7 @@ impl Editor {
                 Ok(changed)
             }
             Err(error) => {
-                self.message = format!("Could not undo: {error}");
+                self.message = format!("Could not {}: {error}", if redo { "redo" } else { "undo" });
                 Err(self.message.clone())
             }
         }

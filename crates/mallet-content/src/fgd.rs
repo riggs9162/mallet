@@ -435,6 +435,16 @@ enum Token {
     Punct(char),
 }
 
+/// A token as it stands in the file, for messages about what is wrong there.
+fn shown(token: Option<&Token>) -> String {
+    match token {
+        Some(Token::Text(text)) => format!("\"{text}\""),
+        Some(Token::Word(word)) => word.clone(),
+        Some(Token::Punct(c)) => format!("'{c}'"),
+        None => "the end of the file".to_owned(),
+    }
+}
+
 fn tokenize(text: &str) -> Result<Vec<(Token, usize)>, String> {
     let mut tokens: Vec<(Token, usize)> = Vec::new();
     let mut chars = text.chars().peekable();
@@ -543,9 +553,9 @@ impl Parser {
             Ok(())
         } else {
             Err(format!(
-                "line {}: expected '{c}', found {:?}",
+                "line {}: '{c}' is missing before {}",
                 self.line() + 1,
-                self.peek()
+                shown(self.peek())
             ))
         }
     }
@@ -553,7 +563,11 @@ impl Parser {
     fn string(&mut self) -> Result<String, String> {
         match self.next() {
             Some(Token::Text(text) | Token::Word(text)) => Ok(text),
-            other => Err(format!("line {}: expected a string, found {other:?}", self.line())),
+            other => Err(format!(
+                "line {}: a name or a text in quotes is missing before {}",
+                self.line(),
+                shown(other.as_ref())
+            )),
         }
     }
 
@@ -643,8 +657,9 @@ impl Parser {
                 Some(Token::Word(word)) => word.to_ascii_lowercase(),
                 other => {
                     return Err(format!(
-                        "line {}: expected a helper or '=', found {other:?}",
-                        self.line()
+                        "line {}: '=' and the class's name are missing before {}",
+                        self.line(),
+                        shown(other.as_ref())
                     ))
                 }
             };
@@ -708,8 +723,15 @@ impl Parser {
                 Some(Token::Punct(']')) => return Ok(()),
                 Some(Token::Word(word)) => word,
                 Some(Token::Text(text)) => text,
-                Some(other) => return Err(format!("line {}: unexpected {other:?} in {}", self.line(), class.name)),
-                None => return Err(format!("class {} is not closed", class.name)),
+                Some(other) => {
+                    return Err(format!(
+                        "line {}: {} does not belong here, in the class {}",
+                        self.line(),
+                        shown(Some(&other)),
+                        class.name
+                    ))
+                }
+                None => return Err(format!("the class {} is missing its closing ']'", class.name)),
             };
             let lower = name.to_ascii_lowercase();
             if (lower == "input" || lower == "output") && matches!(self.peek(), Some(Token::Word(_))) {

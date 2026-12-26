@@ -264,15 +264,15 @@ fn parse_items(lexer: &mut Lexer<'_>, open_at: Option<usize>) -> Result<Vec<Item
     loop {
         let Some((token, at)) = lexer.next()? else {
             return match open_at {
-                Some(open) => Err(lexer.error(open, "block is never closed")),
+                Some(open) => Err(lexer.error(open, "this '{' has no closing '}'")),
                 None => Ok(items),
             };
         };
         let key = match token {
             Token::Text(key) => key,
             Token::Close if open_at.is_some() => return Ok(items),
-            Token::Close => return Err(lexer.error(at, "unexpected '}'")),
-            Token::Open => return Err(lexer.error(at, "block has no name")),
+            Token::Close => return Err(lexer.error(at, "there is one '}' too many")),
+            Token::Open => return Err(lexer.error(at, "a name is missing before this '{'")),
         };
         match lexer.next()? {
             Some((Token::Open, open)) => items.push(Item::Block(Block {
@@ -280,7 +280,7 @@ fn parse_items(lexer: &mut Lexer<'_>, open_at: Option<usize>) -> Result<Vec<Item
                 items: parse_items(lexer, Some(open))?,
             })),
             Some((Token::Text(value), _)) => items.push(Item::Pair(Pair::new(key, value))),
-            Some((Token::Close, _)) | None => return Err(lexer.error(at, format!("key \"{key}\" has no value"))),
+            Some((Token::Close, _)) | None => return Err(lexer.error(at, format!("\"{key}\" has no value after it"))),
         }
     }
 }
