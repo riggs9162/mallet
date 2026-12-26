@@ -987,7 +987,8 @@ impl SoundPreview {
         self.stop_audition();
         self.listen(None);
         if audition.problem.is_none() && audition.wave.starts_with('!') {
-            audition.problem = Some("Sentences are not previewed.".to_owned());
+            audition.problem =
+                Some("Mallet cannot play sentences, which the game builds from several files.".to_owned());
         }
         self.audition = Some(audition);
     }
@@ -1392,7 +1393,8 @@ impl SoundPreview {
         }
         let (wave, soundlevel) = if spec.is_file() {
             if spec.sound.starts_with('!') {
-                ambient.problem = Some("Sentences are not previewed.".to_owned());
+                ambient.problem =
+                    Some("Mallet cannot play sentences, which the game builds from several files.".to_owned());
                 return;
             }
             (spec.sound.clone(), spec.soundlevel)

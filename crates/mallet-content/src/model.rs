@@ -364,7 +364,11 @@ pub fn load_model_variant(
     // The parser panics on some model features it does not support yet, such as
     // animations stored in a separate block, so a panic counts as a failed load.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_model(filesystem, path, variant)))
-        .unwrap_or_else(|_| Err(format!("{path} uses features the model parser does not support")))
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "Mallet cannot show {path}, because it is damaged or made in a way Mallet does not know yet"
+            ))
+        })
 }
 
 /// Where the model's own name sits in an `.mdl` header: after the id, version and checksum.
@@ -625,7 +629,7 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
         }
     }
     if vertices.is_empty() {
-        return Err(format!("{base}.mdl has no vertices"));
+        return Err(format!("{base}.mdl has no visible mesh, so there is nothing to show"));
     }
     let (hull_min, hull_max) = (
         [hull_min.x, hull_min.y, hull_min.z],
@@ -750,7 +754,7 @@ fn prop_data(key_values: &str) -> Option<PropData> {
 /// model it cannot read whole is read again without its local animations, which the pose
 /// is read from separately. The body parts are read by [`body_parts`].
 fn parse_mdl(data: &[u8]) -> Result<Mdl, String> {
-    let body_parts = body_parts(data).ok_or("the body parts reach outside the .mdl file")?;
+    let body_parts = body_parts(data).ok_or("the model file is damaged: it ends too early")?;
     let data = without_body_parts(data);
     let parsed = std::panic::catch_unwind(|| Mdl::read(&data));
     let mut mdl = match parsed {

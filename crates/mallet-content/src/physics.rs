@@ -61,9 +61,11 @@ pub fn load_collision(filesystem: &GameFs, path: &str) -> Result<CollisionModel,
     let path = normalize(path);
     let base = path.strip_suffix(".mdl").unwrap_or(&path);
     let file = format!("{base}.phy");
-    let data = filesystem
-        .read(&file)
-        .ok_or_else(|| format!("{base}.mdl has no collision model"))?;
+    let data = filesystem.read(&file).ok_or_else(|| {
+        format!(
+            "{base}.mdl has no collision model, the simple shape players bump into; use the visual mesh instead"
+        )
+    })?;
     parse_collision(&data).map_err(|error| format!("{file}: {error}"))
 }
 
@@ -73,7 +75,7 @@ pub fn parse_collision(data: &[u8]) -> Result<CollisionModel, String> {
     let header_size = reader.i32(0)? as usize;
     let solid_count = reader.i32(8)?;
     if header_size < FILE_HEADER_SIZE || !(0..=1024).contains(&solid_count) {
-        return Err("not a collision model".to_owned());
+        return Err("the file is damaged or not a collision model".to_owned());
     }
     let mut solids = Vec::new();
     let mut offset = header_size;
@@ -81,7 +83,7 @@ pub fn parse_collision(data: &[u8]) -> Result<CollisionModel, String> {
         let size = reader.i32(offset)?;
         let start = offset + 4;
         if size <= 0 || start + size as usize > data.len() {
-            return Err("a solid runs past the end of the file".to_owned());
+            return Err("the model's collision file is damaged: it ends too early".to_owned());
         }
         let surface = if data.get(start..start + 4) == Some(b"VPHY") {
             start + SOLID_HEADER_SIZE
@@ -154,7 +156,7 @@ fn read_ledge(reader: &Reader, ledge: usize) -> Result<Vec<[f32; 3]>, String> {
 /// `base` moved by a signed offset, failing when that leaves the file's address range.
 fn offset_by(base: usize, offset: i32) -> Result<usize, String> {
     base.checked_add_signed(offset as isize)
-        .ok_or_else(|| "an offset points outside the file".to_owned())
+        .ok_or_else(|| "the model's collision file is damaged: it points to data that is not there".to_owned())
 }
 
 /// Little-endian reads that fail instead of panicking past the end of the data.

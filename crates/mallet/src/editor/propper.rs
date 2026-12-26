@@ -2076,7 +2076,9 @@ fn run_compiler_once(
         let status = child.wait().map_err(|error| error.to_string())?;
         if !status.success() {
             return Err(match status.code() {
-                Some(code) => format!("the model compiler stopped with exit code {code}; see its output"),
+                Some(code) => {
+                    format!("the model compiler stopped because of an error; its output says why (exit code {code})")
+                }
                 None => "the model compiler was stopped".to_owned(),
             });
         }
