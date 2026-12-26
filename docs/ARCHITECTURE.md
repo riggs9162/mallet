@@ -963,6 +963,13 @@ rest arrive later:
 - Changing the game or a model's files drops the loads under way: every load has a number,
   and what arrives for a key under another number is thrown away.
 
+## Error messages
+
+`mallet_content::plain_io_error` turns a file error into plain words with a next step and
+puts the system's own text last in square brackets. It goes by the error's kind and number,
+never its text, which Windows translates. `ContentError` and `DocumentError` use it when
+displayed; code that formats an `io::Error` for people calls it directly.
+
 ## Entity classes
 
 `GameData` reads FGD files, following `@include` (beside the including file, then in the
@@ -2399,7 +2406,11 @@ speed from where the camera is, and plain stereo files keep their channels.
 30 ms and falls silent when the preview has not updated for 0.7 s, as when the window is
 minimized. `sound/output.rs` owns the device on a thread of its own: `cpal` on Windows
 and macOS, and on Linux a pipe to `pw-cat`, `paplay` or `aplay`, so the Linux build links
-no sound library. Turning the preview off closes the device.
+no sound library. `PLAYERS` lists `pw-cat` with `--raw` first and without it second: newer
+versions of PipeWire read piped sound as a sound file with a header unless told `--raw`,
+and older ones do not know the option. `start_player` sends each a little silence and moves
+on to the next when it quits. An `OutputError` holds a short `message` for the 3D view and
+the `help` that Options > Sound preview shows. Turning the preview off closes the device.
 
 `SoundscapeLibrary::outline` says what a soundscape plays, line by line and through its
 sub-soundscapes, with the sound positions it ends up using once `position`,

@@ -980,6 +980,11 @@ file without a loop point plays once however it is started, so a "looping" sound
 falls silent here falls silent in the game as well. The 3D view names the soundscape
 playing and warns about soundscapes no script defines and sound files that are missing.
 
+If nothing can be heard because the system's sound does not work, the 3D view says so in a
+few words and Options > Sound preview says what to try. On Linux, Mallet plays through the
+first of `pw-cat` (PipeWire), `paplay` (PulseAudio) and `aplay` (ALSA) that works, so one of
+them has to be installed.
+
 Room effects (`dsp`), sound mixers, sentences and `ambient_generic` presets and LFOs are
 left out. Saving a soundscape or sound script in a loose folder reads the scripts again
 by itself, and the Soundscape Browser's list follows; View > Reload Sound Scripts does
@@ -1553,6 +1558,10 @@ Settings are saved in `%APPDATA%\Mallet\config.json` on Windows and
 `~/.config/Mallet/config.json` on Linux (`$XDG_CONFIG_HOME` is honoured). If that file
 ever cannot be read, Mallet starts with default settings and keeps the old file as
 `config.unreadable.json` beside it, so nothing is lost.
+
+When a file cannot be read or written, Mallet says why in plain words and what to do, such as
+closing the program that uses the file or freeing space on the drive. The system's own
+message follows in square brackets; include it when you report a problem.
 
 If an error ever closes Mallet, it writes what went wrong to `%APPDATA%\Mallet\crash.log`
 on Windows or `~/.config/Mallet/crash.log` on Linux. Attach that file when you report the
