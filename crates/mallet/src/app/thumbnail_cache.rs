@@ -13,7 +13,7 @@ use std::time::SystemTime;
 use mallet_content::vtf::Image;
 use mallet_content::MaterialLoader;
 
-const MAGIC: &[u8; 8] = b"MTHUMB01";
+const MAGIC: &[u8; 8] = b"MTHUMB02";
 /// How large the cache may grow before the oldest thumbnails are deleted.
 const MAX_BYTES: u64 = 1 << 30;
 /// What a trimmed cache is cut down to, so it is not trimmed again straight away.
