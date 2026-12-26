@@ -1123,7 +1123,10 @@ pub(super) fn sound(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor) {
         form.card(ui, "Playing now", |ui, form| {
             form.block(ui, "playing now device soundscape voices", |ui| {
                 if let Some(error) = &status.device_error {
-                    ui.colored_label(WARNING, format!("No sound device: {error}"));
+                    ui.colored_label(WARNING, format!("No sound: {error}."));
+                    if let Some(help) = &status.device_help {
+                        ui.label(help);
+                    }
                 } else if let Some(device) = &status.device {
                     ui.label(format!("Playing on {device}."));
                 }

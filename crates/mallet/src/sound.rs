@@ -30,7 +30,7 @@ use crate::config::SoundOptions;
 use crate::scene::{Owner, Scene};
 
 use mixer::{Mixer, VoiceLevels};
-use output::Output;
+use output::{Output, OutputError};
 
 /// The shortest time between two updates of the preview.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(40);
@@ -565,6 +565,8 @@ pub struct SoundStatus {
     /// The sound device playing the preview, or why none could be opened.
     pub device: Option<String>,
     pub device_error: Option<String>,
+    /// What to try about `device_error`, with the system's own words.
+    pub device_help: Option<String>,
     /// The loudest sample of the mix lately, 1 being full scale.
     pub peak: f32,
     pub scripts: ScriptStatus,
@@ -587,7 +589,10 @@ impl SoundStatus {
             return None;
         }
         if let Some(error) = &self.device_error {
-            return Some((format!("No sound device: {error}"), true));
+            return Some((
+                format!("No sound: {error}. Options > Sound preview says what to try"),
+                true,
+            ));
         }
         let missing = self.voices.iter().filter(|voice| voice.state == "missing").count();
         let ambients = self.ambient_generics.iter().filter(|ambient| ambient.playing).count();
@@ -740,7 +745,7 @@ pub struct SoundFrame<'a> {
 pub struct SoundPreview {
     mixer: Mixer,
     output: Option<Output>,
-    output_error: Option<String>,
+    output_error: Option<OutputError>,
     output_retry: Option<Instant>,
     files: SoundFiles,
     scripts: Scripts,
@@ -1574,7 +1579,8 @@ impl SoundPreview {
             running: true,
             muted: frame.options.mute_unfocused && !frame.focused,
             device: self.output.as_ref().map(|output| output.device.clone()),
-            device_error: self.output_error.clone(),
+            device_error: self.output_error.as_ref().map(|error| error.message.clone()),
+            device_help: self.output_error.as_ref().map(|error| error.help.clone()),
             peak: self.mixer.take_peak(),
             scripts: self.script_status(),
             listening: self.listening.as_ref().map(|(name, _)| name.clone()),
