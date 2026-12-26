@@ -9,7 +9,8 @@
 //! towards the corner before the start, so vertex `row * size + column` is the one a
 //! VMF's `rowN` lists at place `column`.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 
 use glam::{DQuat, DVec3};
 
@@ -568,6 +569,19 @@ pub struct Surface {
     pub weights: Option<Vec<[f64; 4]>>,
     /// The box around the positions.
     pub bounds: Bounds,
+    /// What a coarser neighbour takes from the surface, `None` without one.
+    reduction: Option<Reduction>,
+}
+
+/// The part of a surface left out beside a coarser neighbour.
+#[derive(Debug, Clone, PartialEq)]
+struct Reduction {
+    /// The vertices left out, sorted.
+    left_out: Vec<usize>,
+    /// Where the displacement puts those vertices, in the same order.
+    placed: Vec<DVec3>,
+    /// The triangles drawn without them.
+    triangles: Vec<[usize; 3]>,
 }
 
 impl Surface {
@@ -608,13 +622,16 @@ impl Surface {
             alphas: Vec::new(),
             weights: None,
             bounds: Bounds::EMPTY,
+            reduction: None,
         };
         surface.refresh(displacement);
         Some(surface)
     }
 
-    /// Moves the vertices to where `displacement` puts them now, as after an edit.
+    /// Moves the vertices to where `displacement` puts them now, as after an edit, all
+    /// of them in place again.
     pub fn refresh(&mut self, displacement: &Displacement) {
+        self.reduction = None;
         let lift = self.normal * displacement.elevation;
         self.positions = self
             .flat
@@ -630,6 +647,67 @@ impl Surface {
             self.bounds.add_point(*position);
         }
         self.normals = self.vertex_normals();
+    }
+
+    /// Draws the surface without the vertices `left_out`, sorted, as the game does beside
+    /// a coarser neighbour; [`collapsed_vertices`] finds them. They move onto the
+    /// triangles that are left, as VBSP's `SnapRemainingVertsToSurface` moves them, and
+    /// come back to their own places once they are not left out any more. The
+    /// displacement's data does not change.
+    pub fn leave_out(&mut self, left_out: Vec<usize>) {
+        if self.left_out() == left_out {
+            return;
+        }
+        if let Some(old) = self.reduction.take() {
+            for (vertex, placed) in old.left_out.into_iter().zip(old.placed) {
+                self.positions[vertex] = placed;
+            }
+        }
+        if !left_out.is_empty() {
+            if let Some(triangles) = collapse::reduced_triangles(self.size, &left_out) {
+                let placed = left_out.iter().map(|&vertex| self.positions[vertex]).collect();
+                for &vertex in &left_out {
+                    if let Some(position) = self.position_on(&triangles, vertex) {
+                        self.positions[vertex] = position;
+                    }
+                }
+                self.reduction = Some(Reduction {
+                    left_out,
+                    placed,
+                    triangles,
+                });
+            }
+        }
+        self.normals = self.vertex_normals();
+    }
+
+    /// The vertices left out beside a coarser neighbour, sorted.
+    pub fn left_out(&self) -> &[usize] {
+        self.reduction.as_ref().map_or(&[], |reduction| &reduction.left_out)
+    }
+
+    /// Where vertex `vertex` is on the one of `triangles` that covers its place in the grid.
+    fn position_on(&self, triangles: &[[usize; 3]], vertex: usize) -> Option<DVec3> {
+        let place = |index: usize| [(index % self.size) as f64, (index / self.size) as f64];
+        let doubled_area =
+            |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        let point = place(vertex);
+        triangles.iter().find_map(|&corners| {
+            let [a, b, c] = corners.map(place);
+            let shares = [
+                doubled_area(point, b, c),
+                doubled_area(a, point, c),
+                doubled_area(a, b, point),
+            ];
+            let whole = doubled_area(a, b, c);
+            (whole > 0.0 && shares.iter().all(|share| *share >= 0.0)).then(|| {
+                corners
+                    .iter()
+                    .zip(shares)
+                    .map(|(&corner, share)| self.positions[corner] * (share / whole))
+                    .sum()
+            })
+        })
     }
 
     /// The index of the vertex at a row and column.
@@ -682,8 +760,29 @@ impl Surface {
         triangles
     }
 
-    /// Every edge of the triangles once: the wireframe the 2D views draw.
+    /// The triangles the game draws: [`Surface::triangles`], or fewer beside a coarser
+    /// neighbour, where [`Surface::leave_out`] took vertices away.
+    pub fn drawn_triangles(&self) -> Cow<'_, [[usize; 3]]> {
+        match &self.reduction {
+            Some(reduction) => Cow::Borrowed(&reduction.triangles),
+            None => Cow::Owned(self.triangles()),
+        }
+    }
+
+    /// Every edge of the drawn triangles once: the wireframe the 2D views draw.
     pub fn edges(&self) -> Vec<[DVec3; 2]> {
+        if let Some(reduction) = &self.reduction {
+            let edges: BTreeSet<[usize; 2]> = reduction
+                .triangles
+                .iter()
+                .flat_map(|&[a, b, c]| [[a, b], [b, c], [c, a]])
+                .map(|[from, to]| [from.min(to), from.max(to)])
+                .collect();
+            return edges
+                .into_iter()
+                .map(|edge| edge.map(|vertex| self.positions[vertex]))
+                .collect();
+        }
         let size = self.size;
         let at = |row: usize, column: usize| self.positions[row * size + column];
         let mut edges = Vec::with_capacity(3 * size * size);
@@ -725,9 +824,9 @@ impl Surface {
         if !ray_meets_box(origin, direction, &self.bounds) {
             return None;
         }
-        self.triangles()
-            .into_iter()
-            .filter_map(|[a, b, c]| {
+        self.drawn_triangles()
+            .iter()
+            .filter_map(|&[a, b, c]| {
                 ray_triangle(
                     origin,
                     direction,

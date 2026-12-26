@@ -3,8 +3,9 @@
 //! on a shared edge that the neighbour does not have is removed, with every vertex that
 //! depends on it in the displacement's tree of nodes, and the search repeats until no
 //! displacement loses another vertex; the game then draws the displacement without them,
-//! so no cracks open along the edge. Hammer's Displacement Edge Collapse button shows
-//! them as pink cubes.
+//! so no cracks open along the edge. [`reduced_triangles`] makes the triangles it draws,
+//! as `TesselateDisplacement` in `disp_tesselate.h` does. Hammer's Displacement Edge
+//! Collapse button shows the vertices left out as pink cubes.
 //!
 //! Positions follow VBSP's displacement space: `x` runs along a row and `y` from row to
 //! row, so vertex `[x, y]` is the one at row `y`, column `x`. Edges are numbered left
@@ -12,6 +13,7 @@
 //! corner `edge` to corner `edge + 1` of the displacement's corners.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::LazyLock;
 
 use glam::DVec3;
 
@@ -125,6 +127,75 @@ impl PowerInfo {
     }
 }
 
+/// The node trees of powers 2, 3 and 4.
+static POWER_INFOS: LazyLock<[PowerInfo; 3]> = LazyLock::new(|| [2, 3, 4].map(PowerInfo::new));
+
+/// The node tree of a displacement with `size` vertices a side; `None` for powers other
+/// than 2, 3 and 4.
+fn power_info(size: usize) -> Option<&'static PowerInfo> {
+    POWER_INFOS.iter().find(|info| info.size as usize == size)
+}
+
+/// The vertices around a node in the order its triangles use them, counter-clockwise as
+/// a displacement's rows and columns lie, each with the child whose quarter it is the
+/// corner of. The first comes again at the end, to close the ring.
+const RING: [(Vert, Option<usize>); 9] = [
+    ([1, -1], Some(3)),
+    ([1, 0], None),
+    ([1, 1], Some(0)),
+    ([0, 1], None),
+    ([-1, 1], Some(1)),
+    ([-1, 0], None),
+    ([-1, -1], Some(2)),
+    ([0, -1], None),
+    ([1, -1], Some(3)),
+];
+
+/// The triangles the game draws of a displacement with `size` vertices a side when the
+/// vertices `left_out` are not there, wound as [`Surface::triangles`] winds them. Each
+/// node of the tree makes a fan over the vertices around it that are left, except in the
+/// quarters its children cover, so none of the face stays uncovered. `None` for powers
+/// other than 2, 3 and 4.
+pub(super) fn reduced_triangles(size: usize, left_out: &[usize]) -> Option<Vec<[usize; 3]>> {
+    let info = power_info(size)?;
+    let mut kept = vec![true; size * size];
+    for &vertex in left_out {
+        kept[vertex] = false;
+    }
+    let mut triangles = Vec::with_capacity(2 * (size - 1) * (size - 1));
+    add_fans(info, &kept, info.root, 0, &mut triangles);
+    Some(triangles)
+}
+
+/// Adds the triangles of a node and of its children that are kept.
+fn add_fans(info: &PowerInfo, kept: &[bool], node: Vert, level: i32, triangles: &mut Vec<[usize; 3]>) {
+    let at = info.index(node);
+    let mut covered = [false; 4];
+    if level + 1 < info.power {
+        for (child, &vert) in info.child_verts[at].iter().enumerate() {
+            covered[child] = kept[info.index(vert)];
+            if covered[child] {
+                add_fans(info, kept, vert, level + 1, triangles);
+            }
+        }
+    }
+    let step = 1 << (info.power - level - 1);
+    let mut previous = None;
+    for (offset, quarter) in RING {
+        if quarter.is_some_and(|child| covered[child]) {
+            previous = None;
+            continue;
+        }
+        let vertex = info.index([node[0] + offset[0] * step, node[1] + offset[1] * step]);
+        if kept[vertex] {
+            if let Some(previous) = previous {
+                triangles.push([previous, vertex, at]);
+            }
+            previous = Some(vertex);
+        }
+    }
+}
+
 /// A displacement taking part: its corners, its power's node tree, and its neighbours
 /// along each edge, two halves at most.
 struct Disp<'a> {
@@ -137,18 +208,18 @@ struct Disp<'a> {
 /// Displacements of powers other than 2, 3 and 4, which the compilers do not take,
 /// lose nothing and are nobody's neighbour.
 pub fn collapsed_vertices(surfaces: &[&Surface]) -> Vec<Vec<usize>> {
-    let infos: HashMap<i32, PowerInfo> = (2..=4).map(|power| (power, PowerInfo::new(power))).collect();
-    let taking_part: Vec<usize> = (0..surfaces.len())
-        .filter(|&at| power_of(surfaces[at].size).is_some())
-        .collect();
-    let mut disps: Vec<Disp> = taking_part
+    let (taking_part, mut disps): (Vec<usize>, Vec<Disp>) = surfaces
         .iter()
-        .map(|&at| Disp {
-            corners: surfaces[at].corners,
-            info: &infos[&power_of(surfaces[at].size).unwrap_or(2)],
-            edges: [[None; 2]; 4],
+        .enumerate()
+        .filter_map(|(at, surface)| {
+            let disp = Disp {
+                corners: surface.corners,
+                info: power_info(surface.size)?,
+                edges: [[None; 2]; 4],
+            };
+            Some((at, disp))
         })
-        .collect();
+        .unzip();
     for (main, other) in touching_pairs(&disps) {
         setup_edge_neighbours(&mut disps, main, other);
     }
@@ -174,15 +245,6 @@ pub fn collapsed_vertices(surfaces: &[&Surface]) -> Vec<Vec<usize>> {
             .collect();
     }
     result
-}
-
-fn power_of(size: usize) -> Option<i32> {
-    match size {
-        5 => Some(2),
-        9 => Some(3),
-        17 => Some(4),
-        _ => None,
-    }
 }
 
 /// A corner's key in the lookup of corners, fine enough that corners within
@@ -529,6 +591,141 @@ mod tests {
             .collect();
         assert_eq!(rows, vec![1, 3, 5, 7, 9, 11, 13, 15]);
         assert!(collapsed[1].is_empty() && collapsed[2].is_empty());
+    }
+
+    /// The same triangles in a fixed order, each starting at its lowest vertex.
+    fn sorted(mut triangles: Vec<[usize; 3]>) -> Vec<[usize; 3]> {
+        for triangle in &mut triangles {
+            let lowest = (0..3).min_by_key(|&at| triangle[at]).unwrap();
+            triangle.rotate_left(lowest);
+        }
+        triangles.sort_unstable();
+        triangles
+    }
+
+    /// The segments the drawn triangles have on the line `x`, by the heights of their
+    /// ends along y and z.
+    fn seam(surface: &Surface, x: f64) -> BTreeSet<[i64; 4]> {
+        let mut segments = BTreeSet::new();
+        for [a, b, c] in surface.drawn_triangles().iter().copied() {
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                if surface.flat[from].x == x && surface.flat[to].x == x {
+                    let key = |vertex: usize| {
+                        let position = surface.positions[vertex] * 1000.0;
+                        [position.y.round() as i64, position.z.round() as i64]
+                    };
+                    let (low, high) = (key(from).min(key(to)), key(from).max(key(to)));
+                    segments.insert([low[0], low[1], high[0], high[1]]);
+                }
+            }
+        }
+        segments
+    }
+
+    /// A displacement over the square from `min` to `max` in the shape of one uneven
+    /// hill all of them share, so vertices two of them have at one spot are at one height.
+    fn hill(min: [f64; 2], max: [f64; 2], power: u32) -> Surface {
+        let polygon = vec![
+            DVec3::new(max[0], max[1], 0.0),
+            DVec3::new(max[0], min[1], 0.0),
+            DVec3::new(min[0], min[1], 0.0),
+            DVec3::new(min[0], max[1], 0.0),
+        ];
+        let mut displacement = Displacement::create(&polygon, DVec3::Z, power).unwrap();
+        let mut surface = Surface::new(&displacement, &polygon, DVec3::Z).unwrap();
+        for vertex in 0..surface.flat.len() {
+            let flat = surface.flat[vertex];
+            let height = (flat.x * 0.11).sin() * 9.0 + (flat.y * 0.17).sin() * 14.0;
+            displacement.move_vertex(&surface, vertex, flat + DVec3::Z * height);
+        }
+        surface.refresh(&displacement);
+        surface
+    }
+
+    fn join(surfaces: &mut [Surface]) {
+        let left_out = collapsed_vertices(&surfaces.iter().collect::<Vec<_>>());
+        for (surface, left_out) in surfaces.iter_mut().zip(left_out) {
+            surface.leave_out(left_out);
+        }
+    }
+
+    #[test]
+    fn a_whole_displacement_keeps_its_diamond_pattern() {
+        for power in 2..=4 {
+            let surface = flat([0.0, 0.0], [64.0, 64.0], power);
+            let reduced = reduced_triangles(surface.size, &[]).unwrap();
+            assert_eq!(sorted(reduced), sorted(surface.triangles()), "power {power}");
+        }
+    }
+
+    #[test]
+    fn neighbours_of_different_powers_share_one_seam() {
+        for (fine, coarse) in [(3, 2), (4, 3), (4, 2)] {
+            let mut pair = [
+                hill([0.0, 0.0], [64.0, 64.0], fine),
+                hill([64.0, 0.0], [128.0, 64.0], coarse),
+            ];
+            assert_ne!(seam(&pair[0], 64.0), seam(&pair[1], 64.0), "the gap, {fine} by {coarse}");
+            join(&mut pair);
+            assert_eq!(seam(&pair[0], 64.0), seam(&pair[1], 64.0), "{fine} by {coarse}");
+            assert_eq!(seam(&pair[0], 64.0).len(), 1 << coarse);
+        }
+    }
+
+    #[test]
+    fn a_long_edge_and_two_halves_share_one_seam() {
+        for (long, lower, upper) in [(2, 3, 2), (3, 3, 4), (4, 2, 2), (4, 2, 4), (2, 4, 4)] {
+            let mut three = [
+                hill([0.0, 0.0], [128.0, 128.0], long),
+                hill([128.0, 0.0], [192.0, 64.0], lower),
+                hill([128.0, 64.0], [192.0, 128.0], upper),
+            ];
+            join(&mut three);
+            let halves: BTreeSet<_> = seam(&three[1], 128.0)
+                .union(&seam(&three[2], 128.0))
+                .copied()
+                .collect();
+            assert_eq!(seam(&three[0], 128.0), halves, "{long} by {lower} and {upper}");
+            assert_eq!(seam(&three[1], 64.0), BTreeSet::new());
+        }
+    }
+
+    #[test]
+    fn reduced_triangles_cover_the_whole_face_without_the_vertices_left_out() {
+        let mut pair = [
+            hill([0.0, 0.0], [64.0, 64.0], 4),
+            hill([64.0, 0.0], [128.0, 64.0], 2),
+        ];
+        join(&mut pair);
+        let fine = &pair[0];
+        assert!(!fine.left_out().is_empty());
+        let mut area = 0.0;
+        for [a, b, c] in fine.drawn_triangles().iter().copied() {
+            assert!([a, b, c].iter().all(|vertex| !fine.left_out().contains(vertex)));
+            let [a, b, c] = [a, b, c].map(|vertex| fine.flat[vertex]);
+            let doubled = (b - a).cross(c - a).z;
+            assert!(doubled > 0.0, "every triangle faces out");
+            area += doubled * 0.5;
+        }
+        assert!((area - 64.0 * 64.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn vertices_left_out_lie_on_the_drawn_surface_until_they_are_back() {
+        let mut pair = [
+            hill([0.0, 0.0], [64.0, 64.0], 3),
+            hill([64.0, 0.0], [128.0, 64.0], 2),
+        ];
+        let before = pair[0].clone();
+        join(&mut pair);
+        let fine = &pair[0];
+        for &vertex in fine.left_out() {
+            let middle = (fine.positions[vertex - fine.size] + fine.positions[vertex + fine.size]) * 0.5;
+            assert!(fine.positions[vertex].distance(middle) < 1e-9);
+            assert!(fine.positions[vertex].distance(before.positions[vertex]) > 0.01);
+        }
+        pair[0].leave_out(Vec::new());
+        assert_eq!(pair[0], before);
     }
 
     #[test]
