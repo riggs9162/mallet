@@ -2,27 +2,10 @@
 
 use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Vec2};
 use glam::DVec3;
-use mallet_vmf::geometry::Bounds;
 
 use crate::render3d::CameraStyle;
 use crate::view2d::View2D;
 use crate::view3d::Camera3D;
-
-/// Corners of a box joined by its twelve edges, each corner's bits being its X, Y and Z.
-const BOX_EDGES: [(usize, usize); 12] = [
-    (0, 1),
-    (2, 3),
-    (4, 5),
-    (6, 7),
-    (0, 2),
-    (1, 3),
-    (4, 6),
-    (5, 7),
-    (0, 4),
-    (1, 5),
-    (2, 6),
-    (3, 7),
-];
 
 /// How a view looks at the map.
 #[derive(Clone, Copy)]
@@ -61,23 +44,6 @@ impl View<'_> {
             if self.rect.intersects(Rect::from_two_pos(ends[0], ends[1])) {
                 self.painter.line_segment(ends, stroke);
             }
-        }
-    }
-
-    /// Draws the edges of a box.
-    pub fn outline(&self, bounds: &Bounds, stroke: Stroke) {
-        let corner = |bits: usize| {
-            let side = |axis: usize| {
-                if bits >> axis & 1 == 0 {
-                    bounds.min[axis]
-                } else {
-                    bounds.max[axis]
-                }
-            };
-            DVec3::new(side(0), side(1), side(2))
-        };
-        for (a, b) in BOX_EDGES {
-            self.line(corner(a), corner(b), stroke);
         }
     }
 
