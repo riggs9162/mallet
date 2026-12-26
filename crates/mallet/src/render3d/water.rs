@@ -569,7 +569,7 @@ impl Renderer3D {
             found.reflects_entities |= match reflections {
                 WaterReflections::Sky => false,
                 WaterReflections::World => water.reflects && water.reflects_entities,
-                WaterReflections::Everything => true,
+                WaterReflections::Everything => water.reflects,
             };
             let distance = surface.distance_squared(eye);
             if distance < nearest {
