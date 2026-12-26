@@ -650,7 +650,7 @@ impl MalletApp {
             Ok(url) => self.mcp_url = Some(url),
             Err(error) => {
                 editor::lock(&self.editor).message = format!(
-                    "AI tools cannot connect to Mallet, since port {port} is not free. Close other copies of Mallet, \
+                    "AI tools cannot connect to Mallet, since port {port} could not be opened. Close other copies of Mallet, \
                      or choose another port in Options > Automation and restart. [{error}]"
                 );
             }

@@ -306,7 +306,9 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
                     .to_owned(),
             )
         }
-        Err(BspError::Io(error)) => return Err(format!("Could not read {}: {}", job.bsp.display(), plain_io_error(&error))),
+        Err(BspError::Io(error)) => {
+            return Err(format!("Could not read {}: {}", job.bsp.display(), plain_io_error(&error)))
+        }
     };
     let mut content = MapContent::gather(&bsp, &map_name, &mut sources);
     if cancelled() {

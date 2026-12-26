@@ -65,7 +65,7 @@ impl Output {
             .spawn(move || play(mixer, &opened, &stopped, &thread_failure))
             .map_err(|error| {
                 OutputError::new(
-                    "it could not be started",
+                    "the sound preview could not start",
                     format!("Close some programs, then turn the sound preview off and on. Details: {error}"),
                 )
             })?;
