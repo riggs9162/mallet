@@ -3103,11 +3103,13 @@ impl MalletApp {
         self.finish_compile(ctx, editor);
         apply_view_options(editor);
         self.apply_interface_options(ctx, editor);
+        let views_time = timing::scope("viewports");
         let viewports = egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(egui::Color32::from_gray(30)))
             .show(ctx, |ui| self.viewports(ui, editor, frame))
             .response
             .rect;
+        drop(views_time);
         draw_festive(ctx, editor, viewports);
         let sound_time = timing::scope("sound");
         if editor.update_sound(ctx.input(|input| input.focused)) {
