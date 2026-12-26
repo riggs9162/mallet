@@ -358,13 +358,18 @@ pub(crate) fn load_scripts(filesystem: &GameFs, map_name: &str, game_sounds: boo
     match text("scripts/soundscapes_manifest.txt") {
         Some(manifest) => match SoundscapeLibrary::manifest_files(&manifest) {
             Ok(listed) => files = listed,
-            Err(error) => scripts
-                .errors
-                .push(format!("scripts/soundscapes_manifest.txt: {error}")),
+            Err(error) => scripts.errors.push(format!(
+                "The game's list of soundscapes cannot be read, so its soundscapes do not play. \
+                 (scripts/soundscapes_manifest.txt, {error})"
+            )),
         },
         None => scripts
             .errors
-            .push("The game has no scripts/soundscapes_manifest.txt.".to_owned()),
+            .push(
+                "The game has no list of soundscapes (scripts/soundscapes_manifest.txt), so only the map's own \
+                 soundscapes play. Check the game folder in Edit > Mallet Options > Game."
+                    .to_owned(),
+            ),
     }
     if let Some(map_file) = map_file {
         if !files.iter().any(|file| file.eq_ignore_ascii_case(&map_file)) && filesystem.exists(&map_file) {

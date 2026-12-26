@@ -1627,7 +1627,8 @@ impl ToolKind {
         let hint = match self {
             _ if cfg!(windows) => "",
             ToolKind::Vbsp | ToolKind::Vvis | ToolKind::Vrad | ToolKind::Bspzip => {
-                " On Linux, download the Tools++ compilers and choose one of them there, such as vbsp++; the                  others are found beside it."
+                " On Linux, download the free Tools++ compilers, then choose the file vbsp++ there; \
+                 Mallet finds the others beside it."
             }
             ToolKind::Vbspinfo | ToolKind::SourceCubemap | ToolKind::Game | ToolKind::Studiomdl => "",
         };

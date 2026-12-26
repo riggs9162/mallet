@@ -50,8 +50,8 @@ its `libraryfolders.vdf`. For Half-Life 2 it picks
 of `hl2`. A mod that lives outside its base game, such as a Mapbase mod
 in `steamapps/sourcemods`, works too: Mallet reads the `SteamAppId` in its `gameinfo.txt`,
 finds that game (Source SDK Base 2013, say) in your Steam libraries and mounts the
-Half-Life 2 content the mod lists from there. If the status bar says the base game was
-not found, install it or set the Steam folder in Mallet Options. Games of the Alien
+Half-Life 2 content the mod lists from there. If that game is
+missing, the status bar names it; install it or set the Steam folder in Mallet Options. Games of the Alien
 Swarm engine branch, such as Lambda Wars, work as well: the `pak01_dir.vpk` in each folder
 they search is mounted as the engine does, the FGD their `gameinfo.txt` names with
 `GameData` is read from the game folder, and because they ship neither `base.fgd` nor

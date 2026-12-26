@@ -340,7 +340,12 @@ pub(super) fn open_instance_in_tab(editor: &mut Editor, file: &str) -> Result<()
     let lookup = Lookup::of(editor).ok_or_else(|| "Save the map first, so its instances can be found".to_owned())?;
     let path = lookup
         .resolve(file)
-        .ok_or_else(|| format!("Can't find the instance map {file} where the compiler looks for it"))?;
+        .ok_or_else(|| {
+            format!(
+                "Can't find the instance map {file}. Put it in this map's folder or in the game's instance folder, \
+                 where the compiler looks"
+            )
+        })?;
     editor.open_in_tab(&path)
 }
 

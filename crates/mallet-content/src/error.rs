@@ -26,7 +26,12 @@ impl fmt::Display for ContentError {
             Self::Io { path, error } => write!(f, "{}: {}", path.display(), plain_io_error(error)),
             Self::Syntax { path, error } => write!(f, "{}: {error}", path.display()),
             Self::Format { path, message } => write!(f, "{}: {message}", path.display()),
-            Self::NoGameInfo(path) => write!(f, "{} has no gameinfo.txt", path.display()),
+            Self::NoGameInfo(path) => write!(
+                f,
+                "{} is not a game folder, since it has no gameinfo.txt. Choose the folder inside the game that holds \
+                 that file, such as garrysmod or hl2",
+                path.display()
+            ),
         }
     }
 }

@@ -123,9 +123,29 @@ fn is_sound_script(path: &str) -> bool {
 }
 
 /// Added to the message of a newly set game folder when the game it builds on was not
-/// found, so only the mod's own content shows.
-const BASE_GAME_MISSING: &str =
-    ". The game this one builds on was not found: set the Steam folder in Mallet Options, or install the game named by SteamAppId in gameinfo.txt";
+/// found, so only the mod's own content shows. Names that game as Steam lists it where
+/// Mallet knows it, and by its Steam number otherwise.
+fn base_game_missing(game_dir: &Path) -> String {
+    let app = mallet_content::steam::base_app(game_dir);
+    let base = match app.as_deref() {
+        Some("215") => "Source SDK Base 2006".to_owned(),
+        Some("218") => "Source SDK Base 2007".to_owned(),
+        Some("220") => "Half-Life 2".to_owned(),
+        Some("240") => "Counter-Strike: Source".to_owned(),
+        Some("420") => "Half-Life 2: Episode Two".to_owned(),
+        Some("440") => "Team Fortress 2".to_owned(),
+        Some("630") => "Alien Swarm".to_owned(),
+        Some("4000") => "Garry's Mod".to_owned(),
+        Some("243730") => "Source SDK Base 2013 Singleplayer".to_owned(),
+        Some("243750") => "Source SDK Base 2013 Multiplayer".to_owned(),
+        Some(app) => format!("the game with the Steam number {app}"),
+        None => "the game it is based on".to_owned(),
+    };
+    format!(
+        ". Many textures and models will be missing, because it also needs {base}, which was not found. Install that \
+         in Steam, or if it is installed, set the Steam folder in Edit > Mallet Options > Game"
+    )
+}
 
 /// The extensions of the files a model is made of, longest first, so `.dx90.vtx` is
 /// taken off whole.
@@ -2682,10 +2702,10 @@ impl Editor {
         self.load_game_fgd();
         self.reload_texture_lights();
         self.rebuild_scene();
-        self.message = format!("Using game content from {} ({mounts} search paths)", game_dir.display());
+        self.message = format!("Using the game in {} ({mounts} content folders and archives)", game_dir.display());
         let filesystem = self.materials.as_ref().map(Materials::shared_filesystem);
         if filesystem.is_some_and(|filesystem| filesystem.engine_missing()) {
-            self.message.push_str(BASE_GAME_MISSING);
+            self.message.push_str(&base_game_missing(game_dir));
         }
         Ok(mounts)
     }
@@ -2734,7 +2754,7 @@ impl Editor {
             .map(|name| name.to_string_lossy().into_owned())
             .collect();
         if let Err(error) = self.mount_game(&game_dir) {
-            self.message = format!("Could not mount the new content: {error}");
+            self.message = format!("Could not load the newly installed addons: {error}");
             return Vec::new();
         }
         self.reload_texture_lights();
@@ -3577,10 +3597,11 @@ pub fn missing_includes_note(data: &GameData) -> Option<String> {
         1 => "was",
         _ => "were",
     };
+    let pronoun = if missing.len() == 1 { "it" } else { "them" };
     Some(format!(
-        "{}, included by the FGD files, {verb} not found, so classes built on {} may lack keys.",
-        missing.join(", "),
-        if missing.len() == 1 { "it" } else { "them" }
+        "{} {verb} not found, though the chosen FGD files need {pronoun}. Some entities may miss settings \
+         in Object Properties. Put {pronoun} in the same folder as the FGD file that needs {pronoun}.",
+        missing.join(", ")
     ))
 }
 

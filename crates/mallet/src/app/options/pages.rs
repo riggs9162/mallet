@@ -115,7 +115,10 @@ pub(super) fn game(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, comm
                 let help = if exists {
                     folder.display().to_string()
                 } else {
-                    format!("Not installed: {}", folder.display())
+                    format!(
+                        "Not installed, so its textures and models are missing. It was looked for in {}",
+                        folder.display()
+                    )
                 };
                 let mut on = exists
                     && !editor

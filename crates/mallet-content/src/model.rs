@@ -469,7 +469,7 @@ fn read_model(filesystem: &GameFs, path: &str, variant: ModelVariant) -> Result<
     let read = |suffix: &str| {
         filesystem
             .read(&format!("{base}{suffix}"))
-            .ok_or_else(|| format!("{base}{suffix} not found"))
+            .ok_or_else(|| format!("{base}{suffix} was not found in the game or its addons"))
     };
     let mdl_data = read(".mdl")?;
     let mdl = parse_mdl(&mdl_data)?;
