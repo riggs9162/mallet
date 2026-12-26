@@ -2,7 +2,7 @@
 //! The latest entries are always kept, so turning debug mode on shows what led up to it;
 //! they only go to the terminal while it is on.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -11,8 +11,14 @@ pub use log::Level;
 
 /// How many entries are kept.
 const KEPT: usize = 2000;
+/// How many different messages libraries can log before the rest are left out, so messages
+/// that never repeat exactly cannot fill the memory.
+const SAID_KEPT: usize = 5000;
 
 static ENTRIES: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
+/// What libraries have said so far, so each message is taken in once: wgpu repeats some for
+/// every window it sets up.
+static SAID: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// One line of the log.
@@ -28,7 +34,7 @@ pub struct Entry {
     pub text: String,
 }
 
-/// Takes the messages libraries send through the `log` crate.
+/// Takes the messages libraries send through the `log` crate, each different one once.
 struct Libraries;
 
 impl log::Log for Libraries {
@@ -37,7 +43,13 @@ impl log::Log for Libraries {
     }
 
     fn log(&self, record: &log::Record<'_>) {
-        add(record.level(), record.target(), record.args().to_string());
+        let text = record.args().to_string();
+        let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = said.len() < SAID_KEPT && said.insert(text.clone());
+        drop(said);
+        if new {
+            add(record.level(), record.target(), text);
+        }
     }
 
     fn flush(&self) {}
