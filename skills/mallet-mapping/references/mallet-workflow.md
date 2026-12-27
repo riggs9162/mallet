@@ -199,7 +199,8 @@ final bounce, which the preview approximates.
   Close that gap with a world brush, then `check_for_leaks` again until it reports sealed.
 - Preset names are the user's. Typical shapes: a fast preset (`vvis -fast`, `vrad -fast`),
   an entities-only preset (`vbsp -onlyents`) for I/O changes, a full preset, and a final
-  preset with content packing (a `pack` step, after `vrad`), cubemaps and repacking.
+  preset with content packing (a `pack` step, after `vrad`), cubemaps and repacking, or an
+  `addons` step at the end that writes the content as Workshop add-ons.
   Create missing ones with `set_compile_preset`.
 - Presets that end in a `run_game` step launch the game when that compile ends, so leave it
   off for all but the last compile in a queue. Ask before running one, or use a preset

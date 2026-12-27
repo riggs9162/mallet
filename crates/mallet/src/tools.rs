@@ -939,9 +939,10 @@ fn editor_definitions() -> Value {
         tool(
             "set_compile_preset",
             "Create or replace a compile preset (matched by name). Steps have kind (vbsp, vvis, vrad, vbspinfo, \
-             source_cubemap, pack, repack, copy_to_game, run_game, custom), enabled, options [{flag, value}], \
+             source_cubemap, pack, repack, addons, copy_to_game, run_game, custom), enabled, options [{flag, value}], \
              extra_args, and for custom steps name, program, args and working_dir. Arguments may use {map}, {vmf}, \
-             {bsp}, {mapdir}, {gamedir}, {gamemaps} and {bindir}.",
+             {bsp}, {mapdir}, {gamedir}, {gamemaps} and {bindir}. An addons step goes last and writes the map's \
+             content as Workshop add-ons with a report, <map>_report.md; with -dryrun only the report.",
             json!({ "preset": { "type": "object" } }),
             &["preset"],
         ),

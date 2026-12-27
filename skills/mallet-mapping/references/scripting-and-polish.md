@@ -201,6 +201,11 @@ renamed `.bsp` loses them. Keep a short changelog per version.
 - Pack with the compile preset's packing step if it has one, or with `bspzip` and a file
   list. Compile Pal automates finding dependencies. Pack **after** cubemaps are built,
   and compress last (a `repack` step).
+- A Garry's Mod map with too much content for one file ships as several add-ons: a `pack`
+  step with `-addonleftovers`, then cubemaps and `repack`, then an `addons` step last. It
+  writes the `.gma` files, a report and a Lua file, and settings beside the map
+  (`<map>.addons.json`) that say which folders go into which add-on. Read the report's list
+  of files from other games to the user: whether those may be shipped is their decision.
 - Build cubemaps on the final `.bsp` before packing and compressing.
 - Test the packed map on a clean install or a second machine with no source content:
   this is the only real check for missing assets.
