@@ -190,7 +190,7 @@ const UNPACK_RESERVE: usize = 64 << 20;
 
 /// `data` as it is, or unpacked when it is one of BSPZip's compressed blocks: `LZMA`,
 /// the unpacked and packed sizes, five bytes of LZMA properties, then the stream.
-fn unpacked(data: &[u8]) -> Option<Cow<'_, [u8]>> {
+pub(super) fn unpacked(data: &[u8]) -> Option<Cow<'_, [u8]>> {
     if !data.starts_with(b"LZMA") {
         return Some(Cow::Borrowed(data));
     }

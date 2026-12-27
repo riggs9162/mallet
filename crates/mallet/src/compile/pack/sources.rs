@@ -15,11 +15,37 @@ use mallet_content::plain_io_error;
 use mallet_content::vpk::{normalize, VpkArchive};
 use mallet_kv::{Block, Item};
 
+/// What kind of place content comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OriginKind {
+    /// The game's own folder.
+    Game,
+    /// A folder the game's search paths name, such as one in `addons`.
+    Addon,
+    /// A folder of the user's own that `mount.cfg` mounts.
+    Mount,
+    /// Another game that `mount.cfg` mounts.
+    OtherGame,
+    /// A folder the step was told to look in.
+    Folder,
+}
+
+/// A place content comes from: a content folder with the archives in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// The add-on's folder name or the name `mount.cfg` gives the folder.
+    pub name: String,
+    pub kind: OriginKind,
+    pub folder: String,
+}
+
 /// A loose content folder. It remembers which of its directories exist, so asking the many
 /// folders that cannot hold a file costs no disk access.
 #[derive(Debug)]
 struct Root {
     path: String,
+    name: String,
+    kind: OriginKind,
     directories: HashMap<String, bool>,
 }
 
@@ -72,7 +98,8 @@ struct Mounted {
     mounted: Option<Vec<VpkArchive>>,
     folder: PathBuf,
     lookups: HashMap<String, Option<String>>,
-    extracted: usize,
+    /// The archive each unpacked file came from, by where the file was unpacked to.
+    unpacked: HashMap<String, PathBuf>,
 }
 
 /// Everything the pack step may take content from.
@@ -154,6 +181,19 @@ fn subfolders(folder: &Path) -> Vec<PathBuf> {
         .collect();
     folders.sort();
     folders
+}
+
+/// Whether a mounted folder belongs to another game rather than being a folder of loose
+/// content: it lies in a Steam library's games or mods, or it has a `gameinfo.txt` or
+/// archives of its own. Folders inside the game's own install never do.
+fn is_other_game(folder: &Path, game_dir: &Path) -> bool {
+    let path = comparable(&clean(folder));
+    let install = game_dir.parent().unwrap_or(game_dir);
+    !is_inside(&path, &comparable(&clean(install)))
+        && (path.contains("\\steamapps\\common\\")
+            || path.contains("\\steamapps\\sourcemods\\")
+            || folder.join("gameinfo.txt").is_file()
+            || !archives_in(folder).is_empty())
 }
 
 /// The archives directly in `folder`, by their `_dir.vpk` files, sorted by name.
@@ -302,7 +342,8 @@ fn matching_folders(pattern: &str) -> Vec<PathBuf> {
     found
 }
 
-fn wildcard_matches(pattern: &[u8], name: &[u8]) -> bool {
+/// Whether a name fits a pattern in which `*` stands for any characters and `?` for one.
+pub fn wildcard_matches(pattern: &[u8], name: &[u8]) -> bool {
     match (pattern.first(), name.first()) {
         (None, None) => true,
         (Some(b'*'), _) => {
@@ -330,7 +371,20 @@ impl Sources {
     /// from mounted games go into `work_folder`, which is emptied first.
     pub fn find(game_dir: &Path, options: &SourceOptions, work_folder: &Path) -> Self {
         let mut warnings = Vec::new();
-        let mut folders = game_folders(game_dir);
+        let last_name = |folder: &Path| {
+            let name = folder.file_name().unwrap_or(folder.as_os_str());
+            name.to_string_lossy().into_owned()
+        };
+        let own_path = comparable(&clean(game_dir));
+        let mut folders: Vec<(PathBuf, String, OriginKind)> = game_folders(game_dir)
+            .into_iter()
+            .map(|folder| {
+                let is_own = comparable(&clean(&folder)) == own_path;
+                let kind = if is_own { OriginKind::Game } else { OriginKind::Addon };
+                let name = last_name(&folder);
+                (folder, name, kind)
+            })
+            .collect();
         if folders.is_empty() {
             warnings.push(format!(
                 "No search paths were found in {}",
@@ -340,6 +394,9 @@ impl Sources {
         let mut mounts = Vec::new();
         for (name, folder) in mounted_games(game_dir) {
             if folder.is_dir() {
+                let other = is_other_game(&folder, game_dir);
+                let kind = if other { OriginKind::OtherGame } else { OriginKind::Mount };
+                folders.push((folder.clone(), name, kind));
                 mounts.push(folder);
             } else {
                 warnings.push(format!(
@@ -348,20 +405,24 @@ impl Sources {
                 ));
             }
         }
-        folders.extend(mounts.iter().cloned());
         for pattern in &options.extra_folders {
             let matches = matching_folders(pattern);
             if matches.is_empty() {
                 warnings.push(format!("No folder matches {pattern}"));
             }
-            folders.extend(matches);
+            folders.extend(matches.into_iter().map(|folder| {
+                let name = last_name(&folder);
+                (folder, name, OriginKind::Folder)
+            }));
         }
         let mut roots: Vec<Root> = Vec::new();
-        for folder in folders {
+        for (folder, name, kind) in folders {
             let path = clean(&folder);
             if !roots.iter().any(|root| comparable(&root.path) == comparable(&path)) {
                 roots.push(Root {
                     path,
+                    name,
+                    kind,
                     directories: HashMap::new(),
                 });
             }
@@ -388,7 +449,7 @@ impl Sources {
                 mounted: None,
                 folder: work_folder.to_owned(),
                 lookups: HashMap::new(),
-                extracted: 0,
+                unpacked: HashMap::new(),
             }
         });
         Self {
@@ -421,7 +482,7 @@ impl Sources {
 
     /// How many files were unpacked from mounted games so far.
     pub fn extracted(&self) -> usize {
-        self.mounted.as_ref().map_or(0, |mounted| mounted.extracted)
+        self.mounted.as_ref().map_or(0, |mounted| mounted.unpacked.len())
     }
 
     /// How many loose files were left out so far as copies of the game's own.
@@ -465,6 +526,50 @@ impl Sources {
         let found = mounted.unpack(&relative, &mut self.shipped, &mut self.warnings);
         mounted.lookups.insert(relative, found.clone());
         found
+    }
+
+    /// Whether the game itself ships a file under this path, in an archive of its own.
+    pub fn is_shipped(&mut self, path: &str) -> bool {
+        self.shipped.contains(&normalize(path), &mut self.warnings)
+    }
+
+    /// Whether a game file is nowhere to be found: neither in a content folder or an
+    /// archive, nor among what the game ships.
+    pub fn is_missing(&mut self, path: &str) -> bool {
+        let relative = normalize(&sanitize(path));
+        !relative.is_empty()
+            && self.loose(path).is_none()
+            && self.file(path).is_none()
+            && !self.shipped.contains(&relative, &mut self.warnings)
+    }
+
+    /// Where a file that [`Sources::file`] or [`Sources::loose`] gave comes from: the
+    /// innermost content folder it lies in, or the folder of the archive it was unpacked
+    /// from. A file from anywhere else counts as from the folder it lies in.
+    pub fn origin(&self, file: &str) -> Origin {
+        let archive = self.mounted.as_ref().and_then(|mounted| mounted.unpacked.get(file));
+        let place = archive.map_or(Path::new(file), PathBuf::as_path);
+        let path = comparable(&clean(place));
+        let root = self
+            .roots
+            .iter()
+            .filter(|root| is_inside(&path, &comparable(&root.path)))
+            .max_by_key(|root| root.path.len());
+        match root {
+            Some(root) => Origin {
+                name: root.name.clone(),
+                kind: root.kind,
+                folder: root.path.clone(),
+            },
+            None => {
+                let folder = clean(place.parent().unwrap_or(place));
+                Origin {
+                    name: folder.clone(),
+                    kind: OriginKind::Folder,
+                    folder,
+                }
+            }
+        }
     }
 
     /// The text files in every loose folder's `maps` folder that belong to the map `name`:
@@ -586,8 +691,9 @@ impl Mounted {
             });
         match written {
             Ok(()) => {
-                self.extracted += 1;
-                Some(destination.to_string_lossy().into_owned())
+                let unpacked = destination.to_string_lossy().into_owned();
+                self.unpacked.insert(unpacked.clone(), archive.dir_path().to_owned());
+                Some(unpacked)
             }
             Err(error) => {
                 warnings.push(format!(

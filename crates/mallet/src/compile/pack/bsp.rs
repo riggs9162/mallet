@@ -1,14 +1,19 @@
 //! Reads the parts of a compiled map the pack step needs: its entities, the names of the
-//! materials on its brushes, and the models of its static and detail props.
+//! materials on its brushes, the models of its static and detail props, and the list of
+//! the files inside it. Maps that BSPZip compressed are read as well.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use super::super::bsp_info::unpacked;
 use super::assets::latin1;
+use super::held::HeldFiles;
 
 const ENTITY_LUMP: usize = 0;
 const GAME_LUMP: usize = 35;
+const PAKFILE_LUMP: usize = 40;
 const MATERIAL_NAME_LUMP: usize = 43;
 /// `sprp`, the game lump holding static props.
 const STATIC_PROPS: i32 = 1_936_749_168;
@@ -16,20 +21,9 @@ const STATIC_PROPS: i32 = 1_936_749_168;
 const DETAIL_PROPS: i32 = 1_685_090_928;
 /// The length of a model name in a prop lump's dictionary.
 const MODEL_NAME_LENGTH: usize = 128;
-
-/// Why a compiled map could not be read.
-#[derive(Debug)]
-pub enum BspError {
-    /// The map's lumps are compressed, which BSPZip cannot add files to.
-    Compressed,
-    Io(io::Error),
-}
-
-impl From<io::Error> for BspError {
-    fn from(error: io::Error) -> Self {
-        Self::Io(error)
-    }
-}
+/// What a block BSPZip compressed starts with, and how long its header is.
+const COMPRESSED_SIGNATURE: &[u8] = b"LZMA";
+const COMPRESSED_HEADER_LENGTH: i64 = 17;
 
 /// A model placed as a prop, with the skins its static props use. Models placed as
 /// detail props, and static props in a map that has none placed, have no skin list.
@@ -47,6 +41,10 @@ pub struct Bsp {
     /// The names of the materials on brushes, as the map stores them.
     pub material_names: Vec<String>,
     pub props: Vec<PropModel>,
+    /// The files packed into the map.
+    pub held: HeldFiles,
+    /// Whether the map's lumps are compressed, in which case BSPZip cannot add files.
+    pub compressed: bool,
 }
 
 struct Reader {
@@ -67,6 +65,22 @@ impl Reader {
         self.file.read_exact(&mut data)?;
         Ok(data)
     }
+
+    /// The bytes of a lump, unpacked when BSPZip compressed it. `length` is what the map
+    /// says the lump takes, which for a compressed game lump is its unpacked length.
+    fn lump(&mut self, offset: i64, length: i64) -> io::Result<Vec<u8>> {
+        let is_compressed =
+            length > COMPRESSED_HEADER_LENGTH && self.bytes(offset, 4)?.as_slice() == COMPRESSED_SIGNATURE;
+        if !is_compressed {
+            return self.bytes(offset, length);
+        }
+        let header = self.bytes(offset, COMPRESSED_HEADER_LENGTH)?;
+        let packed = i64::from(int(&header, 8).unwrap_or_default());
+        let block = self.bytes(offset, COMPRESSED_HEADER_LENGTH + packed)?;
+        unpacked(&block)
+            .map(Cow::into_owned)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a compressed part of the map is damaged"))
+    }
 }
 
 fn int(data: &[u8], at: usize) -> Option<i32> {
@@ -76,7 +90,7 @@ fn int(data: &[u8], at: usize) -> Option<i32> {
 
 impl Bsp {
     /// Reads a compiled map.
-    pub fn read(path: &Path) -> Result<Self, BspError> {
+    pub fn read(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
         let length = file.metadata()?.len();
         let mut reader = Reader { file, length };
@@ -92,12 +106,10 @@ impl Bsp {
         };
 
         let (entity_offset, entity_length) = lump(ENTITY_LUMP);
-        let entities = reader.bytes(entity_offset, entity_length)?;
-        if entities.starts_with(b"LZMA") {
-            return Err(BspError::Compressed);
-        }
+        let compressed = entity_length >= 4 && reader.bytes(entity_offset, 4)?.as_slice() == COMPRESSED_SIGNATURE;
+        let entities = reader.lump(entity_offset, entity_length)?;
         let (names_offset, names_length) = lump(MATERIAL_NAME_LUMP);
-        let names = reader.bytes(names_offset, names_length)?;
+        let names = reader.lump(names_offset, names_length)?;
         let material_names = names
             .split(|&byte| byte == 0)
             .filter(|name| !name.is_empty())
@@ -118,10 +130,10 @@ impl Bsp {
                 })
             };
             if let Some((offset, length)) = find(STATIC_PROPS) {
-                props.extend(static_props(&reader.bytes(offset, length)?, version));
+                props.extend(static_props(&reader.lump(offset, length)?, version));
             }
             if let Some((offset, length)) = find(DETAIL_PROPS) {
-                let (names, _) = model_names(&reader.bytes(offset, length)?);
+                let (names, _) = model_names(&reader.lump(offset, length)?);
                 props.extend(
                     names
                         .into_iter()
@@ -130,10 +142,19 @@ impl Bsp {
                 );
             }
         }
+        let (pak_offset, pak_length) = lump(PAKFILE_LUMP);
+        let held = match (u64::try_from(pak_offset), u64::try_from(pak_length)) {
+            (Ok(offset), Ok(length)) if length > 0 && offset + length <= reader.length => {
+                HeldFiles::read(path, &mut reader.file, offset, length)?
+            }
+            _ => HeldFiles::default(),
+        };
         Ok(Self {
             entities: latin1(&entities),
             material_names,
             props,
+            held,
+            compressed,
         })
     }
 }
@@ -190,7 +211,7 @@ fn static_props(data: &[u8], version: i32) -> Vec<PropModel> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::compile) mod tests {
     use super::*;
 
     fn name(model: &str) -> Vec<u8> {
@@ -302,14 +323,5 @@ pub(super) mod tests {
                 },
             ]
         );
-    }
-
-    #[test]
-    fn compressed_maps_are_refused() {
-        let data = map_bytes("LZMA....", &[], &[], &[]);
-        let path = written("compressed", &data);
-        let result = Bsp::read(&path);
-        std::fs::remove_file(&path).unwrap();
-        assert!(matches!(result, Err(BspError::Compressed)));
     }
 }

@@ -7,10 +7,13 @@
 //! content folders, and hands the list to BSPZip. A file that lies only in the archive of
 //! a mounted game is unpacked from there first; a file the game ships in an archive of its
 //! own is left out, as every player has it.
+//!
+//! The search is a step of its own, [`search`], which the Workshop add-ons step uses too.
 
 mod assets;
-mod bsp;
+pub(super) mod bsp;
 mod entities;
+mod held;
 mod map;
 mod pak;
 mod sources;
@@ -22,10 +25,13 @@ use std::path::{Path, PathBuf};
 use mallet_content::plain_io_error;
 use mallet_content::vpk::VpkArchive;
 
-use self::bsp::{Bsp, BspError};
+use self::bsp::Bsp;
+pub use self::held::HeldFiles;
 use self::map::MapContent;
-use self::pak::{files_below, Category, Excludes, PakList};
-use self::sources::{clean, comparable, SourceOptions, Sources};
+use self::pak::{files_below, list_text, Counts, Excludes, PakList};
+pub use self::pak::{Category, Destination, Entry, Missing};
+use self::sources::SourceOptions;
+pub use self::sources::{clean, comparable, wildcard_matches, Origin, OriginKind, Sources};
 use super::CommandLine;
 
 /// The options of a pack step that are a switch.
@@ -134,25 +140,16 @@ impl PackJob {
         self.work_folder().join("files.txt")
     }
 
-    /// A BSPZip command, run from the tool's own folder: BSPZIP++ loads its file system
-    /// library from the folder it is started in.
-    fn bspzip(&self, args: Vec<String>) -> CommandLine {
-        CommandLine {
-            program: self.bspzip.clone(),
-            args,
-            working_dir: self.bspzip.parent().map(Path::to_owned).unwrap_or_default(),
-        }
-    }
-
-    /// The BSPZip command that adds the listed files to the map.
+    /// The BSPZip command that adds the listed files to the map, run from the tool's own
+    /// folder: BSPZIP++ loads its file system library from the folder it is started in.
     pub fn command(&self) -> CommandLine {
         let bsp = self.bsp.display().to_string();
-        self.bspzip(vec![
-            "-addlist".to_owned(),
-            bsp.clone(),
-            self.list_file().display().to_string(),
-            bsp,
-        ])
+        let list = self.list_file().display().to_string();
+        CommandLine {
+            program: self.bspzip.clone(),
+            args: vec!["-addlist".to_owned(), bsp.clone(), list, bsp],
+            working_dir: self.bspzip.parent().map(Path::to_owned).unwrap_or_default(),
+        }
     }
 
     /// What the step will do, as one line.
@@ -199,29 +196,6 @@ fn archive_paths(archive: &str) -> Result<Vec<String>, String> {
     Ok(archive.paths_matching("", "").collect())
 }
 
-/// The materials the files already packed into the map refer to, read from a copy of
-/// those files that BSPZip unpacks into `folder`.
-fn packed_material_references(job: &PackJob, folder: &Path, host: &mut dyn Host) -> Result<Vec<String>, String> {
-    let command = job.bspzip(vec![
-        "-extractfiles".to_owned(),
-        job.bsp.display().to_string(),
-        folder.display().to_string(),
-    ]);
-    let _ = fs::remove_dir_all(folder);
-    fs::create_dir_all(folder)
-        .map_err(|error| format!("Could not create {}: {}", folder.display(), plain_io_error(&error)))?;
-    let ran = host.run(&command, &[("VPROJECT", &job.game_dir)], job.options.verbose);
-    let mut materials = Vec::new();
-    for file in files_below(folder) {
-        if file.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("vmt")) {
-            let text = String::from_utf8_lossy(&fs::read(&file).unwrap_or_default()).into_owned();
-            materials.extend(assets::material_materials(&text).unwrap_or_default());
-        }
-    }
-    let _ = fs::remove_dir_all(folder);
-    ran.map(|()| materials)
-}
-
 fn existing(paths: &[String], what: &str, is_there: fn(&Path) -> bool, host: &mut dyn Host) -> Vec<String> {
     let mut found = Vec::new();
     for path in paths {
@@ -234,16 +208,92 @@ fn existing(paths: &[String], what: &str, is_there: fn(&Path) -> bool, host: &mu
     found
 }
 
-/// Runs a pack step, stopping early once `cancelled` says so. Gives the line that sums up
-/// what was packed.
-pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, String> {
-    let options = &job.options;
-    if !job.bsp.is_file() {
-        return Err(format!("{} does not exist; did VBSP run?", job.bsp.display()));
-    }
-    let map_name = job.map_name();
-    let work_folder = job.work_folder();
+/// What a search for a map's content is about.
+#[derive(Debug, Clone, Copy)]
+pub struct Search<'a> {
+    pub bsp: &'a Path,
+    /// The map's file name without `.bsp`.
+    pub map_name: &'a str,
+    pub game_dir: &'a Path,
+    pub options: &'a PackOptions,
+    /// A folder of the search's own for files unpacked from mounted games. It is emptied
+    /// first.
+    pub unpack_folder: &'a Path,
+    pub destination: Destination,
+}
 
+/// The content a compiled map needs, as [`search`] found it.
+pub struct Found {
+    pub entries: Vec<Entry>,
+    /// Which entry needs which other, as pairs of places in `entries`.
+    pub needs: Vec<(usize, usize)>,
+    /// For each entry, whether the map names it itself.
+    pub named: Vec<bool>,
+    /// The files nobody could find, when the search is for add-ons.
+    pub missing: Vec<Missing>,
+    /// The files that lie in the map already.
+    pub held: HeldFiles,
+    pub sources: Sources,
+    counts: Counts,
+    /// The kinds of files that go with the map by name.
+    side_files: Vec<&'static str>,
+}
+
+impl Found {
+    /// Says how much of what was found.
+    pub fn note_counts(&self, host: &mut dyn Host) {
+        let counts = &self.counts;
+        let mut found = vec![
+            format!("{} materials", counts.materials),
+            format!("{} models", counts.models),
+            format!("{} particle files", counts.particles),
+            format!("{} sounds", counts.sounds),
+        ];
+        for (count, what) in [
+            (counts.scripts, "scripts"),
+            (counts.vehicle_scripts, "vehicle scripts"),
+            (counts.effect_scripts, "effect scripts"),
+            (counts.res_files, "res files"),
+        ] {
+            if count > 0 {
+                found.push(format!("{count} {what}"));
+            }
+        }
+        host.note(Note::Info, &format!("Found {}", found.join(", ")));
+        if self.sources.extracted() > 0 {
+            host.note(
+                Note::Info,
+                &format!(
+                    "{} files were unpacked from the archives of mounted games",
+                    self.sources.extracted()
+                ),
+            );
+        }
+        if self.sources.identical() > 0 {
+            host.note(
+                Note::Info,
+                &format!(
+                    "{} loose files are the same as the game's own and were left out",
+                    self.sources.identical()
+                ),
+            );
+        }
+        if !self.side_files.is_empty() {
+            host.note(
+                Note::Info,
+                &format!("Files that go with the map: {}", self.side_files.join(", ")),
+            );
+        }
+    }
+}
+
+/// Finds every file a compiled map needs and that players may not have, stopping early
+/// once `cancelled` says so. Problems with single files are only noted.
+pub fn search(search: &Search, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> Result<Found, String> {
+    let options = search.options;
+    if !search.bsp.is_file() {
+        return Err(format!("{} does not exist; did VBSP run?", search.bsp.display()));
+    }
     let mut excludes = Excludes {
         files: existing(&options.exclude_files, "file", Path::is_file, host)
             .iter()
@@ -275,7 +325,7 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
         excluded_folders: excludes.folders.clone(),
         mounted_archives: !options.skip_mounted_archives,
     };
-    let mut sources = Sources::find(&job.game_dir, &source_options, &work_folder.join("mounted"));
+    let mut sources = Sources::find(search.game_dir, &source_options, search.unpack_folder);
     for warning in sources.warnings.drain(..) {
         host.note(Note::Warning, &warning);
     }
@@ -298,30 +348,34 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
     }
 
     host.note(Note::Info, "Reading the map...");
-    let bsp = match Bsp::read(&job.bsp) {
-        Ok(bsp) => bsp,
-        Err(BspError::Compressed) => {
-            return Err(
-                "Files cannot be added to this map, because it is already compressed. In the compile preset, move Pack \
-                 content above Repack, then compile again."
-                    .to_owned(),
-            )
-        }
-        Err(BspError::Io(error)) => {
-            return Err(format!("Could not read {}: {}", job.bsp.display(), plain_io_error(&error)))
-        }
-    };
-    let mut content = MapContent::gather(&bsp, &map_name, &mut sources);
+    let bsp = Bsp::read(search.bsp)
+        .map_err(|error| format!("Could not read {}: {}", search.bsp.display(), plain_io_error(&error)))?;
+    if bsp.compressed && search.destination == Destination::Map {
+        return Err(
+            "Files cannot be added to this map, because it is already compressed. In the compile preset, move Pack \
+             content above Repack, then compile again."
+                .to_owned(),
+        );
+    }
+    let content = MapContent::gather(&bsp, search.map_name, &mut sources);
     if cancelled() {
         return Err("cancelled".to_owned());
     }
-    content
-        .materials
-        .extend(packed_material_references(job, &work_folder.join("packed"), host)?);
 
     host.note(Note::Info, "Finding the map's files...");
-    let mut list = PakList::new(&mut sources, &excludes, options.skip_software_vtx, cancelled);
+    let mut list = PakList::new(
+        &mut sources,
+        &excludes,
+        &bsp.held,
+        search.destination,
+        options.skip_software_vtx,
+        cancelled,
+    );
     list.add_map(&content);
+    if search.destination == Destination::Addons {
+        list.add_found(&format!("maps/graphs/{}.ain", search.map_name), Category::Misc);
+        list.add_found(&format!("maps/thumb/{}.png", search.map_name), Category::Misc);
+    }
     for file in &include_files {
         if !list.add_file(file) {
             list.warnings.push(format!(
@@ -348,9 +402,8 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
             }
         }
     }
-    let entries = list.entries().to_vec();
-    let list_text = list.list_text();
-    let counts = list.counts;
+    let (entries, needs, named) = (list.entries().to_vec(), list.needs().to_vec(), list.named().to_vec());
+    let (missing, counts) = (list.missing().to_vec(), list.counts);
     let warnings = std::mem::take(&mut list.warnings);
     drop(list);
     for warning in warnings.iter().chain(&sources.warnings) {
@@ -359,51 +412,7 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
     if cancelled() {
         return Err("cancelled".to_owned());
     }
-
-    let list_file = job.list_file();
-    fs::create_dir_all(&work_folder)
-        .map_err(|error| format!("Could not create {}: {}", work_folder.display(), plain_io_error(&error)))?;
-    fs::write(&list_file, list_text)
-        .map_err(|error| format!("Could not write {}: {}", list_file.display(), plain_io_error(&error)))?;
-    if options.dry_run {
-        host.note(Note::Info, &format!("File list saved as {}", list_file.display()));
-    } else if !entries.is_empty() {
-        host.run(&job.command(), &[("VPROJECT", &job.game_dir)], options.verbose)?;
-    }
-
-    let mut found = vec![
-        format!("{} materials", counts.materials),
-        format!("{} models", counts.models),
-        format!("{} particle files", counts.particles),
-        format!("{} sounds", counts.sounds),
-    ];
-    for (count, what) in [
-        (counts.scripts, "scripts"),
-        (counts.vehicle_scripts, "vehicle scripts"),
-        (counts.effect_scripts, "effect scripts"),
-        (counts.res_files, "res files"),
-    ] {
-        if count > 0 {
-            found.push(format!("{count} {what}"));
-        }
-    }
-    host.note(Note::Info, &format!("Found {}", found.join(", ")));
-    if sources.extracted() > 0 {
-        host.note(
-            Note::Info,
-            &format!("{} files were unpacked from the archives of mounted games", sources.extracted()),
-        );
-    }
-    if sources.identical() > 0 {
-        host.note(
-            Note::Info,
-            &format!(
-                "{} loose files are the same as the game's own and were left out",
-                sources.identical()
-            ),
-        );
-    }
-    let extras: Vec<&str> = [
+    let side_files = [
         (content.nav.is_some(), "nav mesh"),
         (content.soundscape.is_some(), "soundscapes"),
         (content.sound_script.is_some(), "level sounds"),
@@ -417,25 +426,51 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
     .into_iter()
     .filter_map(|(found, what)| found.then_some(what))
     .collect();
-    if !extras.is_empty() {
-        host.note(Note::Info, &format!("Files that go with the map: {}", extras.join(", ")));
+    Ok(Found {
+        entries,
+        needs,
+        named,
+        missing,
+        held: bsp.held,
+        sources,
+        counts,
+        side_files,
+    })
+}
+
+/// Runs a pack step, stopping early once `cancelled` says so. Gives the line that sums up
+/// what was packed.
+pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+    let options = &job.options;
+    let work_folder = job.work_folder();
+    let found = search(
+        &Search {
+            bsp: &job.bsp,
+            map_name: &job.map_name(),
+            game_dir: &job.game_dir,
+            options,
+            unpack_folder: &work_folder.join("mounted"),
+            destination: Destination::Map,
+        },
+        host,
+        cancelled,
+    )?;
+    let entries = &found.entries;
+
+    let list_file = job.list_file();
+    fs::create_dir_all(&work_folder)
+        .map_err(|error| format!("Could not create {}: {}", work_folder.display(), plain_io_error(&error)))?;
+    fs::write(&list_file, list_text(entries))
+        .map_err(|error| format!("Could not write {}: {}", list_file.display(), plain_io_error(&error)))?;
+    if options.dry_run {
+        host.note(Note::Info, &format!("File list saved as {}", list_file.display()));
+    } else if !entries.is_empty() {
+        host.run(&job.command(), &[("VPROJECT", &job.game_dir)], options.verbose)?;
     }
+
+    found.note_counts(host);
     if options.detailed_report {
-        for category in Category::ALL {
-            let mut files: Vec<String> = entries
-                .iter()
-                .filter(|entry| entry.category == category)
-                .map(|entry| entry.external.replace('\\', "/"))
-                .collect();
-            if files.is_empty() {
-                continue;
-            }
-            files.sort();
-            host.note(Note::Info, &format!("{}:", category.label()));
-            for file in files {
-                host.note(Note::Info, &file);
-            }
-        }
+        note_every_file(entries, host);
     }
     let megabytes = entries
         .iter()
@@ -445,6 +480,25 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
         / 1e6;
     let verb = if options.dry_run { "Listed" } else { "Packed" };
     Ok(Some(format!("{verb} {} files, {megabytes:.1} MB", entries.len())))
+}
+
+/// Lists every file by kind, where it is read from.
+pub fn note_every_file(entries: &[Entry], host: &mut dyn Host) {
+    for category in Category::ALL {
+        let mut files: Vec<String> = entries
+            .iter()
+            .filter(|entry| entry.category == category)
+            .map(|entry| entry.external.replace('\\', "/"))
+            .collect();
+        if files.is_empty() {
+            continue;
+        }
+        files.sort();
+        host.note(Note::Info, &format!("{}:", category.label()));
+        for file in files {
+            host.note(Note::Info, &file);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -592,9 +646,7 @@ mod tests {
         let unpacked = &files.iter().find(|(internal, _)| internal.ends_with("normal.vtf")).unwrap().1;
         assert!(unpacked.contains("mallet_pack"), "{unpacked}");
         assert_eq!(fs::read(unpacked).unwrap(), b"normal");
-        assert_eq!(host.commands.len(), 2);
-        assert_eq!(host.commands[0].args[0], "-extractfiles");
-        assert_eq!(host.commands[1], job.command());
+        assert_eq!(host.commands, [job.command()]);
         assert!(host.notes.iter().all(|(kind, _)| *kind == Note::Info), "{:?}", host.notes);
         assert!(
             host.notes.iter().any(|(_, text)| text.starts_with("1 loose files are the same")),
@@ -611,7 +663,7 @@ mod tests {
         let internal: Vec<String> = listed(&job).into_iter().map(|(internal, _)| internal).collect();
         assert!(internal.contains(&"materials/custom/other.vmt".to_owned()));
         assert!(!internal.contains(&"materials/shared/normal.vtf".to_owned()));
-        assert_eq!(host.commands.len(), 1);
+        assert!(host.commands.is_empty());
 
         assert!(run(&job, &mut Recorder::default(), &|| true).is_err());
         fs::remove_dir_all(&root).unwrap();

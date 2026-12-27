@@ -73,6 +73,9 @@ pub fn latin1(bytes: &[u8]) -> String {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ModelReferences {
     pub materials: Vec<String>,
+    /// How many of `materials` in a row are places to look for the same material: one for
+    /// each material folder a model names, and 1 for files that name their materials whole.
+    pub places: usize,
     pub models: Vec<String>,
 }
 
@@ -121,7 +124,10 @@ pub fn model_references(data: &[u8], skins: Option<&[i32]>, vtx_materials: &[Str
         folders.push(file.string(offset)?.trim_start_matches(['/', '\\']).to_owned());
     }
 
-    let mut references = ModelReferences::default();
+    let mut references = ModelReferences {
+        places: folders.len().max(1),
+        ..ModelReferences::default()
+    };
     let mut add = |folder: &str, texture: &str| {
         references
             .materials
@@ -297,7 +303,10 @@ pub fn particle_references(data: &[u8]) -> Option<ModelReferences> {
         strings.push(text);
     }
 
-    let mut references = ModelReferences::default();
+    let mut references = ModelReferences {
+        places: 1,
+        ..ModelReferences::default()
+    };
     if wide {
         for text in &strings {
             if text.ends_with(".vmt") || text.ends_with(".vtf") {

@@ -3,9 +3,12 @@
 
 use std::fs;
 
+use mallet_content::vpk::normalize;
+
 use super::assets;
 use super::bsp::{Bsp, PropModel};
 use super::entities::{self, Entity};
+use super::held::HeldFiles;
 use super::sources::Sources;
 
 /// A file that goes with a map by name, found loose in a content folder.
@@ -41,9 +44,13 @@ pub struct MapContent {
     pub props: Vec<PropModel>,
     /// The materials of brushes, the sky and the map's overviews.
     pub materials: Vec<String>,
+    /// The textures of the materials that lie in the map itself.
+    pub textures: Vec<String>,
     pub entity_materials: Vec<String>,
     pub entity_sounds: Vec<String>,
     pub entity_files: Vec<String>,
+    /// The particle files named by manifests that lie in the map itself.
+    pub particles: Vec<String>,
     pub scripts: Vec<String>,
 }
 
@@ -115,6 +122,8 @@ impl MapContent {
             content.materials.push(radar_material);
         }
 
+        content.add_held(&bsp.held);
+
         content.kv = side_file(sources, &format!("maps/{map_name}.kv"));
         content.loading_text = side_file(sources, &format!("maps/{map_name}.txt"));
         content.loading_image = [".jpg", ".jpeg"]
@@ -159,5 +168,41 @@ impl MapContent {
             }
         }
         content
+    }
+
+    /// Adds what the files inside the map refer to: those stay where they are, but what
+    /// they need may lie anywhere.
+    fn add_held(&mut self, held: &HeldFiles) {
+        for path in held.paths() {
+            let kind = [".vmt", ".pcf", ".res", "_particles.txt", "_level_sounds.txt"]
+                .into_iter()
+                .find(|ending| path.ends_with(ending));
+            let is_soundscape = path.starts_with("scripts/soundscapes_");
+            if kind.is_none() && !is_soundscape {
+                continue;
+            }
+            let bytes = held.bytes(&path).unwrap_or_default();
+            let text = String::from_utf8_lossy(&bytes);
+            match kind {
+                Some(".vmt") => {
+                    self.materials
+                        .extend(assets::material_materials(&text).unwrap_or_default());
+                    self.textures.extend(
+                        assets::material_textures(&text)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|texture| !held.contains(&normalize(texture))),
+                    );
+                }
+                Some(".pcf") => {
+                    let references = assets::particle_references(&bytes).unwrap_or_default();
+                    self.materials.extend(references.materials);
+                    self.entity_models.extend(references.models);
+                }
+                Some(".res") => self.materials.extend(assets::res_materials(&text).unwrap_or_default()),
+                Some("_particles.txt") => self.particles.extend(assets::manifest_particles(&text)),
+                _ => self.entity_sounds.extend(assets::script_sounds(&text)),
+            }
+        }
     }
 }
