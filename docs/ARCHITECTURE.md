@@ -1680,12 +1680,28 @@ models, sounds, scripts and files they name, using the key lists in `pack/keys`;
 material, particle file, soundscape or script refers to; `pack::sources` finds a file
 loose in the game's content folders or unpacks it from a mounted game's VPK, and knows
 which files the game itself ships, leaving out a loose file that has the same bytes as
-the game's own; and `pack::pak` follows every file to what it needs
-and writes BSPZip's list, two lines per file. Work files go to `mallet_pack/<map>` in the
-temporary folder. BSPZip runs from its own folder with `VPROJECT` set to the game folder,
-first with `-extractfiles`, so materials already in the BSP are followed too, then with
-`-addlist`. Planning does no file work, as the plan is made again every frame for the
-preview.
+the game's own; `pack::held` reads the files already in the BSP from the ZIP archive in its
+pakfile lump, so what they refer to is followed too; and `pack::pak` follows every file to
+what it needs. All of that is `pack::search`, whose `Found` lists the files with which needs
+which. `pack::run` writes them as BSPZip's list, two lines per file, and runs BSPZip with
+`-addlist` from its own folder with `VPROJECT` set to the game folder. Work files go to
+`mallet_pack/<map>` in the temporary folder. Planning does no file work, as the plan is made
+again every frame for the preview.
+
+A Workshop add-ons step is `Action::Addons(addons::AddonJob)`. `compile::addons::run` calls
+`pack::search` with `Destination::Addons`, which leaves out what the BSP holds already, takes
+compressed BSPs as well (`Bsp::read` unpacks their lumps, `pack::held` their LZMA entries) and
+collects the files nobody could find. `addons::division` gives each file a group: the files
+the map names by the patterns in the settings, and every other by which groups reach it
+through what needs what, `shared` when several do. It then fills parts below the limit with
+bundles, a file nothing else needs and all it needs, starting from where the state file says
+each file was. `addons::gma` writes an archive file by file and fills in the checksums at the
+end; its bytes are those of `gmad create` apart from the time, which is the newest file's, so
+the same content always gives the same archive. `addons::state` keeps size, checksum, time
+and place of every file, so an unchanged file is not read again, and a fingerprint of each
+add-on beside the one last marked as uploaded. The settings and the state lie beside the
+map's own file (`Context::map_file`), not beside the VMF copy of a `.mallet` map, and a compile
+inside cordons never writes them. `app::addon_buttons` draws the step's buttons.
 
 `leak::Leak` turns VBSP's line, which runs from the void to the entity, round so it runs
 the way the leak goes, finds the entity at its start and estimates the hole without the

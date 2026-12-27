@@ -11,7 +11,8 @@ map format, and shows maps in Hammer's four-viewport layout, which you can rearr
 Selection, Block and Entity tools with scale, rotate and skew handles and a Hammer++-style
 3D transform gizmo, Overlay and Decal tools that show posters, stains and graffiti where the
 game will, Object Properties driven by the game's FGD, map tabs,
-a CompilePal-style compile window with presets, content packing, SourceCubemap and leak lines,
+a CompilePal-style compile window with presets, content packing, Workshop add-ons, SourceCubemap
+and leak lines,
 Hammer's texture tool with a texture browser that loads every mounted game's materials,
 Hammer's displacements with painting, sewing and blended textures, a
 model browser with thumbnails and a preview you can turn, and
@@ -1369,7 +1370,7 @@ preset. Expert... opens the compile window, and F9 keeps opening it until its No
 button goes back, as Hammer remembers its expert mode.
 
 The compile window works like CompilePal. A preset is a list of steps: VBSP, VVIS, VRAD, Pack content, SourceCubemap, BSPZip repack,
-VBSPInfo, copying the BSP to the game, starting the game, or any program you add. Tick
+VBSPInfo, Workshop add-ons, copying the BSP to the game, starting the game, or any program you add. Tick
 each tool's options, add extra arguments, reorder steps, and keep as many presets as
 you like; Fast, Normal, Final, Entities only and Cubemaps come built in. Custom steps
 can use `{map}`, `{vmf}`, `{bsp}`, `{mapdir}`, `{gamedir}`, `{gamemaps}` and `{bindir}`.
@@ -1544,6 +1545,96 @@ files of each kind were packed and warns about each file the map names that was 
 found. The Final preset has the step, switched off: tick it when the map is ready to
 release. Put it after VRAD and before SourceCubemap and the BSPZip repack, so the
 cubemaps and the compression come last.
+
+When the content is too much for one file, tick "Only what add-ons cannot hold" and let
+the Workshop add-ons step ship the rest.
+
+### Shipping content as Workshop add-ons
+
+The Workshop add-ons step is for Garry's Mod maps with more content than belongs into the
+BSP. It finds the same files as the Pack content step, but writes them as several add-ons
+(`.gma` files) and leaves the BSP as it is. It uploads nothing: that stays your own step,
+with the game's `gmpublish`.
+
+Put the step last, after cubemaps and repack, as one of the add-ons holds the finished
+BSP. A preset for it looks like this: VBSP, VVIS, VRAD, Pack content with "Only what
+add-ons cannot hold", SourceCubemap, Repack, Workshop add-ons. The Final preset of a new
+install has the step, switched off.
+
+What ends up where:
+
+- **In the BSP**: cubemaps and what VBSP++'s `-embed` put there, files Garry's Mod allows in no
+  add-on (soundscapes, level sounds, particle manifests, detail files), and files that
+  replace one of the game's own, which from an add-on they would do on every map. The Pack
+  content option puts the last two kinds there; the step warns when some are missing.
+- **In the add-ons**: everything else, each file in exactly one add-on. A file the map
+  names goes to the first group whose pattern matches it, and what it needs goes with it:
+  a model with its materials and textures. A file that several groups need goes to the
+  `shared` add-on.
+- **Files of other games** mounted by `mount.cfg` (Counter-Strike: Global Offensive or Black
+  Mesa, for example) go to an add-on of their own, `<map>_other_games`, and the report lists
+  them by game. The Workshop rules forbid files of paid games, so decide about that add-on
+  before you upload it. Mounted folders with no game in them count as your own content.
+- What the game ships is left out, as in the Pack content step.
+
+The first run writes `<map>.addons.json` beside the map, with a group for the map, the
+sounds and the brush materials, one for each large folder of models, and one for the
+rest. The step's Add-on settings button opens it:
+
+```json
+{
+  "title": "rp_example",
+  "size_limit_mb": 500,
+  "tags": ["roleplay", "realism"],
+  "groups": [
+    { "name": "map", "match": ["maps/*"] },
+    { "name": "sounds", "match": ["sound/*"] },
+    { "name": "models_city", "match": ["models/me/city/*"] },
+    { "name": "models", "match": ["models/*"] },
+    { "name": "materials", "match": ["materials/*"], "always": ["materials/me/walls/*"] },
+    { "name": "shared", "match": ["*"] }
+  ],
+  "other_games": "separate",
+  "sources": { "csgo": "leave_out", "some_addon": "leave_out" },
+  "workshop_ids": { "rp_example_map": "1234567890" }
+}
+```
+
+- `match` is about the files the map names itself, `always` pins files to a group whatever
+  needs them, even those that replace one of the game's own. In patterns `*` stands for
+  anything, folders included.
+- `size_limit_mb` is the largest an add-on may get. A group that needs more is divided into
+  `<map>_<group>`, `<map>_<group>_2` and so on, and a model's own files stay together. The
+  wiki of Garry's Mod gives around 4 GB as the Workshop's limit and about 2 GB as what a
+  player downloads at once; its page on creating add-ons names no number. Mallet takes up to
+  4000 MB and warns above 2000. The wiki also advises against add-ons in several parts: that
+  is no reason for a ban, it says, but such add-ons may get marked as incompatible.
+- `other_games` and `sources` say what happens with the files of a source, by the name the
+  report gives it: `include`, `separate` (into the add-on for other games) or `leave_out`.
+- `tags` are up to two of the Workshop's: fun, roleplay, scenic, movie, realism, cartoon,
+  water, comic and build.
+
+A file stays in the add-on it was in before, and an add-on is only written again when
+something in it changed, so an update touches as few add-ons as possible. Mallet keeps
+that in `<map>.addons.state.json` beside the map: keep it together with the map. After a
+change of the groups, only files that now belong to another group move. "Divide afresh"
+forgets it all. When the only change to an uploaded add-on is that the map no longer uses
+some of its files, they stay in it until it has to be uploaded again anyway.
+
+The output folder, `<map>_addons` beside the map unless you choose another with Choose
+folder..., gets the add-ons and two more files:
+
+- `<map>_report.md`: each add-on with its size, its largest files and whether it is new,
+  changed or to be uploaded, the `gmpublish` commands for those, every source with its size,
+  files that were not found, and files that have to go into the BSP.
+- `<map>_workshop.lua` for the server's `lua/autorun/server` folder, with a
+  `resource.AddWorkshop` line for each add-on. `WORKSHOP_ID` stands where `workshop_ids` has no
+  id yet.
+
+After an upload, choose Mark as uploaded in the step's settings in the compile window.
+Later runs then only name the add-ons that changed since. A dry run writes the report
+alone. A compile inside cordons is always a dry run, as most of the content would seem to
+be gone.
 
 [SourceCubemap](https://github.com/riggs9162/SourceCubemap) builds cubemaps without
 starting the game; Mallet runs it in place on the compiled BSP so the cubemaps keep the
