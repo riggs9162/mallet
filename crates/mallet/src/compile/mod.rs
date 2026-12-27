@@ -1152,6 +1152,11 @@ const PACK_OPTIONS: &[OptionSpec] = &[
         "Takes nothing from the VPK archives of mounted games. Content that is only in such an archive is then not packed.",
     ),
     option(
+        "-addonleftovers",
+        "Only what add-ons cannot hold",
+        "Packs only files that have no place in an add-on: those Garry's Mod allows in none, such as soundscapes, and those that replace the game's own. For a map whose other content a Workshop add-ons step writes.",
+    ),
+    option(
         "-dryrun",
         "Dry run",
         "Writes the list of files that would be packed and leaves the map as it is.",

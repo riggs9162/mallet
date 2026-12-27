@@ -32,10 +32,17 @@ use self::pak::{files_below, list_text, Counts, Excludes, PakList};
 pub use self::pak::{Category, Destination, Entry, Missing};
 use self::sources::SourceOptions;
 pub use self::sources::{clean, comparable, wildcard_matches, Origin, OriginKind, Sources};
-use super::CommandLine;
+use super::{addons, CommandLine};
 
 /// The options of a pack step that are a switch.
-const SWITCHES: [&str; 5] = ["-verbose", "-dryrun", "-detailedreport", "-noswvtx", "-nomountedvpk"];
+const SWITCHES: [&str; 6] = [
+    "-verbose",
+    "-dryrun",
+    "-detailedreport",
+    "-noswvtx",
+    "-nomountedvpk",
+    "-addonleftovers",
+];
 /// The options of a pack step that take one or more paths.
 const LISTS: [&str; 7] = [
     "-include",
@@ -60,6 +67,8 @@ pub struct PackOptions {
     pub skip_software_vtx: bool,
     /// Takes nothing from the archives of mounted games.
     pub skip_mounted_archives: bool,
+    /// Packs only the files that have no place in a Workshop add-on.
+    pub addon_leftovers: bool,
     /// Files to pack whether or not the map refers to them.
     pub include_files: Vec<String>,
     /// Folders whose files are all packed.
@@ -91,6 +100,7 @@ impl PackOptions {
                     "-dryrun" => options.dry_run = true,
                     "-detailedreport" => options.detailed_report = true,
                     "-noswvtx" => options.skip_software_vtx = true,
+                    "-addonleftovers" => options.addon_leftovers = true,
                     _ => options.skip_mounted_archives = true,
                 }
             } else if let Some(option) = LISTS.iter().find(|option| **option == lower) {
@@ -443,7 +453,7 @@ pub fn search(search: &Search, host: &mut dyn Host, cancelled: &dyn Fn() -> bool
 pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, String> {
     let options = &job.options;
     let work_folder = job.work_folder();
-    let found = search(
+    let mut found = search(
         &Search {
             bsp: &job.bsp,
             map_name: &job.map_name(),
@@ -455,6 +465,20 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
         host,
         cancelled,
     )?;
+    if options.addon_leftovers {
+        let all = found.entries.len();
+        found
+            .entries
+            .retain(|entry| addons::belongs_in_map(&entry.internal, entry.replaces_game));
+        host.note(
+            Note::Info,
+            &format!(
+                "{} files go into the map, as they have no place in a Workshop add-on. The other {} are left to the add-ons",
+                found.entries.len(),
+                all - found.entries.len()
+            ),
+        );
+    }
     let entries = &found.entries;
 
     let list_file = job.list_file();
