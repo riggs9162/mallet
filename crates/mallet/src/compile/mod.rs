@@ -3,6 +3,7 @@
 //! picked from a catalog and free extra arguments. Steps can use variables such as
 //! `{bsp}` and `{gamedir}`, so custom tools fit into the same chain.
 
+pub mod addons;
 pub mod bsp_info;
 pub mod pack;
 pub mod queue;
@@ -35,6 +36,8 @@ pub enum StepKind {
     SourceCubemap,
     /// Packs the content the map uses into the BSP, as CompilePal's pack step does.
     Pack,
+    /// Writes the content the map uses as Workshop add-ons beside the map.
+    Addons,
     /// `bspzip -repack -compress`: makes the BSP smaller.
     Repack,
     /// Copies the BSP into the game's `maps` folder.
@@ -47,7 +50,7 @@ pub enum StepKind {
 
 impl StepKind {
     /// Every kind, in the order the "Add step" menu lists them.
-    pub const ALL: [StepKind; 10] = [
+    pub const ALL: [StepKind; 11] = [
         StepKind::Vbsp,
         StepKind::Vvis,
         StepKind::Vrad,
@@ -55,6 +58,7 @@ impl StepKind {
         StepKind::SourceCubemap,
         StepKind::Repack,
         StepKind::Vbspinfo,
+        StepKind::Addons,
         StepKind::CopyToGame,
         StepKind::RunGame,
         StepKind::Custom,
@@ -68,6 +72,7 @@ impl StepKind {
             StepKind::Vbspinfo => "VBSPInfo",
             StepKind::SourceCubemap => "SourceCubemap",
             StepKind::Pack => "Pack content (BSPZip)",
+            StepKind::Addons => "Workshop add-ons (GMA)",
             StepKind::Repack => "Repack (BSPZip)",
             StepKind::CopyToGame => "Copy to game",
             StepKind::RunGame => "Run game",
@@ -87,6 +92,9 @@ impl StepKind {
             StepKind::Pack => {
                 "Packs the custom content the map uses into the BSP, so the map works without the addons the content is from."
             }
+            StepKind::Addons => {
+                "Writes the custom content the map uses into several Garry's Mod add-ons instead of the BSP, with a report. It uploads nothing."
+            }
             StepKind::Repack => "Compresses the BSP's lumps and pakfile, making the download smaller.",
             StepKind::CopyToGame => "Copies the BSP into the game's maps folder.",
             StepKind::RunGame => "Starts the game on the map. Mallet does not wait for it.",
@@ -104,7 +112,7 @@ impl StepKind {
             StepKind::SourceCubemap => Some(ToolKind::SourceCubemap),
             StepKind::Pack | StepKind::Repack => Some(ToolKind::Bspzip),
             StepKind::RunGame => Some(ToolKind::Game),
-            StepKind::CopyToGame | StepKind::Custom => None,
+            StepKind::Addons | StepKind::CopyToGame | StepKind::Custom => None,
         }
     }
 
@@ -117,6 +125,7 @@ impl StepKind {
             StepKind::Vbspinfo => VBSPINFO_OPTIONS,
             StepKind::SourceCubemap => SOURCECUBEMAP_OPTIONS,
             StepKind::Pack => PACK_OPTIONS,
+            StepKind::Addons => ADDON_OPTIONS,
             StepKind::Repack => REPACK_OPTIONS,
             StepKind::RunGame => GAME_OPTIONS,
             StepKind::CopyToGame | StepKind::Custom => &[],
@@ -1201,6 +1210,78 @@ const PACK_OPTIONS: &[OptionSpec] = &[
     )),
 ];
 
+const ADDON_OPTIONS: &[OptionSpec] = &[
+    valued(
+        "-output",
+        "Output folder",
+        "",
+        "Where the add-ons and the report go. A folder named after the map with _addons, beside the map, when this is off.",
+    ),
+    option(
+        "-dryrun",
+        "Dry run",
+        "Writes only the report: what each add-on would hold and which would change.",
+    ),
+    option(
+        "-regroup",
+        "Divide afresh",
+        "Forgets which add-on each file was in and divides everything again. Expect to upload every add-on again.",
+    ),
+    valued(
+        "-settings",
+        "Settings file",
+        "",
+        "The file with the groups and the size limit. The map's name with .addons.json, beside the map, when this is off.",
+    ),
+    option(
+        "-nomountedvpk",
+        "Loose files only",
+        "Takes nothing from the VPK archives of mounted games.",
+    ),
+    option(
+        "-verbose",
+        "Verbose",
+        "Lists the content folders and the archives of mounted games.",
+    ),
+    option("-detailedreport", "Detailed log", "Lists every file in the log, grouped by kind."),
+    split(valued(
+        "-include",
+        "Include files",
+        "",
+        "Adds these files as well. Each must be in a content folder of the game. Put a path with spaces in quotes.",
+    )),
+    split(valued(
+        "-includedir",
+        "Include folders",
+        "",
+        "Adds every file in these folders as well.",
+    )),
+    split(valued(
+        "-exclude",
+        "Exclude files",
+        "",
+        "Never adds these files.",
+    )),
+    split(valued(
+        "-excludedir",
+        "Exclude folders",
+        "",
+        "Never adds a file from these folders, such as an add-on players already have.",
+    )),
+    split(valued(
+        "-excludevpk",
+        "Exclude VPK contents",
+        "",
+        "Never adds a file that is in one of these VPK archives.",
+    )),
+    split(valued(
+        "-sourcedirectory",
+        "More content folders",
+        "",
+        "Looks for content in these folders too. A * stands for any folder name.",
+    )),
+];
+
 const REPACK_OPTIONS: &[OptionSpec] = &[pp(valued(
     "-threads",
     "Threads",
@@ -1499,6 +1580,7 @@ pub fn default_presets() -> Vec<Preset> {
                 Step::new(StepKind::SourceCubemap).with(&["--quality"]),
                 Step::new(StepKind::Repack),
                 Step::new(StepKind::Vbspinfo),
+                Step::new(StepKind::Addons).disabled(),
             ],
         ),
         preset(
@@ -1550,8 +1632,13 @@ pub const VARIABLES: [(&str, &str); 7] = [
 /// What a compile is about: the map and the game.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Context {
+    /// The VMF the compilers read.
     pub vmf: PathBuf,
     pub game_dir: PathBuf,
+    /// The map's own file, which is not the VMF for a `.mallet` map or inside cordons.
+    pub map_file: PathBuf,
+    /// Whether only the part of the map inside its cordons is compiled.
+    pub cordoned: bool,
 }
 
 impl Context {
@@ -1640,6 +1727,8 @@ pub enum Action {
     Copy { from: PathBuf, to: PathBuf },
     /// Find the content a map uses and pack it into the BSP.
     Pack(pack::PackJob),
+    /// Write the content a map uses as Workshop add-ons.
+    Addons(addons::AddonJob),
     /// Write Mallet's own report on a compiled map, as VBSPInfo would.
     Report {
         bsp: PathBuf,
@@ -1656,6 +1745,7 @@ impl Action {
             Action::Run(command) | Action::Launch(command) => command.display(),
             Action::Copy { from, to } => format!("copy \"{}\" \"{}\"", from.display(), to.display()),
             Action::Pack(job) => job.display(),
+            Action::Addons(job) => job.display(),
             Action::Report { bsp, args, .. } => std::iter::once(format!("Mallet's BSP report \"{}\"", bsp.display()))
                 .chain(args.iter().cloned())
                 .collect::<Vec<_>>()
@@ -1773,6 +1863,21 @@ pub fn plan_step(
             game_dir: context.game_dir.clone(),
             options: pack::PackOptions::parse(&option_args(step, context))?,
         }),
+        StepKind::Addons => {
+            let mut options = addons::AddonOptions::parse(&option_args(step, context))?;
+            let place = |own: Option<PathBuf>, usual: fn(&Path) -> PathBuf| {
+                let path = own.map_or_else(|| usual(&context.map_file), |path| map_dir.join(path));
+                PathBuf::from(pack::clean(&path))
+            };
+            Action::Addons(addons::AddonJob {
+                bsp: context.bsp(),
+                game_dir: context.game_dir.clone(),
+                settings: place(options.settings.take(), addons::settings_file),
+                output: place(options.output.take(), addons::output_folder),
+                partial_map: context.cordoned,
+                options,
+            })
+        }
         StepKind::Repack => run(
             ToolKind::Bspzip,
             vec!["-repack".to_owned(), "-compress".to_owned()],
@@ -1894,6 +1999,8 @@ mod tests {
         Context {
             vmf: PathBuf::from("D:/maps/my map.vmf"),
             game_dir: PathBuf::from("C:/Steam/GarrysMod/garrysmod"),
+            map_file: PathBuf::from("D:/maps/my map.vmf"),
+            cordoned: false,
         }
     }
 

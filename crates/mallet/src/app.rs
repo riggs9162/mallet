@@ -2,6 +2,7 @@
 //! status bar. The
 //! toolbar, map tabs, tool palette and side panel are in `chrome`.
 
+mod addon_buttons;
 mod block_tool;
 mod camera_tool;
 mod centre_drag;

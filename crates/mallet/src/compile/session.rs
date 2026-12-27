@@ -105,7 +105,15 @@ impl Editor {
             .game_dir()
             .map(|dir| dir.components().collect::<PathBuf>())
             .ok_or("choose a game folder first (Edit > Mallet Options > Game)")?;
-        Ok(Context { vmf, game_dir })
+        let document = self.document.as_ref();
+        Ok(Context {
+            map_file: document
+                .and_then(|document| document.path.clone())
+                .unwrap_or_else(|| vmf.clone()),
+            cordoned: document.is_some_and(Document::cordoned),
+            vmf,
+            game_dir,
+        })
     }
 
     /// The VMF the compilers read for the open map: the map itself, or its copy in the
@@ -183,6 +191,8 @@ impl Editor {
         let context = Context {
             vmf: copy.clone(),
             game_dir: real.game_dir.clone(),
+            map_file: real.map_file.clone(),
+            cordoned: real.cordoned,
         };
         let steps = plan(&preset, &context, &|tool| self.tool_path(tool))?;
         let notes = self.leak_check_notes();

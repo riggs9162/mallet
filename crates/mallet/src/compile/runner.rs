@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use glam::DVec3;
 use mallet_content::plain_io_error;
 
+use super::addons::{self, AddonJob};
 use super::pack::{self, Note, PackJob};
 use crate::document::write_file;
 
@@ -448,6 +449,7 @@ fn run(
                 Echo::Problems,
             ),
             Action::Pack(job) => run_pack(state, cancel, index, job, low_priority, &environment),
+            Action::Addons(job) => run_addons(state, cancel, index, job),
             Action::Launch(command) => launch(command),
             Action::Copy { from, to } => copy(from, to),
             Action::Report { bsp, args, limits } => report(state, index, bsp, args, *limits),
@@ -608,6 +610,23 @@ fn run_pack(
         environment,
     };
     pack::run(job, &mut host, &|| cancel.load(Ordering::SeqCst))
+}
+
+/// Runs a Workshop add-ons step: finds the content the map uses and writes it as add-ons.
+fn run_addons(
+    state: &Mutex<JobState>,
+    cancel: &AtomicBool,
+    index: usize,
+    job: &AddonJob,
+) -> Result<Option<String>, String> {
+    let mut host = PackHost {
+        state,
+        cancel,
+        index,
+        low_priority: false,
+        environment: &[],
+    };
+    addons::run(job, &mut host, &|| cancel.load(Ordering::SeqCst))
 }
 
 /// Writes Mallet's own report on a compiled map into the log, with the limits it is near

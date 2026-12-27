@@ -1928,6 +1928,7 @@ dependencies = [
  "base64 0.22.1",
  "bytemuck",
  "cpal",
+ "crc32fast",
  "discord-rich-presence",
  "eframe",
  "egui-phosphor",

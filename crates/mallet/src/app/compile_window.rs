@@ -10,10 +10,12 @@ use eframe::egui::{self, Color32, RichText};
 use egui_phosphor::regular as icon;
 use glam::DVec3;
 
+use super::addon_buttons::addon_buttons;
 use super::MalletApp;
 use crate::compile::runner::{JobState, LineKind, Severity, StepStatus};
 use crate::compile::{
-    default_presets, plan_step, Build, CompileJob, Context, OptionSpec, Outcome, Preset, Step, StepKind, VARIABLES,
+    default_presets, plan_step, Action, Build, CompileJob, Context, OptionSpec, Outcome, Preset, Step, StepKind,
+    VARIABLES,
 };
 use crate::config::{self, ToolKind};
 use crate::dock_layout::DockPane;
@@ -114,6 +116,8 @@ enum Command {
     ClearFinished,
     /// Back to Hammer's normal Run Map dialog.
     Normal,
+    /// Show a line in the status bar.
+    Say(String),
 }
 
 /// Facts the window shows that come from the editor, gathered before drawing so the
@@ -393,6 +397,7 @@ impl MalletApp {
                 }
                 Command::ClearFinished => editor.compiles.clear_finished(),
                 Command::Normal => self.run_map_normal(editor),
+                Command::Say(message) => editor.message = message,
             }
         }
     }
@@ -945,6 +950,16 @@ fn step_editor(
                 }
             });
         ui.add_space(4.0);
+    }
+
+    if step.kind == StepKind::Addons {
+        let planned = facts.context.as_ref().ok().and_then(|context| {
+            plan_step(step, context, &|tool| facts.tool(tool)).ok()
+        });
+        if let Some(Action::Addons(job)) = planned.map(|planned| planned.action) {
+            commands.extend(addon_buttons(ui, step, &job, facts.running, changed).map(Command::Say));
+            ui.add_space(6.0);
+        }
     }
 
     if step.kind == StepKind::Custom {
@@ -1554,6 +1569,7 @@ pub(super) fn step_icon(kind: StepKind) -> &'static str {
         StepKind::Vbspinfo => icon::INFO,
         StepKind::SourceCubemap => icon::GLOBE_SIMPLE,
         StepKind::Pack => icon::ARCHIVE,
+        StepKind::Addons => icon::PUZZLE_PIECE,
         StepKind::Repack => icon::PACKAGE,
         StepKind::CopyToGame => icon::COPY,
         StepKind::RunGame => icon::GAME_CONTROLLER,
