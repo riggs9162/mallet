@@ -971,6 +971,22 @@ impl Side {
         }
     }
 
+    /// The corners in Hammer++'s `vertices_plus` block that can be read, in file order.
+    /// None without a block.
+    pub fn saved_corners(&self) -> Vec<DVec3> {
+        self.extra
+            .iter()
+            .filter(|item| is_saved_corners(item))
+            .filter_map(|item| match item {
+                Item::Block(block) => Some(block.pairs()),
+                Item::Pair(_) => None,
+            })
+            .flatten()
+            .filter(|pair| pair.key.eq_ignore_ascii_case("v"))
+            .filter_map(|pair| parse_vec3(&pair.value))
+            .collect()
+    }
+
     /// Removes Hammer++'s `vertices_plus` block, for when the face gets a new shape that
     /// the corners in it would not fit. Hammer++ works the corners out from the planes
     /// when the block is missing.

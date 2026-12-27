@@ -154,6 +154,9 @@ mirror also reverses their order. Edits that give faces a new shape call
 `Solid::drop_saved_corners` or `Side::drop_saved_corners` instead: clipping, carving,
 hollowing, merging, pushing a face and editing vertices. A new edit that reshapes a brush
 has to do one or the other, or the file would hold corners that contradict its planes.
+Mallet up to 0.166.0 did neither for most edits, so Check for Problems
+(`ProblemKind::StaleCorners`, from `geometry::stale_corner_sides`) finds brushes with a
+corner more than 0.1 units from every saved one, and its Fix drops the block.
 
 `crates/mallet/src/transform.rs` builds the matrices for the editor's commands (around
 the pivot, the selection's centre or the world origin) and turns entity `angles` by
@@ -2654,7 +2657,7 @@ Tools:
 | `group_selection`, `ungroup_selection` | Hammer's Group and Ungroup |
 | `hide_selection`, `hide_unselected`, `show_all_hidden` | Hammer's QuickHide: hide the selection or everything else, and show what QuickHide hid again |
 | `list_visgroups`, `create_visgroup`, `move_selection_to_visgroup`, `set_visgroup_visible`, `edit_visgroup`, `delete_visgroup`, `select_visgroup` | Hammer's VisGroups: list the user's and the automatic groups, make a group from the selection, move objects in and out, show and hide groups, rename, recolour and remove them, and select their members |
-| `check_for_problems` | Hammer's Check for Problems, props whose class loses their model, and line breaks and quotation marks a map file cannot hold, optionally fixing what it can |
+| `check_for_problems` | Hammer's Check for Problems, props whose class loses their model, wrong corners saved for Hammer++, and line breaks and quotation marks a map file cannot hold, optionally fixing what it can |
 | `make_hollow`, `carve` | Hammer's Make Hollow and Carve: walls of a set width in place of the selected brushes, and their shape cut out of the brushes they overlap |
 | `carve_with_props` | Carve with Props: a hole that fits each selected prop, cut into the brushes it reaches into from the box around its model or from its collision model, carried through thin brushes unless told otherwise |
 | `merge_brushes` | Merge Brushes: with `mode` set to `exact` (the default), one brush when the selected brushes fill a convex shape, else a failure that says how much a hull would add; `hull` wraps them in their convex hull; `parts` merges only the groups that do form convex shapes. Returns the selection and a message |

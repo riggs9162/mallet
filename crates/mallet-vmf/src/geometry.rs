@@ -182,6 +182,26 @@ fn reaches(points: &[DVec3], plane: &Plane) -> bool {
     points.iter().any(|point| plane.distance(*point) > EPSILON)
 }
 
+/// How far a corner Hammer++ saved for a face may be from the corner the planes make and
+/// still be the same one. Rounding in the plane points moves corners by less.
+pub const SAVED_CORNER_REACH: f64 = 0.1;
+
+/// The ids of the sides whose corners, as Hammer++ saved them, are not those of their
+/// face: some corner the planes make is not among them. `faces` are the brush's faces. A
+/// side without saved corners or without a face is left out.
+pub fn stale_corner_sides(solid: &Solid, faces: &[Face]) -> Vec<u32> {
+    let sides: Vec<_> = solid.sides().collect();
+    faces
+        .iter()
+        .filter(|face| {
+            let saved = sides[face.side].saved_corners();
+            let known = |corner: &DVec3| saved.iter().any(|point| point.distance(*corner) <= SAVED_CORNER_REACH);
+            !saved.is_empty() && !face.vertices.iter().all(known)
+        })
+        .map(|face| sides[face.side].id)
+        .collect()
+}
+
 /// The volume of a brush in cubic units.
 pub fn solid_volume(solid: &Solid) -> f64 {
     let faces = solid_faces(solid);

@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use mallet_content::{ClassKind, MaterialLoader, PropTraits};
 use mallet_vmf::edit::Edit;
 use mallet_vmf::displacement::{polygon_corners, DEFAULT_LIGHTMAP_SCALE};
-use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Face, MAP_LIMIT};
+use mallet_vmf::geometry::{faces_bounds, solid_faces, stale_corner_sides, Bounds, Face, MAP_LIMIT};
 use mallet_vmf::lightmap::{displacement_luxels, MAX_DISPLACEMENT_LUXELS};
 use mallet_vmf::kv::{clean_text, is_unsafe_text, Pair};
 use mallet_vmf::{Connection, Entity, Solid};
@@ -83,6 +83,25 @@ fn displacement_lightmap_problem(solid: &Solid, faces: &[Face], object: Option<O
     })
 }
 
+/// The problem with the corners Hammer++ saved for `solid`, whose face polygons are
+/// `faces`, when they are not where its planes put them, or `None` when they fit. Mallet
+/// up to 0.166.0 left them behind when it moved or reshaped a brush.
+fn stale_corners_problem(solid: &Solid, faces: &[Face], object: Option<Owner>) -> Option<Problem> {
+    if faces.len() < 4 || stale_corner_sides(solid, faces).is_empty() {
+        return None;
+    }
+    let id = solid.id()?;
+    Some(Problem {
+        kind: ProblemKind::StaleCorners,
+        object,
+        detail: format!(
+            "Brush {id} was saved with corners for Hammer++ that are not where the brush is now, so Hammer++ may show \
+             it in another place or shape. Fix takes those corners out and leaves the brush as you see it here"
+        ),
+        items: vec![id.to_string()],
+    })
+}
+
 /// What kind of problem a check found, which decides what Fix does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ProblemKind {
@@ -107,6 +126,8 @@ pub enum ProblemKind {
     /// A displacement's lightmap is more than 125 luxels a side at its scale, so VBSP
     /// squeezes it and stretches its luxels.
     DisplacementLightmapTooBig,
+    /// The corners Hammer++ saved for a brush are not those its planes make.
+    StaleCorners,
     DuplicateId,
     WrongPropClass,
     UnknownClass,
@@ -134,6 +155,7 @@ impl ProblemKind {
             Self::UnusedKeys => "Unused keyvalues",
             Self::BadLightmapScale => "Shadow detail not set (luxel scale 0)",
             Self::DisplacementLightmapTooBig => "Displacement too large for its shadow detail",
+            Self::StaleCorners => "Wrong corners saved for Hammer++",
             Self::DuplicateId => "Same number used twice",
             Self::WrongPropClass => "Wrong prop class",
             Self::UnknownClass => "Unknown class",
@@ -152,7 +174,7 @@ pub struct Problem {
     pub object: Option<Owner>,
     pub detail: String,
     /// For unused keyvalues, the keys; for a bad lightmap scale or a displacement lightmap
-    /// that is too big, the side ids; for a prop
+    /// that is too big, the side ids; for wrong saved corners, the brush id; for a prop
     /// with the wrong class, the class Fix gives it, when one stands in for its own.
     pub items: Vec<String>,
 }
@@ -167,7 +189,8 @@ impl Problem {
             | ProblemKind::InvalidSolid
             | ProblemKind::UnusedKeys
             | ProblemKind::BadLightmapScale
-            | ProblemKind::DisplacementLightmapTooBig => true,
+            | ProblemKind::DisplacementLightmapTooBig
+            | ProblemKind::StaleCorners => true,
             ProblemKind::WrongPropClass => !self.items.is_empty(),
             ProblemKind::UnsafeText => self.object.is_some(),
             ProblemKind::NoPlayerStart
@@ -376,6 +399,7 @@ impl Editor {
                     });
                 }
                 problems.extend(displacement_lightmap_problem(solid, &faces, solid_owner));
+                problems.extend(stale_corners_problem(solid, &faces, solid_owner));
             }
             if world {
                 continue;
@@ -602,17 +626,32 @@ impl Editor {
         edits
     }
 
-    /// Fixes the problems that can be fixed, as one undo step: entities with no class or
-    /// no brushes and invalid brushes are deleted, unused keys removed, lightmap scales
-    /// of 0 set to 16, displacements whose lightmaps are too big given the finest scale
-    /// at which they fit, line breaks and quotation marks taken out of keys, values and
-    /// outputs, and a prop with the wrong class is given the class that stands in
-    /// for its own. Returns how many problems were fixed.
+    /// Copies of the brushes with these ids without the corners Hammer++ saved for them.
+    fn without_saved_corners(&self, ids: &BTreeSet<u32>) -> Vec<Solid> {
+        let Some(document) = &self.document else {
+            return Vec::new();
+        };
+        ids.iter()
+            .filter_map(|id| document.vmf.solid_by_id(*id).cloned())
+            .map(|mut solid| {
+                solid.drop_saved_corners();
+                solid
+            })
+            .collect()
+    }
+
+    /// Fixes the problems that can be fixed, as one undo step: entities with no class or no
+    /// brushes and invalid brushes are deleted, unused keys removed, lightmap scales of 0
+    /// set to 16, displacements whose lightmaps are too big given the finest scale at which
+    /// they fit, wrong corners saved for Hammer++ taken out, line breaks and quotation
+    /// marks taken out of keys, values and outputs, and a prop with the wrong class is
+    /// given the class that stands in for its own. Returns how many problems were fixed.
     pub fn fix_problems(&mut self, problems: &[Problem]) -> Result<usize, String> {
         let mut edits = Vec::new();
         let mut fixed = 0;
         let mut scales: Vec<u32> = Vec::new();
         let mut too_big: BTreeSet<u32> = BTreeSet::new();
+        let mut stale: BTreeSet<u32> = BTreeSet::new();
         for problem in problems.iter().filter(|problem| problem.fixable()) {
             match (problem.kind, problem.object) {
                 (ProblemKind::NoClass | ProblemKind::EmptyBrushEntity, Some(Owner::Entity(entity))) => {
@@ -642,6 +681,9 @@ impl Editor {
                 (ProblemKind::DisplacementLightmapTooBig, _) => {
                     too_big.extend(problem.items.iter().filter_map(|id| id.parse::<u32>().ok()));
                 }
+                (ProblemKind::StaleCorners, _) => {
+                    stale.extend(problem.items.iter().filter_map(|id| id.parse::<u32>().ok()));
+                }
                 (ProblemKind::WrongPropClass, Some(Owner::Entity(entity))) => {
                     let Some(class) = problem.items.first() else { continue };
                     edits.extend(self.prop_class_edits(entity, class));
@@ -649,6 +691,10 @@ impl Editor {
                 _ => continue,
             }
             fixed += 1;
+        }
+        let cleared = self.without_saved_corners(&stale);
+        if !cleared.is_empty() {
+            edits.insert(0, Edit::ReplaceSolids(cleared));
         }
         if !edits.is_empty() {
             self.apply_edit(&Edit::Batch(edits))?;
@@ -671,6 +717,8 @@ impl Editor {
 mod tests {
     use glam::DVec3;
     use serde_json::json;
+
+    use mallet_vmf::build::box_solid;
 
     use super::*;
     use crate::tools::run;
@@ -946,5 +994,49 @@ mod tests {
         editor.set_outputs(relay, vec![connection]).unwrap();
         assert!(kinds(&editor).contains(&ProblemKind::MissingTarget));
         assert!(!kinds(&editor).contains(&ProblemKind::NoPlayerStart));
+    }
+
+    #[test]
+    fn wrong_corners_saved_for_hammer_are_found_and_taken_out() {
+        let game = TestGame::new("stale-corners");
+        let mut editor = game.editor();
+        let mut brush = |x: f64, saved_at: f64| {
+            let mut ids = mallet_vmf::IdAllocator::for_map(&editor.document.as_ref().unwrap().vmf);
+            let corner = DVec3::new(x, 0.0, 0.0);
+            let mut solid = box_solid(corner, corner + DVec3::splat(64.0), "DEV/A", &mut ids).unwrap();
+            let faces = solid_faces(&solid);
+            for (index, side) in solid.sides_mut().enumerate() {
+                let mut block = mallet_vmf::kv::Block::new("vertices_plus");
+                for vertex in &faces.iter().find(|face| face.side == index).unwrap().vertices {
+                    block.push_pair("v", mallet_vmf::format_vec3(*vertex + DVec3::X * (saved_at - x)));
+                }
+                side.extra.push(mallet_vmf::kv::Item::Block(block));
+            }
+            let id = solid.id().unwrap();
+            let entity = editor.document.as_ref().unwrap().vmf.world().unwrap().id().unwrap();
+            let edit = Edit::AddSolid { entity, index: None, solid };
+            editor.apply_edit(&edit).unwrap();
+            id
+        };
+        let good = brush(0.0, 0.0);
+        let stale = brush(256.0, 248.0);
+        let corners = |editor: &Editor, id: u32| {
+            let solid = editor.document.as_ref().unwrap().vmf.solid_by_id(id).unwrap();
+            solid.sides().map(|side| side.saved_corners().len()).sum::<usize>()
+        };
+        let wrong = |editor: &Editor| {
+            let mut problems = editor.check_for_problems();
+            problems.retain(|problem| problem.kind == ProblemKind::StaleCorners);
+            problems
+        };
+
+        let found = wrong(&editor);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].object, Some(Owner::Solid(stale)));
+        assert_eq!(editor.fix_problems(&found), Ok(1));
+        assert_eq!((corners(&editor, good), corners(&editor, stale)), (24, 0));
+        assert!(wrong(&editor).is_empty());
+        editor.step_history(false).unwrap();
+        assert_eq!(corners(&editor, stale), 24, "undo brings the saved corners back");
     }
 }

@@ -10,10 +10,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
 use glam::DVec3;
-use mallet_vmf::geometry::{faces_bounds, solid_faces, Plane};
-use mallet_vmf::kv::Item;
+use mallet_vmf::geometry::{faces_bounds, solid_faces, Plane, SAVED_CORNER_REACH};
 use mallet_vmf::vertex::WELD_DISTANCE;
-use mallet_vmf::{parse_vec3, Side, Solid, Vmf};
+use mallet_vmf::{Side, Solid, Vmf};
 
 use super::shape;
 use crate::scene::{Scene, WireMesh};
@@ -24,7 +23,7 @@ const SMALLEST: f64 = 0.25;
 
 /// How far apart two points of the map file may be and still mean the same corner, and how
 /// far a corner may be in front of a plane.
-const SAME_CORNER: f64 = 0.1;
+const SAME_CORNER: f64 = SAVED_CORNER_REACH;
 
 /// How far outside its face all of a side's three points must be to be reported, as a
 /// share of the distance between them. The farther off they are, the more a rounded
@@ -92,24 +91,6 @@ pub struct Finding {
     pub detail: String,
 }
 
-/// The corners Hammer++ saved for a side in its `vertices_plus` block, or none.
-fn saved_corners(side: &Side) -> Vec<DVec3> {
-    let block = side.extra.iter().find_map(|item| match item {
-        Item::Block(block) if block.name.eq_ignore_ascii_case("vertices_plus") => Some(block),
-        _ => None,
-    });
-    block.map_or_else(Vec::new, |block| {
-        block
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Pair(pair) if pair.key.eq_ignore_ascii_case("v") => parse_vec3(&pair.value),
-                _ => None,
-            })
-            .collect()
-    })
-}
-
 /// Whether `points` has one at the same corner as `point`.
 fn has_corner(points: &[DVec3], point: DVec3) -> bool {
     points.iter().any(|other| other.distance(point) <= SAME_CORNER)
@@ -165,7 +146,7 @@ pub fn check(solid: &Solid) -> Vec<Finding> {
     };
     let sides: Vec<&Side> = solid.sides().collect();
     let planes: Vec<Option<Plane>> = sides.iter().map(|side| Plane::from_points(side.plane)).collect();
-    let saved: Vec<Vec<DVec3>> = sides.iter().map(|side| saved_corners(side)).collect();
+    let saved: Vec<Vec<DVec3>> = sides.iter().map(|side| side.saved_corners()).collect();
     let mut findings = Vec::new();
     let mut find = |kind, side: Option<u32>, at, lines, detail| {
         findings.push(Finding {
