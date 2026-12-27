@@ -1545,4 +1545,27 @@ entity { "id" "3" "classname" "info_target" }
             assert_eq!(vmf.to_text(), before);
         }
     }
+
+    #[test]
+    fn cutting_hollowing_and_merging_drop_saved_corners() {
+        let mut ids = crate::IdAllocator::for_map(&Vmf::new_map());
+        let solid = box_with_saved_corners(&mut ids);
+        let cut = [DVec3::new(32.0, 0.0, 0.0), DVec3::new(32.0, 64.0, 0.0), DVec3::new(32.0, 0.0, 64.0)];
+        let halves = crate::clip::split_solid(&solid, cut, "DEV/A", &mut ids).unwrap();
+        let hole =
+            crate::build::box_solid(DVec3::new(16.0, 16.0, -8.0), DVec3::new(48.0, 48.0, 40.0), "DEV/A", &mut ids)
+                .unwrap();
+        let carved = crate::carve::Carver::new(&hole).unwrap().carve(&solid, &mut ids).unwrap().unwrap();
+        let mut neighbour = solid.clone();
+        neighbour.renumber(&mut ids);
+        neighbour.translate(DVec3::new(64.0, 0.0, 0.0));
+        let merged = crate::merge::merge_solids(&[solid.clone(), neighbour], false, &mut ids).unwrap();
+        let mut results = vec![halves.front, halves.back, merged.solid];
+        results.extend(carved);
+        results.extend(crate::hollow::hollow_solid(&solid, 4.0, &mut ids).unwrap());
+        results.extend(crate::hollow::hollow_solid(&solid, -4.0, &mut ids).unwrap());
+        for (index, result) in results.iter().enumerate() {
+            assert!(result.sides().all(|side| saved_corners(side).is_none()), "brush {index} has old corners");
+        }
+    }
 }

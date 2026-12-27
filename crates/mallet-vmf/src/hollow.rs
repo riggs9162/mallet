@@ -39,7 +39,8 @@ impl fmt::Display for HollowError {
 /// behind, texture and all. A negative thickness first grows the brush outwards by that
 /// much, so the walls end up around the space the brush filled.
 ///
-/// Every wall gets fresh ids; the brush itself is left alone.
+/// Every wall gets fresh ids and none of the corners Hammer++ saved for the brush, which
+/// itself is left alone.
 pub fn hollow_solid(solid: &Solid, thickness: f64, ids: &mut IdAllocator) -> Result<Vec<Solid>, HollowError> {
     if thickness == 0.0 || !thickness.is_finite() {
         return Err(HollowError::NoThickness);
@@ -48,7 +49,8 @@ pub fn hollow_solid(solid: &Solid, thickness: f64, ids: &mut IdAllocator) -> Res
         return Err(HollowError::Displacement);
     }
     let depth = thickness.abs();
-    let base = if thickness < 0.0 { grown(solid, depth) } else { solid.clone() };
+    let mut base = if thickness < 0.0 { grown(solid, depth) } else { solid.clone() };
+    base.drop_saved_corners();
     let faces = solid_faces(&base);
     if faces.len() < 4 {
         return Err(HollowError::Invalid);

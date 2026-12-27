@@ -163,10 +163,12 @@ fn fit_displacements(piece: &mut Solid, displaced: &[DisplacedFace]) -> Result<(
 }
 
 /// The part of `solid` behind the plane through `points`, or `None` when nothing is left.
+/// The corners Hammer++ saved are dropped from its sides, as the cut moves them.
 pub(crate) fn half(solid: &Solid, points: [DVec3; 3], material: &str, ids: &mut IdAllocator) -> Option<Solid> {
     let normal = Plane::from_points(points)?.normal;
     let (u, v) = world_axes(normal);
     let mut piece = solid.clone();
+    piece.drop_saved_corners();
     let after_last_side = piece
         .items
         .iter()

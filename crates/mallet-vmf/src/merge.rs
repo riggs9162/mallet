@@ -223,8 +223,8 @@ fn outer_sides(solids: &[Solid], shapes: &[Vec<Face>], points: &[DVec3]) -> Vec<
 }
 
 /// A brush with `sides`, a fresh id and every key and block of `template` other than its
-/// sides, without the sides that end up with no face. `None` when the sides do not
-/// enclose a volume.
+/// sides, without the sides that end up with no face and without the corners Hammer++
+/// saved for the old brushes. `None` when the sides do not enclose a volume.
 fn assemble(template: &Solid, sides: Vec<Side>, ids: &mut IdAllocator) -> Option<Solid> {
     let first_side = template
         .items
@@ -244,6 +244,7 @@ fn assemble(template: &Solid, sides: Vec<Side>, ids: &mut IdAllocator) -> Option
             .cloned(),
     );
     let mut solid = Solid { items };
+    solid.drop_saved_corners();
     let faces = solid_faces(&solid);
     if faces.len() < 4 {
         return None;
