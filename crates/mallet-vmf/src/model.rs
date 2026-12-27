@@ -708,7 +708,8 @@ impl Solid {
         }
     }
 
-    /// Moves every plane point, and each displacement's start position, through `map`.
+    /// Moves every plane point, the corners Hammer++ saved and each displacement's start
+    /// position through `map`, which must be affine, so that corners stay corners.
     ///
     /// Texture axes are left alone, so textures keep their world alignment and size, as in
     /// Hammer with texture scale lock off. `map` must preserve orientation (no mirroring),
@@ -716,6 +717,14 @@ impl Solid {
     pub fn transform(&mut self, map: &dyn Fn(DVec3) -> DVec3) {
         for side in self.sides_mut() {
             side.transform(map);
+        }
+    }
+
+    /// Forgets the corners Hammer++ saved for every side, for when the brush gets a new
+    /// shape they would not fit. See [`Side::drop_saved_corners`].
+    pub fn drop_saved_corners(&mut self) {
+        for side in self.sides_mut() {
+            side.drop_saved_corners();
         }
     }
 
@@ -786,7 +795,8 @@ impl fmt::Display for TexAxis {
 ///
 /// The fields Hammer always writes are typed. Anything else, such as a `dispinfo` block
 /// or Hammer++'s `vertices_plus`, is kept verbatim in [`Side::extra`] and written back in
-/// the same position relative to the typed fields.
+/// the same position relative to the typed fields. Moving a face moves the places in both
+/// blocks with it, and giving it another shape drops `vertices_plus`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Side {
     /// Unique face id.
@@ -935,12 +945,13 @@ impl Side {
         self.transform(&|point| point + offset);
     }
 
-    /// Moves the plane points and a displacement's start position through `map`, leaving
-    /// texture axes alone.
+    /// Moves the plane points, the corners Hammer++ saved and a displacement's start
+    /// position through the affine `map`, leaving texture axes alone.
     pub fn transform(&mut self, map: &dyn Fn(DVec3) -> DVec3) {
         for point in &mut self.plane {
             *point = map(*point);
         }
+        self.move_saved_corners(map);
         let dispinfo = self.extra.iter_mut().find_map(|item| match item {
             Item::Block(block) if block.name.eq_ignore_ascii_case("dispinfo") => Some(block),
             _ => None,
@@ -959,6 +970,64 @@ impl Side {
             }
         }
     }
+
+    /// Removes Hammer++'s `vertices_plus` block, for when the face gets a new shape that
+    /// the corners in it would not fit. Hammer++ works the corners out from the planes
+    /// when the block is missing.
+    pub fn drop_saved_corners(&mut self) {
+        while let Some(at) = self.extra.iter().position(is_saved_corners) {
+            self.extra.remove(at);
+            if at < self.extra_slots.len() {
+                self.extra_slots.remove(at);
+            }
+        }
+    }
+
+    /// Moves the corners in Hammer++'s `vertices_plus` block through `map`. A block with a
+    /// corner that cannot be read is dropped, as it could not follow the face.
+    fn move_saved_corners(&mut self, map: &dyn Fn(DVec3) -> DVec3) {
+        let mut readable = true;
+        for corner in self.saved_corners_mut() {
+            match parse_vec3(corner) {
+                Some(point) => *corner = format_vec3(map(point)),
+                None => readable = false,
+            }
+        }
+        if !readable {
+            self.drop_saved_corners();
+        }
+    }
+
+    /// Lists the corners in Hammer++'s `vertices_plus` block the other way round, as a
+    /// mirrored face needs.
+    pub(crate) fn reverse_saved_corners(&mut self) {
+        let mut corners: Vec<&mut String> = self.saved_corners_mut().collect();
+        let reversed: Vec<String> = corners.iter().rev().map(|corner| corner.to_string()).collect();
+        for (corner, value) in corners.iter_mut().zip(reversed) {
+            **corner = value;
+        }
+    }
+
+    /// The text of each corner in Hammer++'s `vertices_plus` block, in file order.
+    fn saved_corners_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        self.extra
+            .iter_mut()
+            .filter(|item| is_saved_corners(item))
+            .filter_map(|item| match item {
+                Item::Block(block) => Some(&mut block.items),
+                Item::Pair(_) => None,
+            })
+            .flatten()
+            .filter_map(|item| match item {
+                Item::Pair(pair) if pair.key.eq_ignore_ascii_case("v") => Some(&mut pair.value),
+                _ => None,
+            })
+    }
+}
+
+/// Whether an item of a side is the `vertices_plus` block Hammer++ saves its corners in.
+fn is_saved_corners(item: &Item) -> bool {
+    matches!(item, Item::Block(block) if block.name.eq_ignore_ascii_case("vertices_plus"))
 }
 
 /// Formats a point as `x y z`, the way entity origins are written.

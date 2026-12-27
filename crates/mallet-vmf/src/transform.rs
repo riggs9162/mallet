@@ -105,11 +105,11 @@ pub fn transform_angles(angles: DVec3, linear: DMat3) -> Option<DVec3> {
 }
 
 impl Side {
-    /// Applies an affine transform to the face: its plane points, its texture axes as
-    /// `lock` says, and a displacement's start position, normals and offsets.
+    /// Applies an affine transform to the face: its plane points, the corners Hammer++
+    /// saved for it, its texture axes as `lock` says, and a displacement's start position, normals and offsets.
     ///
-    /// A mirroring transform reverses the plane points so the face still points out of
-    /// the brush. Displacements are carried along but their rows are not reordered, so a
+    /// A mirroring transform reverses the plane points and the saved corners so the face
+    /// still points out of the brush. Displacements are carried along but their rows are not reordered, so a
     /// mirrored displacement keeps its shape only roughly.
     pub fn apply_matrix(&mut self, matrix: &DMat4, lock: TextureLock) {
         let linear = linear_part(matrix);
@@ -146,6 +146,7 @@ impl Side {
         self.transform(&|point| clean_vec3(matrix.transform_point3(point)));
         if linear.determinant() < 0.0 {
             self.plane.swap(0, 2);
+            self.reverse_saved_corners();
         }
         if let Some(dispinfo) = self.extra.iter_mut().find_map(|item| match item {
             Item::Block(block) if block.name.eq_ignore_ascii_case("dispinfo") => Some(block),

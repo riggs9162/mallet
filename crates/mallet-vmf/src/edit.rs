@@ -1460,4 +1460,89 @@ entity { "id" "3" "classname" "info_target" }
         assert_eq!(error, EditError::CannotHideWorld);
         assert_eq!(vmf.to_text(), original);
     }
+
+    /// A box with the corners Hammer++ saves in every side's `vertices_plus` block.
+    fn box_with_saved_corners(ids: &mut crate::IdAllocator) -> Solid {
+        let mut solid =
+            crate::build::box_solid(DVec3::ZERO, DVec3::new(64.0, 128.0, 32.0), "BRICK/BRICKWALL001A", ids).unwrap();
+        let faces = crate::geometry::solid_faces(&solid);
+        for (index, side) in solid.sides_mut().enumerate() {
+            let face = faces.iter().find(|face| face.side == index).unwrap();
+            let mut block = Block::new("vertices_plus");
+            for corner in &face.vertices {
+                block.push_pair("v", crate::format_vec3(*corner));
+            }
+            side.extra.push(Item::Block(block));
+        }
+        solid
+    }
+
+    /// The corners in a side's `vertices_plus` block, or `None` without one.
+    fn saved_corners(side: &crate::Side) -> Option<Vec<DVec3>> {
+        side.extra.iter().find_map(|item| match item {
+            Item::Block(block) if block.name == "vertices_plus" => {
+                Some(block.pairs().map(|pair| crate::parse_vec3(&pair.value).unwrap()).collect())
+            }
+            _ => None,
+        })
+    }
+
+    /// Checks that every side has saved corners, that they are its real ones, and that they
+    /// still run the same way round as the side's plane points.
+    fn assert_saved_corners_fit(solid: &Solid) {
+        let faces = crate::geometry::solid_faces(solid);
+        assert_eq!(faces.len(), 6);
+        for (index, side) in solid.sides().enumerate() {
+            let face = faces.iter().find(|face| face.side == index).unwrap();
+            let saved = saved_corners(side).expect("the side keeps its saved corners");
+            assert_eq!(saved.len(), face.vertices.len());
+            for corner in &face.vertices {
+                assert!(
+                    saved.iter().any(|point| point.distance(*corner) < 1e-3),
+                    "{corner} is not among the saved corners {saved:?}"
+                );
+            }
+            let around = |points: &[DVec3]| (points[0] - points[1]).cross(points[2] - points[1]);
+            assert!(around(&saved).dot(around(&face.vertices)) > 0.0, "the saved corners run backwards");
+        }
+    }
+
+    #[test]
+    fn moving_and_resizing_a_brush_carry_its_saved_corners_along() {
+        let mut vmf = Vmf::new_map();
+        let mut ids = crate::IdAllocator::for_map(&vmf);
+        let solid = box_with_saved_corners(&mut ids);
+        assert_saved_corners_fit(&solid);
+        let id = solid.id().unwrap();
+        let mut history = History::default();
+        let add = Edit::AddSolid { entity: 1, index: None, solid };
+        history.apply(&mut vmf, &add).unwrap();
+        let from = crate::geometry::Bounds { min: DVec3::ZERO, max: DVec3::new(64.0, 128.0, 32.0) };
+        let turn = glam::DMat3::from_rotation_z(30.0_f64.to_radians());
+        let mirror = glam::DMat3::from_diagonal(DVec3::new(-1.0, 1.0, 1.0));
+        let transform = |linear| Edit::Transform {
+            solids: vec![id],
+            matrix: transform::around(DVec3::splat(16.0), linear),
+            lock: TextureLock::Full,
+        };
+        let edits = [
+            Edit::Translate { solids: vec![id], offset: DVec3::new(8.0, -16.0, 512.0) },
+            Edit::Rescale {
+                solids: vec![id],
+                from,
+                to: crate::geometry::Bounds { min: DVec3::ZERO, max: DVec3::new(64.0, 136.0, 32.0) },
+            },
+            transform(turn),
+            transform(mirror),
+        ];
+        for edit in edits {
+            let before = vmf.to_text();
+            history.apply(&mut vmf, &edit).unwrap();
+            let read = Vmf::parse(&vmf.to_text()).unwrap();
+            let solid = read.world().unwrap().solids().find(|solid| solid.id() == Some(id)).unwrap();
+            assert_saved_corners_fit(solid);
+            history.undo(&mut vmf).unwrap();
+            assert_eq!(vmf.to_text(), before);
+        }
+    }
 }

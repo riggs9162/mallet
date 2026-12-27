@@ -5,7 +5,7 @@
 use std::fmt;
 
 use crate::geometry::{faces_bounds, solid_faces, Face, Plane, MAP_LIMIT};
-use crate::vertex::{drop_precise_vertices, plane_points};
+use crate::vertex::plane_points;
 use crate::Solid;
 
 /// Why a face could not be pushed or pulled.
@@ -56,9 +56,7 @@ pub fn push_side(solid: &Solid, side: u32, distance: f64) -> Result<Solid, PushE
         .ok_or(PushError::NoSide)?;
     let offset = Plane::from_points(moved.plane).ok_or(PushError::NoSide)?.normal * distance;
     moved.plane = moved.plane.map(|point| point + offset);
-    for side in pushed.sides_mut() {
-        drop_precise_vertices(side);
-    }
+    pushed.drop_saved_corners();
     let before = faced_sides(&solid_faces(solid));
     let faces = solid_faces(&pushed);
     if before.len() < 4 || faced_sides(&faces) != before {

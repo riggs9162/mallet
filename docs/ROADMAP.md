@@ -285,7 +285,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Crash recovery: an error message and autosaved maps when Mallet crashes, and on Windows a report and a dump of faults in native code. H++
 - [x] Ask to save each map with unsaved changes when Mallet closes. Hammer
 - [x] Maps that another program writes are read again by themselves while they have no unsaved changes, with a question when they do and before a save replaces a newer file. Mallet
-- [ ] Precise vertex data saved alongside planes so brushes never drift, with an option to turn it off. Existing `vertices_plus` data can round-trip, but vertex edits discard stale data. H++
+- [ ] Precise vertex data saved alongside planes so brushes never drift, with an option to turn it off. Existing `vertices_plus` data round-trips and follows brushes that are moved, resized or turned; edits that reshape a brush discard it. H++
 - [ ] Diff Map File against another VMF. Hammer
 - [x] Export Selection: write the selected brushes, displacements and props as a glTF model (.glb or .gltf) with their textures
 - [ ] Export to DXF and OBJ, and Export Again (Alt+B). Hammer

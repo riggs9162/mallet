@@ -10,7 +10,6 @@
 use std::fmt;
 
 use glam::DVec3;
-use mallet_kv::Item;
 
 use crate::geometry::{solid_faces, Plane};
 use crate::{IdAllocator, Side, Solid, SolidItem};
@@ -266,7 +265,7 @@ impl BrushMesh {
                 .map(|&vertex| mesh.points[vertex])
                 .collect();
             side.plane = plane_points(&corners, planes[group[0]].normal).ok_or(VertexError::NotConvex)?;
-            drop_precise_vertices(&mut side);
+            side.drop_saved_corners();
             if let Some(start) = group.iter().find_map(|&face| mesh.faces[face].start) {
                 side.set_displacement_start(mesh.points[start]);
             }
@@ -479,23 +478,6 @@ pub(crate) fn plane_points(corners: &[DVec3], normal: DVec3) -> Option<[DVec3; 3
     } else {
         [c, b, a]
     })
-}
-
-/// Removes Hammer++'s `vertices_plus` block, which would describe the old shape.
-pub(crate) fn drop_precise_vertices(side: &mut Side) {
-    let mut index = 0;
-    while index < side.extra.len() {
-        let stale =
-            matches!(&side.extra[index], Item::Block(block) if block.name.eq_ignore_ascii_case("vertices_plus"));
-        if stale {
-            side.extra.remove(index);
-            if index < side.extra_slots.len() {
-                side.extra_slots.remove(index);
-            }
-        } else {
-            index += 1;
-        }
-    }
 }
 
 /// `original` with its sides replaced by `sides`, placed where its first side was.

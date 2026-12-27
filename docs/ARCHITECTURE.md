@@ -147,6 +147,14 @@ lets the texture stretch, `Align` keeps its scale and pins it at an anchor point
 the linear part, and coordinates within a millionth of a whole number snap to it, so a
 90° turn stays on the grid. Its undo is `ReplaceSolids`, like resizing.
 
+Hammer++ saves each face's corners next to its plane, in a `vertices_plus` block that
+Mallet keeps but does not read. All of these edits, pasting and collapsing instances go
+through `Side::transform`, which carries those corners along with the plane points; a
+mirror also reverses their order. Edits that give faces a new shape call
+`Solid::drop_saved_corners` or `Side::drop_saved_corners` instead: clipping, carving,
+hollowing, merging, pushing a face and editing vertices. A new edit that reshapes a brush
+has to do one or the other, or the file would hold corners that contradict its planes.
+
 `crates/mallet/src/transform.rs` builds the matrices for the editor's commands (around
 the pivot, the selection's centre or the world origin) and turns entity `angles` by
 carrying their forward and up directions through the matrix and squaring them up again,
