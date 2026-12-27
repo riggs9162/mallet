@@ -175,6 +175,11 @@ impl Settings {
         Ok(Some(settings))
     }
 
+    /// The settings of the map `map` in the file at `path`, or what it gets without one.
+    pub fn of_map(path: &Path, map: &str) -> Result<Self, String> {
+        Ok(Self::load(path)?.unwrap_or_else(|| Self::suggested(map, &[])))
+    }
+
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
         fs::write(path, text + "\n")

@@ -1154,7 +1154,7 @@ const PACK_OPTIONS: &[OptionSpec] = &[
     option(
         "-addonleftovers",
         "Only what add-ons cannot hold",
-        "Packs only files that have no place in an add-on: those Garry's Mod allows in none, such as soundscapes, and those that replace the game's own. For a map whose other content a Workshop add-ons step writes.",
+        "Packs only files that have no place in an add-on: those Garry's Mod allows in none, such as soundscapes, and those that replace the game's own. Leaves out files of other mounted games. For a map whose other content a Workshop add-ons step writes.",
     ),
     option(
         "-dryrun",
@@ -1236,7 +1236,7 @@ const ADDON_OPTIONS: &[OptionSpec] = &[
         "-settings",
         "Settings file",
         "",
-        "The file with the groups and the size limit. The map's name with .addons.json, beside the map, when this is off.",
+        "The file with the groups and the size limit. The map's name with .addons.json, beside the map, when this is off. A Pack content step always reads that one.",
     ),
     option(
         "-nomountedvpk",
@@ -1866,6 +1866,7 @@ pub fn plan_step(
             bspzip: program(ToolKind::Bspzip)?,
             bsp: context.bsp(),
             game_dir: context.game_dir.clone(),
+            addon_settings: addons::settings_file(&context.map_file),
             options: pack::PackOptions::parse(&option_args(step, context))?,
         }),
         StepKind::Addons => {

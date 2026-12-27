@@ -74,11 +74,8 @@ pub struct Report<'a> {
     pub left_out: &'a [LeftFile],
     pub empty: &'a [LeftFile],
     pub missing: &'a [Missing],
-    /// The files in the map that an add-on could not hold.
-    pub in_map: &'a [String],
-    /// How many files in the map an add-on could hold, and their bytes. The files VBSP and
-    /// the cubemaps made for the map do not count.
-    pub packed: (usize, u64),
+    /// The files packed or embedded into the map, with the kind of source each is from.
+    pub in_map: &'a [(LeftFile, Option<OriginKind>)],
 }
 
 /// A number of bytes in a unit that suits it.
@@ -122,7 +119,7 @@ impl Report<'_> {
     fn lua(&self) -> String {
         let mut text = format!(
             "--- Makes players download the add-ons of {} before they join. Belongs in lua/autorun/server.\n\n\
-             if ( game.GetMap() != \"{}\" ) then return end\n",
+             if ( game.GetMap() != \"{}\" ) then\n    return\nend\n",
             self.map,
             self.map.to_ascii_lowercase()
         );
@@ -187,8 +184,10 @@ impl Report<'_> {
         );
         file_table(
             &mut text,
-            "Left out by the settings",
-            "Players need these from somewhere else.",
+            "Left out",
+            "These are in no add-on and do not go into the map: the settings leave out their source, or they are files of \
+             other games that replace one of the game's own, which then shows instead, or that no add-on can hold. Set \
+             a game to `include` under `sources` to have them packed into the map.",
             self.left_out,
         );
         file_table(
@@ -342,27 +341,25 @@ impl Report<'_> {
         }
     }
 
+    /// The files in the map itself, those of other games first.
     fn write_map(&self, text: &mut String) {
-        let (count, bytes) = self.packed;
-        if self.in_map.is_empty() && count == 0 {
-            return;
-        }
-        let _ = writeln!(text, "\n## Files in the map itself");
-        if count > 0 {
-            let _ = writeln!(
-                text,
-                "\n{}, {}, packed or embedded into the map: they stay there. When they are not meant to replace anything \
-                 for this map alone, turn off packing them and compile again.",
-                file_count(count),
-                file_size(bytes)
-            );
-        }
-        if !self.in_map.is_empty() {
-            let _ = writeln!(text, "\nThese can be nowhere else, as an add-on cannot hold them:\n");
-            for path in self.in_map {
-                let _ = writeln!(text, "- `{path}`");
-            }
-        }
+        let is_game = |kind: &Option<OriginKind>| *kind == Some(OriginKind::OtherGame);
+        let (games, others): (Vec<_>, Vec<_>) = self.in_map.iter().partition(|(_, kind)| is_game(kind));
+        let plain = |files: Vec<&(LeftFile, Option<OriginKind>)>| -> Vec<LeftFile> {
+            files.into_iter().map(|(file, _)| file.clone()).collect()
+        };
+        file_table(
+            text,
+            "Files of other games in the map itself",
+            "They were packed or embedded into the map and are shipped with it. It is up to you whether they may be.",
+            &plain(games),
+        );
+        file_table(
+            text,
+            "Other files in the map itself",
+            "They were packed or embedded into the map and stay there, so no add-on holds them. Cubemaps are not listed.",
+            &plain(others),
+        );
     }
 
     fn write_addon(&self, text: &mut String, addon: &AddonReport) {

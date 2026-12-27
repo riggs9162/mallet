@@ -27,6 +27,7 @@ struct HeldFile {
     header: u64,
     stored: u32,
     size: u32,
+    checksum: u32,
     method: u16,
 }
 
@@ -97,11 +98,9 @@ impl HeldFiles {
         paths
     }
 
-    /// Every file with the bytes it takes in the map, in no order.
-    pub fn sizes(&self) -> impl Iterator<Item = (&str, u64)> {
-        self.files
-            .iter()
-            .map(|(path, file)| (path.as_str(), u64::from(file.stored)))
+    /// A file's size once unpacked and its checksum.
+    pub fn facts(&self, path: &str) -> Option<(u64, u32)> {
+        self.files.get(path).map(|file| (u64::from(file.size), file.checksum))
     }
 
     /// A file's bytes, unpacked when BSPZip compressed them, or `None` when the map does
@@ -138,6 +137,7 @@ fn directory_entry(directory: &[u8], at: usize, offset: u64) -> Option<(String, 
         header: offset + u64::from(u32_at(directory, at + 42)?),
         stored: u32_at(directory, at + 20)?,
         size: u32_at(directory, at + 24)?,
+        checksum: u32_at(directory, at + 16)?,
         method: u16_at(directory, at + 10)?,
     };
     Some((name, entry, name_at + name_length + after_name))
@@ -170,7 +170,8 @@ mod tests {
         lump.extend(content);
         let directory = lump.len() as u32;
         lump.extend(ENTRY_SIGNATURE);
-        lump.extend([0; 16]);
+        lump.extend([0; 12]);
+        lump.extend(9u32.to_le_bytes());
         lump.extend((content.len() as u32).to_le_bytes());
         lump.extend((content.len() as u32).to_le_bytes());
         lump.extend((name.len() as u16).to_le_bytes());
@@ -192,6 +193,7 @@ mod tests {
         assert_eq!(held.paths(), ["materials/maps/a.vmt"]);
         assert_eq!(held.bytes("materials/maps/a.vmt").as_deref(), Some(&content[..]));
         assert_eq!(held.bytes("materials/maps/b.vmt"), None);
+        assert_eq!(held.facts("materials/maps/a.vmt"), Some((content.len() as u64, 9)));
         std::fs::remove_file(&path).unwrap();
     }
 }

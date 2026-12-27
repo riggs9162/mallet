@@ -25,17 +25,45 @@ use sha2::{Digest, Sha256};
 use self::division::{divide, model_sizes, Addon, AddonFile};
 use self::gma::{About, Item};
 use self::report::{AddonReport, LeftFile, Report, Status};
-use self::settings::{Settings, Treatment, ADVISED_LIMIT_MB};
+use self::settings::{Treatment, ADVISED_LIMIT_MB};
 use self::state::{AddonRecord, FileRecord};
-use super::pack::{self, Destination, Host, Note, Origin, PackOptions, Search};
+use super::pack::{self, Destination, Host, Note, Origin, OriginKind, PackOptions, Search};
 
+pub use self::settings::Settings;
 pub use self::state::State;
 
-/// Whether a file has to be packed into the map: an add-on cannot hold it, or it replaces
-/// one of the game's own files, which from an add-on it would do on every map.
-pub fn belongs_in_map(path: &str, replaces_game: bool) -> bool {
+/// Where a file of a map belongs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Into an add-on, with `separate` into the one for other games.
+    Addon { separate: bool },
+    /// Into the map itself: an add-on cannot hold it, or it replaces one of the game's own
+    /// files, which from an add-on it would do on every map.
+    Map,
+    /// Nowhere, as its source is one the user has to decide about or left out.
+    LeftOut,
+    /// Nowhere, as the game never reads it.
+    Unused,
+}
+
+/// Where a file from `origin` belongs. Files of other games never go into the map unless
+/// the settings include them, as nobody could take them out of it again. One that replaces
+/// a file of the game is not needed there: the game's own shows instead.
+pub fn place_of(path: &str, replaces_game: bool, origin: &Origin, settings: &Settings) -> Place {
     let path = normalize(path);
-    !gma::is_unused(&path) && (replaces_game || !gma::allows(&path))
+    if gma::is_unused(&path) {
+        return Place::Unused;
+    }
+    let is_allowed = gma::allows(&path);
+    let treatment = settings.treatment(origin);
+    let separate = treatment == Treatment::Separate;
+    let is_pinned = is_allowed && settings.always(&path).is_some();
+    match treatment {
+        Treatment::LeaveOut => Place::LeftOut,
+        _ if is_pinned || (is_allowed && !replaces_game) => Place::Addon { separate },
+        Treatment::Separate => Place::LeftOut,
+        Treatment::Include => Place::Map,
+    }
 }
 
 /// A number of files in words.
@@ -227,10 +255,6 @@ fn sort(job: &AddonJob, found: &pack::Found, settings: &Settings) -> Result<Sort
     let mut places: Vec<Option<usize>> = Vec::with_capacity(found.entries.len());
     for (entry, &named) in found.entries.iter().zip(&found.named) {
         let path = normalize(&entry.internal);
-        if gma::is_unused(&path) {
-            places.push(None);
-            continue;
-        }
         if let Some(&place) = taken.get(&path) {
             sorted.files[place].named |= named;
             places.push(Some(place));
@@ -245,24 +269,24 @@ fn sort(job: &AddonJob, found: &pack::Found, settings: &Settings) -> Result<Sort
             }
         };
         let origin = found.sources.origin(&entry.external);
-        let treatment = settings.treatment(&origin);
+        let place = place_of(&path, entry.replaces_game, &origin, settings);
         let left = LeftFile {
             path: path.clone(),
             origin: origin.name.clone(),
             size: metadata.len(),
         };
-        let refused = if !gma::allows(&path) {
-            Some(&mut sorted.refused)
-        } else if metadata.len() == 0 {
-            Some(&mut sorted.empty)
-        } else if treatment == Treatment::LeaveOut {
-            Some(&mut sorted.left_out)
-        } else if entry.replaces_game && settings.always(&path).is_none() {
-            Some(&mut sorted.replacing)
-        } else {
-            None
+        let refused = match place {
+            Place::Unused => {
+                places.push(None);
+                continue;
+            }
+            Place::LeftOut => Some(&mut sorted.left_out),
+            Place::Map if gma::allows(&path) => Some(&mut sorted.replacing),
+            Place::Map => Some(&mut sorted.refused),
+            Place::Addon { .. } if metadata.len() == 0 => Some(&mut sorted.empty),
+            Place::Addon { .. } => None,
         };
-        if refused.is_none() || (treatment == Treatment::LeaveOut && gma::allows(&path)) {
+        if refused.is_none() || place == Place::LeftOut {
             let source = sorted
                 .sources
                 .entry(origin.name.clone())
@@ -284,7 +308,7 @@ fn sort(job: &AddonJob, found: &pack::Found, settings: &Settings) -> Result<Sort
             size: metadata.len(),
             modified: modified_at(&metadata),
             named,
-            separate: treatment == Treatment::Separate,
+            separate: place == Place::Addon { separate: true },
         });
     }
     if !unreadable.is_empty() {
@@ -302,6 +326,32 @@ fn sort(job: &AddonJob, found: &pack::Found, settings: &Settings) -> Result<Sort
         }
     }
     Ok(sorted)
+}
+
+/// The files that were packed or embedded into the map, with what kind of source each comes
+/// from. A file that no content folder has like this is the map's own. What VBSP and the
+/// cubemaps made for the map is left out.
+fn files_in_map(map: &str, found: &mut pack::Found) -> Vec<(LeftFile, Option<OriginKind>)> {
+    let own_folder = format!("materials/maps/{}/", map.to_ascii_lowercase());
+    let mut files = Vec::new();
+    for path in found.held.paths() {
+        if path.starts_with(&own_folder) {
+            continue;
+        }
+        let Some((size, checksum)) = found.held.facts(&path) else {
+            continue;
+        };
+        let origin = found
+            .sources
+            .file(&path)
+            .filter(|file| fs::metadata(file).is_ok_and(|metadata| metadata.len() == size))
+            .filter(|file| gma::checksum(Path::new(file)).is_ok_and(|same| same == checksum))
+            .map(|file| found.sources.origin(&file));
+        let kind = origin.as_ref().map(|origin| origin.kind);
+        let origin = origin.map_or_else(|| "this map alone".to_owned(), |origin| origin.name);
+        files.push((LeftFile { path, origin, size }, kind));
+    }
+    files
 }
 
 /// Whether a file is the one an add-on already holds: its size, time and place are as they
@@ -467,7 +517,7 @@ pub fn run(job: &AddonJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) ->
     let state = State::load(&state_path)?;
 
     let unpack_folder = job.unpack_folder();
-    let found = pack::search(
+    let mut found = pack::search(
         &Search {
             bsp: &job.bsp,
             map_name: &map_name,
@@ -610,17 +660,21 @@ pub fn run(job: &AddonJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) ->
         );
     }
 
-    let own_folder = format!("materials/maps/{}/", map_name.to_ascii_lowercase());
-    let mut in_map = Vec::new();
-    let mut packed = (0, 0);
-    for (path, size) in found.held.sizes() {
-        if belongs_in_map(path, false) {
-            in_map.push(path.to_owned());
-        } else if !path.starts_with(&own_folder) {
-            packed = (packed.0 + 1, packed.1 + size);
-        }
+    let in_map = files_in_map(&map_name, &mut found);
+    let of_games = in_map
+        .iter()
+        .filter(|(_, kind)| *kind == Some(OriginKind::OtherGame))
+        .count();
+    if of_games > 0 {
+        host.note(
+            Note::Warning,
+            &format!(
+                "{} of other games lie in the map itself. The report lists them, as it is up to you whether they may be \
+                 shipped",
+                file_count(of_games)
+            ),
+        );
     }
-    in_map.sort();
     let homeless = sorted.refused.len() + sorted.replacing.len();
     if homeless > 0 {
         host.note(
@@ -647,7 +701,6 @@ pub fn run(job: &AddonJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) ->
         empty: &sorted.empty,
         missing: &found.missing,
         in_map: &in_map,
-        packed,
     };
     let report_file = report.write()?;
     if job.options.content.detailed_report {
@@ -714,11 +767,30 @@ mod tests {
     }
 
     #[test]
-    fn files_that_replace_the_games_own_belong_into_the_map() {
-        assert!(belongs_in_map("scripts/soundscapes_town.txt", false));
-        assert!(belongs_in_map("Models/props/crate.mdl", true));
-        assert!(!belongs_in_map("Models/props/crate.mdl", false));
-        assert!(!belongs_in_map("models/props/crate.sw.vtx", true));
+    fn files_go_where_they_can_be_shipped_from() {
+        let from = |kind: OriginKind| Origin {
+            name: "source".to_owned(),
+            kind,
+            folder: String::new(),
+        };
+        let (own, game) = (from(OriginKind::Addon), from(OriginKind::OtherGame));
+        let mut settings = Settings::suggested("town", &[]);
+        let place = |path: &str, replaces: bool, origin: &Origin, settings: &Settings| {
+            place_of(path, replaces, origin, settings)
+        };
+        let (soundscape, model) = ("scripts/soundscapes_town.txt", "Models/props/crate.mdl");
+        assert_eq!(place(soundscape, false, &own, &settings), Place::Map);
+        assert_eq!(place(model, true, &own, &settings), Place::Map);
+        assert_eq!(place(model, false, &own, &settings), Place::Addon { separate: false });
+        assert_eq!(place(model, false, &game, &settings), Place::Addon { separate: true });
+        assert_eq!(place(model, true, &game, &settings), Place::LeftOut);
+        assert_eq!(place("models/props/crate.sw.vtx", true, &own, &settings), Place::Unused);
+        settings.groups[0].always.push("models/props/*".to_owned());
+        assert_eq!(place(model, true, &own, &settings), Place::Addon { separate: false });
+        settings.sources.insert("Source".to_owned(), Treatment::LeaveOut);
+        assert_eq!(place(model, false, &own, &settings), Place::LeftOut);
+        settings.sources.insert("Source".to_owned(), Treatment::Include);
+        assert_eq!(place(soundscape, false, &game, &settings), Place::Map);
     }
 
     #[test]

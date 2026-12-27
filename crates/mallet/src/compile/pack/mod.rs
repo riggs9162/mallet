@@ -129,6 +129,9 @@ pub struct PackJob {
     pub bspzip: PathBuf,
     pub bsp: PathBuf,
     pub game_dir: PathBuf,
+    /// The settings of the map's Workshop add-ons, which say what becomes of the files of
+    /// each source when only what add-ons cannot hold is packed.
+    pub addon_settings: PathBuf,
     pub options: PackOptions,
 }
 
@@ -467,13 +470,17 @@ pub fn run(job: &PackJob, host: &mut dyn Host, cancelled: &dyn Fn() -> bool) -> 
     )?;
     if options.addon_leftovers {
         let all = found.entries.len();
-        found
-            .entries
-            .retain(|entry| addons::belongs_in_map(&entry.internal, entry.replaces_game));
+        let settings = addons::Settings::of_map(&job.addon_settings, &job.map_name())?;
+        let sources = &found.sources;
+        found.entries.retain(|entry| {
+            let origin = sources.origin(&entry.external);
+            addons::place_of(&entry.internal, entry.replaces_game, &origin, &settings) == addons::Place::Map
+        });
         host.note(
             Note::Info,
             &format!(
-                "{} files go into the map, as they have no place in a Workshop add-on. The other {} are left to the add-ons",
+                "{} files go into the map, as they have no place in a Workshop add-on. The other {} are left to the \
+                 add-ons step",
                 found.entries.len(),
                 all - found.entries.len()
             ),
@@ -645,6 +652,7 @@ mod tests {
             bspzip: PathBuf::from("bspzip"),
             bsp,
             game_dir: game.clone(),
+            addon_settings: root.join("none.addons.json"),
             options: PackOptions {
                 exclude_folders: vec![game.join("addons/skipped").display().to_string()],
                 ..PackOptions::default()

@@ -1566,7 +1566,9 @@ What ends up where:
 - **In the BSP**: cubemaps and what VBSP++'s `-embed` put there, files Garry's Mod allows in no
   add-on (soundscapes, level sounds, particle manifests, detail files), and files that
   replace one of the game's own, which from an add-on they would do on every map. The Pack
-  content option puts the last two kinds there; the step warns when some are missing.
+  content option puts the last two kinds there; the step warns when some are missing. It
+  follows the same settings and packs no file of another game unless they include it. The
+  report lists what lies in the BSP with where it comes from.
 - **In the add-ons**: everything else, each file in exactly one add-on. A file the map
   names goes to the first group whose pattern matches it, and what it needs goes with it:
   a model with its materials and textures. A file that several groups need goes to the
