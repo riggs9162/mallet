@@ -33,10 +33,10 @@ impl Editor {
         }
     }
 
-    /// Reads the particle files again and waits for them, as the files of a map's own
-    /// folder can change without Mallet noticing.
+    /// Like [`Self::wait_for_particles`], reading the files again first when those of the
+    /// map's own folder have changed, which Mallet does not notice by itself.
     pub fn reread_particles(&mut self) {
-        self.particles.forget();
+        self.particles.forget_if_saved();
         self.wait_for_particles();
     }
 

@@ -340,9 +340,22 @@ pub fn search(search: &Search, host: &mut dyn Host, cancelled: &dyn Fn() -> bool
     }
 
     host.note(Note::Info, "Finding the game's content...");
+    host.note(Note::Info, "Reading the map...");
+    let bsp = Bsp::read(search.bsp)
+        .map_err(|error| format!("Could not read {}: {}", search.bsp.display(), plain_io_error(&error)))?;
+    if bsp.compressed && search.destination == Destination::Map {
+        return Err(
+            "Files cannot be added to this map, because it is already compressed. In the compile preset, move Pack \
+             content above Repack, then compile again."
+                .to_owned(),
+        );
+    }
     let own_folder = map_folder(search.bsp);
     let mut extra_folders = options.source_folders.clone();
-    extra_folders.extend(own_folder.iter().map(|folder| folder.display().to_string()));
+    let unembedded = own_folder
+        .as_deref()
+        .filter(|folder| particles::has_unembedded_files(folder, search.map_name, &bsp.held));
+    extra_folders.extend(unembedded.map(|folder| folder.display().to_string()));
     let source_options = SourceOptions {
         extra_folders,
         excluded_folders: excludes.folders.clone(),
@@ -370,16 +383,6 @@ pub fn search(search: &Search, host: &mut dyn Host, cancelled: &dyn Fn() -> bool
         }
     }
 
-    host.note(Note::Info, "Reading the map...");
-    let bsp = Bsp::read(search.bsp)
-        .map_err(|error| format!("Could not read {}: {}", search.bsp.display(), plain_io_error(&error)))?;
-    if bsp.compressed && search.destination == Destination::Map {
-        return Err(
-            "Files cannot be added to this map, because it is already compressed. In the compile preset, move Pack \
-             content above Repack, then compile again."
-                .to_owned(),
-        );
-    }
     let mut content = MapContent::gather(&bsp, search.map_name, &mut sources);
     let particle_folders: Vec<PathBuf> = own_folder.into_iter().collect();
     particles::check(search, &bsp, &mut content, &particle_folders, host);

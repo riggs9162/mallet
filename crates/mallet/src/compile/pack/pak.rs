@@ -440,12 +440,15 @@ impl<'a> PakList<'a> {
         });
     }
 
-    /// Adds a particle file with its materials and models.
+    /// Adds a particle file with its materials and models. One the map holds already stays
+    /// as it is, and what it refers to is found by reading the map.
     pub fn add_particle(&mut self, internal: &str) {
+        if self.held.contains(&normalize(&internal_form(internal))) {
+            return;
+        }
         let Some(external) = self.add_found(internal, Category::Particle) else {
             let key = internal_form(internal).to_lowercase();
-            let had = self.known.contains_key(&key) || self.held.contains(&normalize(&key));
-            if !had && !self.sources.is_shipped(&key) {
+            if !self.known.contains_key(&key) && !self.sources.is_shipped(&key) {
                 self.warnings.push(format!("Could not find the particle file {internal}"));
             }
             return;

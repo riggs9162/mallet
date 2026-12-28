@@ -4,18 +4,32 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mallet_content::{plain_io_error, GameFs};
 use mallet_vmf::particles::PARTICLE_CLASS;
 
 use super::bsp::Bsp;
 use super::map::{MapContent, SideFile};
-use super::{entities, Destination, Host, Note, Search};
+use super::{entities, Destination, HeldFiles, Host, Note, Search};
 use crate::particles::{files_to_list, manifest_files, manifest_text, read_effects, Effects, LoadedBy};
 
 /// How many effects a warning names before it only counts the rest.
 const NAMED_EFFECTS: usize = 5;
+
+/// Whether the map's own `folder` has particle files or a particle manifest that the map
+/// does not hold, as after a compile that did not embed the folder. Only then is the
+/// folder searched for content, so a map without them is packed as before.
+pub(super) fn has_unembedded_files(folder: &Path, map_name: &str, held: &HeldFiles) -> bool {
+    let manifest = format!("maps/{}_particles.txt", map_name.to_ascii_lowercase());
+    let files = fs::read_dir(folder.join("particles")).into_iter().flatten().flatten();
+    files
+        .map(|file| file.file_name().to_string_lossy().to_ascii_lowercase())
+        .filter(|name| name.ends_with(".pcf"))
+        .map(|name| format!("particles/{name}"))
+        .chain(folder.join(&manifest).is_file().then(|| manifest.clone()))
+        .any(|file| !held.contains(&file))
+}
 
 /// The files nobody loads for the map, each with the effects of `names` that need it.
 /// `listed` are the files the map's manifest names.

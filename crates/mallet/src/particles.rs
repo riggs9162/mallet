@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
+use std::time::SystemTime;
 
 use mallet_content::GameFs;
 use mallet_particles::{read_pcf, Definition};
@@ -142,6 +143,7 @@ pub fn read_effects(filesystem: &GameFs, map_name: Option<&str>, folders: &[Path
     others.sort();
     others.dedup();
     others.retain(|file| !listed.contains(file) && !file.ends_with("_dx80.pcf") && !file.ends_with("_dx90_slow.pcf"));
+    others.retain(|file| file.ends_with(".pcf"));
     let order: Vec<(String, LoadedBy)> = others
         .into_iter()
         .map(|file| (file, LoadedBy::Nothing))
@@ -180,10 +182,33 @@ struct Source {
     folders: Vec<PathBuf>,
 }
 
+/// When the manifest and the particle files of the map's own folders were last saved.
+/// Mallet watches the game's files, and not these.
+fn saved(source: &Source) -> Vec<(PathBuf, SystemTime)> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for folder in &source.folders {
+        if let Some(name) = &source.map {
+            files.push(folder.join(format!("maps/{}_particles.txt", name.to_ascii_lowercase())));
+        }
+        let particles = std::fs::read_dir(folder.join("particles")).into_iter().flatten().flatten();
+        files.extend(particles.map(|file| file.path()));
+    }
+    files.sort();
+    files
+        .into_iter()
+        .filter_map(|file| {
+            let saved = std::fs::metadata(&file).and_then(|metadata| metadata.modified()).ok()?;
+            Some((file, saved))
+        })
+        .collect()
+}
+
 /// Reads the particle systems in the background and keeps them.
 #[derive(Default)]
 pub struct ParticleLibrary {
     source: Option<Source>,
+    /// What [`saved`] said when the files were read.
+    saved: Vec<(PathBuf, SystemTime)>,
     effects: Arc<Effects>,
     incoming: Option<mpsc::Receiver<Effects>>,
     /// Changes whenever other systems are there.
@@ -209,6 +234,7 @@ impl ParticleLibrary {
                 let _ = sender.send(read_effects(&filesystem, name.as_deref(), &folders));
             });
             self.incoming = started.is_ok().then_some(receiver);
+            self.saved = saved(&source);
             self.source = Some(source);
         }
         match self.incoming.as_ref().map(mpsc::Receiver::try_recv) {
@@ -229,6 +255,14 @@ impl ParticleLibrary {
     /// Reads the files again the next time [`Self::update`] is called.
     pub fn forget(&mut self) {
         self.source = None;
+    }
+
+    /// Reads the files again when those of the map's own folders were saved, added or
+    /// deleted since they were read.
+    pub fn forget_if_saved(&mut self) {
+        if self.source.as_ref().is_some_and(|source| saved(source) != self.saved) {
+            self.forget();
+        }
     }
 
     /// Whether the files are being read.
