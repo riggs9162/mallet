@@ -390,6 +390,18 @@ impl EmissiveBlend {
 /// The shader's clock for the scroll starts over after this many seconds.
 const EMISSIVE_CLOCK: f64 = 1000.0;
 
+/// How far the inner, middle and outer picture of a `VolumeClouds` material have turned
+/// after `seconds`: the cosine and sine of each angle.
+pub fn cloud_turns(seconds: f64) -> [[f32; 2]; 3] {
+    [4.0, 2.0, 1.0].map(|speed| {
+        let angle = (seconds * CLOUD_SPEED * speed) % std::f64::consts::TAU;
+        [angle.cos() as f32, angle.sin() as f32]
+    })
+}
+
+/// How fast the outer picture of a `VolumeClouds` material turns, in radians a second.
+const CLOUD_SPEED: f64 = 0.065;
+
 /// The textures of an [`EmissiveBlend`], as pictures or ready for a graphics card.
 #[derive(Debug, Clone)]
 pub struct EmissiveMaps<T> {
@@ -408,6 +420,8 @@ pub struct GlowPictures {
     /// alpha.
     pub mask: Option<Texture>,
     pub emissive: Option<EmissiveMaps<Texture>>,
+    /// The inner, middle and outer picture of a `VolumeClouds` material.
+    pub clouds: Option<[Texture; 3]>,
 }
 
 /// The textures a material shows besides the first picture of its base texture, ready
@@ -421,6 +435,8 @@ pub struct GlossMaps {
     pub glow_mask: Option<Mips>,
     /// What an [`EmissiveBlend`] reads, when all three textures load.
     pub emissive: Option<EmissiveMaps<Mips>>,
+    /// The inner, middle and outer picture of a `VolumeClouds` material, when all load.
+    pub clouds: Option<[Mips; 3]>,
     /// The base texture's frames after the first, for a material an `AnimatedTexture`
     /// proxy plays.
     pub frames: Vec<Mips>,
@@ -450,6 +466,7 @@ impl GlossMaps {
                 .emissive
                 .as_ref()
                 .map_or(0, |maps| maps.base.bytes() + maps.flow.bytes() + maps.second.bytes())
+            + self.clouds.iter().flatten().map(Mips::bytes).sum::<usize>()
             + self.layers.iter().flatten().map(Mips::bytes).sum::<usize>()
             + self.frames.iter().map(Mips::bytes).sum::<usize>()
     }
@@ -612,6 +629,8 @@ pub struct Material {
     pub glow_mask: GlowMask,
     /// The light a model adds on top of itself (`$EmissiveBlendEnabled`).
     pub emissive: Option<EmissiveBlend>,
+    /// Models show three turning pictures in depth, as the `VolumeClouds` shader draws them.
+    pub clouds: bool,
     /// `$selfillumfresnel` on models: the glow changes with the angle it is seen at.
     pub self_illum_fresnel: Option<GlowFresnel>,
     /// The material's `$detail` texture, when the editor draws its blend mode.
@@ -676,6 +695,7 @@ impl Material {
             self_illum: None,
             glow_mask: GlowMask::BaseAlpha,
             emissive: None,
+            clouds: false,
             self_illum_fresnel: None,
             detail: None,
             unlit: false,
@@ -1604,6 +1624,22 @@ impl Properties {
         })
     }
 
+    /// Whether the `VolumeClouds` shader draws the material.
+    fn clouds(&self) -> bool {
+        self.shader.as_deref() == Some("volumeclouds")
+    }
+
+    /// The three pictures of a `VolumeClouds` material, each read by `load`. `None` for
+    /// other materials and when one of them cannot be read.
+    fn cloud_maps<T>(&self, load: impl Fn(&String) -> Option<T>) -> Option<[T; 3]> {
+        if !self.clouds() {
+            return None;
+        }
+        let names = [&self.base_texture, &self.second_texture, &self.third_texture];
+        let [inner, middle, outer] = names.map(|name| name.as_ref().and_then(&load));
+        Some([inner?, middle?, outer?])
+    }
+
     /// Whether the material darkens and lightens what is under it instead of covering
     /// it, as the `DecalModulate` shader of stains, cracks and scorch marks and the
     /// `Modulate` shader do.
@@ -1635,6 +1671,9 @@ impl Properties {
         if self.refracts() {
             return AlphaMode::Blend(REFRACT_OPACITY);
         }
+        if self.clouds() {
+            return AlphaMode::Blend(1.0);
+        }
         if self.draws_water() {
             return AlphaMode::Opaque;
         }
@@ -1655,10 +1694,9 @@ impl Properties {
 
     /// What the editor needs to draw the material, without its texture.
     fn material(&self) -> Material {
-        let unlit = self
-            .shader
-            .as_deref()
-            .is_some_and(|shader| matches!(shader, "unlitgeneric" | "unlittwotexture" | "sky" | "sprite" | "refract"));
+        let unlit = self.shader.as_deref().is_some_and(|shader| {
+            matches!(shader, "unlitgeneric" | "unlittwotexture" | "sky" | "sprite" | "refract" | "volumeclouds")
+        });
         let shows_tool_texture = self.shows_tool_texture();
         let two_textures =
             !shows_tool_texture && self.shader.as_deref() == Some("unlittwotexture") && self.texture2.is_some();
@@ -1672,6 +1710,7 @@ impl Properties {
                 .then(|| self.self_illum_tint.unwrap_or([1.0; 3])),
             glow_mask: self.glow_mask(),
             emissive: self.emissive_blend(),
+            clouds: self.clouds(),
             self_illum_fresnel: self.glow_fresnel(),
             detail: self.detail(),
             unlit,
@@ -2090,6 +2129,7 @@ impl MaterialLoader {
         GlowPictures {
             mask: properties.glow_mask_texture().and_then(load),
             emissive: properties.emissive_maps(load),
+            clouds: properties.cloud_maps(load),
         }
     }
 
@@ -2113,6 +2153,7 @@ impl MaterialLoader {
             detail: self.detail_mips(&properties, blocks),
             glow_mask: load(properties.glow_mask_texture()),
             emissive: properties.emissive_maps(|name| load(Some(name))),
+            clouds: properties.cloud_maps(|name| load(Some(name))),
             frames: self.animation_frames(&properties, blocks),
             second: load(properties.texture2.as_ref().filter(|_| properties.material().two_textures)),
             bump: load(properties.gloss.bump_map.as_ref().filter(|_| shines || bumps)),

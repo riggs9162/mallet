@@ -80,6 +80,7 @@ pub struct MeshPaint {
 pub struct MeshGlow {
     self_illum: Option<SelfIllum>,
     emissive: Option<Emissive>,
+    clouds: Option<[Texture; 3]>,
 }
 
 /// Where and how a `$selfillum` mesh shows its own colour instead of the light on it.
@@ -105,7 +106,7 @@ impl MeshGlow {
     /// `texture_side` pixels across.
     fn load(loader: &MaterialLoader, name: &str, material: &Material, texture_side: u32) -> Option<Box<Self>> {
         let glows = material.self_illum.filter(|_| !material.unlit);
-        if glows.is_none() && material.emissive.is_none() {
+        if glows.is_none() && material.emissive.is_none() && !material.clouds {
             return None;
         }
         let pictures = loader.load_glow(name, texture_side);
@@ -126,7 +127,11 @@ impl MeshGlow {
                 offset: Vec2::from_array(blend.offset(moved.time.unwrap_or(0.0))),
             }
         });
-        Some(Box::new(Self { self_illum, emissive }))
+        Some(Box::new(Self {
+            self_illum,
+            emissive,
+            clouds: pictures.clouds,
+        }))
     }
 }
 
@@ -164,6 +169,41 @@ impl Emissive {
         let second = sample(&self.maps.second, Vec2::new(flow[0], flow[1]) + self.offset);
         [0, 1, 2].map(|channel| value_to_linear(base[channel]) * value_to_linear(second[channel]) * self.light[channel])
     }
+}
+
+/// How a `VolumeClouds` mesh looks at a texture coordinate, seen along `slant` in the
+/// directions the coordinates grow in, as it is when the game starts: its colour and its
+/// opacity. `render3d/clouds.wgsl` draws the same in the 3D views.
+fn cloud_color(pictures: &[Texture; 3], uv: Vec2, slant: Vec2) -> [f32; 4] {
+    const LAYERS: usize = 10;
+    let mut light = [0.0; 3];
+    let mut clear = 1.0;
+    for layer in (0..LAYERS).rev() {
+        let place = (uv + slant * 0.005 * layer as f32).clamp(Vec2::ZERO, Vec2::ONE);
+        let texels = pictures.each_ref().map(|picture| sample(picture, place));
+        let opacity = 1.0 - texels.iter().map(|texel| 1.0 - texel[3]).product::<f32>();
+        let power = 5.0 + (0.8625 - 5.0) * layer as f32 / (LAYERS - 1) as f32;
+        let covered = opacity.max(0.0).powf(power).clamp(0.0, 1.0);
+        for (channel, light) in light.iter_mut().enumerate() {
+            let shown: f32 = texels.iter().map(|texel| value_to_linear(texel[channel]) * texel[3]).sum();
+            *light = shown + *light * (1.0 - covered);
+        }
+        clear *= 1.0 - covered;
+    }
+    let [red, green, blue] = light.map(|channel| from_linear(channel).min(1.0));
+    [red, green, blue, 1.0 - clear]
+}
+
+/// The directions along a triangle in which its texture coordinates grow, seen from the
+/// camera.
+fn texture_directions([a, b, c]: &[Corner; 3]) -> [Vec3; 2] {
+    let (first, second) = (b.view - a.view, c.view - a.view);
+    let (across, down) = (b.uv - a.uv, c.uv - a.uv);
+    let side = across.perp_dot(down).signum();
+    [
+        (first * down.y - second * across.y).normalize_or_zero() * side,
+        (second * across.x - first * down.x).normalize_or_zero() * side,
+    ]
 }
 
 /// A model with everything drawing it needs.
@@ -396,6 +436,8 @@ impl Canvas {
             AlphaMode::Blend(opacity) | AlphaMode::Add { opacity, .. } => (Some(FAINTEST_ALPHA), opacity, false),
         };
         let added = matches!(paint.alpha, AlphaMode::Add { .. });
+        let clouds = paint.glow.as_deref().and_then(|glow| glow.clouds.as_ref());
+        let directions = clouds.map(|_| texture_directions(&corners));
         for row in first_row..=last_row as usize {
             for column in first_column..=last_column as usize {
                 let pixel = Vec2::new(column as f32 + 0.5, row as f32 + 0.5);
@@ -415,9 +457,14 @@ impl Canvas {
                 // Texture coordinates run evenly over the surface, not over the picture.
                 let shares = [0, 1, 2].map(|index| weights[index] * nearness[index] / near);
                 let uv = corners[0].uv * shares[0] + corners[1].uv * shares[1] + corners[2].uv * shares[2];
-                let [red, green, blue, texture_alpha] = match &paint.texture {
-                    Some(texture) => sample(texture, uv),
-                    None => [UNTEXTURED[0], UNTEXTURED[1], UNTEXTURED[2], 1.0],
+                let seen = || corners[0].view * shares[0] + corners[1].view * shares[1] + corners[2].view * shares[2];
+                let [red, green, blue, texture_alpha] = match (clouds.zip(directions), &paint.texture) {
+                    (Some((pictures, [along_u, along_v])), _) => {
+                        let sight = seen().normalize_or_zero();
+                        cloud_color(pictures, uv, Vec2::new(sight.dot(along_u), sight.dot(along_v)))
+                    }
+                    (None, Some(texture)) => sample(texture, uv),
+                    (None, None) => [UNTEXTURED[0], UNTEXTURED[1], UNTEXTURED[2], 1.0],
                 };
                 let alpha = match paint.alpha {
                     AlphaMode::Opaque => 1.0,
@@ -434,12 +481,11 @@ impl Canvas {
                     (corners[0].normal * shares[0] + corners[1].normal * shares[1] + corners[2].normal * shares[2])
                         .normalize_or_zero();
                 let facing = normal.dot(-self.light) * 0.5 + 0.5;
-                let light = 0.28 + 0.86 * facing * facing;
+                let light = if clouds.is_some() { 1.0 } else { 0.28 + 0.86 * facing * facing };
                 let mut lit = [red * light, green * light, blue * light].map(|channel| channel.min(1.0));
                 let glow = paint.glow.as_deref();
                 if let Some(self_illum) = glow.and_then(|glow| glow.self_illum.as_ref()) {
-                    let seen = corners[0].view * shares[0] + corners[1].view * shares[1] + corners[2].view * shares[2];
-                    let facing = normal.dot(-seen.normalize_or_zero());
+                    let facing = normal.dot(-seen().normalize_or_zero());
                     lit = self_illum.shown(lit, [red, green, blue], texture_alpha, uv, facing);
                 }
                 if writes_depth {
@@ -633,6 +679,7 @@ mod tests {
     #[test]
     fn a_glowing_mesh_shows_its_own_colour_whatever_the_light() {
         let glow = |mask: GlowMask, picture: Option<Texture>| MeshGlow {
+            clouds: None,
             self_illum: Some(SelfIllum {
                 tint: [1.0; 3],
                 mask,
@@ -655,6 +702,7 @@ mod tests {
     #[test]
     fn an_emissive_blend_adds_its_light() {
         let glow = |second: [u8; 4], light: f32| MeshGlow {
+            clouds: None,
             self_illum: None,
             emissive: Some(Emissive {
                 maps: EmissiveMaps {

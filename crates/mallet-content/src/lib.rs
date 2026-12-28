@@ -30,7 +30,7 @@ pub use fgd::{default_fgd, fgd_folders, Choice, ClassKind, EntityClass, GameData
 pub use filesystem::{mounted_games, GameFile, GameFs, Source, SourceKind};
 pub use four_way::FourWayMix;
 pub use material::{
-    parallel_map, AlphaMode, Detail, DetailBlend, EmissiveBlend, EmissiveMaps, GlowFresnel, GlowMask, GlowPictures, Gloss, GlossMaps, Material, MaterialDetails, MaterialInfo, MaterialLoader, Materials,
+    cloud_turns, parallel_map, AlphaMode, Detail, DetailBlend, EmissiveBlend, EmissiveMaps, GlowFresnel, GlowMask, GlowPictures, Gloss, GlossMaps, Material, MaterialDetails, MaterialInfo, MaterialLoader, Materials,
     Phong, Reflection, ReflectionMask, Rim, SpriteLook, SpriteOrientation, Surface, Texture, TextureTransform,
 };
 pub use motion::{Motion, Moved};

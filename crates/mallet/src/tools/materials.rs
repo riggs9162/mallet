@@ -426,6 +426,7 @@ fn description(
         (material.unlit, "unlit"),
         (material.self_illum.is_some(), "self-illuminated"),
         (material.emissive.is_some(), "emissive blend"),
+        (material.clouds, "volume clouds"),
         (details.envmap, "reflective"),
         (material.water.is_some(), "water"),
     ]

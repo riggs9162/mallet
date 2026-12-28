@@ -13,6 +13,7 @@
 
 mod bounce;
 pub mod debug_info;
+mod clouds;
 mod emissive;
 mod glow;
 mod lit;
@@ -389,6 +390,8 @@ struct GpuTexture {
     material: wgpu::Buffer,
     /// The light models with the material add on top of themselves.
     emissive: Option<emissive::EmissiveGpu>,
+    /// What models with a `VolumeClouds` material are drawn with instead of its texture.
+    clouds: Option<clouds::CloudsGpu>,
 }
 
 /// The share of light a material bounces when neither it nor its texture says.
@@ -1329,6 +1332,8 @@ pub struct Renderer3D {
     translucent_model_pipeline: ModelPipelines,
     /// The pass that adds the light of [`EmissiveBlend`] materials to props.
     emissive: emissive::EmissivePass,
+    /// Draws props with `VolumeClouds` materials.
+    clouds: clouds::CloudsPass,
     /// Whether the view being drawn shows that light: all do but a lighting preview with
     /// self-illumination turned off.
     shows_emissive: bool,
@@ -1677,6 +1682,7 @@ impl Renderer3D {
         let flat_bump = texture_view(device, queue, &flat(FLAT_BUMP, 1), false);
         let plain_mask = texture_view(device, queue, &flat(Color32::WHITE, 1), false);
         let emissive = emissive::EmissivePass::new(device, &uniform_layout);
+        let clouds = clouds::CloudsPass::new(device, &uniform_layout, &emissive.layout);
         let binding = MaterialBinding {
             emissive_layout: &emissive.layout,
             layout: &texture_layout,
@@ -1708,6 +1714,7 @@ impl Renderer3D {
             model_pipeline,
             translucent_model_pipeline,
             emissive,
+            clouds,
             shows_emissive: true,
             one_sided_props: true,
             sprite_pipelines,
@@ -1973,6 +1980,10 @@ impl Renderer3D {
             let moved = texture.facts.motion.as_ref().map(|motion| motion.at(now));
             if let Some(emissive) = &mut texture.emissive {
                 animating |= emissive.run(&self.queue, moved.as_ref(), now);
+            }
+            if let Some(clouds) = &texture.clouds {
+                clouds.run(&self.queue, moved.as_ref(), now);
+                animating = true;
             }
             if let Some(moved) = moved {
                 let mut driven = STILL;
@@ -3252,8 +3263,15 @@ impl Renderer3D {
                         if !texture.alpha.see_through() || hidden(material) {
                             continue;
                         }
-                        prop_pipelines.set_for(pass, self.shows_both_sides(texture), &mut prop_set);
                         set = None;
+                        if let Some(clouds) = &texture.clouds {
+                            self.clouds.pipelines.set_for(pass, self.shows_both_sides(texture), &mut None);
+                            prop_set = None;
+                            pass.set_bind_group(1, &clouds.group, &[]);
+                            pass.draw_indexed(range.clone(), 0, *instance..instance + 1);
+                            continue;
+                        }
+                        prop_pipelines.set_for(pass, self.shows_both_sides(texture), &mut prop_set);
                         pass.set_bind_group(1, &texture.bind_group, &[]);
                         pass.draw_indexed(range.clone(), 0, *instance..instance + 1);
                         if let Some(emissive) = self.emissive_of(texture) {
@@ -5318,6 +5336,7 @@ fn load_material(loader: &MaterialLoader, key: &str, blocks: bool) -> (Option<(M
         || material.detail.is_some()
         || material.four_way_mix.is_some()
         || material.emissive.is_some()
+        || material.clouds
         || material.glow_mask != GlowMask::BaseAlpha;
     if extra && mips.is_some() {
         gloss = loader.load_gloss_maps(key, blocks);
@@ -5451,8 +5470,12 @@ fn upload(
     let emissive = facts.emissive.zip(gloss.emissive.as_ref()).map(|(blend, maps)| {
         emissive::EmissiveGpu::new(device, queue, binding.emissive_layout, binding.sampler, blend, maps)
     });
+    let clouds = gloss.clouds.as_ref().map(|maps| {
+        clouds::CloudsGpu::new(device, queue, binding.emissive_layout, binding.sampler, maps)
+    });
     GpuTexture {
         emissive,
+        clouds,
         bind_group,
         four_way,
         frames,
