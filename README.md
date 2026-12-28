@@ -961,7 +961,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | Light | In the preview |
 | --- | --- |
 | `light`, `light_spot` | Point and spot lights with VRAD's falloff; they cast shadows |
-| `light_environment` | Sunlight that shines in through sky faces, with shadows, and sky light that reaches what can see the sky. As in VRAD, only the first one in a map counts, which matters for decompiled maps that hold several |
+| `light_environment` | Sunlight that shines in through sky faces, with shadows, and sky light that reaches what can see the sky. As in VRAD, only the first one in a map counts, which matters for decompiled maps that hold several. Without an `_ambient` value the sky light is half as bright as the sun |
 | `light_directional` | Light from one direction with shadows, like the sun without sky light |
 | `light_dynamic` | Without a cone, lights everything out to its maximum distance. With one, lights models in the cone and brushes in a round spot where its middle lands, as the game does. No shadows, as in the game |
 | `env_projectedtexture` | Projects its texture through its field of view out to its far distance, with shadows |

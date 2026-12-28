@@ -2297,7 +2297,8 @@ light, fog, sky, glows and beams:
   rule: the map's own light_environment comes first, then the instances in the order of
   their entities, then instances inside instances, as VBSP merges them. The scene keeps
   each instance's lighting apart, so placing one again picks the same sun as a fresh
-  load. Every light_directional stays a light of its own. Valve's public VRAD does not
+  load. A light_environment without an `_ambient` VRAD can read gets sky light half as
+  bright as its sun. Every light_directional stays a light of its own. Valve's public VRAD does not
   know that class; other compilers do.
 - light_dynamic is split the way C_DynamicLight splits it: its colour bytes times two to
   the `brightness`, without a gamma curve. Without a cone it is one light for brushes and
