@@ -705,6 +705,21 @@ pub struct Ambient {
 }
 
 impl Ambient {
+    /// The sky light of a light_environment whose sun has the given LDR and HDR colours.
+    /// Without an `_ambient` that VRAD can read it is half as bright as the sun, as
+    /// ParseLightEnvironment has it.
+    fn read(entity: &Entity, sun_ldr: DVec3, sun_hdr: DVec3) -> Self {
+        let read = |key: &str, hdr: bool| light_intensity(entity.get(key)?, hdr);
+        let ldr = read("_ambient", false).unwrap_or(sun_ldr * 0.5);
+        let hdr = read("_ambientHDR", true)
+            .or_else(|| read("_ambient", true))
+            .unwrap_or(sun_hdr * 0.5);
+        Self {
+            ldr,
+            hdr: hdr * number(entity, "_AmbientScaleHDR").unwrap_or(1.0),
+        }
+    }
+
     pub fn color(&self, hdr: bool) -> DVec3 {
         if hdr {
             self.hdr
@@ -897,8 +912,7 @@ impl MapLighting {
                         ..base(LightKind::Directional, vrad_direction(entity))
                     });
                     if environment {
-                        let (ldr, hdr) = light_colors(entity, "_ambient", "_ambientHDR", "_AmbientScaleHDR", 1.0);
-                        lighting.ambient = Some(Ambient { ldr, hdr });
+                        lighting.ambient = Some(Ambient::read(entity, ldr, hdr));
                     }
                 }
                 "light_dynamic" => {
