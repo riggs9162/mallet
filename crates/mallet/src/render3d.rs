@@ -1375,6 +1375,10 @@ pub struct Renderer3D {
     backdrop: Option<Color32>,
     /// The running particle systems and what they are drawn with.
     particles: RefCell<particles::ParticleState>,
+    /// The same of maps shown before.
+    particles_aside: Vec<particles::ParticleState>,
+    /// Changes when the views have to be drawn again for their particles.
+    particles_version: u64,
     /// Which of the scene's meshes are props, icons, sprites, text and selected.
     mesh_lists: MeshLists,
     /// The letters of the map's text entities, with the generation its text entities
@@ -1725,6 +1729,8 @@ impl Renderer3D {
             smoke_time: 0.0,
             backdrop: None,
             particles: RefCell::default(),
+            particles_aside: Vec::new(),
+            particles_version: 0,
             mesh_lists: MeshLists::unmade(),
             text_cache: None,
             sight_blockers: RefCell::new(None),
@@ -1794,6 +1800,7 @@ impl Renderer3D {
         self.faces = None;
         self.textures_checked = 0;
         self.textures_version += 1;
+        self.forget_particles();
     }
 
     /// How many materials, and skyboxes and projected textures of the lighting preview,
@@ -2206,7 +2213,7 @@ impl Renderer3D {
             (
                 scene.geometry_generation,
                 scene.selection_generation,
-                self.textures_version,
+                (self.textures_version, self.particles_version),
                 self.sky.version(),
                 lit_fingerprint,
             )
@@ -3949,6 +3956,7 @@ impl Renderer3D {
     /// drawn now stay until the new ones arrive.
     pub fn reload_changed(&mut self, changed: &HashSet<String>, materials: &Materials) {
         let loader = materials.loader();
+        self.reload_changed_particles(changed, &loader);
         let keys: Vec<String> = self
             .textures
             .keys()

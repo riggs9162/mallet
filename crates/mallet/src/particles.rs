@@ -6,9 +6,9 @@
 //! name in an earlier one. Mallet reads every file there is, so that a system the game
 //! would not find can still be shown, and says so.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::SystemTime;
 
 use mallet_content::GameFs;
@@ -113,6 +113,11 @@ pub fn manifest_files(text: &str) -> Vec<String> {
 /// folder has the say about its manifest: Garry's Mod keeps the full list there, while the
 /// archives it takes from Half-Life 2, which its search paths name first, hold a shorter one.
 pub fn read_effects(filesystem: &GameFs, map_name: Option<&str>, folders: &[PathBuf]) -> Effects {
+    read_with(filesystem, map_name, folders, &ReadFiles::default())
+}
+
+/// [`read_effects`] that takes the game's files from `files` where they were read before.
+fn read_with(filesystem: &GameFs, map_name: Option<&str>, folders: &[PathBuf], files: &ReadFiles) -> Effects {
     let mut effects = Effects::default();
     let own = |path: &str| folders.iter().find_map(|folder| std::fs::read(folder.join(path)).ok());
     let open = |path: &str| own(path).or_else(|| filesystem.read(path));
@@ -150,8 +155,22 @@ pub fn read_effects(filesystem: &GameFs, map_name: Option<&str>, folders: &[Path
         .chain(game_files.iter().map(|file| (file.clone(), LoadedBy::Game)))
         .chain(effects.map_files.iter().map(|file| (file.clone(), LoadedBy::Map)))
         .collect();
+    let parsed = |data: Vec<u8>| match read_pcf(&data) {
+        Ok(definitions) => Ok(definitions.into_iter().map(Arc::new).collect::<Vec<_>>()),
+        Err(error) => Err(error.to_string()),
+    };
     let read = mallet_content::parallel_map(&order, |(file, _)| {
-        open(file).map(|data| read_pcf(&data).map_err(|error| error.to_string()))
+        if let Some(data) = own(file) {
+            return Some(parsed(data));
+        }
+        if let Some(known) = files.lock().ok().and_then(|files| files.get(file).cloned()) {
+            return Some(known);
+        }
+        let read = parsed(filesystem.read(file)?);
+        if let Ok(mut files) = files.lock() {
+            files.insert(file.clone(), read.clone());
+        }
+        Some(read)
     });
     for ((file, loaded_by), read) in order.into_iter().zip(read) {
         match read {
@@ -162,7 +181,7 @@ pub fn read_effects(filesystem: &GameFs, map_name: Option<&str>, folders: &[Path
                 let file: Arc<str> = file.into();
                 for definition in definitions {
                     let effect = Effect {
-                        definition: Arc::new(definition),
+                        definition,
                         file: Arc::clone(&file),
                         loaded_by,
                     };
@@ -203,87 +222,137 @@ fn saved(source: &Source) -> Vec<(PathBuf, SystemTime)> {
         .collect()
 }
 
-/// Reads the particle systems in the background and keeps them.
-#[derive(Default)]
-pub struct ParticleLibrary {
-    source: Option<Source>,
-    /// What [`saved`] said when the files were read.
+/// The game's particle files as they were read, by path, so that a second map only has its
+/// own manifest and files to read.
+type ReadFiles = Mutex<HashMap<String, Result<Vec<Arc<Definition>>, String>>>;
+
+/// How many maps' systems are kept, for the tabs and the view connected programs work in.
+const KEPT_MAPS: usize = 4;
+
+/// The systems of one map.
+struct Kept {
+    source: Source,
+    /// What [`saved`] said when they were read.
     saved: Vec<(PathBuf, SystemTime)>,
     effects: Arc<Effects>,
-    incoming: Option<mpsc::Receiver<Effects>>,
-    /// Changes whenever other systems are there.
     generation: u64,
 }
 
+/// A map's systems on their way.
+struct Coming {
+    source: Source,
+    saved: Vec<(PathBuf, SystemTime)>,
+    effects: mpsc::Receiver<Effects>,
+}
+
+/// Reads the particle systems in the background, once something needs them, and keeps them.
+#[derive(Default)]
+pub struct ParticleLibrary {
+    /// The game and map the systems are asked for.
+    current: Option<Source>,
+    /// The last maps' systems, the newest last.
+    kept: Vec<Kept>,
+    coming: Vec<Coming>,
+    files: Arc<ReadFiles>,
+    none: Arc<Effects>,
+    /// How many times systems have been read.
+    count: u64,
+}
+
 impl ParticleLibrary {
-    /// Starts reading when the game, the map or its folders are others than before, and
-    /// takes in what has been read. Returns whether other systems arrived.
-    pub fn update(&mut self, filesystem: Option<Arc<GameFs>>, map: Option<&Path>) -> bool {
+    /// Turns to the systems of `map`. With `needed` they are read when they are not there;
+    /// a map without particle systems costs nothing until something asks for them.
+    pub fn update(&mut self, filesystem: Option<Arc<GameFs>>, map: Option<&Path>, needed: bool) {
         let Some(filesystem) = filesystem else {
-            return false;
+            return;
         };
         let source = Source {
             game: filesystem.game_dir().to_owned(),
             map: map.and_then(|map| Some(map.file_stem()?.to_string_lossy().into_owned())),
             folders: map.and_then(map_folder).into_iter().collect(),
         };
-        if self.source.as_ref() != Some(&source) {
+        let known = self.kept.iter().any(|kept| kept.source == source)
+            || self.coming.iter().any(|coming| coming.source == source);
+        if needed && !known {
             let (sender, receiver) = mpsc::channel();
             let (name, folders) = (source.map.clone(), source.folders.clone());
+            let files = Arc::clone(&self.files);
             let started = std::thread::Builder::new().name("mallet particles".to_owned()).spawn(move || {
-                let _ = sender.send(read_effects(&filesystem, name.as_deref(), &folders));
+                let _ = sender.send(read_with(&filesystem, name.as_deref(), &folders, &files));
             });
-            self.incoming = started.is_ok().then_some(receiver);
-            self.saved = saved(&source);
-            self.source = Some(source);
+            if started.is_ok() {
+                self.coming.push(Coming {
+                    saved: saved(&source),
+                    source: source.clone(),
+                    effects: receiver,
+                });
+            }
         }
-        match self.incoming.as_ref().map(mpsc::Receiver::try_recv) {
-            Some(Ok(effects)) => {
-                self.effects = Arc::new(effects);
-                self.generation += 1;
-                self.incoming = None;
-                true
+        self.current = Some(source);
+        for coming in std::mem::take(&mut self.coming) {
+            match coming.effects.try_recv() {
+                Ok(effects) => self.keep(coming.source, coming.saved, effects),
+                Err(mpsc::TryRecvError::Empty) => self.coming.push(coming),
+                Err(mpsc::TryRecvError::Disconnected) => self.keep(coming.source, coming.saved, Effects::default()),
             }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.incoming = None;
-                false
-            }
-            _ => false,
         }
     }
 
-    /// Reads the files again the next time [`Self::update`] is called.
+    fn keep(&mut self, source: Source, saved: Vec<(PathBuf, SystemTime)>, effects: Effects) {
+        self.count += 1;
+        self.kept.retain(|kept| kept.source != source);
+        if self.kept.len() >= KEPT_MAPS {
+            self.kept.remove(0);
+        }
+        self.kept.push(Kept {
+            source,
+            saved,
+            effects: Arc::new(effects),
+            generation: self.count,
+        });
+    }
+
+    /// Reads all files again when they are next needed.
     pub fn forget(&mut self) {
-        self.source = None;
+        self.kept.clear();
+        self.coming.clear();
+        self.files = Arc::default();
     }
 
-    /// Reads the files again when those of the map's own folders were saved, added or
+    /// Reads the map's files again when those of its own folder were saved, added or
     /// deleted since they were read.
     pub fn forget_if_saved(&mut self) {
-        if self.source.as_ref().is_some_and(|source| saved(source) != self.saved) {
-            self.forget();
-        }
+        let current = self.current.as_ref();
+        self.kept.retain(|kept| Some(&kept.source) != current || saved(&kept.source) == kept.saved);
     }
 
-    /// Whether the files are being read.
+    fn shown(&self) -> Option<&Kept> {
+        self.kept.iter().find(|kept| Some(&kept.source) == self.current.as_ref())
+    }
+
+    /// Whether the map's files are being read.
     pub fn is_loading(&self) -> bool {
-        self.incoming.is_some()
+        self.coming.iter().any(|coming| Some(&coming.source) == self.current.as_ref())
     }
 
-    /// Waits until the files are read, for tools that need them at once.
+    /// Waits until the map's files are read, for tools that need them at once.
     pub fn wait(&mut self) {
-        if let Some(effects) = self.incoming.take().and_then(|incoming| incoming.recv().ok()) {
-            self.effects = Arc::new(effects);
-            self.generation += 1;
+        let current = self.current.as_ref();
+        if let Some(at) = self.coming.iter().position(|coming| Some(&coming.source) == current) {
+            let coming = self.coming.swap_remove(at);
+            let effects = coming.effects.recv().unwrap_or_default();
+            self.keep(coming.source, coming.saved, effects);
         }
     }
 
+    /// The systems of the map; none while they are not read.
     pub fn effects(&self) -> &Arc<Effects> {
-        &self.effects
+        self.shown().map_or(&self.none, |kept| &kept.effects)
     }
 
+    /// Tells one reading of a map's systems from another; 0 while there are none.
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.shown().map_or(0, |kept| kept.generation)
     }
 }
 

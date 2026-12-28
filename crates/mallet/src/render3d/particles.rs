@@ -31,12 +31,16 @@ use geometry::{Eye, Look, Quad};
 /// The longest step, in seconds, taken at once, so a view that was not redrawn for a
 /// while does not jump.
 const MAX_STEP: f64 = 0.1;
+/// How long, in seconds, systems are kept while particles are switched off.
+const IDLE_SECONDS: f64 = 5.0;
 /// How far a system that never ends is run on before it is first shown, so it looks as it
 /// does once a player has reached it, and the steps this takes.
 const RUN_IN: f32 = 4.0;
 const RUN_IN_STEP: f32 = 0.05;
 /// How long a selected system that has ended waits before it plays again.
 const REPLAY_DELAY: f64 = 0.7;
+/// How many maps' effects are set aside while another map is shown.
+const MAPS_ASIDE: usize = 2;
 /// The alpha up to which `SpriteCard` leaves a pixel out.
 const CARD_ALPHA_TEST: f32 = 0.01;
 /// How far around a system's particles the brushes are gathered it may bounce off.
@@ -171,6 +175,8 @@ pub(super) struct ParticleState {
     incoming: Vec<mpsc::Receiver<Prepared>>,
     pipelines: Option<Pipelines>,
     time: f64,
+    /// Since when particles have been switched off or absent.
+    idle_since: Option<f64>,
     /// Seconds the systems have been running, which turning brushes go by.
     clock: f64,
     /// The mesh of each particle entity, for the geometry generation they were found in.
@@ -584,21 +590,45 @@ impl Playing {
 }
 
 impl Renderer3D {
-    /// Says which particle systems there are. Everything loaded from the ones before is
-    /// dropped.
+    /// Turns to the particle systems of a map. What runs of the maps shown just before is
+    /// set aside and goes on when they come back, as the window and connected programs can
+    /// show maps in turns.
     pub fn set_particle_effects(&mut self, effects: &Arc<Effects>) {
         let state = self.particles.get_mut();
-        if !Arc::ptr_eq(&state.effects, effects) {
-            let kept = std::mem::take(state);
-            *state = ParticleState {
-                effects: Arc::clone(effects),
-                playback: kept.playback,
-                pipelines: kept.pipelines,
-                time: kept.time,
-                clock: kept.clock,
-                ..Default::default()
-            };
-            self.textures_version += 1;
+        if Arc::ptr_eq(&state.effects, effects) {
+            return;
+        }
+        let at = self.particles_aside.iter().position(|aside| Arc::ptr_eq(&aside.effects, effects));
+        let mut next = at.map(|at| self.particles_aside.swap_remove(at)).unwrap_or_else(|| ParticleState {
+            effects: Arc::clone(effects),
+            ..Default::default()
+        });
+        next.playback = state.playback;
+        next.pipelines = state.pipelines.take();
+        self.particles_aside.push(std::mem::replace(state, next));
+        if self.particles_aside.len() > MAPS_ASIDE {
+            self.particles_aside.remove(0);
+        }
+        self.particles_version += 1;
+    }
+
+    /// Drops everything loaded for particle systems, as when another game is mounted.
+    pub(super) fn forget_particles(&mut self) {
+        self.particles_aside.clear();
+        let state = self.particles.get_mut();
+        *state = ParticleState {
+            effects: Arc::clone(&state.effects),
+            playback: state.playback,
+            pipelines: state.pipelines.take(),
+            ..Default::default()
+        };
+        self.particles_version += 1;
+    }
+
+    /// Loads the effects again when a material of theirs uses one of the `changed` files.
+    pub(super) fn reload_changed_particles(&mut self, changed: &HashSet<String>, loader: &MaterialLoader) {
+        if self.particles.get_mut().materials.keys().any(|key| loader.uses_any(key, changed)) {
+            self.forget_particles();
         }
     }
 
@@ -611,7 +641,7 @@ impl Renderer3D {
         }
         if state.playback != playback {
             state.playback = playback;
-            self.textures_version += 1;
+            self.particles_version += 1;
         }
     }
 
@@ -621,7 +651,7 @@ impl Renderer3D {
         state.playback.restarts += 1;
         state.playing.clear();
         state.clock = 0.0;
-        self.textures_version += 1;
+        self.particles_version += 1;
     }
 
     /// What [`ParticlePlayback::restarts`] is now.
@@ -642,7 +672,7 @@ impl Renderer3D {
                 playing.bounds = playing.system.bounds();
             }
         }
-        self.textures_version += 1;
+        self.particles_version += 1;
     }
 
     /// How many particles there are in all systems.
@@ -721,7 +751,7 @@ impl Renderer3D {
         let before = state.programs.len();
         state.poll(&self.device, &self.queue, deadline);
         if state.programs.len() != before {
-            self.textures_version += 1;
+            self.particles_version += 1;
         }
     }
 
@@ -732,8 +762,14 @@ impl Renderer3D {
         let step = (now - state.time).clamp(0.0, MAX_STEP);
         state.time = now;
         if show == ParticleShow::Off || scene.particles.is_empty() {
+            if state.idle_since.is_none() {
+                state.idle_since = Some(now);
+            } else if state.idle_since.is_some_and(|since| now - since > IDLE_SECONDS) {
+                state.playing.clear();
+            }
             return;
         }
+        state.idle_since = None;
         if !state.playback.paused {
             state.clock += step * state.playback.speed;
         }

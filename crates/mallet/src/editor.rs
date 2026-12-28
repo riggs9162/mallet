@@ -2766,6 +2766,7 @@ impl Editor {
         self.game_fgd = default_fgd(game_dir, &fgd_folders(game_dir, &self.tool_roots));
         let materials = Materials::new(filesystem);
         self.content_watch = Some(ContentWatch::start(&materials.shared_filesystem()));
+        self.particles.forget();
         self.materials = Some(materials);
         self.models.clear();
         self.model_loads = ModelLoads::default();
