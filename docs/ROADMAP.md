@@ -262,6 +262,8 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Material proxies: animated, scrolling, turning and pulsing textures, for every proxy that time alone drives. H++
 - [x] Detail textures, blend modulate textures, self-illum masks, refracting glass and modulate materials in the 3D views.
 - [x] Models that glow through `$EmissiveBlendEnabled`, as converted Half-Life: Alyx models do, and `$selfillum` on models in the shaded view and the model browser as well as the lighting preview. Mallet
+- [x] Volume clouds, as the glowing middle of Episode 2's portal storm is made of, on models. Mallet
+- [x] `prop_scalable` at the size the map gives it as it starts. Mallet
 - [ ] Render effects: `rendercolor`, `renderamt`, render modes and bodygroups. Game sprites already use the colour, amount and render mode. Props already respect body groups. H++
 - [x] Particle systems played for `info_particle_system`, all or only selected ones, in the map and its 3D skybox, with control points that follow turning brushes. H++
 - [ ] Particle systems sorted among glass and other see-through faces; they are drawn after those.

@@ -93,7 +93,8 @@ repository into the `garrysmod` folder, or list them in Mallet Options.
 
 Prop entities with a `model` key show their model in the 3D view, with the skin and
 body groups their `skin` and `body` keys pick, placed by `origin`, `angles` and
-`modelscale`. A `prop_door_rotating` shows the handle its `hardware` key picks.
+`modelscale`. A `prop_scalable` has the size that `SetScaleX`, `SetScaleY` and `SetScaleZ`
+from a `logic_auto` give it as the map starts. A `prop_door_rotating` shows the handle its `hardware` key picks.
 An animated model is drawn in the pose the game starts it in: the sequence a dynamic prop's `DefaultAnim` names, or
 else the one its `sequence` key numbers, or its first, at the point of it its `cycle` key
 gives, so a gate modelled open but idling closed stands closed and a ragdoll shows the pose
@@ -966,6 +967,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | Texture lights | Faces whose material `lights.rad` lists give off light, split into patches like VRAD's, and glow; the map's own `.rad` file beside it counts too |
 | `$selfillum` materials | Glow where their texture's alpha says, or where a `$selfillummask` is bright, on materials with `$phong` or without a bump map, or on models by the alpha of `$envmapmask` with `$selfillum_envmapmask_alpha`. With `$selfillumfresnel` a model's glow changes with the angle it is seen at. As in the game, a base texture without alpha does not glow by it. On props the glow shows in the shaded view and the model browser too, which leave it undarkened |
 | `$EmissiveBlendEnabled` materials | Models add the light of `$EmissiveBlendBaseTexture` times `$EmissiveBlendTexture`, `$EmissiveBlendTint` and `$EmissiveBlendStrength` on top of themselves, moved by `$EmissiveBlendFlowTexture` and `$EmissiveBlendScrollVector`, in both 3D views and the model browser, as Half-Life: Alyx models converted for Garry's Mod glow. A strength left out counts as 0, as in the game |
+| `VolumeClouds` materials | Models show the shader's three pictures turning over one another in depth, in both 3D views and the 3D skybox, such as the glowing middle of Episode 2's portal storm (`combine_citadelcloudcenter.mdl`). The model browser shows them standing still |
 | `$detail` textures | The fine pattern repeated over a base texture shows in both 3D views, on brushes and props, with the material's `$detailscale`, `$detailblendfactor`, `$detailtint` and `$detailblendmode` (modes 0 to 9; the two that read the pattern as a bump map are left out). `WorldTwoTextureBlend` lays its detail over the base by the detail's alpha, and `WorldVertexTransition` ground has it over both of its textures |
 | `$blendmodulatetexture` | A displacement blend's second texture takes over along the ragged edge the modulate texture draws, in both 3D views |
 | `Lightmapped_4WayBlend` materials | The four textures mix with the game's own formula in both 3D views, with the material's `$textureN_uvscale`, `$textureN_lumstart` and `_lumend`, `$textureN_blendstart` and `_blendend`, `$lumblendfactorN`, `$texture3_blendmode`, `$texture4_blendmode` and a `$detailblendfactor` for each texture; keys left out count as they do in the game. The lighting preview also shades `$bumpmap` and `$bumpmap2`, flattened by `$textureN_bumpblendfactor`. `$envmap`, `$ssbump` and `$seamless_scale` are left out |

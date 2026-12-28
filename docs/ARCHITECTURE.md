@@ -1844,6 +1844,16 @@ changes, never for selection changes or camera moves:
   `$time` when a proxy sets it and else on the renderer's clock, and keeps the view drawing
   only when `$EmissiveBlendTexture` is more than one colour. Materials without the pass
   carry none of it: neither shader nor bind group knows about it.
+- `VolumeClouds` materials have pipelines of their own (`clouds.rs`), which draw a model's
+  meshes in the place of its texture among the see-through props. `clouds.wgsl` follows
+  `volume_clouds_ps2x.fxc`: ten layers of three pictures, moved along the line of sight and
+  turning by `$time`. Models carry no tangents, so the shader works out the directions of the
+  texture coordinates from their change across the screen. `cloud_color` in `model_render.rs`
+  draws the same for the model browser. On brushes such a material shows its first texture.
+- `mallet_vmf::scalable::SpawnScales` holds what `OnMapSpawn` and `OnNewGame` outputs of
+  `logic_auto` entities do to each `prop_scalable` within the first second, along the world's
+  axes as `C_PropScalable` applies it. The scene is built anew when an edit changes that.
+  Instances are read each on their own, so a `logic_auto` outside one does not reach into it.
 - `$detail` textures are the sixth binding of the material's bind group. Both fragment
   shaders run the engine's `TextureCombine` for `$detailblendmode` 0 to 9 in `detailed`,
   on coordinates scaled by `$detailscale`; mode 0's texture is uploaded as plain numbers
