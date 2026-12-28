@@ -123,6 +123,8 @@ pub(super) struct ParticleBrowserState {
     preview_error: Option<String>,
     angle: PreviewAngle,
     paused: bool,
+    /// The effect the preview was last drawn for, so that another one plays.
+    shown_key: Option<String>,
     /// When the effect on show was found to have ended, in the window's time.
     ended_at: Option<f64>,
     /// The functions of the picked effect that Mallet does not run, per effect and
@@ -696,6 +698,13 @@ impl ParticleBrowserState {
             ui.label(RichText::new(text).color(muted(ui)));
             return;
         };
+        if self.shown_key.as_deref() != Some(entry.key.as_str()) {
+            self.shown_key = Some(entry.key.clone());
+            self.paused = false;
+        }
+        let Some(entry) = self.selected_entry() else {
+            return;
+        };
         let (name, key, file, loaded_by) =
             (entry.name.clone(), entry.key.clone(), Arc::clone(&entry.file), entry.loaded_by);
         ui.horizontal_wrapped(|ui| {
@@ -808,11 +817,14 @@ impl ParticleBrowserState {
         );
         let now = ui.input(|input| input.time);
         if preview.is_finished() && !self.paused {
-            if now - *self.ended_at.get_or_insert(now) >= REPLAY_DELAY {
+            let left = *self.ended_at.get_or_insert(now) + REPLAY_DELAY - now;
+            if left <= 0.0 {
                 preview.replay();
                 self.ended_at = None;
+                ui.ctx().request_repaint();
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
             }
-            ui.ctx().request_repaint();
         } else {
             self.ended_at = None;
         }
