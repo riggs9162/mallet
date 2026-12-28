@@ -46,13 +46,13 @@ pub enum Value {
     Int(i32),
     Float(f32),
     Bool(bool),
-    Text(String),
+    Text(Box<str>),
     Color([u8; 4]),
     /// Vectors of two, three and four numbers, angles and quaternions.
-    Vector(Vec<f32>),
+    Vector(Box<[f32]>),
     /// Data no particle system uses: raw bytes, ids and matrices.
     Other,
-    Array(Vec<Value>),
+    Array(Box<[Value]>),
 }
 
 /// One element of a DMX file.
@@ -107,7 +107,7 @@ pub fn read(data: &[u8]) -> Result<Vec<Element>, DmxError> {
                 for _ in 0..length {
                     values.push(reader.value(kind - ARRAY_OFFSET, version, None)?);
                 }
-                Value::Array(values)
+                Value::Array(values.into())
             } else {
                 reader.value(kind, version, wide_count.then_some(&mut names))?
             };
@@ -237,8 +237,8 @@ impl<'a> Reader<'a> {
             3 => Value::Float(self.f32()?),
             4 => Value::Bool(self.u8()? != 0),
             5 => Value::Text(match names {
-                Some(names) => names.next(self)?,
-                None => self.text()?,
+                Some(names) => names.next(self)?.into(),
+                None => self.text()?.into(),
             }),
             6 => {
                 let length = self.count()?;

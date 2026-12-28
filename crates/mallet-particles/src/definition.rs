@@ -1,7 +1,8 @@
 //! The particle systems of a PCF file as they are written: each with its own settings,
 //! its functions and the systems it starts as children.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use glam::Vec3;
 
@@ -56,14 +57,54 @@ impl FunctionKind {
     }
 }
 
+/// The settings every function has for fading it in and out, which are 0 nearly always
+/// and then are not kept.
+const FADES: [&str; 5] = [
+    "operator start fadein",
+    "operator end fadein",
+    "operator start fadeout",
+    "operator end fadeout",
+    "operator fade oscillate",
+];
+
 /// Named settings, looked up without regard to case. A setting that is missing or of
-/// another type gives the default, as in the game.
+/// another type gives the default, as in the game. A game with its add-ons has thousands of
+/// systems with a hundred settings each, so they are kept small: sorted by name in one
+/// piece, with names shared by all systems of a file.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Settings(HashMap<String, Value>);
+pub struct Settings(Box<[(Arc<str>, Value)]>);
+
+/// The names used in a file, each kept once.
+#[derive(Default)]
+struct SharedNames(HashSet<Arc<str>>);
+
+impl SharedNames {
+    fn share(&mut self, name: &str) -> Arc<str> {
+        if let Some(known) = self.0.get(name) {
+            return Arc::clone(known);
+        }
+        let name: Arc<str> = name.into();
+        self.0.insert(Arc::clone(&name));
+        name
+    }
+
+    /// The settings `kept` picks from an element's attributes.
+    fn settings(&mut self, attributes: &HashMap<String, Value>, kept: impl Fn(&str) -> bool) -> Settings {
+        let idle = |name: &str, value: &Value| *value == Value::Float(0.0) && FADES.contains(&name);
+        let mut settings: Vec<(Arc<str>, Value)> = attributes
+            .iter()
+            .filter(|(name, value)| kept(name) && !idle(name, value))
+            .map(|(name, value)| (self.share(name), value.clone()))
+            .collect();
+        settings.sort_by(|a, b| a.0.cmp(&b.0));
+        Settings(settings.into())
+    }
+}
 
 impl Settings {
     fn get(&self, name: &str) -> Option<&Value> {
-        self.0.get(name)
+        let at = self.0.binary_search_by(|(known, _)| known.as_ref().cmp(name)).ok()?;
+        Some(&self.0[at].1)
     }
 
     pub fn float(&self, name: &str, default: f32) -> f32 {
@@ -113,14 +154,7 @@ impl Settings {
 
     /// The settings by name, in alphabetical order.
     pub fn sorted(&self) -> Vec<(&str, &Value)> {
-        let mut settings: Vec<_> = self.0.iter().map(|(name, value)| (name.as_str(), value)).collect();
-        settings.sort_by_key(|(name, _)| *name);
-        settings
-    }
-
-    /// Sets a value, for systems made in code.
-    pub fn set(&mut self, name: &str, value: Value) {
-        self.0.insert(name.to_ascii_lowercase(), value);
+        self.0.iter().map(|(name, value)| (name.as_ref(), value)).collect()
     }
 }
 
@@ -128,7 +162,7 @@ impl Settings {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
     pub kind: FunctionKind,
-    pub name: String,
+    pub name: Arc<str>,
     pub settings: Settings,
 }
 
@@ -190,17 +224,18 @@ impl Definition {
 /// Reads the particle systems of a PCF file, in the order they are written.
 pub fn read_pcf(data: &[u8]) -> Result<Vec<Definition>, DmxError> {
     let elements = dmx::read(data)?;
+    let mut names = SharedNames::default();
     Ok(elements
         .iter()
         .filter(|element| element.kind.eq_ignore_ascii_case(SYSTEM_KIND))
-        .map(|element| definition(element, &elements))
+        .map(|element| definition(element, &elements, &mut names))
         .collect())
 }
 
 /// The elements an attribute lists.
 fn listed<'a>(element: &'a Element, name: &str, elements: &'a [Element]) -> impl Iterator<Item = &'a Element> {
-    let values = match element.attributes.get(name) {
-        Some(Value::Array(values)) => values.as_slice(),
+    let values: &[Value] = match element.attributes.get(name) {
+        Some(Value::Array(values)) => values,
         _ => &[],
     };
     values.iter().filter_map(|value| match value {
@@ -209,21 +244,20 @@ fn listed<'a>(element: &'a Element, name: &str, elements: &'a [Element]) -> impl
     })
 }
 
-fn definition(element: &Element, elements: &[Element]) -> Definition {
+fn definition(element: &Element, elements: &[Element], names: &mut SharedNames) -> Definition {
     let lists = |name: &str| name == "children" || FunctionKind::ALL.iter().any(|kind| kind.attribute() == name);
-    let functions = FunctionKind::ALL
-        .into_iter()
-        .flat_map(|kind| {
-            listed(element, kind.attribute(), elements).map(move |function| Function {
-                kind,
-                name: match function.attributes.get("functionname") {
-                    Some(Value::Text(name)) => name.clone(),
-                    _ => function.name.clone(),
-                },
-                settings: Settings(function.attributes.clone()),
-            })
-        })
-        .collect();
+    let mut functions = Vec::new();
+    for kind in FunctionKind::ALL {
+        functions.extend(listed(element, kind.attribute(), elements).map(|function| Function {
+            kind,
+            name: match function.attributes.get("functionname") {
+                Some(Value::Text(name)) => names.share(name),
+                _ => names.share(&function.name),
+            },
+            settings: names.settings(&function.attributes, |name| name != "functionname"),
+        }));
+    }
+    functions.shrink_to_fit();
     let children = listed(element, "children", elements)
         .filter_map(|child| {
             let Some(Value::Element(Some(system))) = child.attributes.get("child") else {
@@ -240,14 +274,7 @@ fn definition(element: &Element, elements: &[Element]) -> Definition {
         .collect();
     Definition {
         name: element.name.clone(),
-        settings: Settings(
-            element
-                .attributes
-                .iter()
-                .filter(|(name, _)| !lists(name))
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect(),
-        ),
+        settings: names.settings(&element.attributes, |name| !lists(name)),
         functions,
         children,
     }
