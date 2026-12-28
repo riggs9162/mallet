@@ -16,6 +16,7 @@
 
 use glam::{DMat3, DMat4, DVec2, DVec3};
 
+use crate::displacement::Surface;
 use crate::geometry::{clip_polygon, Plane};
 use crate::transform::{clean, linear_part, TextureLock};
 use crate::{format_vec3, parse_vec3, Entity, TexAxis};
@@ -317,6 +318,81 @@ impl Overlay {
             });
         }
     }
+
+    /// Adds to `out` the pieces of the overlay that land on a displacement. The overlay
+    /// is cut to the drawn triangles where they are on the flat face, as if the face had
+    /// not been sculpted, and each piece is then carried with its triangle to where the
+    /// displacement puts it, taking its texture coordinates along. So the picture
+    /// stretches with steep ground.
+    pub fn pieces_on_surface(&self, texture: &[DVec2; 4], surface: &Surface, out: &mut Vec<Piece>) {
+        let frame = DMat3::from_cols(self.u, self.v, self.normal);
+        if frame.determinant().abs() < 1e-9 {
+            return;
+        }
+        let inverse = frame.inverse();
+        let place = |point: DVec3| (inverse * (point - self.origin)).truncate();
+        let bounds = |points: &[DVec2]| {
+            points.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(low, high), point| {
+                (low.min(*point), high.max(*point))
+            })
+        };
+        let (low, high) = bounds(&self.corners);
+        let mut flat_pieces = Vec::new();
+        for &[a, b, c] in surface.drawn_triangles().iter() {
+            let indices = [a, c, b];
+            let flat = indices.map(|index| surface.flat[index]);
+            let (first, last) = bounds(&flat.map(place));
+            if first.cmpgt(high).any() || last.cmplt(low).any() {
+                continue;
+            }
+            flat_pieces.clear();
+            self.pieces_on(texture, &flat, surface.normal, &mut flat_pieces);
+            if flat_pieces.is_empty() {
+                continue;
+            }
+            let moved = indices.map(|index| surface.positions[index]);
+            out.extend(flat_pieces.drain(..).filter_map(|piece| carry(&piece, &flat, &moved)));
+        }
+    }
+}
+
+/// Carries a piece lying in the triangle `from` along to the triangle `to`, keeping each
+/// corner's place in the triangle and its texture coordinates. `None` when either
+/// triangle has no area.
+fn carry(piece: &Piece, from: &[DVec3; 3], to: &[DVec3; 3]) -> Option<Piece> {
+    let normal = (from[1] - from[0]).cross(from[2] - from[0]);
+    let moved_normal = (to[1] - to[0]).cross(to[2] - to[0]);
+    let (area, moved_area) = (normal.length_squared(), moved_normal.length_squared());
+    if area < 1e-12 || moved_area < 1e-12 {
+        return None;
+    }
+    let vertices = piece
+        .vertices
+        .iter()
+        .map(|point| {
+            let second = (*point - from[0]).cross(from[2] - from[0]).dot(normal) / area;
+            let third = (from[1] - from[0]).cross(*point - from[0]).dot(normal) / area;
+            to[0] + (to[1] - to[0]) * second + (to[2] - to[0]) * third
+        })
+        .collect();
+    let towards_second = (to[2] - to[0]).cross(moved_normal) / moved_area;
+    let towards_third = moved_normal.cross(to[1] - to[0]) / moved_area;
+    let carried = |axis: &TexAxis| {
+        let value = from.map(|point| point.dot(axis.axis) / axis.scale + axis.offset);
+        let axis = towards_second * (value[1] - value[0]) + towards_third * (value[2] - value[0]);
+        TexAxis {
+            axis,
+            offset: value[0] - axis.dot(to[0]),
+            scale: 1.0,
+        }
+    };
+    let front = if normal.dot(piece.normal) < 0.0 { -moved_normal } else { moved_normal };
+    Some(Piece {
+        vertices,
+        normal: front.normalize(),
+        uaxis: carried(&piece.uaxis),
+        vaxis: carried(&piece.vaxis),
+    })
 }
 
 /// The key changes that carry an entity's overlay through a transform, or nothing when
@@ -417,4 +493,135 @@ fn tidy_number(value: f64) -> f64 {
 
 fn tidy(vector: DVec3) -> DVec3 {
     DVec3::new(tidy_number(vector.x), tidy_number(vector.y), tidy_number(vector.z))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::displacement::Displacement;
+
+    /// A square face 512 units a side with its lowest corner at `low`, sculpted by
+    /// moving each vertex by what `shape` gives for its place on the flat face.
+    fn ground(low: DVec3, power: u32, shape: impl Fn(DVec3) -> DVec3) -> Surface {
+        let polygon = [DVec3::ZERO, DVec3::Y, DVec3::X + DVec3::Y, DVec3::X].map(|corner| low + corner * 512.0);
+        let mut displacement = Displacement::new(power, low, DVec3::Z);
+        let mut surface = Surface::new(&displacement, &polygon, DVec3::Z).expect("a square face");
+        displacement.offsets = surface.flat.iter().map(|point| shape(*point)).collect();
+        surface.refresh(&displacement);
+        surface
+    }
+
+    fn poster(centre: DVec3) -> Overlay {
+        Overlay::on_surface(centre, DVec3::Z, DVec2::splat(200.0))
+    }
+
+    fn cut(overlay: &Overlay, surfaces: &[&Surface]) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        for surface in surfaces {
+            overlay.pieces_on_surface(&UPRIGHT_TEXTURE, surface, &mut pieces);
+        }
+        pieces
+    }
+
+    fn texture_at(piece: &Piece, point: DVec3) -> DVec2 {
+        let along = |axis: &TexAxis| point.dot(axis.axis) / axis.scale + axis.offset;
+        DVec2::new(along(&piece.uaxis), along(&piece.vaxis))
+    }
+
+    /// Checks that every corner of every piece lies on the drawn surface and shows the
+    /// part of the picture that the point of the flat face it was carried from would.
+    fn check_carried(overlay: &Overlay, surface: &Surface, pieces: &[Piece]) {
+        let mut flat = Vec::new();
+        let square = surface.corners;
+        overlay.pieces_on(&UPRIGHT_TEXTURE, &square, DVec3::Z, &mut flat);
+        for piece in pieces {
+            for &vertex in &piece.vertices {
+                let (distance, _, from, _) = surface.nearest_on_surface(vertex).expect("a surface");
+                assert!(distance < 1e-6, "{vertex} is {distance} off the surface");
+                let expected = flat
+                    .iter()
+                    .find(|piece| {
+                        nearest_on_polygon(from, &piece.vertices, piece.normal).is_some_and(|near| near.0 < 1e-6)
+                    })
+                    .map(|piece| texture_at(piece, from))
+                    .expect("the flat picture covers it");
+                assert!(texture_at(piece, vertex).abs_diff_eq(expected, 1e-6), "picture slipped at {vertex}");
+            }
+        }
+    }
+
+    fn area(pieces: &[Piece]) -> f64 {
+        pieces.iter().map(|piece| polygon_area(&piece.vertices)).sum()
+    }
+
+    #[test]
+    fn a_flat_displacement_carries_the_overlay_like_its_face() {
+        let surface = ground(DVec3::ZERO, 3, |_| DVec3::ZERO);
+        let overlay = poster(DVec3::new(250.0, 260.0, 0.0));
+        let pieces = cut(&overlay, &[&surface]);
+        assert!((area(&pieces) - 40_000.0).abs() < 1e-3);
+        assert!(pieces.iter().all(|piece| piece.normal.abs_diff_eq(DVec3::Z, 1e-9)));
+        check_carried(&overlay, &surface, &pieces);
+    }
+
+    #[test]
+    fn an_overlay_follows_a_sculpted_surface_with_its_picture() {
+        let surface = ground(DVec3::ZERO, 3, |point| {
+            DVec3::new(
+                (point.y * 0.02).sin() * 20.0,
+                (point.x * 0.015).cos() * 15.0,
+                (point.x * 0.03).sin() * 40.0 - 100.0,
+            )
+        });
+        let overlay = poster(DVec3::new(250.0, 260.0, 0.0));
+        let pieces = cut(&overlay, &[&surface]);
+        assert!(!pieces.is_empty() && pieces.iter().all(|piece| piece.normal.z > 0.0));
+        check_carried(&overlay, &surface, &pieces);
+    }
+
+    #[test]
+    fn the_picture_stretches_on_steep_ground() {
+        let surface = ground(DVec3::ZERO, 2, |point| DVec3::Z * point.x * 3.0);
+        let overlay = poster(DVec3::new(250.0, 260.0, 0.0));
+        let pieces = cut(&overlay, &[&surface]);
+        assert!((area(&pieces) - 40_000.0 * 10f64.sqrt()).abs() < 1e-2);
+        check_carried(&overlay, &surface, &pieces);
+    }
+
+    #[test]
+    fn an_overlay_runs_on_over_the_seam_of_two_displacements() {
+        let shape = |point: DVec3| DVec3::Z * ((point.x + point.y) * 0.02).sin() * 30.0;
+        let (left, right) = (ground(DVec3::ZERO, 3, shape), ground(DVec3::X * 512.0, 3, shape));
+        let overlay = poster(DVec3::new(512.0, 260.0, 0.0));
+        let pieces = cut(&overlay, &[&left, &right]);
+        let flat = |pieces: &[Piece]| {
+            pieces
+                .iter()
+                .flat_map(|piece| piece.vertices.iter())
+                .filter(|vertex| (vertex.x - 512.0).abs() < 1e-6)
+                .count()
+        };
+        assert!(flat(&cut(&overlay, &[&left])) > 0 && flat(&cut(&overlay, &[&right])) > 0);
+        for piece in &pieces {
+            for &vertex in &piece.vertices {
+                let on = |surface: &Surface| surface.nearest_on_surface(vertex).is_some_and(|near| near.0 < 1e-6);
+                assert!(on(&left) || on(&right));
+            }
+        }
+        check_carried(&overlay, &left, &cut(&overlay, &[&left]));
+        check_carried(&overlay, &right, &cut(&overlay, &[&right]));
+    }
+
+    #[test]
+    fn an_overlay_lies_on_the_triangles_drawn_beside_a_coarser_neighbour() {
+        let mut surface = ground(DVec3::ZERO, 3, |point| DVec3::Z * (point.y * 0.05).sin() * 30.0);
+        let left_out: Vec<usize> = surface.edge_vertices(0).into_iter().skip(1).step_by(2).collect();
+        let mut sorted = left_out;
+        sorted.sort_unstable();
+        surface.leave_out(sorted);
+        let overlay = poster(DVec3::new(100.0, 260.0, 0.0));
+        let pieces = cut(&overlay, &[&surface]);
+        assert!(!pieces.is_empty());
+        check_carried(&overlay, &surface, &pieces);
+    }
 }

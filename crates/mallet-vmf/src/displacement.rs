@@ -867,6 +867,53 @@ impl Surface {
             .min_by(f64::total_cmp)
     }
 
+    /// Where the displacement puts the point `point` of the flat face, on the drawn
+    /// triangle over it; `None` when the point is off the face. A point off the face's
+    /// plane is taken straight onto it.
+    pub fn over(&self, point: DVec3) -> Option<DVec3> {
+        self.drawn_triangles().iter().find_map(|&corners| {
+            let flat = corners.map(|index| self.flat[index]);
+            let weights = barycentric(point, &flat)?;
+            weights
+                .iter()
+                .all(|weight| *weight >= -1e-9)
+                .then(|| weighted(&corners.map(|index| self.positions[index]), weights))
+        })
+    }
+
+    /// The point of the drawn surface nearest `point`, with the point of the flat face it
+    /// came from and the surface's outward normal there.
+    pub fn nearest_on_surface(&self, point: DVec3) -> Option<(f64, DVec3, DVec3, DVec3)> {
+        self.drawn_triangles()
+            .iter()
+            .filter_map(|&corners| {
+                let moved = corners.map(|index| self.positions[index]);
+                let near = closest_on_triangle(point, &moved);
+                let weights = barycentric(near, &moved)?;
+                let flat = weighted(&corners.map(|index| self.flat[index]), weights);
+                let normal = (moved[1] - moved[0]).cross(moved[2] - moved[0]).try_normalize()?;
+                Some((near.distance(point), near, flat, normal))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// Where a ray meets the surface, as the point of the flat face it came from, with
+    /// the distance along the ray.
+    pub fn flat_hit(&self, origin: DVec3, direction: DVec3) -> Option<(f64, DVec3)> {
+        if !ray_meets_box(origin, direction, &self.bounds) {
+            return None;
+        }
+        self.drawn_triangles()
+            .iter()
+            .filter_map(|&corners| {
+                let moved = corners.map(|index| self.positions[index]);
+                let distance = ray_triangle(origin, direction, moved[0], moved[1], moved[2])?;
+                let weights = barycentric(origin + direction * distance, &moved)?;
+                Some((distance, weighted(&corners.map(|index| self.flat[index]), weights)))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
     /// The vertex nearest a point.
     pub fn nearest_vertex(&self, point: DVec3) -> Option<usize> {
         (0..self.positions.len()).min_by(|&a, &b| {
@@ -913,8 +960,45 @@ fn ray_meets_box(origin: DVec3, direction: DVec3, bounds: &Bounds) -> bool {
     exit >= enter.max(0.0)
 }
 
+/// The weights of a triangle's corners that give a point of its plane, or the point of
+/// the plane straight across from one off it. `None` for a triangle without area.
+fn barycentric(point: DVec3, triangle: &[DVec3; 3]) -> Option<[f64; 3]> {
+    let [a, b, c] = *triangle;
+    let normal = (b - a).cross(c - a);
+    let area = normal.length_squared();
+    if area < 1e-12 {
+        return None;
+    }
+    let second = (point - a).cross(c - a).dot(normal) / area;
+    let third = (b - a).cross(point - a).dot(normal) / area;
+    Some([1.0 - second - third, second, third])
+}
+
+/// The point that the weights of [`barycentric`] give on a triangle.
+fn weighted(triangle: &[DVec3; 3], weights: [f64; 3]) -> DVec3 {
+    triangle[0] * weights[0] + triangle[1] * weights[1] + triangle[2] * weights[2]
+}
+
+/// The point of a triangle nearest to `point`.
+fn closest_on_triangle(point: DVec3, triangle: &[DVec3; 3]) -> DVec3 {
+    if barycentric(point, triangle).is_some_and(|weights| weights.iter().all(|weight| *weight >= 0.0)) {
+        let [a, b, c] = *triangle;
+        let normal = (b - a).cross(c - a).normalize_or_zero();
+        return point - normal * normal.dot(point - a);
+    }
+    (0..3)
+        .map(|edge| {
+            let (from, to) = (triangle[edge], triangle[(edge + 1) % 3]);
+            let along = to - from;
+            let part = (point - from).dot(along) / along.length_squared().max(1e-12);
+            from + along * part.clamp(0.0, 1.0)
+        })
+        .min_by(|a, b| a.distance_squared(point).total_cmp(&b.distance_squared(point)))
+        .unwrap_or(triangle[0])
+}
+
 /// Where a ray meets a triangle, from either side, by the Möller–Trumbore test.
-fn ray_triangle(origin: DVec3, direction: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
+pub fn ray_triangle(origin: DVec3, direction: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
     let (first, second) = (b - a, c - a);
     let p = direction.cross(second);
     let determinant = first.dot(p);
