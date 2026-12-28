@@ -12,6 +12,7 @@ maps through a built-in MCP server.
 | `mallet-vmf` | Typed VMF model on top of `mallet-kv`, brush geometry, the edit/undo layer, Source's lighting rules (`light`), where VBSP puts a face's luxels (`lightmap`) and Source's ambient sound rules (`sound`). No UI dependencies. |
 | `mallet-format` | The `.mallet` map format: the `Vmf` model as compact binary, with a checksum per section and room for the editor's own state. |
 | `mallet-content` | Game content: `gameinfo.txt` search paths, VPK archives, VMT materials, VTF textures, MDL models, WAV and MP3 sounds and FGD entity classes. |
+| `mallet-particles` | Source engine particle systems: reads PCF files (binary DMX) and simulates the systems in them. Knows nothing of files on disk, materials or drawing. |
 | `mallet` | The editor application: window, viewports, key bindings and the MCP server. |
 
 The icon lives in `branding/`: `make_icons.py` draws the mallet once and writes the SVG,
@@ -2141,6 +2142,48 @@ changes, never for selection changes or camera moves:
   texture as vertex colour and alpha, which `ParticleSphere` and `SpriteCard` materials
   always take and other shaders take with `$vertexcolor` and `$vertexalpha`. The game tints the particles with the
   light at their place, which the preview does not sample, so they are drawn fully lit.
+- `info_particle_system` entities play their effect in the 3D views. What each part does:
+  - `mallet_vmf::particles` reads the entities as the SDK's `CParticleSystem` reads its keys:
+    `effect_name`, `start_active`, `cpoint1` to `cpoint63` and the parents of the first seven.
+    An `Anchor` is where an entity rests plus the `func_rotating` brushes that turn it, found
+    by following `parentname`; only ones with Start ON count, and they turn at `maxspeed` from
+    the first moment, without the game's spin-up. `Scene::particles` holds the map's own and,
+    after them, those of instances.
+  - `particles.rs` in `mallet` reads every PCF file on a worker thread (`ParticleLibrary`) in
+    the order the game loads them, so a later file replaces a system of the same name: files
+    nothing loads first, then `particles/particles_manifest.txt`, then the map's
+    `maps/<map>_particles.txt`. `Effect::loaded_by` says which of the three a system is from.
+    The `<map>_pak` folder beside a map is searched before the game.
+  - `mallet-particles` runs them. `Program` is a definition made ready to run and shared,
+    `System` one that runs, with its children inside it. A step runs the operators that set
+    control points, then the emitters with the initializers for what they made, then the other
+    operators; `Movement Basic` adds the forces and enforces the constraints. A call is split
+    into at most ten steps of the system's `maximum time step`.
+  - `render3d/particles.rs` runs the systems in view and draws them, once for the 3D skybox
+    with the sky camera's view and once for the map, after see-through faces and before
+    sprites. `render3d/particles/geometry.rs` makes one instance with four finished corners of
+    every sprite, trail and piece of rope, and `particles.wgsl` shades them after
+    `spritecard_ps2x.fxc` and `refract_ps2x.fxc`. The pass reads the depth buffer it tests
+    against, bound read-only, to fade `$depthblend` materials near surfaces.
+    `mallet_content::ParticleMaterial` and `Sheet` hold what a material and the sprite sheet in
+    its VTF say.
+  - A system out of view stands still and costs a box test. One that never ends is run on four
+    seconds before it first shows (`RUN_IN`), so it does not start from nothing whenever the
+    camera turns to it.
+
+  The public Source SDK has the client and server code of particle systems, the shaders and
+  `public/particles/particles.h`, but the particle library itself only as a compiled file. What
+  its functions do was therefore measured: small systems with one setting changed at a time
+  were run through that library and through Mallet with the same random numbers, and the
+  particles compared, as were the vertices its renderers write. The library is the one of the
+  2013 SDK; Garry's Mod's own may differ. Some of what was found is not what one expects, and
+  is kept: an initializer whose fields another one has set already does not run, initializers
+  that change values run after all that set them, new particles of one step share one noise
+  time, a spline-less rope is as wide as its particles' radius, not twice that, and trails with
+  a `SpriteCard` material are not drawn. Random numbers and noise are Mallet's own, with the
+  same spread; the `reference` feature of the crate lets a test put the library's in their
+  place. A function Mallet does not run is listed in `Program::unsupported` and shown by the
+  browser and the tools.
 - A `move_rope` or `keyframe_rope` hangs its rope to the entity its `NextKey` names
   (`rope.rs`). The shape is the game's: `CRopeKeyframe`'s node count for the `Type`,
   springs of `(distance + Slack - 100) / (nodes - 1)` units that only pull, a gravity of

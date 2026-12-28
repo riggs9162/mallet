@@ -16,6 +16,7 @@ use mallet_vmf::edit::Touched;
 use mallet_vmf::instance;
 use mallet_vmf::light::{Beam, Glow, Light, MapLighting};
 use mallet_vmf::overlay::{self, Piece};
+use mallet_vmf::particles::ParticleEntity;
 use mallet_vmf::smoke::SmokeVolume;
 use mallet_vmf::sound::MapSounds;
 use mallet_vmf::{parse_vec3, Entity, Side, Solid, TexAxis, Vmf};
@@ -1118,6 +1119,12 @@ pub struct Scene {
     pub sounds: MapSounds,
     /// The map's `func_smokevolume` entities, which the 3D view fills with smoke.
     pub smoke: Vec<SmokeVolume>,
+    /// The map's `info_particle_system` entities, and after them those its instances
+    /// place.
+    pub particles: Vec<ParticleEntity>,
+    /// The particle systems the map's instances place, which [`Scene::particles`] holds
+    /// as well.
+    instance_particles: Vec<ParticleEntity>,
     /// The lights, glows and beams the map's instances place, each owned by its
     /// instance entity, which [`Scene::lighting`] holds as well.
     instance_lighting: MapLighting,
@@ -1252,6 +1259,7 @@ impl Scene {
             scene.sounds = sounds.join().expect("reading the map's sounds panicked");
         });
         scene.smoke = SmokeVolume::read_all(vmf);
+        scene.particles = ParticleEntity::read_all(vmf);
         scene.read_entities = read_entities(vmf);
         scene
     }
@@ -1440,6 +1448,13 @@ impl Scene {
         self.land_decals_on_instances(vmf, game_data, decals, own);
         self.merge_instance_lighting();
         self.sounds.merge(&self.instance_sounds);
+        self.merge_instance_particles();
+    }
+
+    /// Puts the particle systems of the instances after the map's own.
+    fn merge_instance_particles(&mut self) {
+        self.particles.retain(|system| system.instance.is_none());
+        self.particles.extend(self.instance_particles.iter().cloned());
     }
 
     /// Cuts the pictures of the map's own decals again where an instance gives them
@@ -1503,6 +1518,8 @@ impl Scene {
         for (index, part) in placed.parts.iter().enumerate() {
             let built = Scene::build(part, models, game_data, decals);
             self.instance_sounds.adopt(built.sounds, owner, index);
+            self.instance_particles
+                .extend(built.particles.into_iter().map(|system| system.placed_by(owner, index)));
             info.solids += built.solid_count;
             info.entities += built.entity_count;
             info.lights += built.lighting.lights.len();
@@ -1549,6 +1566,7 @@ impl Scene {
         self.instance_lighting.glows.retain(|glow| kept(&glow.entity));
         self.instance_lighting.beams.retain(|beam| kept(&beam.entity));
         self.instance_sounds.forget_instances(&|owner| ids.contains(&owner));
+        self.instance_particles.retain(|system| !system.instance.is_some_and(|owner| ids.contains(&owner)));
         self.instance_problems.retain(|problem| !ids.contains(&problem.entity));
         for id in ids {
             self.instance_owners.remove(id);
@@ -1763,7 +1781,7 @@ impl Scene {
         let (mut ends, read) = std::thread::scope(|scope| {
             let lighting = reread.then(|| scope.spawn(|| MapLighting::read(vmf)));
             let sounds = reread.then(|| scope.spawn(|| MapSounds::read(vmf)));
-            let rest = reread.then(|| scope.spawn(|| (SmokeVolume::read_all(vmf), read_entities(vmf))));
+            let rest = reread.then(|| scope.spawn(|| (SmokeVolume::read_all(vmf), ParticleEntity::read_all(vmf), read_entities(vmf))));
             let draped = !step.moved.is_empty() && vmf.entities().any(rope::collides);
             let ends = ((renamed && vmf.entities().any(rope::is_rope)) || draped).then(|| rope::Ends::of(vmf));
             let read = lighting.zip(sounds).zip(rest).map(|((lighting, sounds), rest)| {
@@ -1814,14 +1832,16 @@ impl Scene {
             self.entity_count = vmf.entities().count();
             self.solid_count = vmf.all_entities().map(|entity| entity.solids().count()).sum();
         }
-        if let Some((lighting, sounds, (smoke, read_entities))) = read {
+        if let Some((lighting, sounds, (smoke, particles, read_entities))) = read {
             self.lighting = lighting;
             self.sounds = sounds;
             self.smoke = smoke;
+            self.particles = particles;
             self.read_entities = read_entities;
             self.merge_instance_lighting();
             self.sounds.merge(&self.instance_sounds);
         }
+        self.merge_instance_particles();
         self.join_displacements(&mut step);
         self.note_changed(step.changed, step.previous, step.places);
         true

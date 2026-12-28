@@ -176,7 +176,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 
 - [x] Model tab: skin, sequence and frame for prop entities, shown in the 3D view. Hammer
 - [ ] Model tab: body groups and attachments. The model browser already previews body groups. Hammer
-- [ ] Browse buttons for sprite, material and particle keyvalues; model and sound keyvalues have theirs. Hammer
+- [ ] Browse buttons for sprite and material keyvalues; model, sound and particle keyvalues have theirs. Hammer
 - [x] Go to target (Hammer's Mark) and the eyedropper on an output's target.
 - [ ] Mark, Mark + Add and the eyedropper on target name keyvalues. Hammer
 - [ ] Copy and Paste of keyvalues between entities. Hammer
@@ -197,7 +197,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [x] Soundscape browser: the game's soundscapes by script file, what each plays, a listen button and a way to give one to the selected `env_soundscape`.
 - [ ] Room effects (`dsp`) in the sound preview. The browser lists the requested effect, but the preview does not apply it.
 - [x] Sound browser (Ctrl+Shift+S) with playback of WAV, MP3 and OGG, a volume slider and Reload Sounds, plus the wave with its loop point, game sounds from the sound scripts and from Lua `sound.Add`, stars and recent sounds. Hammer, improved in H++
-- [ ] Particle browser with a preview of each system. Hammer (from Alien Swarm), H++
+- [x] Particle browser with a live preview of each system that turns, pauses and changes speed. Hammer (from Alien Swarm), improved in H++
 - [ ] Alpha channel display in the texture browser. The Alpha button shows transparency over a checkerboard. It does not show the channel by itself. H++
 - [ ] Entity Gallery. Hammer (low priority)
 
@@ -263,7 +263,9 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Detail textures, blend modulate textures, self-illum masks, refracting glass and modulate materials in the 3D views.
 - [x] Models that glow through `$EmissiveBlendEnabled`, as converted Half-Life: Alyx models do, and `$selfillum` on models in the shaded view and the model browser as well as the lighting preview. Mallet
 - [ ] Render effects: `rendercolor`, `renderamt`, render modes and bodygroups. Game sprites already use the colour, amount and render mode. Props already respect body groups. H++
-- [ ] Particle systems drawn for `info_particle_system`, all or only selected ones. H++
+- [x] Particle systems played for `info_particle_system`, all or only selected ones, in the map and its 3D skybox, with control points that follow turning brushes. H++
+- [ ] Particle systems sorted among glass and other see-through faces; they are drawn after those.
+- [ ] Particles that bounce off displacements, follow bones and hitboxes, or are drawn as blobs.
 - [x] Smoke drawn for `func_smokevolume`, moving and fading near walls as in the game.
 - [x] Rope preview with simulated sag for `move_rope` and `keyframe_rope`, draped over the brushes a `Collide` rope falls against. H++
 - [x] Selection glow around selected models. H++

@@ -669,6 +669,31 @@ impl WaterReflections {
     }
 }
 
+/// Which particle systems the 3D views play.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticleShow {
+    /// None.
+    Off,
+    /// Those of the selected entities.
+    Selected,
+    /// Those that play when the map starts, and those of the selected entities.
+    #[default]
+    All,
+}
+
+impl ParticleShow {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Selected, Self::All];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Selected => "Selected only",
+            Self::All => "All",
+        }
+    }
+}
+
 /// Which of the game's sounds the sound browser lists.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1378,6 +1403,13 @@ pub struct ViewOptions {
     /// of models, as the game does, unless their material has `$nocull`. Turned off, every
     /// face of a prop shows from both sides.
     pub one_sided_props: bool,
+    /// Which particle systems the 3D views play.
+    pub particles: ParticleShow,
+    /// The most particles the 3D views show at once, from 1000 to 100000.
+    pub particle_limit: u32,
+    /// How far away particle systems still play, in units; 0 for as far as the game shows
+    /// each of them.
+    pub particle_distance: f64,
     /// What water mirrors in the 3D views.
     pub water_reflections: WaterReflections,
     /// Draw editor-only helpers in the 3D views: point entity boxes, editor sprites and
@@ -1464,6 +1496,9 @@ impl Default for ViewOptions {
             occlusion_culling: true,
             instances_hide_glows: true,
             one_sided_props: true,
+            particles: ParticleShow::All,
+            particle_limit: 20_000,
+            particle_distance: 0.0,
             water_reflections: WaterReflections::World,
             draw_distance: crate::view3d::DEFAULT_DRAW_DISTANCE,
             fov: crate::view3d::DEFAULT_FOV,
@@ -1497,6 +1532,14 @@ impl Default for ViewOptions {
 }
 
 impl ViewOptions {
+    /// What [`Self::particle_limit`] may be.
+    pub const PARTICLE_LIMITS: std::ops::RangeInclusive<u32> = 1000..=100_000;
+
+    /// The most particles the 3D views show at once.
+    pub fn particle_limit(&self) -> u32 {
+        self.particle_limit.clamp(*Self::PARTICLE_LIMITS.start(), *Self::PARTICLE_LIMITS.end())
+    }
+
     /// The least time between the starts of two frames under the frame rate limit, or
     /// `None` when there is no limit.
     pub fn frame_budget(&self) -> Option<Duration> {

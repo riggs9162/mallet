@@ -42,6 +42,10 @@ pub(super) struct SkyboxView {
     /// The clipping planes of `matrix`, in the skybox's own coordinates.
     pub(super) planes: [Vec4; 6],
     pub(super) bounds: Bounds,
+    /// How many times larger than it is built the skybox looks.
+    pub(super) scale: f64,
+    /// How far the view reaches, in the map's units.
+    pub(super) far: f64,
 }
 
 impl Renderer3D {
@@ -87,11 +91,9 @@ impl Renderer3D {
         if contains(&bounds, camera.position) {
             return None;
         }
-        let scale = Some(scene.lighting.sky.camera_scale)
-            .filter(|scale| *scale > 0.0)
-            .unwrap_or(DEFAULT_SCALE);
+        let scale = camera_scale(scene);
         let eye = origin + camera.position / scale;
-        let far = (farthest_corner(&bounds, eye) * scale * REACH_MARGIN).max(camera.far);
+        let far = reach(&bounds, eye, scale, camera);
         let to_map = DMat4::from_scale_rotation_translation(DVec3::splat(scale), DQuat::IDENTITY, -origin * scale);
         let matrix = (camera.view_projection_reaching(f64::from(aspect), far) * to_map).as_mat4();
         Some(SkyboxView {
@@ -99,6 +101,8 @@ impl Renderer3D {
             eye: eye.as_vec3(),
             planes: frustum_planes(matrix),
             bounds,
+            scale,
+            far,
         })
     }
 
@@ -171,6 +175,18 @@ pub(super) fn draw_chunks<'a>(
             pass.draw(range.clone(), 0..1);
         }
     }
+}
+
+/// How many times larger than it is built the map's 3D skybox looks.
+fn camera_scale(scene: &Scene) -> f64 {
+    Some(scene.lighting.sky.camera_scale)
+        .filter(|scale| *scale > 0.0)
+        .unwrap_or(DEFAULT_SCALE)
+}
+
+/// How far a view from `eye` in the skybox has to reach for all of it to show.
+fn reach(bounds: &Bounds, eye: DVec3, scale: f64, camera: &Camera3D) -> f64 {
+    (farthest_corner(bounds, eye) * scale * REACH_MARGIN).max(camera.far)
 }
 
 /// How far the corner of `bounds` furthest from `point` is from it.

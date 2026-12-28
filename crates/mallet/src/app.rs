@@ -1476,6 +1476,7 @@ impl MalletApp {
         };
         let mut camera_updated = false;
         editor.refresh_seen_2d();
+        editor.refresh_particles();
         let (mut camera_ms, mut views_ms) = (0.0, 0.0);
         self.cursor = None;
         editor.paste_cursor = None;

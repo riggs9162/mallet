@@ -1,0 +1,30 @@
+//! Keeps the particle systems of the game and the open map at hand for the 3D views, the
+//! particle browser and the tools.
+
+use super::Editor;
+use crate::render3d::ParticlePlayback;
+use mallet_content::Materials;
+
+impl Editor {
+    /// Reads the particle files of the game and the map when either changed, and tells the
+    /// renderer which systems there are and how to play them.
+    pub fn refresh_particles(&mut self) {
+        let filesystem = self.materials.as_ref().map(Materials::shared_filesystem);
+        let map = self.document.as_ref().and_then(|document| document.path.as_deref());
+        self.particles.update(filesystem, map);
+        let playback = ParticlePlayback {
+            most: self.config.view.particle_limit() as usize,
+            distance: self.config.view.particle_distance.max(0.0),
+            ..self.particle_playback
+        };
+        if let Some(gpu) = &mut self.gpu {
+            gpu.set_particle_effects(self.particles.effects());
+            gpu.set_particle_playback(playback);
+        }
+    }
+
+    /// Starts every particle system of the views over.
+    pub fn restart_particles(&mut self) {
+        self.particle_playback.restarts += 1;
+    }
+}

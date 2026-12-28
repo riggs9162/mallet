@@ -458,7 +458,7 @@ impl Renderer3D {
     /// Whether a brush is solid to the game's traces and point tests, as far as the
     /// preview can tell: a world brush or `func_detail` without a displacement, at least
     /// one of whose faces is neither a tool face nor water.
-    fn smoke_blocker(&self, scene: &Scene, mesh: &WireMesh) -> bool {
+    pub(super) fn smoke_blocker(&self, scene: &Scene, mesh: &WireMesh) -> bool {
         let world = match mesh.owner {
             Some(Owner::Solid(_)) => true,
             Some(Owner::Entity(id)) => mesh.instanced || scene.sounds.detail.contains(&id),

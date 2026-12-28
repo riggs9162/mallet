@@ -24,6 +24,7 @@ pub mod overlay;
 pub mod primitive;
 pub mod push;
 pub mod sides;
+pub mod particles;
 pub mod smoke;
 pub mod sound;
 pub mod sound_lua;

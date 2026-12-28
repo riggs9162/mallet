@@ -17,6 +17,7 @@ mod emissive;
 mod glow;
 mod lit;
 mod occlusion;
+mod particles;
 mod sight;
 mod sky;
 mod skybox3d;
@@ -26,6 +27,7 @@ mod water;
 mod wire_layer;
 
 pub use lit::{LightingInput, LightingStats};
+pub use particles::ParticlePlayback;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -47,7 +49,7 @@ use mallet_content::{
 };
 use mallet_vmf::displacement::Surface as DisplacementSurface;
 
-use crate::config::WaterReflections;
+use crate::config::{ParticleShow, WaterReflections};
 use crate::lighting::TextureLights;
 use crate::model_loading::ModelCache;
 use crate::scene::{
@@ -206,6 +208,8 @@ pub struct ViewFilter {
     /// unless their material shows both sides (`$nocull`). Off, every face shows from
     /// behind too.
     pub one_sided_props: bool,
+    /// Which particle systems play.
+    pub particles: ParticleShow,
     /// What water mirrors.
     pub water: WaterReflections,
     /// Leave out chunks of brush faces and props that sit wholly behind what the view
@@ -1367,6 +1371,8 @@ pub struct Renderer3D {
     smoke_setup: Option<smoke::SmokeSetup>,
     /// The time, in seconds since [`Self::started`], the smoke was last run to.
     smoke_time: f64,
+    /// The running particle systems and what they are drawn with.
+    particles: RefCell<particles::ParticleState>,
     /// Which of the scene's meshes are props, icons, sprites, text and selected.
     mesh_lists: MeshLists,
     /// The letters of the map's text entities, with the generation its text entities
@@ -1715,6 +1721,7 @@ impl Renderer3D {
             smoke: HashMap::new(),
             smoke_setup: None,
             smoke_time: 0.0,
+            particles: RefCell::default(),
             mesh_lists: MeshLists::unmade(),
             text_cache: None,
             sight_blockers: RefCell::new(None),
@@ -1784,7 +1791,10 @@ impl Renderer3D {
     /// How many materials, and skyboxes and projected textures of the lighting preview,
     /// are still loading in the background.
     pub fn textures_loading(&self) -> usize {
-        self.loading.len() + self.lit.as_ref().map_or(0, lit::LitState::loading) + usize::from(self.sky.loading())
+        self.loading.len()
+            + self.lit.as_ref().map_or(0, lit::LitState::loading)
+            + usize::from(self.sky.loading())
+            + self.particles_loading()
     }
 
     /// Waits for every background texture load and uploads the results, so a screenshot
@@ -1818,6 +1828,7 @@ impl Renderer3D {
             }
         }
         self.swap_in();
+        self.poll_particles(Some(deadline));
         let left = || deadline.saturating_duration_since(Instant::now());
         self.sky.poll(&self.device, &self.queue, left());
         if let Some(lit) = &mut self.lit {
@@ -1837,9 +1848,14 @@ impl Renderer3D {
         let light = || self.lit.as_ref().is_some_and(|lit| lit.loading() > 0 || lit.pending());
         match style {
             CameraStyle::Wireframe => false,
-            CameraStyle::Lit => !self.loading.is_empty() || self.sky.loading() || light(),
-            _ => !self.loading.is_empty() || self.sky.loading(),
+            CameraStyle::Lit => self.textures_on_their_way() || light(),
+            _ => self.textures_on_their_way(),
         }
+    }
+
+    /// Whether a texture, the sky or a particle effect is still being loaded.
+    fn textures_on_their_way(&self) -> bool {
+        !self.loading.is_empty() || self.sky.loading() || self.particles_loading() > 0
     }
 
     /// Takes in what the lighting preview's worker threads have finished, and returns
@@ -2130,6 +2146,7 @@ impl Renderer3D {
             gamma_view,
         );
         self.poll_loading();
+        self.poll_particles(None);
         self.awaiting_models = models.loading() > 0 && scene.awaits_models();
         if style != CameraStyle::Wireframe {
             let loader = materials.as_deref().map(Materials::loader);
@@ -2221,6 +2238,7 @@ impl Renderer3D {
             self.load_sprite_frames(scene, loader.as_ref());
             self.animate_materials();
             self.update_smoke(scene, overlay, self.started.elapsed().as_secs_f64());
+            self.update_particles(scene, filter.particles, loader.as_ref());
             self.refresh_stale_faces(scene);
             if self
                 .faces
@@ -2397,7 +2415,34 @@ impl Renderer3D {
         } else {
             sprites::FrameSprites::default()
         };
-        self.animating[slot] = game_sprites.animated || self.materials_animating;
+        let skybox_particles = skybox.as_ref().map(|sky| {
+            let view = particles::ParticleView {
+                matrix: sky.matrix,
+                eye: sky.eye,
+                planes: &sky.planes,
+                far: sky.far,
+                skybox: Some((&sky.bounds, sky.scale)),
+            };
+            let room = Some(&sky.bounds);
+            let frame =
+                self.frame_particles(scene, overlay, camera, &view, room, filter.particles, sprite_lighting);
+            (view, frame)
+        });
+        let map_particles = particles::ParticleView {
+            matrix,
+            eye: camera.position.as_vec3(),
+            planes: &planes,
+            far: camera.far,
+            skybox: None,
+        };
+        let map_particles = textured.then(|| {
+            let room = skybox.as_ref().map(|view| &view.bounds);
+            let frame =
+                self.frame_particles(scene, overlay, camera, &map_particles, room, filter.particles, sprite_lighting);
+            (map_particles, frame)
+        });
+        let particles_move = [&skybox_particles, &map_particles].into_iter().flatten().any(|(_, frame)| frame.moves);
+        self.animating[slot] = game_sprites.animated || self.materials_animating || particles_move;
         let occluded_chunks = self.occluded_chunks(&planes, occlusion_frame.as_mut(), &mut stats);
         let eye = camera.position.as_vec3();
         let shows_water = |key: &str| !self.hides(key, filter);
@@ -2522,6 +2567,7 @@ impl Renderer3D {
                 (buffer, (bytes.len() / lit::GLOW_VERTEX_SIZE) as u32)
             });
         }
+        let shows_particles = map_particles.as_ref().is_some_and(|(_, frame)| !frame.is_empty());
         let glow_sprites = game_sprites.selected.as_ref();
         let glow_shapes = if textured {
             self.glow_shapes(scene, overlay, helpers, &icons, &texts, glow_sprites)
@@ -2611,6 +2657,10 @@ impl Renderer3D {
                 let mut pass = continue_pass(&mut encoder, &target.color_view, target);
                 self.draw_water(&mut pass, into, place, None, &draws);
             }
+        }
+        let exposure = sprite_lighting.map_or(1.0, |lighting| lighting.exposure as f32);
+        if let Some((view, frame)) = &skybox_particles {
+            self.render_particles(&mut encoder, slot, view, frame, exposure);
         }
         if let (Some((view, instances, translucent)), Some(into)) = (&mirrored, water_target) {
             let place = water::Place::Map;
@@ -2721,12 +2771,15 @@ impl Renderer3D {
                 pass.set_pipeline(&self.hidden_line_pipeline);
                 border.draw(&mut pass);
             }
-            if game_sprites.is_empty() {
+            if game_sprites.is_empty() && !shows_particles {
                 self.draw_lines(&mut pass, selection_edges);
                 self.draw_lines(&mut pass, outline.as_ref());
             }
         }
-        if !game_sprites.is_empty() {
+        if let Some((view, frame)) = &map_particles {
+            self.render_particles(&mut encoder, slot, view, frame, exposure);
+        }
+        if !game_sprites.is_empty() || shows_particles {
             let target = self.targets[slot].as_ref().expect("target was just created");
             if let (Some(draws), Some(view)) = (&game_sprites.gamma, &target.gamma_view) {
                 let mut pass = continue_pass(&mut encoder, view, target);
@@ -4954,7 +5007,9 @@ fn ensure_target(
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         })
     });

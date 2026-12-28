@@ -28,7 +28,7 @@ use mallet_content::model::ModelDetails;
 
 use crate::canvas::PixmapCanvas;
 use crate::compile::{CompileQueue, Preset};
-use crate::config::Config;
+use crate::config::{Config, ParticleShow};
 use crate::content_watch::ContentWatch;
 use crate::document::Document;
 use crate::input::InputFrame;
@@ -36,7 +36,8 @@ use crate::instances::{InstanceLibrary, Placed};
 use crate::leak::Leak;
 use crate::lighting::{load_texture_lights, TextureLights};
 use crate::model_loading::{self, LoadedModel, ModelCache, ModelLoads};
-use crate::render3d::{CameraStyle, FaceGrid, LightingInput, Renderer3D, ViewFilter};
+use crate::particles::ParticleLibrary;
+use crate::render3d::{CameraStyle, FaceGrid, LightingInput, ParticlePlayback, Renderer3D, ViewFilter};
 use crate::scene::{
     decal_key, entity_model_key, split_variant_key, CameraPreview, DecalSizes, FaceHit, Landing, ModelWires,
     Overlay, Owner, Scene, Seen2D, Sight, WireMesh,
@@ -66,6 +67,7 @@ mod layout;
 mod leak;
 mod portals;
 mod merge;
+mod particles;
 mod primitives;
 mod propper;
 mod sculpt;
@@ -630,6 +632,10 @@ pub struct Editor {
     pub gpu_info: String,
     /// Textures from the configured game, when one is set.
     pub materials: Option<Materials>,
+    /// The particle systems of the game and the open map.
+    pub particles: ParticleLibrary,
+    /// How the 3D views play them.
+    pub particle_playback: ParticlePlayback,
     /// Watches the game files read so far, so edited materials show without a restart.
     content_watch: Option<ContentWatch>,
     /// Prop models loaded so far, shared by every tab.
@@ -853,6 +859,8 @@ impl Default for Editor {
             timings: FrameTimings::default(),
             gpu_info: String::new(),
             materials: None,
+            particles: ParticleLibrary::default(),
+            particle_playback: ParticlePlayback::default(),
             content_watch: None,
             models: ModelCache::default(),
             model_loads: ModelLoads::default(),
@@ -2786,6 +2794,9 @@ impl Editor {
         if rebuild {
             self.rebuild_scene();
         }
+        if changes.files.iter().any(|path| path.starts_with("particles/") || path.ends_with("_particles.txt")) {
+            self.particles.forget();
+        }
         let scripts = changes.files.iter().any(|path| is_sound_script(path));
         if scripts {
             self.sound.reload_scripts();
@@ -3459,6 +3470,7 @@ impl Editor {
             model_lods: self.config.view.model_lods,
             instances_hide_glows: self.config.view.instances_hide_glows,
             one_sided_props: self.config.view.one_sided_props,
+            particles: self.config.view.particles,
             water: self.config.view.water_reflections,
             occlusion: self.config.view.occlusion_culling,
             brush_cells: self.config.view.occlusion_culling && self.config.view.only_seen_2d,
@@ -3489,6 +3501,12 @@ impl Editor {
     /// Renders a 3D slot on the GPU, when the window has created the renderer, and reads
     /// it back. Waits up to [`SCREENSHOT_HOLD`] for textures and the lighting preview.
     fn render_camera_gpu(&mut self, slot: usize, style: CameraStyle) -> Option<PixmapCanvas> {
+        self.refresh_particles();
+        let plays = self.config.view.particles != ParticleShow::Off && !self.scene.particles.is_empty();
+        if plays && self.particles.is_loading() {
+            self.particles.wait();
+            self.refresh_particles();
+        }
         let overlay = self.display_overlay();
         let size = self.slot_pixels(slot);
         let lighting = LightingInput {

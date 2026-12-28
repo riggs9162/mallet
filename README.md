@@ -614,6 +614,32 @@ works as the game's Water Detail setting: World mirrors brushes and terrain, and
 where the material sets `$reflectentities`; World and props mirrors everything; Sky only
 is the quickest.
 
+### Particles
+
+`info_particle_system` entities play their effects in the 3D views: fire, smoke, sparks,
+lightning, rain, heat haze. Mallet reads the game's own particle files (`.pcf`) and runs the
+systems in them step by step as the game does, with their children, control points, sprite
+sheets, trails and ropes. Effects in the map's 3D skybox show at the sky camera's scale. When
+an effect or one of its control points is parented to `func_rotating` brushes that turn
+from the start, it turns with them.
+
+Options > Viewports > Particles chooses which play. All, as it is at first, plays the ones with
+Start Active and every selected one; Selected only plays just the selected ones; Off plays
+none. A selected effect that ends plays again after a moment. Most particles and Particle
+distance keep crowded maps fast. An effect out of view stands still and costs next to nothing.
+
+The game only knows the effects in files that `particles/particles_manifest.txt` or the map's
+own `maps/<map>_particles.txt` lists. Mallet shows the others too and says so, because the
+effect would be missing in the game: Map > Check for Problems lists such entities, and Fix
+writes the map's list. A `<map>_pak` folder next to the map file is searched for particle files
+and that list before the game's folders.
+
+What an effect does was measured against the particle library of Valve's public Source SDK
+2013, so it can differ where Garry's Mod's own library does. Not played yet: particles that
+follow the bones or hitboxes of a model (they stay at the control point), collisions with
+displacements, blobs (`render_blobs`), and light on particles from the map. Particles are drawn
+after glass and other see-through faces, so one behind a window shows in front of it.
+
 Options > Viewports > Frame rate limit caps how many frames Mallet draws each second, from
 10 to 1000, which keeps the graphics card cool and quiet while flying around with vertical
 sync off. It starts at 0, which is no limit.
@@ -942,6 +968,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | `$envmap` materials on brushes | Reflections as `LightmappedGeneric` draws them: `$envmaptint`, contrast, saturation, `$fresnelreflection`, the bump map's normals and the masks in the bump map's alpha, `$envmapmask` and the base texture's alpha. On faces lit from luxels the reflection takes its light from the luxels |
 | `point_spotlight`, `beam_spotlight`, `env_lightglow`, `env_sun` | Beams, halos and glows, and the sun's glow in the sky |
 | `env_sprite`, `env_sprite_oriented` | Their sprite, drawn as the game draws it in both 3D views: render mode, colour, scale, orientation and animation; Glow sprites keep their size on screen, fade past 1200 units and hide behind walls, those that instances place included (Options > Viewports > Instances hide glows). The preview also fogs them, scales them by the exposure and `HDRColorScale`, and hides named sprites that start off. As in Hammer, a plain white 4x4 cube marks the centre |
+| `info_particle_system` | Its effect in every 3D view, as the game plays it, in the map and in the 3D skybox, with its control points, which also follow the `func_rotating` brushes they hang on. See [Particles](#particles) |
 | `func_smokevolume` | Its smoke in both 3D views, as the game's client fills the volume: a grid of particles `ParticleSpacingDistance` apart and `ParticleDrawWidth` wide, coloured between `Color1` and `Color2`, turning at `RotationSpeed` and drifting between places at `MovementSpeed`. Particles inside solid world brushes are left out and those near walls fade, and a change of `Density` ramps at `DensityRampSpeed`, or shows at once when that is 0. The game also tints the smoke with the light around it; the preview shows it fully lit |
 | `move_rope`, `keyframe_rope` | The rope or cable each one hangs to the entity its `NextKey` names, in every 3D view and as a line in the 2D views. It hangs as it does in the game, whose rope simulation is run until the rope is at rest: `Slack`, `Type`, `Subdiv`, `Barbed` and `Dangling` shape it, and `Width`, `RopeMaterial` and `TextureScale` set its look. A rope with `Collide` set drapes over the world brushes and `func_detail` it falls against, as in the game, and hangs again when they move. Keys are read the way the game sends them, so a value too large for the game wraps round here too. Wind and collisions with displacements are left out |
 | `env_fog_controller`, `env_skypaint` | Fog, and Garry's Mod's painted sky |

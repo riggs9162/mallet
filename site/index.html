@@ -149,6 +149,10 @@
             <p>Water is drawn with the formulas of the Source SDK's own shaders, in the textured views and the lighting preview: moving waves, the world mirrored in the surface, a bed that bends and fades into the murk with depth, clear shallows at the shore, and the view back up from below. Cheap water shows as cheap water. Reflections can be set to the sky, the world or everything, like the game's own Water Detail setting.</p>
           </li>
           <li class="card selectable">
+            <h3>Particle effects that play</h3>
+            <p>Fires, smoke, sparks, rain, heat haze and lightning play in the 3D views as they do in the game, in the map and in its 3D skybox, with their control points and the turning brushes they hang on. The particle browser lists every effect of the game and shows the picked one live, to turn around, pause and slow down before you place it. Mallet also tells you when the game would not find an effect your map uses, and writes the list it needs.</p>
+          </li>
+          <li class="card selectable">
             <h3>Models, textured in 3D</h3>
             <p>Props show their real models, skins, body groups and scales, doors with the handle they are set to, posed as the game shows them, fading out and dropping to simpler levels of detail with distance as they do in the game. Their faces show from the front only unless the material has <code>$nocull</code>, so a model with faces turned inside out shows its holes in Mallet before you find them in the game. Lamps, screens and Combine machines glow by their self-illuminated textures, converted Half-Life: Alyx models included, in the 3D views and the model browser. Whatever is hidden behind a wall is not drawn at all, so a whole city stays smooth to fly over, lamp glows, tram cables and all, and editing in the middle of it stays quick. A big map opens straight away and its props appear as their models load. Dragging a prop, a brush or the corners of one through a city keeps up with the mouse. The 2D views can show only what the camera sees, which turns a wall of lines into the room you are standing in, and one toolbar button hides the terrain there so the brushwork under it shows. The model browser has thumbnails, a sidebar of games and addons, and a preview you can turn. Propper turns a selection of brushes, displacements and props into a compiled model with collision and puts it in the map as a prop, as Hammer++'s Propper++ does, and when it combines props it keeps their levels of detail and can give the model skins, or bakes all its materials, blended ground of two or four textures included, into one lightmap-ready atlas with ambient occlusion, which you can preview before building. Overlays and decals on the brushes are baked in by themselves, large faces can be subdivided for smooth per-vertex lighting, and you can click in any view to place the model's origin. Right-click a selection of brushes, displacements and props to export it as a glTF model, textures included, for Blender or another engine. Addons you install while Mallet is open show up within seconds, and materials and models you add, edit or delete update in the browsers and the views as you save them, no restart or refresh needed.</p>
           </li>
@@ -206,8 +210,9 @@
             entity, following VRAD's own rules: colours and brightness, falloff, spotlight cones,
             sunlight and sky light through sky faces, light bounced between surfaces as VRAD's
             radiosity bounces it, and shadows. Props shine with the highlights and
-            reflections their materials ask for. Sprites, glows, ropes hanging and draped over walls, and the
-            drifting smoke of smoke volumes show as the game draws them. Materials keep their
+            reflections their materials ask for. Sprites, glows, ropes hanging and draped over walls, the
+            drifting smoke of smoke volumes and the game's own particle effects, from fires to a
+            lightning storm in the 3D skybox, show as the game draws them. Materials keep their
             detail grain, blended ground its ragged edges, and screens, lasers and energy
             fields scroll and pulse as their materials tell them to. The light is worked out in
             the background, so you keep building and flying around even on a city-sized map, and

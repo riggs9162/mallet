@@ -11,7 +11,7 @@ use super::Command;
 use crate::app::compile_window::{open_folder, path_field};
 use crate::compile::default_presets;
 use crate::app::panels::Panel;
-use crate::config::{self, ToolKind, WaterReflections};
+use crate::config::{self, ParticleShow, ToolKind, ViewOptions, WaterReflections};
 use crate::dock_layout::DockPane;
 use crate::editor::Editor;
 use crate::festive::FestiveMode;
@@ -454,6 +454,46 @@ pub(super) fn viewports(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
             "One-sided props",
             "Leave out prop faces seen from behind, as the game does, unless their material has $nocull. Turned off, props show both sides of every face.",
             &mut view.one_sided_props,
+        );
+        form.row(
+            ui,
+            "Particles",
+            "Play the particle systems of info_particle_system entities in the 3D views. All plays those that start active and the selected ones.",
+            |ui| {
+                let mut changed = false;
+                egui::ComboBox::from_id_salt("particles")
+                    .selected_text(view.particles.label())
+                    .show_ui(ui, |ui| {
+                        for show in ParticleShow::ALL {
+                            changed |= ui.selectable_value(&mut view.particles, show, show.label()).changed();
+                        }
+                    });
+                changed
+            },
+        );
+        form.row(
+            ui,
+            "Most particles",
+            "How many particles the 3D views show at once. When there are more, the systems farthest away are left out.",
+            |ui| {
+                let limits = ViewOptions::PARTICLE_LIMITS;
+                ui.add(egui::Slider::new(&mut view.particle_limit, limits).logarithmic(true)).changed()
+            },
+        );
+        form.row(
+            ui,
+            "Particle distance",
+            "How far away particle systems still play. 0 shows each as far as the game does.",
+            |ui| {
+                ui.add(
+                    egui::Slider::new(&mut view.particle_distance, 0.0..=65536.0)
+                        .logarithmic(true)
+                        .smallest_positive(256.0)
+                        .integer()
+                        .suffix(" units"),
+                )
+                .changed()
+            },
         );
         form.row(
             ui,

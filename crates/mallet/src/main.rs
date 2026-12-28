@@ -49,6 +49,8 @@ mod model_render;
 #[cfg(windows)]
 mod native_crash;
 mod netgraph;
+mod particle_preview;
+mod particles;
 mod portals;
 mod position_pick;
 mod presence;
