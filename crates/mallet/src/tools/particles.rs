@@ -223,8 +223,10 @@ pub fn describe(editor: &mut Editor, args: &Value) -> Result<ToolResult, String>
         .all()
         .iter()
         .flat_map(|program| {
-            program.unsupported.iter().map(|(kind, function)| {
-                json!({ "system": program.name, "kind": kind.label(), "name": function })
+            let partial = program.partial.iter().map(|function| (function, true));
+            let all = program.unsupported.iter().map(|function| (function, false)).chain(partial);
+            all.map(|((kind, function), in_part)| {
+                json!({ "system": program.name, "kind": kind.label(), "name": function, "runs_in_part": in_part })
             })
         })
         .collect();

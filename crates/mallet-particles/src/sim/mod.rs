@@ -204,6 +204,8 @@ pub struct Program {
     pub renderers: Vec<Renderer>,
     /// The functions of the system itself that Mallet does not run.
     pub unsupported: Vec<(FunctionKind, String)>,
+    /// Those it runs only in part, as [`partly`] tells.
+    pub partial: Vec<(FunctionKind, String)>,
     /// How far away the camera may be for the system to be drawn.
     pub draw_distance: f32,
     /// Whether particles are drawn from back to front.
@@ -268,7 +270,7 @@ impl Program {
         for function in definition.of_kind(FunctionKind::Renderer) {
             match renderers::read(function) {
                 Some(renderer) => drawn.push(renderer),
-                None => unsupported.push((FunctionKind::Renderer, function.name.clone())),
+                None => unsupported.push((FunctionKind::Renderer, function.name.to_string())),
             }
         }
         let [red, green, _, alpha] = settings.color("color", [255; 4]).map(|channel| f32::from(channel) / 255.0);
@@ -298,6 +300,12 @@ impl Program {
             keeps_order: drawn.iter().any(|renderer| matches!(renderer, Renderer::Rope { .. })),
             renderers: drawn,
             unsupported,
+            partial: definition
+                .functions
+                .iter()
+                .filter(|function| partly(function))
+                .map(|function| (function.kind, function.name.to_string()))
+                .collect(),
             draw_distance: settings.float("maximum draw distance", 100_000.0),
             sorts: settings.bool("sort particles", true),
             max_particles: usize::try_from(settings.int("max_particles", 1000)).unwrap_or(0).min(MOST_PARTICLES),
@@ -350,6 +358,28 @@ impl Program {
     }
 }
 
+/// Whether Mallet runs a function in a simpler way than the game: ones that need a model
+/// or the light of the map, and settings there is no code for.
+fn partly(function: &Function) -> bool {
+    let settings = &function.settings;
+    let on = |name: &str| settings.bool(name, false);
+    match function.name.to_ascii_lowercase().as_str() {
+        "color lit per particle" | "movement lock to bone" | "position on model random" => true,
+        "velocity repulse from world" => on("inherit from parent"),
+        "collision via traces" => settings.int("collision mode", 0) != 0,
+        "position in cp hierarchy" => settings.float("growth time", 0.0) > 0.0,
+        "color light from control point" => (1..=4).any(|light| on(&format!("light {light} dynamic light"))),
+        "color random" => settings.float("tint_perc", 0.0) > 0.0,
+        "set child control points from particle positions" => ["orientation", "density", "velocity", "radius"]
+            .iter()
+            .any(|what| on(&format!("set cp {what} for particles"))),
+        "render_animated_sprites" | "render_sprite_trail" => {
+            settings.int("visibility proxy input control point number", -1) >= 0
+        }
+        _ => false,
+    }
+}
+
 /// The initializers in the order they run, as the game has it: those that give values
 /// in the order of the file, leaving out one whose fields all have theirs already, and
 /// then those that change values.
@@ -380,7 +410,7 @@ fn parts<T: ?Sized>(
             function: made,
         }),
         None => {
-            unsupported.push((kind, function.name.clone()));
+            unsupported.push((kind, function.name.to_string()));
             None
         }
     };

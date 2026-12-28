@@ -343,7 +343,7 @@ fn short_file(file: &str) -> &str {
 }
 
 /// What the preview says of the functions of the effect `key` and its children that
-/// Mallet does not run, each once.
+/// Mallet does not run or runs only in part, each once.
 fn unsupported_functions(effects: &Effects, key: &str) -> Vec<String> {
     let program = Program::new(
         key,
@@ -353,8 +353,11 @@ fn unsupported_functions(effects: &Effects, key: &str) -> Vec<String> {
     let mut names: Vec<String> = program
         .iter()
         .flat_map(|program| program.all())
-        .flat_map(|program| program.unsupported.iter())
-        .map(|(kind, name)| format!("{name} ({})", kind.label()))
+        .flat_map(|program| {
+            let partial = program.partial.iter().map(|function| (function, " in part"));
+            program.unsupported.iter().map(|function| (function, "")).chain(partial)
+        })
+        .map(|((kind, name), how)| format!("{name} ({}{how})", kind.label()))
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -857,7 +860,7 @@ impl ParticleBrowserState {
         if let Some((_, _, missing)) = self.unsupported.as_ref().filter(|(_, _, missing)| !missing.is_empty()) {
             ui.label(
                 RichText::new(format!(
-                    "{} Mallet does not run these parts, so the game may show it differently: {}",
+                    "{} Mallet does not run these functions, or only in part, so the game may show it differently: {}",
                     icon::WARNING,
                     missing.join(", ")
                 ))
