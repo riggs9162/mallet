@@ -1310,7 +1310,15 @@ them, since they are still the same faces.
 
 `Scene::build` ends with `add_decals`, which gives every overlay and decal a second mesh
 beside its helper model: the pieces as `SceneFace`s marked `decal`, their outline as
-edges, and a thin slab around the quad for picking. An overlay is cut to the faces its
+edges, and a thin slab around the quad for picking. A face with a displacement is cut by
+`Overlay::pieces_on_surface`: the quad is cut to each drawn triangle where its vertices
+lie on the flat face, and every piece is then carried with its triangle to the displaced
+one, with its texture axes worked out for it. That is how the public SDK maps a point of
+the base face onto a displacement (`CCoreDispInfo::DispUVToSurf`); the engine's own
+overlay code is not public. So pictures are cut after `join_displacements`, which decides
+the triangles drawn, and `recut_pictures` cuts them again after `retexture` reshaped a
+displacement. A picture that does not lie in one plane has no slab and is picked by its
+pieces. An overlay is cut to the faces its
 `sides` list, found through an index of side ids built only when the map has overlays. A
 decal lands on the nearest brush face within eight units that is not a tool face, takes
 its size from `Editor::decal_sizes` (the texture's size times `$decalscale`, looked up

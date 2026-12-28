@@ -803,7 +803,9 @@ before you compile, rather than failing the compile with "Could not open instanc
 Overlays (`info_overlay`) and decals (`infodecal`) are drawn in the 3D views the way the
 game shows them. An overlay's picture lies on the brush faces it lists and is cut to their
 shape; a decal's lies on the wall, floor or ceiling it sits against, at the size its
-texture gives it. That wall may be one an instance places, such as a building's: in the
+texture gives it. On a displacement both follow the sculpted ground: the picture is laid
+out on the flat face underneath and carried up or down with it, so it stretches where the
+ground is steep, and it moves along while you sculpt. That wall may be one an instance places, such as a building's: in the
 compiled map an instance is part of the world, so a decal in your map lands on it there,
 and the views show it so. Both blend by the texture's alpha, show as an outline in the 2D
 and wireframe views, and can be clicked like any other object, while the texture tool

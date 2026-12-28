@@ -214,7 +214,7 @@ Mallet draws displacements and has Hammer's main displacement tools; these items
 - [ ] Show Connections for every entity at once, and for keyvalues that name entities
 - [x] Graph view in Map Logic: entities as cards in columns, outputs as arrows, with pan, zoom and the list's filters
 - [ ] Move cards by hand in the logic graph and keep where they were put
-- [ ] Overlays on displacements following the displaced surface. Hammer
+- [x] Overlays on displacements following the displaced surface. Hammer
 - [ ] Overlay handles in the 2D views, and rotating an overlay from a handle. The Overlay tool already has corner handles in 3D. Hammer
 - [x] Overlay tool: the picture shown faded under the cursor before the click, a drag across a face to draw the overlay at any size, clicks that stack overlays, and the selected overlay's faces outlined
 - [x] Decals shown on the walls instances place, and a Decal tool that places them there, shows the picture under the cursor first and stacks decals
