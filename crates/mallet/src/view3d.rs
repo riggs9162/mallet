@@ -602,6 +602,12 @@ impl Camera3D {
     /// shows. An edge behind the camera, outside the view or too short on screen to fit
     /// its label gets none.
     pub fn draw_measurement(&self, canvas: &mut dyn Canvas, rect: Rect, a: DVec3, b: DVec3, color: Color32) {
+        self.draw_length(canvas, rect, a, b, (b - a).length(), color);
+    }
+
+    /// Writes `length` at the middle of the line from `a` to `b`, when the line is long
+    /// enough on screen to hold it.
+    pub fn draw_length(&self, canvas: &mut dyn Canvas, rect: Rect, a: DVec3, b: DVec3, length: f64, color: Color32) {
         /// Rough width of one label character, in pixels, for centring.
         const CHAR_PIXELS: f32 = 7.0;
         /// Height of a label line, in pixels.
@@ -609,7 +615,7 @@ impl Camera3D {
         let (Some(from), Some(to)) = (self.project(rect, a), self.project(rect, b)) else {
             return;
         };
-        let text = format!("{:.1}", (b - a).length());
+        let text = format!("{length:.1}");
         let text_pixels = text.len() as f32 * CHAR_PIXELS;
         let middle = from.lerp(to, 0.5);
         if from.distance(to) < text_pixels || !rect.contains(middle) {

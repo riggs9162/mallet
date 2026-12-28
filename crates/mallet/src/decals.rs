@@ -46,6 +46,9 @@ pub struct OverlaySpot {
     pub anchor: DVec3,
     /// Where the cursor's ray met the face.
     pub point: DVec3,
+    /// The point of the flat face that is drawn there, which differs from `point` on a
+    /// displacement.
+    pub base: DVec3,
 }
 
 impl OverlaySpot {
@@ -54,7 +57,8 @@ impl OverlaySpot {
         point - self.normal * self.normal.dot(point - self.anchor)
     }
 
-    /// Where a ray meets the face's plane, in front of where the ray starts.
+    /// Where a ray meets the face's plane, in front of where the ray starts. On a
+    /// displacement, [`Scene::flat_under`] comes first.
     pub fn meet(&self, origin: DVec3, direction: DVec3) -> Option<DVec3> {
         let facing = direction.dot(self.normal);
         if facing.abs() < 1e-6 {
@@ -259,7 +263,14 @@ impl Editor {
     /// The brush face a ray hits first, as a place for the Overlay tool to put an overlay.
     pub fn overlay_spot(&self, origin: DVec3, direction: DVec3) -> Option<OverlaySpot> {
         let hit = self.scene.surface_on_map(origin, direction)?;
+        let base = hit
+            .face
+            .displacement
+            .as_deref()
+            .and_then(|surface| surface.flat_hit(origin, direction))
+            .map_or(hit.point, |(_, flat)| flat);
         Some(OverlaySpot {
+            base,
             side: hit.face.side?,
             normal: hit.face.normal,
             anchor: *hit.face.vertices.first()?,
@@ -272,7 +283,7 @@ impl Editor {
     pub fn clicked_overlay(&mut self, spot: &OverlaySpot) -> Overlay {
         let material = self.material.clone();
         let size = self.overlay_size(&material);
-        Overlay::on_surface(spot.on_plane(spot.point.round()) + DVec3::ZERO, spot.normal, size)
+        Overlay::on_surface(spot.on_plane(spot.base.round()) + DVec3::ZERO, spot.normal, size)
     }
 
     /// The quad of the overlay a drag from `spot` to `to` places: a rectangle across the
@@ -282,7 +293,7 @@ impl Editor {
     /// the overlay a size.
     pub fn dragged_overlay(&self, spot: &OverlaySpot, to: DVec3, proportions: Option<DVec2>) -> Option<Overlay> {
         let grid = self.snap_step();
-        let start = spot.on_plane((spot.point / grid).round() * grid);
+        let start = spot.on_plane((spot.base / grid).round() * grid);
         let (u, down) = surface_axes(spot.normal);
         let v = -down;
         let offset = spot.on_plane(to) - start;
@@ -306,7 +317,15 @@ impl Editor {
         PictureGhost {
             material: self.material.clone(),
             pieces,
-            quad: placed.world_corners(),
+            quad: placed
+                .world_corners()
+                .map(|corner| self.scene.over_faces(&[spot.side], corner)),
+            sides: [
+                placed.corners[0].distance(placed.corners[1]),
+                placed.corners[1].distance(placed.corners[2]),
+                placed.corners[2].distance(placed.corners[3]),
+                placed.corners[3].distance(placed.corners[0]),
+            ],
             outlined,
         }
     }
@@ -349,6 +368,25 @@ impl Editor {
             .map(|(id, _)| id)
     }
 
+    /// The corners of an overlay's quad where the 3D views show them: on the
+    /// displacement under each corner, where the faces the overlay lists are sculpted.
+    pub fn drawn_corners(&self, entity: u32, placed: &Overlay) -> [DVec3; 4] {
+        let sides = self.listed_sides(entity);
+        placed
+            .world_corners()
+            .map(|corner| self.scene.over_faces(&sides, corner))
+    }
+
+    /// The side ids an overlay entity lists.
+    fn listed_sides(&self, entity: u32) -> Vec<u32> {
+        self.entity(entity)
+            .and_then(|entity| entity.get("sides"))
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|word| word.parse().ok())
+            .collect()
+    }
+
     /// The edges that show which brush faces the selected overlay lists: each face's
     /// outline and a line to it from the overlay's origin. Nothing unless one overlay is
     /// all that is selected.
@@ -356,13 +394,7 @@ impl Editor {
         let Some((id, placed)) = self.handled_overlay() else {
             return Vec::new();
         };
-        let sides: Vec<u32> = self
-            .entity(id)
-            .and_then(|entity| entity.get("sides"))
-            .unwrap_or_default()
-            .split_whitespace()
-            .filter_map(|word| word.parse().ok())
-            .collect();
+        let sides = self.listed_sides(id);
         if sides.is_empty() {
             return Vec::new();
         }
@@ -394,6 +426,7 @@ impl Editor {
             material,
             pieces,
             quad: placed.world_corners(),
+            sides: [0.0; 4],
             outlined: false,
         }
     }

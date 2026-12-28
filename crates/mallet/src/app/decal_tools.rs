@@ -41,10 +41,10 @@ pub(super) struct SizePointer {
     spot: OverlaySpot,
 }
 
-/// The corner handle under a screen position, if any: the nearest within reach.
-fn corner_at(camera: &Camera3D, rect: Rect, placed: &Overlay, at: Pos2) -> Option<usize> {
-    placed
-        .world_corners()
+/// The corner handle under a screen position, if any: the nearest within reach of the
+/// corners as they are drawn.
+fn corner_at(camera: &Camera3D, rect: Rect, corners: &[DVec3; 4], at: Pos2) -> Option<usize> {
+    corners
         .iter()
         .enumerate()
         .filter_map(|(index, corner)| Some((index, camera.project(rect, *corner)?.distance(at))))
@@ -106,7 +106,10 @@ impl MalletApp {
         let Some(position) = response.hover_pos() else {
             return false;
         };
-        let on_corner = handled.is_some_and(|(_, placed)| corner_at(&editor.camera, rect, &placed, position).is_some());
+        let on_corner = handled.is_some_and(|(entity, placed)| {
+            let corners = editor.drawn_corners(entity, &placed);
+            corner_at(&editor.camera, rect, &corners, position).is_some()
+        });
         if on_corner {
             response.ctx.set_cursor_icon(egui::CursorIcon::Grab);
             return true;
@@ -128,8 +131,10 @@ impl MalletApp {
         let Some(origin) = pointer.press_origin else {
             return;
         };
-        let grabbed = handled
-            .and_then(|(entity, placed)| Some((*entity, corner_at(&editor.camera, rect, placed, origin)?)));
+        let grabbed = handled.and_then(|(entity, placed)| {
+            let corners = editor.drawn_corners(*entity, placed);
+            Some((*entity, corner_at(&editor.camera, rect, &corners, origin)?))
+        });
         if let Some((entity, corner)) = grabbed {
             self.overlay_drag = Some(CornerPointer {
                 slot,
@@ -163,7 +168,11 @@ impl MalletApp {
         response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         if let Some(position) = pointer.position {
             let (origin, direction) = editor.camera.build_ray(rect, position);
-            if let Some(point) = on_plane(placed, origin, direction) {
+            let point = editor
+                .scene
+                .flat_under(placed.origin, placed.normal, origin, direction)
+                .or_else(|| on_plane(placed, origin, direction));
+            if let Some(point) = point {
                 let how = if drag.free {
                     CornerDrag::Free
                 } else {
@@ -205,7 +214,12 @@ impl MalletApp {
         });
         let placed = pointer.position.and_then(|position| {
             let (origin, direction) = editor.camera.build_ray(rect, position);
-            editor.dragged_overlay(&sizing.spot, sizing.spot.meet(origin, direction)?, proportions)
+            let spot = &sizing.spot;
+            let to = editor
+                .scene
+                .flat_under(spot.anchor, spot.normal, origin, direction)
+                .or_else(|| spot.meet(origin, direction))?;
+            editor.dragged_overlay(spot, to, proportions)
         });
         if response.drag_stopped() {
             self.overlay_sizing = None;
@@ -297,18 +311,19 @@ pub(super) fn draw_overlay_handles(painter: &egui::Painter, camera: &Camera3D, r
     let canvas = &mut PainterCanvas(painter);
     let color = crate::style::current().tool;
     if let Some(ghost) = editor.overlay.picture.as_ref().filter(|ghost| ghost.outlined) {
-        draw_side_lengths(canvas, camera, rect, &ghost.quad, color);
+        draw_side_lengths(canvas, camera, rect, &ghost.quad, ghost.sides, color);
     }
-    let Some((_, placed)) = editor.handled_overlay() else {
+    let Some((entity, placed)) = editor.handled_overlay() else {
         return;
     };
-    let corners = placed.world_corners();
-    draw_side_lengths(canvas, camera, rect, &corners, color);
+    let corners = editor.drawn_corners(entity, &placed);
+    let lengths = std::array::from_fn(|index| placed.corners[index].distance(placed.corners[(index + 1) % 4]));
+    draw_side_lengths(canvas, camera, rect, &corners, lengths, color);
     let hot = painter
         .ctx()
         .pointer_hover_pos()
         .filter(|position| rect.contains(*position))
-        .and_then(|position| corner_at(camera, rect, &placed, position));
+        .and_then(|position| corner_at(camera, rect, &corners, position));
     for (index, corner) in corners.iter().enumerate() {
         let Some(at) = camera.project(rect, *corner) else {
             continue;
@@ -327,11 +342,19 @@ pub(super) fn draw_overlay_handles(painter: &egui::Painter, camera: &Camera3D, r
 
 /// Labels a quad's width and height on the one of each pair of opposite sides that is
 /// nearer to the camera.
-fn draw_side_lengths(canvas: &mut dyn Canvas, camera: &Camera3D, rect: Rect, quad: &[DVec3; 4], color: Color32) {
+fn draw_side_lengths(
+    canvas: &mut dyn Canvas,
+    camera: &Camera3D,
+    rect: Rect,
+    quad: &[DVec3; 4],
+    lengths: [f64; 4],
+    color: Color32,
+) {
     let side = |index: usize| [quad[index], quad[(index + 1) % 4]];
     let depth = |[a, b]: [DVec3; 2]| camera.depth((a + b) * 0.5);
-    for pair in [[side(0), side(2)], [side(1), side(3)]] {
-        let [a, b] = if depth(pair[0]) <= depth(pair[1]) { pair[0] } else { pair[1] };
-        camera.draw_measurement(canvas, rect, a, b, color);
+    for pair in [[(0, side(0)), (2, side(2))], [(1, side(1)), (3, side(3))]] {
+        let nearer = usize::from(depth(pair[0].1) > depth(pair[1].1));
+        let (index, [a, b]) = pair[nearer];
+        camera.draw_length(canvas, rect, a, b, lengths[index], color);
     }
 }

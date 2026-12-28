@@ -1571,6 +1571,14 @@ impl Editor {
         patched
     }
 
+    /// Cuts the overlays and decals on reshaped displacements again.
+    pub(crate) fn recut_pictures(&mut self) {
+        if let Some(document) = &self.document {
+            self.scene
+                .recut_pictures(&document.vmf, self.game_data.as_deref(), &self.decal_sizes);
+        }
+    }
+
     /// Rebuilds the wireframes after the map changed, dropping selected items that no
     /// longer exist.
     pub fn rebuild_scene(&mut self) {

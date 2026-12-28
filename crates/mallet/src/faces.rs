@@ -470,7 +470,9 @@ impl Editor {
         result.map_err(|error| error.to_string())?;
         document.dirty = true;
         // Only materials and alignment changed, so only these brushes need new meshes.
-        if !self.scene.retexture(&changed) {
+        if self.scene.retexture(&changed) {
+            self.recut_pictures();
+        } else {
             self.rebuild_scene();
         }
         self.refresh_face_marks();

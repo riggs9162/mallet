@@ -10,7 +10,7 @@ use eframe::egui::Color32;
 use glam::{DMat3, DMat4, DVec2, DVec3, DVec4};
 use mallet_content::model::ModelVariant;
 use mallet_content::{parallel_map, EntityClass, GameData, Model};
-use mallet_vmf::displacement::{collapsed_vertices, joined_normals, meeting_vertices, Meeting, Surface};
+use mallet_vmf::displacement::{collapsed_vertices, joined_normals, meeting_vertices, ray_triangle, Meeting, Surface};
 use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Plane};
 use mallet_vmf::edit::Touched;
 use mallet_vmf::instance;
@@ -395,6 +395,9 @@ pub struct PictureGhost {
     pub pieces: Vec<Piece>,
     /// The corners of the picture's quad.
     pub quad: [DVec3; 4],
+    /// The length of each side of the quad on its own plane, from each corner to the
+    /// next, which a quad drawn over a displacement no longer shows.
+    pub sides: [f64; 4],
     /// Whether the quad's outline is drawn too, as while the picture is dragged to size.
     /// A view without textures always draws it, having nothing else to show.
     pub outlined: bool,
@@ -1156,6 +1159,9 @@ pub struct Scene {
     pub hide_displacements_2d: bool,
     /// The vertices left out of the displacements beside coarser neighbours.
     seams: Seams,
+    /// The side ids and bounds of the displaced brushes [`Scene::retexture`] changed,
+    /// whose pictures [`Scene::recut_pictures`] has yet to cut again.
+    reshaped: (HashSet<u32>, Vec<Bounds>),
 }
 
 /// What [`Scene::join_displacements`] last found: the vertices left out of each
@@ -1313,6 +1319,7 @@ impl Scene {
             Part::Point(entity, class) => point_mesh(entity, class, models, scene.scales.of(entity)),
         });
         scene.meshes = meshes.into_iter().flatten().collect();
+        scene.join_displacements(&mut PatchStep::default());
         scene.add_decals(vmf, game_data, decals);
         scene.add_ropes(vmf, game_data, decals);
         let mut faces = 0u32;
@@ -1322,7 +1329,6 @@ impl Scene {
             faces = faces.saturating_add(mesh.faces.len() as u32);
         }
         scene.next_face = faces;
-        scene.join_displacements(&mut PatchStep::default());
     }
 
     /// Joins displacements to coarser neighbours as the game does at run time: vertices a
@@ -1375,6 +1381,8 @@ impl Scene {
         for at in joined {
             let mesh = &mut self.meshes[at];
             mesh.edges = displaced_edges(mesh.faces.iter().filter_map(|face| face.displacement.as_deref()));
+            step.sides.extend(mesh.faces.iter().filter_map(|face| face.side));
+            step.moved.push(mesh.bounds);
             if !noted.contains(&at) {
                 step.changed.push(at);
                 step.previous.push(mesh.bounds);
@@ -1493,7 +1501,11 @@ impl Scene {
                 self.meshes.push(mesh);
             }
         }
-        self.join_displacements(&mut PatchStep::default());
+        let mut step = PatchStep::default();
+        self.join_displacements(&mut step);
+        self.reshaped.0.extend(step.sides);
+        self.reshaped.1.extend(step.moved);
+        self.recut_pictures(vmf, game_data, decals);
         self.land_decals_on_instances(vmf, game_data, decals, own);
         self.merge_instance_lighting(vmf);
         self.sounds.merge(&self.instance_sounds);
@@ -1806,18 +1818,12 @@ impl Scene {
         if !instances.is_empty() {
             self.replace_instances(&instances, contents, placed, models, game_data, sizes, &mut step);
         }
+        self.join_displacements(&mut step);
         let mut stale: Vec<(Option<usize>, Option<&Entity>)> = Vec::new();
         for (id, at) in &pictures {
             let entity = vmf.entity_by_id(*id);
-            let lies_on_changed = entity.is_some_and(|entity| {
-                if is_overlay(entity) {
-                    overlay_sides(entity).any(|side| step.sides.contains(&side))
-                } else {
-                    decal_reach(entity, sizes).is_some_and(|(origin, reach)| {
-                        step.moved.iter().any(|bounds| within(bounds, origin, reach))
-                    })
-                }
-            });
+            let lies_on_changed =
+                entity.is_some_and(|entity| lies_on(entity, &step.sides, &step.moved, sizes));
             if lies_on_changed || entity.is_none() || touched.entities.contains(id) {
                 stale.push((Some(*at), entity));
             }
@@ -1892,7 +1898,6 @@ impl Scene {
             self.sounds.merge(&self.instance_sounds);
         }
         self.merge_instance_particles();
-        self.join_displacements(&mut step);
         self.note_changed(step);
         true
     }
@@ -2505,12 +2510,87 @@ impl Scene {
             step.previous.push(old.bounds);
             step.places.push(old.bounds);
             step.changed.push(at);
+            if old.is_displaced() || mesh.is_displaced() {
+                step.note(old);
+                step.note(&mesh);
+            }
             self.bounds.add_bounds(&mesh.bounds);
             self.meshes[at] = mesh;
         }
         self.join_displacements(&mut step);
+        self.reshaped.0.extend(step.sides.drain());
+        self.reshaped.1.append(&mut step.moved);
         self.note_changed(step);
         true
+    }
+
+    /// Cuts the pictures of the overlays and decals again that lie on a displacement
+    /// [`Scene::retexture`] reshaped since the last call. Nothing to do, at no cost, when
+    /// it reshaped none.
+    pub fn recut_pictures(&mut self, vmf: &Vmf, game_data: Option<&GameData>, sizes: &DecalSizes) {
+        let (sides, moved) = std::mem::take(&mut self.reshaped);
+        if sides.is_empty() && moved.is_empty() {
+            return;
+        }
+        let stale: Vec<(usize, &Entity)> = self
+            .meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, mesh)| mesh.decal && !mesh.instanced)
+            .filter_map(|(at, mesh)| {
+                let Some(Owner::Entity(id)) = mesh.owner else {
+                    return None;
+                };
+                let entity = vmf.entity_by_id(id)?;
+                lies_on(entity, &sides, &moved, sizes).then_some((at, entity))
+            })
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        let listed: HashSet<u32> = stale
+            .iter()
+            .filter(|(_, entity)| is_overlay(entity))
+            .flat_map(|(_, entity)| overlay_sides(entity))
+            .collect();
+        let by_side = (!listed.is_empty()).then(|| places_of_sides(&self.meshes, &listed));
+        let mut step = PatchStep::default();
+        for (at, entity) in stale {
+            let picture = picture_mesh(entity, &self.meshes, by_side.as_ref(), game_data, sizes);
+            self.put(Some(at), picture, &mut step);
+        }
+        self.note_changed(step);
+    }
+
+    /// Where `point` of the face an overlay lies on is drawn: on the displacement of
+    /// one of the faces `sides` lists that covers it, or else where it is.
+    pub fn over_faces(&self, sides: &[u32], point: DVec3) -> DVec3 {
+        self.faces_listed(sides)
+            .filter_map(|face| face.displacement.as_deref())
+            .find_map(|surface| surface.over(point))
+            .unwrap_or(point)
+    }
+
+    /// Where a ray meets a displacement whose face lies in the plane through `anchor`
+    /// facing `normal`, as the point of that plane it was sculpted from.
+    pub fn flat_under(&self, anchor: DVec3, normal: DVec3, origin: DVec3, direction: DVec3) -> Option<DVec3> {
+        self.meshes
+            .iter()
+            .filter(|mesh| !mesh.decal && !mesh.instanced)
+            .flat_map(|mesh| &mesh.faces)
+            .filter(|face| in_plane(face, normal, anchor))
+            .filter_map(|face| face.displacement.as_deref()?.flat_hit(origin, direction))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, point)| point)
+    }
+
+    /// The map's brush faces with these side ids.
+    fn faces_listed<'a>(&'a self, sides: &'a [u32]) -> impl Iterator<Item = &'a SceneFace> {
+        self.meshes
+            .iter()
+            .filter(|mesh| !mesh.decal)
+            .flat_map(|mesh| &mesh.faces)
+            .filter(|face| face.side.is_some_and(|side| sides.contains(&side)))
     }
 
     /// Marks the faces whose side ids are in `sides` as selected, for drawing.
@@ -2654,7 +2734,7 @@ impl Scene {
     /// from it, passing over tool faces: its side id, the face's point nearest to the
     /// given one, and its outward normal.
     pub fn nearest_face(&self, point: DVec3, reach: f64) -> Option<(u32, DVec3, DVec3)> {
-        let (face, nearest) = nearest_target(&self.meshes, point, reach, true)?;
+        let (face, nearest, _) = nearest_target(&self.meshes, point, reach, true)?;
         Some((face.side?, nearest, face.normal))
     }
 
@@ -2662,7 +2742,7 @@ impl Scene {
     /// within `reach`, the map's own or one an instance places, and that face's outward
     /// normal.
     pub fn nearest_decal_face(&self, point: DVec3, reach: f64) -> Option<(DVec3, DVec3)> {
-        nearest_target(&self.meshes, point, reach, false).map(|(face, nearest)| (nearest, face.normal))
+        nearest_target(&self.meshes, point, reach, false).map(|(face, _, drawn)| (drawn, face.normal))
     }
 
     /// The picture a decal with the texture `material` shows when it is put at `origin`:
@@ -2722,21 +2802,18 @@ impl Scene {
             around.add_point(corner);
         }
         let touches = |bounds: &Bounds| bounds.min.cmple(around.max).all() && bounds.max.cmpge(around.min).all();
-        let in_plane = |face: &&SceneFace| {
-            face.normal.dot(normal) > DECAL_SAME_FACING
-                && face
-                    .vertices
-                    .first()
-                    .is_some_and(|vertex| (*vertex - anchor).dot(normal).abs() < mallet_vmf::geometry::EPSILON)
-        };
         let (mut sides, mut pieces) = (Vec::new(), Vec::new());
-        for mesh in self.meshes.iter().filter(|mesh| !mesh.decal && touches(&mesh.bounds)) {
-            for face in mesh.faces.iter().filter(in_plane) {
+        for mesh in self
+            .meshes
+            .iter()
+            .filter(|mesh| !mesh.decal && (touches(&mesh.bounds) || touches(&mesh.geometry_bounds)))
+        {
+            for face in mesh.faces.iter().filter(|face| in_plane(face, normal, anchor)) {
                 let Some(side) = face.side else {
                     continue;
                 };
                 let before = pieces.len();
-                placed.pieces_on(&overlay::UPRIGHT_TEXTURE, &face.vertices, face.normal, &mut pieces);
+                pieces_on_face(placed, &overlay::UPRIGHT_TEXTURE, face, &mut pieces);
                 if pieces.len() > before && !sides.contains(&side) {
                     sides.push(side);
                 }
@@ -2760,8 +2837,17 @@ impl Scene {
             if count == 0 {
                 continue;
             }
-            edges.extend((0..count).map(|index| [face.vertices[index], face.vertices[(index + 1) % count]]));
-            edges.push([origin, face.vertices.iter().sum::<DVec3>() / count as f64]);
+            let middle = face.vertices.iter().sum::<DVec3>() / count as f64;
+            match &face.displacement {
+                Some(surface) => {
+                    edges.extend(surface.outline());
+                    edges.push([origin, surface.over(middle).unwrap_or(middle)]);
+                }
+                None => {
+                    edges.extend((0..count).map(|index| [face.vertices[index], face.vertices[(index + 1) % count]]));
+                    edges.push([origin, middle]);
+                }
+            }
         }
         edges
     }
@@ -2939,6 +3025,9 @@ fn seen_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, models: &ModelCach
 /// How far along a ray it meets a brush or box where the face it enters through is
 /// drawn, and that face's index; a displacement counts where its surface is.
 fn seen_face_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3, sight: &Sight) -> Option<(f64, Option<usize>)> {
+    if mesh.decal && mesh.planes.is_empty() {
+        return picture_hit(mesh, origin, direction).map(|distance| (distance, None));
+    }
     if let Some((distance, face)) = displacement_hit(mesh, origin, direction) {
         return sight.sees_face(&mesh.faces[face]).then_some((distance, Some(face)));
     }
@@ -3010,6 +3099,20 @@ fn displacement_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3) -> Option<
         .enumerate()
         .filter_map(|(index, face)| Some((face.displacement.as_ref()?.ray_hit(origin, direction)?, index)))
         .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// How far along a ray it meets the picture of an overlay or decal that does not lie in
+/// one plane, a little before the surface it is on so the picture is picked over it.
+fn picture_hit(mesh: &WireMesh, origin: DVec3, direction: DVec3) -> Option<f64> {
+    mesh.faces
+        .iter()
+        .flat_map(|face| {
+            let corners = &face.vertices;
+            (1..corners.len().saturating_sub(1))
+                .filter_map(move |next| ray_triangle(origin, direction, corners[0], corners[next], corners[next + 1]))
+        })
+        .min_by(f64::total_cmp)
+        .map(|distance| (distance - DECAL_PICK_DEPTH).max(0.0))
 }
 
 /// A ray in the space of a placed model, when it passes through the model's box: where it
@@ -3674,6 +3777,20 @@ fn faces_by_side(meshes: &[WireMesh]) -> HashMap<u32, (usize, usize)> {
         .collect()
 }
 
+/// [`faces_by_side`] of the faces with these side ids alone.
+fn places_of_sides(meshes: &[WireMesh], sides: &HashSet<u32>) -> HashMap<u32, (usize, usize)> {
+    meshes
+        .iter()
+        .enumerate()
+        .flat_map(|(mesh_index, mesh)| {
+            mesh.faces.iter().enumerate().filter_map(move |(face_index, face)| {
+                let side = face.side.filter(|side| sides.contains(side))?;
+                Some((side, (mesh_index, face_index)))
+            })
+        })
+        .collect()
+}
+
 /// The side ids an overlay's `sides` key lists.
 fn overlay_sides(entity: &Entity) -> impl Iterator<Item = u32> + '_ {
     entity
@@ -3758,10 +3875,39 @@ fn overlay_pieces(entity: &Entity, brushes: &[WireMesh], by_side: &HashMap<u32, 
             .get(&side)
             .and_then(|(mesh, face)| brushes.get(*mesh)?.faces.get(*face))
         {
-            placed.pieces_on(&texture, &face.vertices, face.normal, &mut pieces);
+            pieces_on_face(&placed, &texture, face, &mut pieces);
         }
     }
     pieces
+}
+
+/// Adds to `out` the pieces of an overlay or decal on one brush face, or on the
+/// displacement sculpted on it.
+fn pieces_on_face(placed: &overlay::Overlay, texture: &[DVec2; 4], face: &SceneFace, out: &mut Vec<Piece>) {
+    match &face.displacement {
+        Some(surface) => placed.pieces_on_surface(texture, surface, out),
+        None => placed.pieces_on(texture, &face.vertices, face.normal, out),
+    }
+}
+
+/// Whether a brush face lies in the plane through `anchor` facing `normal`.
+fn in_plane(face: &SceneFace, normal: DVec3, anchor: DVec3) -> bool {
+    face.normal.dot(normal) > DECAL_SAME_FACING
+        && face
+            .vertices
+            .first()
+            .is_some_and(|vertex| (*vertex - anchor).dot(normal).abs() < mallet_vmf::geometry::EPSILON)
+}
+
+/// Whether an overlay or decal lies on changed brushes: an overlay on one of the faces
+/// with these side ids, a decal near one of these boxes.
+fn lies_on(entity: &Entity, sides: &HashSet<u32>, moved: &[Bounds], sizes: &DecalSizes) -> bool {
+    if is_overlay(entity) {
+        overlay_sides(entity).any(|side| sides.contains(&side))
+    } else {
+        decal_reach(entity, sizes)
+            .is_some_and(|(origin, reach)| moved.iter().any(|bounds| within(bounds, origin, reach)))
+    }
 }
 
 /// Where a decal with the texture `material` at `origin` lands and its pieces: on the
@@ -3776,7 +3922,7 @@ fn decal_pieces(
     sizes: &DecalSizes,
 ) -> (overlay::Overlay, Vec<Piece>) {
     let size = decal_size(material, sizes);
-    let Some((face, point)) = nearest_target(brushes, origin, overlay::DECAL_REACH, false) else {
+    let Some((face, point, _)) = nearest_target(brushes, origin, overlay::DECAL_REACH, false) else {
         return (overlay::Overlay::on_surface(origin, DVec3::Z, size), Vec::new());
     };
     let normal = face.normal;
@@ -3794,7 +3940,7 @@ fn decal_pieces(
                 .first()
                 .is_some_and(|vertex| (*vertex - point).dot(normal).abs() < DECAL_PICK_DEPTH);
         if same_plane {
-            placed.pieces_on(&texture, &face.vertices, face.normal, &mut pieces);
+            pieces_on_face(&placed, &texture, face, &mut pieces);
         }
     }
     (placed, pieces)
@@ -3899,22 +4045,29 @@ fn reaches(mesh: &WireMesh, point: DVec3, reach: f64) -> bool {
 }
 
 /// The face among `meshes` that a decal can land on nearest to `point` and within
-/// `reach` of it, with its point nearest to the given one. With `map_only`, the faces
+/// `reach` of it, with its point nearest to the given one: on the flat face, and where
+/// that point is drawn, which a displacement puts elsewhere. With `map_only`, the faces
 /// instances place do not count, as for an overlay, which lists its faces by side id.
 /// Between faces just as near, as at the corner of a brush, the one that faces the point
 /// most squarely wins.
-fn nearest_target(meshes: &[WireMesh], point: DVec3, reach: f64, map_only: bool) -> Option<(&SceneFace, DVec3)> {
+fn nearest_target(meshes: &[WireMesh], point: DVec3, reach: f64, map_only: bool) -> Option<(&SceneFace, DVec3, DVec3)> {
     meshes
         .iter()
         .filter(|mesh| !(map_only && mesh.instanced) && reaches(mesh, point, reach))
         .flat_map(decal_targets)
         .filter_map(|face| {
-            let (distance, nearest) = overlay::nearest_on_polygon(point, &face.vertices, face.normal)?;
-            let facing = face.normal.dot((point - nearest).normalize_or_zero());
-            (distance <= reach).then_some((distance - facing * FACING_BONUS, face, nearest))
+            let (distance, drawn, flat, normal) = match &face.displacement {
+                Some(surface) => surface.nearest_on_surface(point)?,
+                None => {
+                    let (distance, nearest) = overlay::nearest_on_polygon(point, &face.vertices, face.normal)?;
+                    (distance, nearest, nearest, face.normal)
+                }
+            };
+            let facing = normal.dot((point - drawn).normalize_or_zero());
+            (distance <= reach).then_some((distance - facing * FACING_BONUS, face, flat, drawn))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, face, nearest)| (face, nearest))
+        .map(|(_, face, flat, drawn)| (face, flat, drawn))
 }
 
 /// The faces of a mesh a decal can land on: a brush's, whether the map's own or one an
@@ -3995,6 +4148,13 @@ fn decal_mesh(
                 dist: outward.dot(a),
             });
         }
+    }
+    let flat = pieces
+        .iter()
+        .flat_map(|piece| &piece.vertices)
+        .all(|vertex| normal.dot(*vertex - on_face).abs() < DECAL_PICK_DEPTH);
+    if !flat {
+        planes.clear();
     }
     let faces = pieces
         .into_iter()

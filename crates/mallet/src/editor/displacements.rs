@@ -604,7 +604,9 @@ impl Editor {
         }
         .map_err(|error| error.to_string())?;
         document.dirty = true;
-        if !self.scene.retexture(&solids) {
+        if self.scene.retexture(&solids) {
+            self.recut_pictures();
+        } else {
             self.rebuild_scene();
         }
         self.refresh_face_marks();
@@ -806,6 +808,68 @@ mod tests {
             .unwrap();
         editor.create_displacements(&BTreeSet::from([top]), 2).unwrap();
         top
+    }
+
+    /// The height of everything the picture of the entity `id` is drawn with.
+    fn picture_heights(editor: &Editor, id: u32) -> (f64, f64) {
+        let mesh = editor
+            .scene
+            .meshes
+            .iter()
+            .find(|mesh| mesh.decal && mesh.owner == Some(Owner::Entity(id)))
+            .unwrap();
+        assert!(!mesh.faces.is_empty(), "the picture lies on a face");
+        (mesh.bounds.min.z, mesh.bounds.max.z)
+    }
+
+    #[test]
+    fn overlays_and_decals_stay_on_a_displacement_while_it_is_reshaped() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let top = displaced_top(&mut editor, DVec3::ZERO, DVec3::new(128.0, 128.0, 64.0));
+        let sides = BTreeSet::from([top]);
+        let centre = DVec3::new(64.0, 64.0, 64.0);
+        let overlay = editor
+            .create_overlay(top, centre, "dev/dev_measuregeneric01b", Some(glam::DVec2::splat(32.0)))
+            .unwrap();
+        assert_eq!(picture_heights(&editor, overlay), (64.0, 64.0));
+
+        editor.set_displacement_elevation(&sides, -48.0).unwrap();
+        assert_eq!(picture_heights(&editor, overlay), (16.0, 16.0));
+        let decal = editor
+            .create_decal(DVec3::new(32.0, 32.0, 16.0), "decals/decal_signroute001b")
+            .unwrap();
+        assert_eq!(picture_heights(&editor, decal), (16.0, 16.0));
+        let hit = editor
+            .scene
+            .pick_ray_pictures(DVec3::new(72.0, 72.0, 200.0), -DVec3::Z, &editor.models);
+        assert_eq!(hit, Some(Owner::Entity(overlay)));
+
+        editor
+            .edit_patches(&sides, |patches| {
+                for patch in patches.iter_mut() {
+                    for vertex in 0..patch.surface.flat.len() {
+                        let flat = patch.surface.flat[vertex];
+                        patch.move_vertex(vertex, flat - DVec3::Z * flat.x * 0.5);
+                    }
+                    patch.refresh();
+                }
+                Ok(vec![0])
+            })
+            .unwrap();
+        assert_eq!(picture_heights(&editor, overlay), (24.0, 40.0));
+        let hit = editor
+            .scene
+            .pick_ray_pictures(DVec3::new(72.0, 72.0, 200.0), -DVec3::Z, &editor.models);
+        assert_eq!(hit, Some(Owner::Entity(overlay)), "picked where it is drawn");
+
+        let spot = editor.overlay_spot(DVec3::new(40.0, 40.0, 200.0), -DVec3::Z).unwrap();
+        assert_eq!(spot.base, DVec3::new(40.0, 40.0, 64.0), "placed from the flat face");
+        assert_eq!(spot.point, DVec3::new(40.0, 40.0, 44.0));
+        editor.undo().unwrap();
+        assert_eq!(picture_heights(&editor, overlay), (16.0, 16.0));
+        editor.rebuild_scene();
+        assert_eq!(picture_heights(&editor, overlay), (16.0, 16.0));
     }
 
     #[test]
