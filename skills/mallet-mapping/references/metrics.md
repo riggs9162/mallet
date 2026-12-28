@@ -166,7 +166,7 @@ Stock Source 2013 figures, with Garry's Mod's raised figures where they differ:
 | Limit | Stock | Garry's Mod |
 | --- | --- | --- |
 | Brushes | 8192 | 65535 |
-| Brush sides | 65536 | 65536 |
+| Brush sides | 65536 | about 163000; VBSP++ stops at 131072 |
 | Faces per brush | 128 | 128 |
 | Displacements | 2048 | 5500 |
 | Overlays | 512 to 1024 | 8192 |
