@@ -1,5 +1,5 @@
 /**
- * Mallet's website: the grid coordinate readout, the lighting comparison, download links
+ * Mallet's website: the grid coordinate readout, the showcase clips, the lighting comparison, download links
  * for the latest release, download counts across every release, the Discord server card and
  * roadmap progress read from docs/ROADMAP.md.
  */
@@ -51,6 +51,28 @@ function setUpComparison(figure) {
   const update = () => figure.style.setProperty("--split", `${range.value}%`);
   range.addEventListener("input", update);
   update();
+}
+
+/**
+ * Plays each showcase clip only while it is on screen. Visitors who ask for less motion get
+ * the still picture with the browser's own controls instead.
+ * @param {NodeListOf<HTMLVideoElement>} clips
+ */
+function setUpClips(clips) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    clips.forEach((clip) => { clip.controls = true; });
+    return;
+  }
+  const observer = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (isIntersecting) {
+        target.play().catch(() => { target.controls = true; });
+      } else {
+        target.pause();
+      }
+    }
+  }, { threshold: 0.25 });
+  clips.forEach((clip) => observer.observe(clip));
 }
 
 /**
@@ -423,6 +445,7 @@ async function loadDiscord(container) {
 
 document.querySelectorAll("[data-coords]").forEach(setUpCoordinates);
 document.querySelectorAll("[data-compare]").forEach(setUpComparison);
+setUpClips(document.querySelectorAll("[data-clip]"));
 loadRelease();
 document.querySelectorAll("[data-roadmap]").forEach(loadRoadmap);
 document.querySelectorAll("[data-discord]").forEach(loadDiscord);

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mallet: a Hammer-style level editor for Source engine maps</title>
-  <meta name="description" content="Mallet is a free, Hammer-style level editor for Source engine VMF maps, written in Rust. Four viewports, Hammer++ tools and keys, a lighting preview and a compile window. For Windows and Linux.">
+  <meta name="description" content="Mallet is a free, Hammer-style level editor for Source engine VMF maps, written in Rust. Hammer++ tools and keys, live lighting, water, particles, ropes and soundscapes, and a compile window. For Windows and Linux.">
   <meta name="theme-color" content="#0e0e0e">
   <link rel="canonical" href="https://riggs9162.github.io/mallet/">
   <link rel="icon" href="assets/mallet.svg" type="image/svg+xml">
@@ -14,7 +14,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Mallet">
   <meta property="og:title" content="Mallet: a Hammer-style level editor for Source engine maps">
-  <meta property="og:description" content="Hammer's four viewports and Hammer++'s tools, a lighting preview and a compile window. Free, for Windows and Linux.">
+  <meta property="og:description" content="Hammer++'s tools and keys, with live lighting, water, particles, ropes and soundscapes in the editor. Free, for Windows and Linux.">
   <meta property="og:url" content="https://riggs9162.github.io/mallet/">
   <meta property="og:image" content="https://riggs9162.github.io/mallet/assets/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -38,6 +38,7 @@
       </a>
       <nav aria-label="Sections">
         <ul class="nav-links">
+          <li><a href="#showcase">Showcase</a></li>
           <li><a href="#features">Features</a></li>
           <li><a href="#lighting">Lighting</a></li>
           <li><a href="#roadmap">Roadmap</a></li>
@@ -65,8 +66,8 @@
 
         <p class="lede">
           Hammer's four viewports and Hammer++'s tools and keys, in a fast editor written in Rust.
-          Mallet opens and saves VMF files without losing anything, lights your map the way VRAD will
-          and compiles it.
+          Mallet opens and saves VMF files without losing anything, shows your map lit, with its water,
+          particles, ropes and sounds, and compiles it.
         </p>
 
         <div class="cta">
@@ -84,160 +85,224 @@
     </section>
 
     <section class="shot-section">
-      <div class="wrap">
-        <figure class="viewports">
-          <div class="viewports-frame">
-            <img src="assets/four-views.webp" width="2264" height="1248" alt="Mallet's four viewports showing Half-Life 2's d1_trainstation_02: the station hall textured in 3D, and the map's brushes and entities as wireframe in the top, front and side views" fetchpriority="high">
-            <span class="vp-label" style="left:0;top:0">3D Shaded Textured</span>
-            <span class="vp-label" style="left:50%;top:0">Top (x/y)</span>
-            <span class="vp-label" style="left:0;top:50%">Front (y/z)</span>
-            <span class="vp-label" style="left:50%;top:50%">Side (x/z)</span>
-          </div>
-          <figcaption>Half-Life 2's <code>d1_trainstation_02</code> in Mallet's four viewports.</figcaption>
+      <div class="wrap wrap-wide">
+        <figure class="editor-shot">
+          <img src="assets/editor.webp" width="2224" height="1238" alt="Mallet's window with Half-Life 2's main menu map open: the City 17 plaza lit by the lighting preview, the top, front and side views as wireframe, the toolbar above and the object panel on the right" fetchpriority="high">
+          <figcaption>Half-Life 2's <code>background01</code>, the plaza from the main menu, lit in the editor before any compile.</figcaption>
         </figure>
       </div>
     </section>
 
-    <section class="section" id="features">
+    <section class="section" id="showcase">
+      <div class="wrap">
+        <p class="eyebrow">Showcase</p>
+        <h2>See the game while you build it</h2>
+        <p class="section-lede">
+          Regular Hammer leaves most of this for the game to show you after a compile. Mallet draws it in
+          the 3D view while you work. Every picture and clip here was captured in Mallet.
+        </p>
+
+        <div class="shows">
+          <figure class="show show-wide">
+            <video data-clip src="assets/showcase/storm.webm" poster="assets/showcase/storm.webp" width="1280" height="720" muted loop playsinline preload="none" aria-label="Episode Two's portal storm turning above a forest, with lightning striking through its glowing middle"></video>
+            <figcaption>
+              <h3>Particles and clouds that play</h3>
+              <p>Fires, smoke, sparks, rain and lightning run as the game runs them, in the map and in its 3D skybox. This is Episode Two's portal storm, volume clouds included.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="show show-wide">
+            <video data-clip src="assets/showcase/water.webm" poster="assets/showcase/water.webp" width="1280" height="720" muted loop playsinline preload="none" aria-label="Waves moving across a canal, with a red boathouse mirrored in the water"></video>
+            <figcaption>
+              <h3>Water like the game's</h3>
+              <p>Moving waves, the world mirrored in the surface, and a bed that fades into the murk with depth, drawn with the formulas of the Source SDK's own shaders.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="show">
+            <img src="assets/showcase/ropes.webp" width="960" height="540" alt="Power lines and tram cables hanging between poles above City 17's plaza" loading="lazy">
+            <figcaption>
+              <h3>Ropes that hang</h3>
+              <p>Cables sag with their slack, drape over walls and keep their own material and width.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="show">
+            <video data-clip src="assets/showcase/tunnel.webm" poster="assets/showcase/tunnel.webp" width="960" height="540" muted loop playsinline preload="none" aria-label="Smoke drifting through a dark tunnel towards a red light"></video>
+            <figcaption>
+              <h3>Fog, smoke and glows</h3>
+              <p>Smoke volumes drift, fog closes in, and light sprites glow around their lamps.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="show show-wide">
+            <video data-clip src="assets/showcase/gizmo.webm" poster="assets/showcase/gizmo.webp" width="1280" height="720" muted loop playsinline preload="none" aria-label="A car in a forest selected with a yellow outline, turning around the rings of the rotate gizmo"></video>
+            <figcaption>
+              <h3>Edit in the lit view</h3>
+              <p>Move, rotate and scale with a gizmo in 3D. What you select glows around its own shape, and only the shadows around it are drawn again.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="show show-panel">
+            <video data-clip src="assets/showcase/particle-browser.webm" poster="assets/showcase/particle-browser.webp" width="1024" height="554" muted loop playsinline preload="none" aria-label="The particle browser listing the effects a map uses, with a fire playing in its preview"></video>
+            <figcaption>
+              <h3>Particle browser</h3>
+              <p>Every effect of the game, playing live. Turn it around, pause it or slow it down before you place it.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="show show-panel">
+            <img src="assets/showcase/soundscapes.webp" width="1024" height="554" alt="The soundscape browser with a canal soundscape picked, listing the sounds it plays and how often" loading="lazy">
+            <figcaption>
+              <h3>Soundscapes you can hear</h3>
+              <p>See what each soundscape plays and listen to it, or fly through the map and hear it as a player would.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="show show-panel">
+            <img src="assets/showcase/models.webp" width="1284" height="526" alt="The model browser showing Half-Life 2's vehicles as thumbnails, with a car in the preview" loading="lazy">
+            <figcaption>
+              <h3>Model browser</h3>
+              <p>Thumbnails for every model, a preview you can turn, and what each model works as, such as <code>prop_static</code>.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="show show-panel">
+            <img src="assets/showcase/logic.webp" width="1004" height="320" alt="Map Logic drawn as a graph: a timer and a scene trigger a relay, which plays a sound" loading="lazy">
+            <figcaption>
+              <h3>Map logic as a graph</h3>
+              <p>Inputs and outputs drawn as cards and arrows, each one checked the way the game reads it.</p>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="features">
       <div class="wrap">
         <p class="eyebrow">Features</p>
         <h2>Everything you reach for in Hammer, where you expect it</h2>
         <p class="section-lede">
-          The window starts out like Hammer++: menus over an icon toolbar, map tabs, the tool palette on the
-          left, four viewports and the object panel on the right. Keys follow Hammer++'s defaults, so your
-          hands already know it. From there the window is yours to arrange. Drag any line between viewports
-          to resize them, split or close a viewport from its label, or drag a label onto another viewport to
-          swap or dock them. Pick a layout of one to four views from View &gt; Viewport Layout.
-          Each map tab keeps its own 3D view type, so one map can sit in the lighting preview while
-          another stays shaded textured. Saving keeps it in the map file, so the map opens the same way.
-          The toolbar and tool palette dock against a side, float or hide, and the map tabs sit along the
-          top or the bottom. The object panel is made of parts (Selection, Texture, Transform, New objects
-          and VisGroups) that fold, tab together, stack in a dock on the left, on the right or along the
-          bottom, or float in windows of their own. Every dialog, from Object Properties and Compile to
-          Mallet Options and the questions Mallet asks, docks too when its title bar is dropped on a dock.
-          Each dock is resized by dragging the edge that faces the viewports. Mallet remembers all of it
-          between sessions.
+          The window starts out like Hammer++, and the keys follow its defaults, so your hands already know
+          it. The <a href="https://github.com/riggs9162/mallet#readme">README</a> covers every feature in detail.
         </p>
 
         <ul class="features">
           <li class="card selectable">
             <h3>Lossless VMF</h3>
-            <p>Open a VMF and save it again without losing anything, so every Source tool still reads what Mallet writes. Saving fills in what Hammer works out as it saves, such as the glass corners of a <code>func_breakable_surf</code>, so it shatters pane by pane in game.</p>
+            <p>Open a VMF and save it again without losing anything, so every Source tool still reads what Mallet writes.</p>
           </li>
           <li class="card selectable">
             <h3>Your own layout</h3>
-            <p>Split, close, swap and dock viewports, and pick a ready-made layout of one to four views. Drag the parts of the object panel and the dialogs into tabs, a dock on either side or along the bottom, or floating windows. Move, float or hide the toolbar and tool palette.</p>
+            <p>Split, swap and dock viewports, from one view to four. Panels, dialogs and browsers dock, tab or float, and Mallet remembers where you put them.</p>
           </li>
           <li class="card selectable">
-            <h3>Selection, Block and Entity tools</h3>
-            <p>Scale, rotate and skew handles in the 2D views, and a Hammer++-style move, rotate and scale gizmo in 3D, which X shows and hides. The gizmo can follow the world's axes or the selection's own, so a turned wall moves and stretches along its own length. Dragging the gizmo's centre sets the selection down on the surface under the mouse, or in rotate mode moves the pivot. P draws the grid on brush faces in the 3D view, at the grid size you are working in. Resting the mouse in the 3D view outlines what a click would select, and a hint line at the bottom of the view says what the mouse and keys do right now. If you like, the arrow keys nudge the selection in the 3D view as they do in 2D. One switch, 3D-first editing, turns on the gizmo, the 3D grid and that nudge together, and classic Hammer stays the default. The 3D view also has resize handles on the selection's box, and what is selected there glows around its own shape, and each kind can have a colour of its own: props, entity icons, sprites and text. The Entity tool shows the prop or entity under the cursor before you click, standing on the surface as it will be placed, and End drops the selection to the floor. The Block tool draws in the 3D view too: drag on a floor, a wall or a ceiling and the box is drawn on that face, with handles to resize it. Paste and the Entity tool set things down in the 3D view on whatever is under the cursor, brush, prop or instance, and a paste follows the mouse until you click. Primitives include wedges, cylinders, spikes, spheres and arches.</p>
+            <h3>Build in 2D or 3D</h3>
+            <p>Draw blocks on any floor, wall or ceiling in the 3D view, push and pull faces, drag the clip line across a face, and see the prop you are about to place standing under the cursor.</p>
           </li>
           <li class="card selectable">
             <h3>Clipping and vertex editing</h3>
-            <p>Two- and three-point clipping that cuts displacements too, vertex and edge dragging with grid snapping, on displacement brushes too, face splitting, Carve, Make Hollow and brush merging with a convex hull fallback. Carve with Prop cuts the doorway or window opening that fits a prop you have placed. Push and pull works in the 3D view: hold Shift and drag a face of a selected brush to move it along its normal, snapped to the grid. The clip line can be drawn in the 3D view as well: drag across a face and the cut runs straight into it.</p>
+            <p>Two- and three-point clipping, vertex and edge dragging, Carve, Make Hollow and brush merging. Carve with Prop cuts the opening that fits a door or window you have placed.</p>
           </li>
           <li class="card selectable">
             <h3>Displacements</h3>
-            <p>Hammer's Paint Geometry, Paint Alpha and Sculpt, plus terrain tools: change the power of a finished displacement without losing its shape, smooth a whole hillside at once, and paint rock on the slopes and snow on the peaks with blend rules. Two-texture ground fades from one real texture into the other in the 3D views, and four-texture ground mixes by the game's own formula, so soil and moss gather in the joints of a pavement. Displacements of different power join along their shared edge by themselves in the views, as they do in the game, without changing your map. Select Adjacent grows a selection across neighbouring displacements on all four sides. Collision flags, walkable-triangle view and lightmap limits work as in Hammer.</p>
+            <p>Hammer's painting and sculpting, plus smoothing a whole hillside, changing the power without losing the shape, and blend rules that put rock on slopes and snow on peaks.</p>
           </li>
           <li class="card selectable">
-            <h3>Textures from every mounted game</h3>
-            <p>A texture browser that loads every mounted game's materials, including the Counter-Strike: Source content built into Garry's Mod, and Hammer++'s Face Edit Sheet with Lift, Apply, Justify, texture lock and spin arrows that keep stepping while held, and texture painting: hold Shift and the right mouse button to paint the current texture onto every face you sweep over.</p>
+            <h3>Textures</h3>
+            <p>A browser with every mounted game's materials, Hammer++'s Face Edit Sheet, texture lock, and painting: sweep over faces to texture them.</p>
           </li>
           <li class="card selectable">
-            <h3>Water like the game's</h3>
-            <p>Water is drawn with the formulas of the Source SDK's own shaders, in the textured views and the lighting preview: moving waves, the world mirrored in the surface, a bed that bends and fades into the murk with depth, clear shallows at the shore, and the view back up from below. Cheap water shows as cheap water. Reflections can be set to the sky, the world or everything, like the game's own Water Detail setting.</p>
+            <h3>Props as the game shows them</h3>
+            <p>Real models with skins, body groups, poses, fades and levels of detail. Whatever is hidden behind a wall is not drawn, so a whole city stays smooth to fly over.</p>
           </li>
           <li class="card selectable">
-            <h3>Particle effects that play</h3>
-            <p>Fires, smoke, sparks, rain, heat haze and lightning play in the 3D views as they do in the game, in the map and in its 3D skybox, with their control points and the turning brushes they hang on. The particle browser lists every effect of the game and shows the picked one live, to turn around, pause and slow down before you place it. Mallet also tells you when the game would not find an effect your map uses, and writes the list it needs.</p>
+            <h3>Propper and glTF export</h3>
+            <p>Turn brushes, displacements and props into a compiled model with collision, or bake them into one atlas with ambient occlusion. Export any selection as glTF for Blender.</p>
           </li>
           <li class="card selectable">
-            <h3>Models, textured in 3D</h3>
-            <p>Props show their real models, skins, body groups and scales, doors with the handle they are set to, posed as the game shows them, fading out and dropping to simpler levels of detail with distance as they do in the game. Their faces show from the front only unless the material has <code>$nocull</code>, so a model with faces turned inside out shows its holes in Mallet before you find them in the game. Lamps, screens and Combine machines glow by their self-illuminated textures, converted Half-Life: Alyx models included, in the 3D views and the model browser. Whatever is hidden behind a wall is not drawn at all, so a whole city stays smooth to fly over, lamp glows, tram cables and all, and editing in the middle of it stays quick. A big map opens straight away and its props appear as their models load. Dragging a prop, a brush or the corners of one through a city keeps up with the mouse. The 2D views can show only what the camera sees, which turns a wall of lines into the room you are standing in, and one toolbar button hides the terrain there so the brushwork under it shows. The model browser has thumbnails, a sidebar of games and addons, and a preview you can turn. Propper turns a selection of brushes, displacements and props into a compiled model with collision and puts it in the map as a prop, as Hammer++'s Propper++ does, and when it combines props it keeps their levels of detail and can give the model skins, or bakes all its materials, blended ground of two or four textures included, into one lightmap-ready atlas with ambient occlusion, which you can preview before building. Overlays and decals on the brushes are baked in by themselves, large faces can be subdivided for smooth per-vertex lighting, and you can click in any view to place the model's origin. Right-click a selection of brushes, displacements and props to export it as a glTF model, textures included, for Blender or another engine. Addons you install while Mallet is open show up within seconds, and materials and models you add, edit or delete update in the browsers and the views as you save them, no restart or refresh needed.</p>
+            <h3>Instances</h3>
+            <p>Instances show what they place, lit and in place. Browse them in 3D, place one with a double-click, and open its map in a tab of its own.</p>
           </li>
           <li class="card selectable">
-            <h3>Instances you can see and browse</h3>
-            <p>Instances show what they place, lit and in place, and their walls hide the lamp glows behind them as they do in the game. The instance browser lists every map an instance can use and shows it in 3D with its textures, real models and lights, to turn around, next to its contents and the variables it takes. A double-click places it, and the Open button in an instance's properties edits its map in a tab of its own. Mallet finds instance maps exactly where the compiler does, so an instance you can see is one that compiles.</p>
-          </li>
-          <li class="card selectable">
-            <h3>Sound you can hear and browse</h3>
-            <p>Fly the camera through the map and hear its soundscapes and ambient sounds as a player would, those inside instances too. The soundscape browser says what each soundscape plays, and the sound browser lists every WAV, MP3 and OGG file and every game sound from the sound scripts and Lua, draws its wave with the loop point, and plays it with a click. If your computer's sound does not work, Mallet says what to try.</p>
-          </li>
-          <li class="card selectable">
-            <h3>Overlays and decals as the game draws them</h3>
-            <p>Posters, stains and graffiti lie on the faces they cover, cut to their shape, and ride along with texture lock. The Overlay tool shows the picture faded under the cursor before you click, lets you drag it out to any size, and stacks one on another. Decals show on the walls your instances place too, and the Decal tool puts them there.</p>
-          </li>
-          <li class="card selectable">
-            <h3>Map logic you can read</h3>
-            <p>Outputs listed with a mark for anything wrong, checked the way the game reads them: targets by name, class and wildcard, inputs the target really takes, and parameters of the right type. Each output is said in plain words, edited with only what fits, copied between entities, drawn as arrows in the views, and shown for the whole map in Map Logic as a list or as a graph of cards and arrows.</p>
+            <h3>Overlays and decals</h3>
+            <p>Posters, stains and graffiti lie on the faces they cover, cut to their shape. The tool shows the picture under the cursor before you click.</p>
           </li>
           <li class="card selectable">
             <h3>Object Properties from your FGD</h3>
-            <p>Keyvalues, every flag a class inherits and outputs driven by the game's FGD and any of your own you add on top, a Model tab that poses a prop in any skin, sequence and frame, with suggestions as you type classes, targetnames, keys and outputs, a class typed on a world brush that ties just that brush to a new entity, face pickers, pasted text cleaned of the line breaks and quotes that stop a compile, and Paste Special for copies, spirals and numbered names.</p>
+            <p>Keyvalues, flags and outputs with suggestions as you type, a Model tab to pose a prop, and Paste Special for copies, spirals and numbered names.</p>
           </li>
           <li class="card selectable">
             <h3>Compile without leaving</h3>
-            <p>Hammer's Run Map dialog, plus a CompilePal-style window with presets for VBSP, VVIS, VRAD, cubemaps and BSPZip, and a step that packs a map's custom content into the BSP. For a Garry's Mod map with too much for one file, another step divides the content into several Workshop add-ons, keeps every file in the add-on it was in before and reports which ones changed and need an upload. Leaks show as a line through the map, with the entity that leaks, the hole it gets out through and a quick VBSP-only leak check, and Load Portal File outlines VBSP's visleaf portals and points to where they crowd, so you know what to turn into func_detail. Hammer's cordon compiles just the box you draw around the room you are working on, and a map can hold several named cordons, each with its own switch. Compiles started while another runs wait in a queue and start by themselves in turn.</p>
+            <p>Hammer's Run Map dialog plus a CompilePal-style window with presets, a queue, cubemaps, content packing and Workshop add-ons. Cordons compile just the room you are working on.</p>
+          </li>
+          <li class="card selectable">
+            <h3>Find the leak</h3>
+            <p>A quick leak check draws the line through the map and names the entity that leaks and the hole it gets out through.</p>
           </li>
           <li class="card selectable">
             <h3>Tabs that keep their place</h3>
-            <p>Every map tab has its own views, camera, selection and undo history, and Undo steps back through selection changes, face selections included, as well as edits. Copy between maps with fresh ids and kept names. When a script or another program writes a map you have open, its tab shows the new version within about two seconds with the camera, the selection and hidden VisGroups where you left them; if you have unsaved changes, Mallet asks before anything is replaced, on screen or on disk. AI agents can also see what you have selected and where you are looking, take your selection over to work on it, and take a picture of your view.</p>
+            <p>Every map tab has its own views, camera, selection and undo history. A map that another program writes updates in its tab within about two seconds.</p>
           </li>
           <li class="card selectable">
             <h3>Updates in place</h3>
-            <p>Mallet tells you within minutes when a newer release is out. Install and Restart checks its SHA-256 checksum, swaps it in for the running program and reopens the map that was in front.</p>
+            <p>Mallet tells you when a newer release is out, checks its SHA-256 checksum, installs it and reopens your map.</p>
           </li>
           <li class="card selectable">
             <h3>Debug mode built in</h3>
-            <p>Start Mallet from a terminal and it logs what it does there and adds a Debug menu: overlays that show what the 3D view draws, hides and spends time on, ids, corners and suspect brushes, windows with frame timings and memory, a report to paste into a bug report, and a console to type commands into. It is the same program, and <kbd>Help</kbd> &rsaquo; <kbd>Debug Mode</kbd> turns it on at any time.</p>
+            <p>Overlays, frame timings, a console and a report to paste into a bug report. <kbd>Help</kbd> &rsaquo; <kbd>Debug Mode</kbd> turns it on.</p>
           </li>
           <li class="card selectable">
             <h3>Dressed up for Christmas</h3>
-            <p>From 1 December to 6 January snow falls across the window and a garland of lights hangs over the viewports, without getting in the way of a click. Keep it all year or turn it off in Mallet Options.</p>
+            <p>From 1 December to 6 January snow falls across the window and lights hang over the viewports. Keep it all year or turn it off in Mallet Options.</p>
           </li>
         </ul>
       </div>
     </section>
 
-    <section class="section section-alt" id="lighting">
+    <section class="section" id="lighting">
       <div class="wrap split">
         <div>
           <p class="eyebrow">3D Lighting Preview</p>
           <h2>See the light before you compile</h2>
           <p>
-            Switch the camera to 3D Lighting Preview and Mallet lights the map with every Source light
-            entity, following VRAD's own rules: colours and brightness, falloff, spotlight cones,
-            sunlight and sky light through sky faces, light bounced between surfaces as VRAD's
-            radiosity bounces it, and shadows. Props shine with the highlights and
-            reflections their materials ask for. Sprites, glows, ropes hanging and draped over walls, the
-            drifting smoke of smoke volumes and the game's own particle effects, from fires to a
-            lightning storm with its glowing eye in the 3D skybox, show as the game draws them. Materials keep their
-            detail grain, blended ground its ragged edges, and screens, lasers and energy
-            fields scroll and pulse as their materials tell them to. The light is worked out in
-            the background, so you keep building and flying around even on a city-sized map, and
-            props take light only from the lamps that can reach them, so a street full of them stays quick.
-            Move a wall or a prop in the lit view and only the shadows around it are drawn again, while
-            the light already worked out stays on show until the new light is ready.
+            Mallet lights the map with every Source light entity, following VRAD's own rules: falloff,
+            spotlight cones, sunlight and sky light through sky faces, light bounced between surfaces, and
+            shadows. Props shine with the highlights and reflections their materials ask for.
+          </p>
+          <p>
+            The light is worked out in the background, so you keep building and flying around while it
+            settles. Move a wall and only the shadows around it are drawn again.
           </p>
           <p>
             Drag across the picture to compare the textured view with the lit one.
           </p>
         </div>
         <figure class="compare" data-compare>
-          <img src="assets/lighting.webp" width="1131" height="623" alt="The station hall lit by the lighting preview: sunlight pours in through the windows and casts shadows" loading="lazy">
+          <img src="assets/lighting.webp" width="1280" height="720" alt="City 17's plaza in the lighting preview: a low sun behind the buildings, long shadows across the cobbles and haze in the distance" loading="lazy">
           <div class="compare-top">
-            <img src="assets/textured.webp" width="1131" height="623" alt="The same view of the station hall in the plain textured view" loading="lazy">
+            <img src="assets/textured.webp" width="1280" height="720" alt="The same view of the plaza in the plain textured view" loading="lazy">
           </div>
-          <span class="vp-label">3D Shaded Textured</span>
+          <span class="vp-label">3D Textured</span>
           <span class="vp-label vp-label-right">3D Lighting Preview</span>
           <input class="compare-range" type="range" min="0" max="100" value="50" aria-label="How much of the textured view to show">
           <span class="compare-line" aria-hidden="true"></span>
         </figure>
       </div>
+
+      <div class="wrap">
+        <ul class="gallery" aria-label="Maps from Valve's games in the lighting preview">
+          <li><figure><img src="assets/showcase/inferno.webp" width="1280" height="720" alt="The fountain and courtyard of Inferno in afternoon light" loading="lazy"><figcaption>Counter-Strike: Source <code>de_inferno</code></figcaption></figure></li>
+          <li><figure><img src="assets/showcase/gorge.webp" width="1280" height="720" alt="Gorge's concrete base with red stripes among pine trees and mountains" loading="lazy"><figcaption>Team Fortress 2 <code>cp_gorge</code></figcaption></figure></li>
+          <li><figure><img src="assets/showcase/forest.webp" width="1280" height="720" alt="A stripped muscle car in a pine forest at dusk" loading="lazy"><figcaption>Episode Two <code>ep2_background03</code></figcaption></figure></li>
+          <li><figure><img src="assets/showcase/streetwar.webp" width="1280" height="720" alt="Ruined apartment blocks fading into the haze" loading="lazy"><figcaption>Half-Life 2 <code>background06</code></figcaption></figure></li>
+          <li><figure><img src="assets/showcase/garage.webp" width="1280" height="720" alt="A dim underground garage with wrecked cars and a zombie" loading="lazy"><figcaption>Episode One <code>ep1_background01a</code></figcaption></figure></li>
+          <li><figure><img src="assets/showcase/prison.webp" width="1280" height="720" alt="Nova Prospekt's cell block under a cold spotlight" loading="lazy"><figcaption>Half-Life 2 <code>background05</code></figcaption></figure></li>
+        </ul>
+      </div>
     </section>
 
-    <section class="section" id="format">
+    <section class="section section-alt" id="format">
       <div class="wrap split split-reverse">
         <div>
           <p class="eyebrow">The .mallet format</p>
@@ -313,7 +378,7 @@ cargo run --release -p mallet</code></pre>
         <h2>Where Mallet is going</h2>
         <p class="section-lede">
           Mallet is a work in progress, working towards everything Hammer and Hammer++ do.
-          Displacements are next. Progress below is read live from the
+          VisGroups, instances and prefabs hold the most open items. Progress below is read live from the
           <a href="https://github.com/riggs9162/mallet/blob/main/docs/ROADMAP.md">roadmap</a>.
         </p>
         <ol class="milestones" data-roadmap>
@@ -350,7 +415,8 @@ cargo run --release -p mallet</code></pre>
       </div>
       <p>
         Mallet is not made by or affiliated with Valve. Half-Life 2, Source and Hammer are Valve's.
-        Screenshots show Valve's published Half-Life 2 map sources.
+        Screenshots show maps from Valve's Half-Life 2, Episode One, Episode Two, Counter-Strike: Source
+        and Team Fortress 2, opened in Mallet.
       </p>
       <ul class="footer-links">
         <li><a href="https://github.com/riggs9162/mallet">Source code</a></li>

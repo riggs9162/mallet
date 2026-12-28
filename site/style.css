@@ -435,44 +435,30 @@ p {
   }
 }
 
-/* The four-viewport screenshot */
+/* The editor screenshot under the hero */
+.wrap-wide {
+  max-width: 1400px;
+}
+
 .shot-section {
   padding: 56px 0 24px;
 }
 
-.viewports {
+.editor-shot {
   margin: 0;
 }
 
-.viewports-frame {
-  position: relative;
+.editor-shot img {
+  width: 100%;
   border: 1px solid var(--line);
-  background: #000;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
 }
 
-.viewports-frame::before,
-.viewports-frame::after {
-  content: "";
-  position: absolute;
-  background: var(--line);
-  pointer-events: none;
-}
-
-.viewports-frame::before {
-  left: 50%;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  transform: translateX(-1px);
-}
-
-.viewports-frame::after {
-  top: 50%;
-  left: 0;
-  right: 0;
-  height: 2px;
-  transform: translateY(-1px);
+.editor-shot figcaption {
+  margin-top: 12px;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: center;
 }
 
 .vp-label {
@@ -486,13 +472,6 @@ p {
   border: 1px solid rgba(255, 255, 255, 0.12);
   white-space: nowrap;
   z-index: 2;
-}
-
-.viewports figcaption {
-  margin-top: 12px;
-  color: var(--text-muted);
-  font-size: 14px;
-  text-align: center;
 }
 
 @media (max-width: 560px) {
@@ -556,6 +535,89 @@ p {
   .split-reverse {
     grid-template-columns: 6fr 6fr;
   }
+}
+
+/* Showcase */
+.shows {
+  margin-top: 48px;
+  display: grid;
+  gap: 48px 32px;
+}
+
+.show {
+  margin: 0;
+  min-width: 0;
+}
+
+.show img,
+.show video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  background: #000;
+}
+
+.show figcaption {
+  margin-top: 16px;
+}
+
+.show h3 {
+  margin-bottom: 6px;
+}
+
+.show p {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 16px;
+  color: var(--text-muted);
+}
+
+@media (min-width: 760px) {
+  .shows {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .show-wide,
+  .show-panel {
+    grid-column: 1 / -1;
+  }
+
+  .show-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
+    gap: 32px;
+    align-items: center;
+  }
+
+  .show-panel figcaption {
+    margin-top: 0;
+  }
+}
+
+/* Maps in the lighting preview */
+.gallery {
+  list-style: none;
+  margin: 64px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 24px 16px;
+}
+
+.gallery figure {
+  margin: 0;
+}
+
+.gallery img {
+  width: 100%;
+  border: 1px solid var(--line);
+}
+
+.gallery figcaption {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 /* Features */
