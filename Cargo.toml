@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mallet-kv", "crates/mallet-vmf", "crates/mallet-content", "crates/mallet-format", "crates/mallet"]
+members = ["crates/mallet-kv", "crates/mallet-vmf", "crates/mallet-content", "crates/mallet-format", "crates/mallet-particles", "crates/mallet"]
 
 [workspace.package]
 version = "0.166.2"
@@ -12,6 +12,7 @@ mallet-kv = { path = "crates/mallet-kv" }
 mallet-vmf = { path = "crates/mallet-vmf" }
 mallet-content = { path = "crates/mallet-content" }
 mallet-format = { path = "crates/mallet-format" }
+mallet-particles = { path = "crates/mallet-particles" }
 glam = "0.29"
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu", "persistence"] }
 rfd = "0.15"
@@ -23,3 +24,8 @@ opt-level = 2
 # third of the release build and made no measurable difference to frame times.
 [profile.release]
 lto = "off"
+
+# Particle systems are simulated every frame, which a debug build without optimisation
+# cannot keep up with.
+[profile.dev.package.mallet-particles]
+opt-level = 2

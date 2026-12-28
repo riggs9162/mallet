@@ -1941,6 +1941,7 @@ dependencies = [
  "mallet-content",
  "mallet-format",
  "mallet-kv",
+ "mallet-particles",
  "mallet-vmf",
  "notify",
  "rfd",
@@ -1979,6 +1980,13 @@ dependencies = [
 [[package]]
 name = "mallet-kv"
 version = "0.166.2"
+
+[[package]]
+name = "mallet-particles"
+version = "0.166.2"
+dependencies = [
+ "glam",
+]
 
 [[package]]
 name = "mallet-vmf"

@@ -1,0 +1,13 @@
+[package]
+name = "mallet-particles"
+description = "Reads Source engine particle files (PCF) and runs the particle systems in them."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+
+[features]
+# Lets a test replace the random numbers, to compare a run with another implementation.
+reference = []
