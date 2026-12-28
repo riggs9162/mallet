@@ -23,6 +23,16 @@ impl Editor {
         }
     }
 
+    /// Like [`Self::refresh_particles`], but waits until the files are read, for the tools
+    /// and checks that need the systems at once.
+    pub fn wait_for_particles(&mut self) {
+        self.refresh_particles();
+        if self.particles.is_loading() {
+            self.particles.wait();
+            self.refresh_particles();
+        }
+    }
+
     /// Starts every particle system of the views over.
     pub fn restart_particles(&mut self) {
         self.particle_playback.restarts += 1;

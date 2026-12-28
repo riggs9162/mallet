@@ -38,7 +38,9 @@ To work quickly: batch runs several calls in one request and makes their edits o
 step; preview_materials and preview_models show what textures and props look like before \
 you use them, and describe_model says which prop classes a model works as; select, \
 list_entities and list_solids find objects by class, material and place; trace_line finds \
-floors and walls; insert_map pastes another map file in. When another program writes the \
+floors and walls; insert_map pastes another map file in; list_particle_systems, \
+describe_particle_system and preview_particle_system show the effects an info_particle_system \
+can play, and play_particles pauses and restarts them in the views. When another program writes the \
 file of an open map, Mallet reads it again by itself within about two seconds, or at once \
 with reload_map; a map with unsaved changes is left alone and the user is asked, and \
 list_tabs and get_status say so with on_disk: newer.";

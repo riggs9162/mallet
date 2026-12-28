@@ -36,6 +36,7 @@ mod batch;
 mod materials;
 mod models;
 mod objects;
+mod particles;
 mod sounds;
 mod soundscapes;
 mod user_view;
@@ -92,6 +93,7 @@ pub fn definitions() -> Value {
         list.extend(objects::definitions());
         list.extend(soundscapes::definitions());
         list.extend(sounds::definitions());
+        list.extend(particles::definitions());
         list.extend(user_view::definitions());
     }
     tools
@@ -3114,6 +3116,10 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
         "set_view_2d" => set_view_2d(editor, args),
         "list_lights" => Ok(ToolResult::json(&lights_json(editor, args)?)),
         "soundscape_at" => soundscapes::at_points(editor, args),
+        "list_particle_systems" => particles::list(editor, args),
+        "describe_particle_system" => particles::describe(editor, args),
+        "preview_particle_system" => particles::preview(editor, args),
+        "play_particles" => particles::play(editor, args),
         "sound_preview" => {
             if let Some(enabled) = optional_flag(args, "enabled")? {
                 editor.config.sound.preview = enabled;

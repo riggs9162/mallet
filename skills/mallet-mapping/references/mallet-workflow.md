@@ -139,6 +139,17 @@ catches invalid solids before the compiler does.
 
 Never leave a prop floating or sunk: always derive Z from a trace, never from a guess.
 
+## Particle effects
+
+1. `list_particle_systems` with a `filter`; `loaded_by` says whether the game would find it.
+2. `preview_particle_system` shows the effect at several times, and
+   `describe_particle_system` its control points and how to place it.
+3. `create_entity` an `info_particle_system` with `effect_name` and `start_active` 1; name an
+   `info_target` in `cpointN` for each control point it reads.
+4. `check_for_problems` reports files the map has to list; with `fix` it writes
+   `maps/<map>_particles.txt`.
+5. `play_particles` pauses, restarts or slows the effects in the 3D views.
+
 ## Entities and I/O
 
 - `list_entity_classes` and `describe_entity_class` read the loaded FGDs: keyvalues with

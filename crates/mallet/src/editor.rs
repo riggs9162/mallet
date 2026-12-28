@@ -36,6 +36,7 @@ use crate::instances::{InstanceLibrary, Placed};
 use crate::leak::Leak;
 use crate::lighting::{load_texture_lights, TextureLights};
 use crate::model_loading::{self, LoadedModel, ModelCache, ModelLoads};
+use crate::particle_preview::ParticlePreview;
 use crate::particles::ParticleLibrary;
 use crate::render3d::{CameraStyle, FaceGrid, LightingInput, ParticlePlayback, Renderer3D, ViewFilter};
 use crate::scene::{
@@ -636,6 +637,8 @@ pub struct Editor {
     pub particles: ParticleLibrary,
     /// How the 3D views play them.
     pub particle_playback: ParticlePlayback,
+    /// What the particle preview tool draws with, made when it is first used.
+    pub particle_preview: Option<ParticlePreview>,
     /// Watches the game files read so far, so edited materials show without a restart.
     content_watch: Option<ContentWatch>,
     /// Prop models loaded so far, shared by every tab.
@@ -861,6 +864,7 @@ impl Default for Editor {
             materials: None,
             particles: ParticleLibrary::default(),
             particle_playback: ParticlePlayback::default(),
+            particle_preview: None,
             content_watch: None,
             models: ModelCache::default(),
             model_loads: ModelLoads::default(),
@@ -2739,6 +2743,7 @@ impl Editor {
         self.model_details.clear();
         self.material_list = None;
         self.model_list = None;
+        self.particle_preview = None;
         if let Some(gpu) = &mut self.gpu {
             gpu.clear_textures();
         }
