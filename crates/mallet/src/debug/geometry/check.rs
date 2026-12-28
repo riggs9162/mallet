@@ -465,6 +465,7 @@ mod tests {
             meshes: vec![mesh],
             previous: Vec::new(),
             places: Vec::new(),
+            joined: Vec::new(),
         };
         let mut scene = Scene::default();
         scene.geometry_generation = 7;

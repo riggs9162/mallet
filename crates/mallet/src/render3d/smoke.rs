@@ -809,6 +809,7 @@ mod tests {
                 meshes: vec![wall],
                 previous: vec![previous],
                 places: vec![previous],
+                joined: Vec::new(),
             });
         };
         let now = |scene: &Scene| (scene.geometry_generation, 0);

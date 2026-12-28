@@ -10,7 +10,7 @@ use eframe::egui::Color32;
 use glam::{DMat3, DMat4, DVec2, DVec3, DVec4};
 use mallet_content::model::ModelVariant;
 use mallet_content::{parallel_map, EntityClass, GameData, Model};
-use mallet_vmf::displacement::{collapsed_vertices, Surface};
+use mallet_vmf::displacement::{collapsed_vertices, joined_normals, meeting_vertices, Meeting, Surface};
 use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Plane};
 use mallet_vmf::edit::Touched;
 use mallet_vmf::instance;
@@ -1165,6 +1165,8 @@ struct Seams {
     /// Stands for the corners and powers of the displacements, which alone decide it.
     key: u64,
     left_out: Vec<Vec<usize>>,
+    /// Where the displacements' edges meet.
+    meetings: Vec<Meeting>,
 }
 
 /// The meshes of a scene the 2D views show while they show only what the 3D camera sees.
@@ -1218,6 +1220,9 @@ pub struct Retexture {
     /// faces to draw or not: a prop has none of its own, yet its shadow has to leave
     /// the place it stood at. Empty for a mesh that is new.
     pub places: Vec<Bounds>,
+    /// The meshes beside changed displacements of which only the normals shared along the
+    /// edges changed ([`Surface::joined_normal`]). Only `$seamless_scale` materials show it.
+    pub joined: Vec<usize>,
 }
 
 /// How many retexture steps a scene remembers; a renderer further behind rebuilds all.
@@ -1327,7 +1332,8 @@ impl Scene {
     /// this changes are noted in `step`.
     ///
     /// Which vertices are left out follows from corners and powers alone, so painting
-    /// and sculpting work nothing out anew.
+    /// and sculpting work nothing out anew. The normals neighbours share along their edges
+    /// follow from the shape, and are worked out again beside what changed.
     fn join_displacements(&mut self, step: &mut PatchStep) {
         let mut faces: Vec<(usize, usize)> = Vec::new();
         let mut surfaces: Vec<&Surface> = Vec::new();
@@ -1347,10 +1353,12 @@ impl Scene {
             }
         }
         let key = hasher.finish();
-        if self.seams.key != key || self.seams.left_out.len() != surfaces.len() {
+        let moved = self.seams.key != key || self.seams.left_out.len() != surfaces.len();
+        if moved {
             self.seams = Seams {
                 key,
                 left_out: collapsed_vertices(&surfaces),
+                meetings: meeting_vertices(&surfaces),
             };
         }
         let mut joined: BTreeSet<usize> = BTreeSet::new();
@@ -1373,6 +1381,34 @@ impl Scene {
                 step.places.push(mesh.bounds);
             }
         }
+        self.join_normals(&faces, moved, step);
+    }
+
+    /// Gives the displacements at `faces` the normals they share with their neighbours: all
+    /// of them when some `moved`, else those that changed and the ones beside them.
+    fn join_normals(&mut self, faces: &[(usize, usize)], moved: bool, step: &mut PatchStep) {
+        let normals = {
+            let surfaces: Vec<&Surface> = faces
+                .iter()
+                .filter_map(|&(at, index)| self.meshes[at].faces[index].displacement.as_deref())
+                .collect();
+            joined_normals(&surfaces, &self.seams.meetings, moved)
+        };
+        let noted: HashSet<usize> = step.changed.iter().copied().collect();
+        let mut joined: BTreeSet<usize> = BTreeSet::new();
+        for (surface, normals) in normals {
+            let (at, index) = faces[surface];
+            let Some(surface) = &mut self.meshes[at].faces[index].displacement else {
+                continue;
+            };
+            if surface.joined() != Some(normals.as_slice()) {
+                Arc::make_mut(surface).join_normals(normals);
+                if !noted.contains(&at) {
+                    joined.insert(at);
+                }
+            }
+        }
+        step.joined.extend(joined);
     }
 
     /// Adds the pictures of the map's overlays and decals, each cut to the brush faces
@@ -1857,7 +1893,7 @@ impl Scene {
         }
         self.merge_instance_particles();
         self.join_displacements(&mut step);
-        self.note_changed(step.changed, step.previous, step.places);
+        self.note_changed(step);
         true
     }
 
@@ -1887,7 +1923,7 @@ impl Scene {
         for mesh in self.meshes.iter().filter(|mesh| mesh.first_face.is_some()) {
             self.bounds.add_bounds(&mesh.bounds);
         }
-        self.note_changed(step.changed, step.previous, step.places);
+        self.note_changed(step);
         true
     }
 
@@ -2019,18 +2055,18 @@ impl Scene {
         first
     }
 
-    /// Moves the scene on to a new geometry generation in which only the meshes at
-    /// `changed` differ, and remembers the step for renderers; `previous` holds the
-    /// bounds of those that had faces before the change, and `places` of them all.
-    fn note_changed(&mut self, changed: Vec<usize>, previous: Vec<Bounds>, places: Vec<Bounds>) {
+    /// Moves the scene on to a new geometry generation in which only the meshes `step`
+    /// notes differ, and remembers it for renderers.
+    fn note_changed(&mut self, step: PatchStep) {
         let from = self.geometry_generation;
         self.geometry_generation = next_generation();
         self.retextures.push(Retexture {
             from,
             to: self.geometry_generation,
-            meshes: changed,
-            previous,
-            places,
+            meshes: step.changed,
+            previous: step.previous,
+            places: step.places,
+            joined: step.joined,
         });
         if self.retextures.len() > MAX_RETEXTURES {
             self.retextures.remove(0);
@@ -2473,7 +2509,7 @@ impl Scene {
             self.meshes[at] = mesh;
         }
         self.join_displacements(&mut step);
-        self.note_changed(step.changed, step.previous, step.places);
+        self.note_changed(step);
         true
     }
 
@@ -3375,6 +3411,8 @@ struct PatchStep {
     previous: Vec<Bounds>,
     /// Where they were before, in the same order, faces or not; empty for an added mesh.
     places: Vec<Bounds>,
+    /// The meshes of which only the normals shared with a neighbour changed.
+    joined: Vec<usize>,
     /// The side ids of changed brushes' faces, old and new, which overlays may list.
     sides: HashSet<u32>,
     /// The bounds of changed brushes and entities, old and new, which decals may lie on.

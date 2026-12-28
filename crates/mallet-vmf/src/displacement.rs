@@ -21,11 +21,13 @@ use crate::transform::clean;
 use crate::{parse_numbers, parse_vec3, Side};
 
 mod collapse;
+mod joined;
 mod resample;
 mod sculpt;
 mod terrain;
 
 pub use collapse::collapsed_vertices;
+pub use joined::{joined_normals, meeting_vertices, Meeting};
 pub use resample::{polygon_corners, resample, same_corners};
 pub use sculpt::{sculpt, SculptBrush, SculptMode, StrokeMemory, CARVE_PROFILE};
 pub use terrain::{blend_by_rule, relax, BlendMeasure, BlendRule, BlendTarget};
@@ -567,6 +569,10 @@ pub struct Surface {
     /// Each vertex's weights of a four-texture material's textures, when the
     /// displacement has them.
     pub weights: Option<Vec<[f64; 4]>>,
+    /// The normals of the edge vertices that other surfaces share, with the vertex each
+    /// belongs to, as [`Surface::join_normals`] was given them; `None` when that has not
+    /// happened since the surface last changed.
+    joined: Option<Vec<(usize, DVec3)>>,
     /// The box around the positions.
     pub bounds: Bounds,
     /// What a coarser neighbour takes from the surface, `None` without one.
@@ -621,6 +627,7 @@ impl Surface {
             normals: Vec::new(),
             alphas: Vec::new(),
             weights: None,
+            joined: None,
             bounds: Bounds::EMPTY,
             reduction: None,
         };
@@ -647,6 +654,27 @@ impl Surface {
             self.bounds.add_point(*position);
         }
         self.normals = self.vertex_normals();
+        self.joined = None;
+    }
+
+    /// The normals [`Surface::join_normals`] was given, with their vertices.
+    pub fn joined(&self) -> Option<&[(usize, DVec3)]> {
+        self.joined.as_deref()
+    }
+
+    /// Takes the normals of the vertices shared with other surfaces, sorted by vertex, as
+    /// [`joined_normals`] works them out.
+    pub fn join_normals(&mut self, normals: Vec<(usize, DVec3)>) {
+        self.joined = Some(normals);
+    }
+
+    /// The normal of a vertex, evened out with those of the surfaces that share it.
+    pub fn joined_normal(&self, vertex: usize) -> DVec3 {
+        let joined = self.joined.as_deref().unwrap_or_default();
+        match joined.binary_search_by_key(&vertex, |(vertex, _)| *vertex) {
+            Ok(at) => joined[at].1,
+            Err(_) => self.normals[vertex],
+        }
     }
 
     /// Draws the surface without the vertices `left_out`, sorted, as the game does beside
@@ -679,6 +707,7 @@ impl Surface {
             }
         }
         self.normals = self.vertex_normals();
+        self.joined = None;
     }
 
     /// The vertices left out beside a coarser neighbour, sorted.

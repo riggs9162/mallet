@@ -735,6 +735,43 @@ mod tests {
         assert_eq!(seam(&editor, fine), seam(&editor, coarse), "joined again by undo");
     }
 
+    #[test]
+    fn a_displacement_shares_the_normals_of_its_edge_with_the_one_beside_it() {
+        let mut editor = Editor::default();
+        editor.new_map();
+        let left = displaced_top(&mut editor, DVec3::ZERO, DVec3::new(128.0, 128.0, 64.0));
+        let right = displaced_top(&mut editor, DVec3::new(128.0, 0.0, 0.0), DVec3::new(256.0, 128.0, 64.0));
+        let edge_normals = |editor: &Editor, side: u32| {
+            let mut faces = editor.scene.meshes.iter().flat_map(|mesh| &mesh.faces);
+            let surface = faces.find(|face| face.side == Some(side)).unwrap();
+            let surface = surface.displacement.clone().unwrap();
+            let on_edge = (0..surface.flat.len()).filter(|&vertex| surface.flat[vertex].x == 128.0);
+            on_edge.map(|vertex| surface.joined_normal(vertex)).collect::<Vec<_>>()
+        };
+        assert!(edge_normals(&editor, left).iter().all(|normal| *normal == DVec3::Z));
+
+        editor
+            .edit_patches(&BTreeSet::from([left]), |patches| {
+                for vertex in 0..patches[0].surface.flat.len() {
+                    let flat = patches[0].surface.flat[vertex];
+                    if flat.x < 128.0 {
+                        patches[0].move_vertex(vertex, flat + DVec3::Z * 32.0);
+                    }
+                }
+                patches[0].refresh();
+                Ok(vec![0])
+            })
+            .unwrap();
+        let shared = edge_normals(&editor, left);
+        assert!(shared.iter().all(|normal| normal.x > 0.1 && normal.z > 0.1), "{shared:?}");
+        assert_eq!(shared, edge_normals(&editor, right));
+        let beside = |mesh: &crate::scene::WireMesh| mesh.faces.iter().any(|face| face.side == Some(right));
+        let beside = editor.scene.meshes.iter().position(beside).unwrap();
+        let step = editor.scene.retextures.last().unwrap();
+        assert_eq!(step.joined, [beside]);
+        assert!(!step.meshes.contains(&beside), "its shape did not change");
+    }
+
     /// A block with a displacement on its top face raised 48 units above it.
     fn raised_displacement() -> (Editor, u32) {
         let mut editor = Editor::default();

@@ -5996,6 +5996,7 @@ mod tests {
                 meshes: vec![mesh],
                 previous: vec![Bounds::EMPTY],
                 places: vec![place(at)],
+                joined: Vec::new(),
             });
         }
         assert_eq!(changed_meshes(&scene, start).map(|(meshes, _)| meshes), Some(vec![3, 5]));

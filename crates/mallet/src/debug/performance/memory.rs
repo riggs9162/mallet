@@ -153,6 +153,7 @@ fn face_bytes(face: &SceneFace) -> usize {
             + size_of_val(surface.flat.as_slice())
             + size_of_val(surface.positions.as_slice())
             + size_of_val(surface.normals.as_slice())
+            + surface.joined().map_or(0, size_of_val)
             + size_of_val(surface.alphas.as_slice())
     });
     size_of::<SceneFace>()

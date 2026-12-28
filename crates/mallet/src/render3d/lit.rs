@@ -6081,6 +6081,7 @@ mod tests {
                 meshes: Vec::new(),
                 previous: Vec::new(),
                 places,
+                joined: Vec::new(),
             });
         };
         let mut scene = Scene::default();
