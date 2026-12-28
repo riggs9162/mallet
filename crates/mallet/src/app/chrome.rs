@@ -765,6 +765,28 @@ impl MalletApp {
         if editor
             .entity_class
             .trim()
+            .eq_ignore_ascii_case(mallet_vmf::particles::PARTICLE_CLASS)
+        {
+            let mut browse = false;
+            ui.horizontal(|ui| {
+                browse = ui
+                    .button(icon::SPARKLE)
+                    .on_hover_text("Particle browser: pick the effect for new entities")
+                    .clicked();
+                ui.add(
+                    egui::TextEdit::singleline(&mut editor.new_particle)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("effect (none)"),
+                )
+                .on_hover_text("Effect the entity tool gives new entities of this class, which start active");
+            });
+            if browse {
+                self.open_particle_browser(editor, super::model_browser::Pick::NewEntity);
+            }
+        }
+        if editor
+            .entity_class
+            .trim()
             .eq_ignore_ascii_case(mallet_vmf::instance::INSTANCE_CLASS)
         {
             let mut browse = false;
@@ -878,6 +900,7 @@ impl MalletApp {
             Action::Propper => self.toggle_propper(),
             Action::GoToBrush => self.open_go_to_brush(),
             Action::SoundBrowser => editor.sound_browser_open = !editor.sound_browser_open,
+            Action::ParticleBrowser => editor.particle_browser_open = !editor.particle_browser_open,
             Action::GoToCoordinates => self.open_go_to_point(editor),
             Action::MoveToVisGroup => self.open_move_to_visgroup(editor, None),
             Action::EditVisGroups => self.open_edit_visgroups(),

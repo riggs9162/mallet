@@ -56,6 +56,7 @@ pub enum DockPane {
     Soundscapes,
     Skies,
     Instances,
+    Particles,
     GoToBrush,
     GoToCoordinates,
     MapInformation,
@@ -95,7 +96,7 @@ impl DockPane {
 
     /// The dialogs, all of which can be docked, in the order menus list them: the tool
     /// dialogs first, then the ones that inform or take a few settings, then the questions.
-    pub const DIALOGS: [DockPane; 37] = [
+    pub const DIALOGS: [DockPane; 38] = [
         Self::Properties,
         Self::FaceEdit,
         Self::EntityReport,
@@ -112,6 +113,7 @@ impl DockPane {
         Self::Soundscapes,
         Self::Skies,
         Self::Instances,
+        Self::Particles,
         Self::Options,
         Self::TransformDialog,
         Self::PasteSpecial,
@@ -159,6 +161,7 @@ impl DockPane {
             Self::Soundscapes => "Soundscapes",
             Self::Skies => "Skies",
             Self::Instances => "Instances",
+            Self::Particles => "Particles",
             Self::GoToBrush => "Go to Brush Number",
             Self::GoToCoordinates => "Go to Coordinates",
             Self::MapInformation => "Map Information",
@@ -189,11 +192,17 @@ impl DockPane {
         Self::DIALOGS.contains(&self)
     }
 
-    /// Whether the pane is one of the six browsers, whose title says what a pick is for.
+    /// Whether the pane is one of the seven browsers, whose title says what a pick is for.
     pub fn is_browser(self) -> bool {
         matches!(
             self,
-            Self::Textures | Self::Models | Self::Sounds | Self::Soundscapes | Self::Skies | Self::Instances
+            Self::Textures
+                | Self::Models
+                | Self::Sounds
+                | Self::Soundscapes
+                | Self::Skies
+                | Self::Instances
+                | Self::Particles
         )
     }
 
@@ -259,8 +268,8 @@ impl DockPane {
     /// The dialogs as the Panels menu lists them, a submenu for each kind: the tool
     /// dialogs, the ones that inform or take a few settings, and the questions.
     pub fn dialog_menus() -> [(&'static str, &'static [DockPane]); 3] {
-        const DIALOGS: &[DockPane; 37] = &DockPane::DIALOGS;
-        [("Tool dialogs", &DIALOGS[..16]), ("Other dialogs", &DIALOGS[16..24]), ("Questions", &DIALOGS[24..])]
+        const DIALOGS: &[DockPane; 38] = &DockPane::DIALOGS;
+        [("Tool dialogs", &DIALOGS[..17]), ("Other dialogs", &DIALOGS[17..25]), ("Questions", &DIALOGS[25..])]
     }
 
     /// Whether the pane's contents fill whatever room they are given, as a resizable

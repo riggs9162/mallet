@@ -628,6 +628,12 @@ impl Renderer3D {
         self.particles.borrow().playing.values().map(|playing| playing.system.particle_count()).sum()
     }
 
+    /// Whether every system that was started has ended and left no particle.
+    pub fn particles_finished(&self) -> bool {
+        let state = self.particles.borrow();
+        !state.playing.is_empty() && state.playing.values().all(|playing| playing.system.is_finished())
+    }
+
     /// The box around the particles that can be seen, when there are any, without the few
     /// that stray far from the rest.
     pub fn particle_bounds(&self) -> Option<(Vec3, Vec3)> {

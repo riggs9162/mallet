@@ -562,6 +562,7 @@ fn glyph(pane: DockPane) -> &'static str {
         DockPane::Soundscapes => icon::WAVEFORM,
         DockPane::Skies => icon::CLOUD_SUN,
         DockPane::Instances => icon::PUZZLE_PIECE,
+        DockPane::Particles => icon::SPARKLE,
         DockPane::Options => icon::GEAR,
         DockPane::TransformDialog => icon::ARROWS_OUT_CARDINAL,
         DockPane::PasteSpecial => icon::CLIPBOARD_TEXT,

@@ -105,6 +105,8 @@ pub struct Config {
     pub soundscape_browser_view: SoundscapeBrowserView,
     /// The sound browser's filters, kept between runs.
     pub sound_browser_view: SoundBrowserView,
+    /// The particle browser's filters and layout.
+    pub particle_browser_view: ParticleBrowserView,
     pub interface: InterfaceOptions,
     pub agents: AgentOptions,
     pub discord: DiscordOptions,
@@ -791,6 +793,55 @@ impl ModelBrowserView {
 impl SoundscapeBrowserView {
     /// Drops what narrows the list to part of a game's soundscapes: the search text and
     /// the script file.
+    pub fn clear_search(&mut self) {
+        self.filter.clear();
+        self.file = None;
+    }
+}
+
+/// The particle browser's filters and layout, kept between runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ParticleBrowserView {
+    /// Text the search box held.
+    pub filter: String,
+    /// Earlier searches, the latest first.
+    pub filter_history: Vec<String>,
+    /// The particle file the list is narrowed to, if any, such as `particles/fire_01.pcf`.
+    pub file: Option<String>,
+    /// Show only effects the map's entities play.
+    pub used_only: bool,
+    /// Show only starred effects.
+    pub starred_only: bool,
+    /// Show only effects the game would load.
+    pub loaded_only: bool,
+    /// Effects starred to keep at hand.
+    pub favourites: Vec<String>,
+    /// How many times faster than in the game the preview plays.
+    pub speed: f64,
+    /// Width and height of the window when it was last open.
+    pub size: [f32; 2],
+}
+
+impl Default for ParticleBrowserView {
+    fn default() -> Self {
+        Self {
+            filter: String::new(),
+            filter_history: Vec::new(),
+            file: None,
+            used_only: false,
+            starred_only: false,
+            loaded_only: false,
+            favourites: Vec::new(),
+            speed: 1.0,
+            size: [1120.0, 700.0],
+        }
+    }
+}
+
+impl ParticleBrowserView {
+    /// Drops what narrows the list to part of a game's effects: the search text and the
+    /// file.
     pub fn clear_search(&mut self) {
         self.filter.clear();
         self.file = None;

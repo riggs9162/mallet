@@ -135,6 +135,7 @@ enum Change {
     BrowseSoundscape(String),
     /// Open the sound browser to pick a sound file or a game sound for this key.
     BrowseSound(String),
+    BrowseParticle(String),
     /// Open the sky browser to pick the map's sky.
     BrowseSky,
     BrowseInstance(String),
@@ -199,6 +200,7 @@ impl MalletApp {
         let mut browse_model = None;
         let mut browse_soundscape = None;
         let mut browse_sound = None;
+        let mut browse_particle = None;
         let mut browse_sky = false;
         let mut browse_instance = None;
         let mut open_instance = None;
@@ -280,6 +282,10 @@ impl MalletApp {
                     browse_sound = Some(key);
                     Ok(())
                 }
+                Change::BrowseParticle(key) => {
+                    browse_particle = Some(key);
+                    Ok(())
+                }
                 Change::BrowseSky => {
                     browse_sky = true;
                     Ok(())
@@ -326,6 +332,13 @@ impl MalletApp {
                 key,
             };
             self.open_soundscape_browser(editor, pick);
+        }
+        if let Some(key) = browse_particle {
+            let pick = super::model_browser::Pick::Keys {
+                ids: snapshot.ids.clone(),
+                key,
+            };
+            self.open_particle_browser(editor, pick);
         }
         if let Some(key) = browse_sound {
             let pick = super::model_browser::Pick::Keys {
@@ -872,6 +885,11 @@ fn property_editor(
                 .classname
                 .as_deref()
                 .is_some_and(|class| class.eq_ignore_ascii_case(crate::editor::AMBIENT_CLASS)));
+    let names_particle = property.name.eq_ignore_ascii_case("effect_name")
+        && snapshot
+            .classname
+            .as_deref()
+            .is_some_and(|class| class.eq_ignore_ascii_case(mallet_vmf::particles::PARTICLE_CLASS));
     let names_sky = property.name.eq_ignore_ascii_case("skyname") && snapshot.classname.as_deref() == Some("worldspawn");
     let names_instance = property.name.eq_ignore_ascii_case("file")
         && snapshot
@@ -1047,6 +1065,26 @@ fn property_editor(
                     changes.push(Change::SetKey(property.name.clone(), text));
                 }
                 picker
+            })
+            .inner
+        }
+        _ if names_particle => {
+            ui.horizontal(|ui| {
+                let width = (width - 92.0).max(80.0);
+                let (response, committed) =
+                    text_field_response(ui, &mut state.drafts, draft_key.clone(), &current, &hint, width);
+                if let Some(text) = committed {
+                    changes.push(Change::SetKey(property.name.clone(), text));
+                }
+                if ui
+                    .button(format!("{} Browse...", icon::SPARKLE))
+                    .on_hover_text("Particle browser: watch the game's particle effects and pick one")
+                    .clicked()
+                {
+                    state.drafts.remove(&draft_key);
+                    changes.push(Change::BrowseParticle(property.name.clone()));
+                }
+                response
             })
             .inner
         }

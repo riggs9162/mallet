@@ -182,9 +182,36 @@ impl ParticlePreview {
         camera
     }
 
+    /// Whether all of the system has ended and nothing is left of it.
+    pub fn is_finished(&self) -> bool {
+        self.renderer.particles_finished()
+    }
+
+    /// Plays a system that has ended again, seen from where it was.
+    pub fn replay(&mut self) {
+        self.renderer.restart_particles();
+    }
+
+    /// Whether the picture of the last draw changes by itself, so it has to be drawn
+    /// again.
+    pub fn is_moving(&self) -> bool {
+        self.renderer.sprites_animating(0)
+    }
+
     /// Draws the system into the renderer's first slot, `size` pixels large. Returns
     /// whether its picture was made anew.
     pub fn draw(&mut self, editor: &mut Editor, angle: PreviewAngle, playback: ParticlePlayback, size: [u32; 2]) -> bool {
+        self.draw_view(editor, angle, playback, size).1
+    }
+
+    /// [`Self::draw`] that also gives the picture, to show it in the window.
+    pub fn draw_view(
+        &mut self,
+        editor: &mut Editor,
+        angle: PreviewAngle,
+        playback: ParticlePlayback,
+        size: [u32; 2],
+    ) -> (&eframe::wgpu::TextureView, bool) {
         self.renderer.set_particle_playback(ParticlePlayback {
             restarts: self.renderer.particle_restarts(),
             distance: 0.0,
@@ -203,7 +230,7 @@ impl ParticlePreview {
             grid: Default::default(),
             ..editor.view_filter()
         };
-        let (_, recreated) = self.renderer.render(
+        self.renderer.render(
             0,
             CameraStyle::Textured,
             &self.scene,
@@ -214,7 +241,6 @@ impl ParticlePreview {
             &editor.models,
             lighting,
             filter,
-        );
-        recreated
+        )
     }
 }

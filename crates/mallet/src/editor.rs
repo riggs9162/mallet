@@ -29,6 +29,7 @@ use mallet_content::model::ModelDetails;
 use crate::canvas::PixmapCanvas;
 use crate::compile::{CompileQueue, Preset};
 use crate::config::{Config, ParticleShow};
+use mallet_vmf::particles::PARTICLE_CLASS;
 use crate::content_watch::ContentWatch;
 use crate::document::Document;
 use crate::input::InputFrame;
@@ -768,6 +769,12 @@ pub struct Editor {
     /// The sound the entity tool gives new `ambient_generic` entities as their `message`:
     /// a file under `sound/` or a game sound's name; empty to leave it blank.
     pub new_sound: String,
+    /// Whether the particle browser is open.
+    pub particle_browser_open: bool,
+    /// A search the particle browser takes over when it next draws.
+    pub particle_browser_filter: Option<String>,
+    /// The effect the entity tool gives new `info_particle_system` entities.
+    pub new_particle: String,
     /// The model the entity tool gives new entities of a class that takes one, such as
     /// `models/props_c17/oildrum001.mdl`; empty to keep the class's own default.
     pub prop_model: String,
@@ -926,6 +933,9 @@ impl Default for Editor {
             new_instance: String::new(),
             new_soundscape: String::new(),
             new_sound: String::new(),
+            particle_browser_open: false,
+            particle_browser_filter: None,
+            new_particle: String::new(),
             prop_model: String::new(),
             model_list: None,
             window_shot: WindowShot::Idle,
@@ -1770,6 +1780,11 @@ impl Editor {
         if !sound.is_empty() && self.entity_class.trim().eq_ignore_ascii_case(AMBIENT_CLASS) {
             keys.push((AMBIENT_SOUND_KEY.to_owned(), sound.to_owned()));
         }
+        let particle = self.new_particle.trim();
+        if !particle.is_empty() && self.entity_class.trim().eq_ignore_ascii_case(PARTICLE_CLASS) {
+            keys.push(("effect_name".to_owned(), particle.to_owned()));
+            keys.push(("start_active".to_owned(), "1".to_owned()));
+        }
         let instance = self.new_instance.trim();
         if !instance.is_empty() && self.entity_class.trim().eq_ignore_ascii_case(mallet_vmf::instance::INSTANCE_CLASS) {
             keys.push(("file".to_owned(), instance.to_owned()));
@@ -1800,6 +1815,22 @@ impl Editor {
             .filter(|id| {
                 self.entity(*id)
                     .is_some_and(|entity| entity.classname().eq_ignore_ascii_case(AMBIENT_CLASS))
+            })
+            .collect()
+    }
+
+    /// The selected `info_particle_system` entities, whose `effect_name` the particle
+    /// browser sets.
+    pub fn particle_targets(&self) -> Vec<u32> {
+        self.selection
+            .iter()
+            .filter_map(|owner| match owner {
+                Owner::Entity(id) => Some(*id),
+                Owner::Solid(_) => None,
+            })
+            .filter(|id| {
+                self.entity(*id)
+                    .is_some_and(|entity| entity.classname().eq_ignore_ascii_case(PARTICLE_CLASS))
             })
             .collect()
     }
@@ -2904,6 +2935,7 @@ impl Editor {
             self.config.model_browser_view.clear_search();
             self.config.soundscape_browser_view.clear_search();
             self.config.sound_browser_view.clear_search();
+            self.config.particle_browser_view.clear_search();
         }
         self.save_config();
         Ok(mounts)

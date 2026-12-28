@@ -32,6 +32,7 @@ mod logic_window;
 mod map_dialogs;
 mod asset_browser;
 mod model_browser;
+mod particle_browser;
 mod new_objects;
 mod nudge_3d;
 mod options;
@@ -210,6 +211,7 @@ const KEY_ACTIONS: &[Action] = &[
     Action::ViewLighting,
     Action::GoToBrush,
     Action::SoundBrowser,
+    Action::ParticleBrowser,
     Action::CheckForProblems,
     Action::ReloadInstances,
     Action::FindEntities,
@@ -389,6 +391,7 @@ pub struct MalletApp {
     soundscape_browser: soundscape_browser::SoundscapeBrowserState,
     /// The sound browser's lists and filters.
     sound_browser: sound_browser::SoundBrowserState,
+    particle_browser: particle_browser::ParticleBrowserState,
     sky_browser: sky_browser::SkyBrowserState,
     /// The instance browser's list of instance maps and previews.
     instance_browser: instance_browser::InstanceBrowserState,
@@ -561,6 +564,7 @@ impl MalletApp {
             model_browser: model_browser::ModelBrowserState::default(),
             soundscape_browser: soundscape_browser::SoundscapeBrowserState::default(),
             sound_browser: sound_browser::SoundBrowserState::default(),
+            particle_browser: Default::default(),
             sky_browser: sky_browser::SkyBrowserState::default(),
             instance_browser: instance_browser::InstanceBrowserState::default(),
             options: options::OptionsState::default(),
@@ -1096,6 +1100,7 @@ impl MalletApp {
                         ui.close_menu();
                     }
                     menu_item(ui, &self.keymap, "Sound Browser...", Action::SoundBrowser, &mut chosen);
+                    menu_item(ui, &self.keymap, "Particle Browser...", Action::ParticleBrowser, &mut chosen);
                     if ui
                         .button("Sky Browser...")
                         .on_hover_text("Look around in each of the game's skies and pick the map's 2D skybox")
@@ -3090,6 +3095,7 @@ impl MalletApp {
         self.model_browser_window(ctx, editor);
         self.soundscape_browser_window(ctx, editor);
         self.sound_browser_window(ctx, editor);
+        self.particle_browser_window(ctx, frame, editor);
         self.sky_browser_window(ctx, editor);
         self.instance_browser_window(ctx, frame, editor);
         self.options_window(ctx, editor);

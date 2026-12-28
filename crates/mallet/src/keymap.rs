@@ -202,6 +202,8 @@ pub enum Action {
     /// Show or hide the lines between the selected entities and the entities their
     /// outputs reach, as Hammer's Show Connections does.
     ToggleConnections,
+    /// Open or close the particle browser.
+    ParticleBrowser,
     /// Find entities by name, as Hammer's Find Entities does.
     FindEntities,
     /// Open the Transform dialog.
@@ -466,6 +468,7 @@ impl KeyMap {
                 (Action::NextViewType, Chord::key(Key::Tab)),
                 (Action::GoToBrush, Chord::ctrl_shift(Key::G)),
                 (Action::SoundBrowser, Chord::ctrl_shift(Key::S)),
+                (Action::ParticleBrowser, Chord::ctrl_shift(Key::J)),
                 (Action::CheckForProblems, Chord::alt(Key::P)),
                 (Action::Propper, Chord::ctrl_shift(Key::P)),
                 (Action::FindEntities, Chord::ctrl_shift(Key::F)),
