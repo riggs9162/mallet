@@ -108,13 +108,17 @@ pub fn manifest_files(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Reads every particle file of the game and of the map's own `folders`.
+/// Reads every particle file of the game and of the map's own `folders`. The game's own
+/// folder has the say about its manifest: Garry's Mod keeps the full list there, while the
+/// archives it takes from Half-Life 2, which its search paths name first, hold a shorter one.
 pub fn read_effects(filesystem: &GameFs, map_name: Option<&str>, folders: &[PathBuf]) -> Effects {
     let mut effects = Effects::default();
     let own = |path: &str| folders.iter().find_map(|folder| std::fs::read(folder.join(path)).ok());
     let open = |path: &str| own(path).or_else(|| filesystem.read(path));
     let text = |data: Vec<u8>| String::from_utf8_lossy(&data).into_owned();
-    let game_files = filesystem.read(GAME_MANIFEST).map(text).map(|text| manifest_files(&text)).unwrap_or_default();
+    let game_manifest = std::fs::read(filesystem.game_dir().join(GAME_MANIFEST)).ok();
+    let game_manifest = game_manifest.or_else(|| filesystem.read(GAME_MANIFEST));
+    let game_files = game_manifest.map(text).map(|text| manifest_files(&text)).unwrap_or_default();
     if let Some(name) = map_name {
         let manifest = format!("maps/{}_particles.txt", name.to_ascii_lowercase());
         effects.map_manifest = folders

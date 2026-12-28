@@ -567,9 +567,10 @@ These follow Hammer++'s default keybindings.
 | 1 to 9 and 0 over a 2D view | Preset zooms: 5 is one pixel per unit, each key below halves it and each above doubles it |
 | 1 / 2 over the 3D view | Draw less / more of the map, like Hammer's far clipping plane |
 | Ctrl+Shift+F | Find Entities: the Entity Report with its name filter ready. Map > Entity Report lists the map's entities by class, name or keyvalue (a trailing `*` matches the start), each suggesting the classes, names, keys and values the map uses as you type, with Go to, Select All, Properties and Delete. Ctrl and Shift pick several rows, which follow the editor's selection. With one picked, it lists the entity's outputs and the outputs that fire into it, each a link to the other end. Rows with problems carry a warning, and Only with problems lists just those |
-| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, outputs the class does not fire, inputs the target does not take and parameters of the wrong type (see [Map logic](#map-logic)), unused keyvalues, line breaks and quotation marks in keyvalues and outputs, which can stop Hammer and the compilers reading the map and which Fix takes out, lightmap scales of 0, displacements whose lightmaps are more than 125 luxels a side, brushes saved with corners for Hammer++ that are not where the brush is, which Mallet up to 0.166.0 left behind and Fix takes out, duplicate ids, brushes that touch or cross the map border at ±16384, props whose class loses their model and the leak a loaded leak line shows, with Go to Error, Fix and Fix All (Map menu) |
+| Alt+P | Check for Problems: a missing player start, entities with no class or a class the game data does not know, brush entities with no brushes, invalid brushes, outputs, keys and parents naming entities that do not exist, outputs the class does not fire, inputs the target does not take and parameters of the wrong type (see [Map logic](#map-logic)), particle effects that do not exist or that the game would not load for the map (see [Particles](#particles)), unused keyvalues, line breaks and quotation marks in keyvalues and outputs, which can stop Hammer and the compilers reading the map and which Fix takes out, lightmap scales of 0, displacements whose lightmaps are more than 125 luxels a side, brushes saved with corners for Hammer++ that are not where the brush is, which Mallet up to 0.166.0 left behind and Fix takes out, duplicate ids, brushes that touch or cross the map border at ±16384, props whose class loses their model and the leak a loaded leak line shows, with Go to Error, Fix and Fix All (Map menu) |
 | Ctrl+Shift+G | Go to Brush Number: select a brush by its number and centre the views on it; View > Go to Coordinates centres them on a point |
 | Ctrl+Shift+S | Sound Browser: list, play and pick the game's sound files and game sounds |
+| Ctrl+Shift+J | Particle Browser: list the game's particle effects, watch one and place it |
 | Mouse wheel | Zoom a 2D view around the cursor (with Ctrl, every 2D view zooms to match), or move the 3D camera along its view, 60 units a notch |
 | Arrow keys over a 2D view with nothing to nudge | Pan the view |
 | Middle-drag or Space+drag | Pan a 2D view |
@@ -627,6 +628,16 @@ Options > Viewports > Particles chooses which play. All, as it is at first, play
 Start Active and every selected one; Selected only plays just the selected ones; Off plays
 none. A selected effect that ends plays again after a moment. Most particles and Particle
 distance keep crowded maps fast. An effect out of view stands still and costs next to nothing.
+
+Tools > Particle Browser (Ctrl+Shift+J) lists every effect with a search and the files on the
+left, and plays the one you click on the right: drag to turn it, use the wheel to zoom, pause
+it, start it over, or run it slower or faster. It names the effect's material, the systems it
+starts, the control points it uses and anything in it Mallet does not play. Double-click an
+effect, or press Use, to put it on the selected `info_particle_system` entities or to place new
+ones with the Entity tool. Browse on `effect_name` in Object Properties opens it too. View >
+Particles also pauses and restarts all effects in the views. Click the thick of an effect in the
+3D view to select its entity; while it is selected, lines lead to its control points
+(View > Show Connections).
 
 The game only knows the effects in files that `particles/particles_manifest.txt` or the map's
 own `maps/<map>_particles.txt` lists. Mallet shows the others too and says so, because the
