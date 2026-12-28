@@ -14,6 +14,13 @@ use crate::MaterialLoader;
 /// divides it between dozens of frames, so it is larger than for surfaces.
 const MAX_SIDE: u32 = 2048;
 
+/// The render modes that make a `Sprite` material add light, by their numbers in
+/// `$spriterendermode`.
+const GLOW: i32 = 3;
+const TRANS_ADD: i32 = 5;
+const TRANS_ALPHA_ADD: i32 = 8;
+const WORLD_GLOW: i32 = 9;
+
 /// The shaders particles are drawn differently by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ParticleShader {
@@ -37,6 +44,9 @@ pub enum ParticleBlend {
     AddOver,
     /// Covers what is behind.
     Opaque,
+    /// Multiplies what is behind, as the `Modulate` shader does: by the picture, or with
+    /// `$mod2x` by twice the picture, so mid grey changes nothing.
+    Multiply { twice: bool },
 }
 
 /// A material as particles show it.
@@ -130,6 +140,8 @@ impl Keys {
 
 impl ParticleMaterial {
     fn read(shader: &str, keys: &Keys) -> Self {
+        let multiplies = shader.starts_with("modulate");
+        let render_mode = keys.number("$spriterendermode").filter(|_| shader == "sprite").map(|mode| mode as i32);
         let shader = match shader {
             _ if shader.starts_with("spritecard") => ParticleShader::SpriteCard,
             _ if shader.starts_with("refract") => ParticleShader::Refract,
@@ -144,6 +156,14 @@ impl ParticleMaterial {
         let refracts = shader == ParticleShader::Refract;
         let blend = if refracts {
             ParticleBlend::Mix
+        } else if multiplies {
+            ParticleBlend::Multiply {
+                twice: keys.flag("$mod2x"),
+            }
+        } else if render_mode == Some(TRANS_ALPHA_ADD) {
+            ParticleBlend::AddOver
+        } else if matches!(render_mode, Some(TRANS_ADD | GLOW | WORLD_GLOW)) {
+            ParticleBlend::Add
         } else if adds_over {
             ParticleBlend::AddOver
         } else if additive {

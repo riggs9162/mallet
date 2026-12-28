@@ -150,6 +150,8 @@ struct Pipelines {
     material_layout: wgpu::BindGroupLayout,
     /// Hidden behind surfaces in front, and drawn over everything.
     draws: [wgpu::RenderPipeline; 2],
+    /// The same for materials that multiply what is behind them.
+    multiplies: [wgpu::RenderPipeline; 2],
     sampler: wgpu::Sampler,
     /// Stops at the edges of the view.
     edge_sampler: wgpu::Sampler,
@@ -360,7 +362,21 @@ impl Pipelines {
             0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32x4, 11 => Float32x4,
             5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4
         ];
-        let draw = |depth_test: bool| {
+        let twice_product = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Dst,
+            dst_factor: wgpu::BlendFactor::Src,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let multiply = wgpu::BlendState {
+            color: twice_product,
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let cover = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+        let draw = |depth_test: bool, blend: wgpu::BlendState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("mallet particles"),
                 layout: Some(&layout),
@@ -392,7 +408,7 @@ impl Pipelines {
                     entry_point: Some("fs_particle"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: COLOR_FORMAT,
-                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        blend: Some(blend),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -402,7 +418,8 @@ impl Pipelines {
             })
         };
         Self {
-            draws: [draw(true), draw(false)],
+            draws: [draw(true, cover), draw(false, cover)],
+            multiplies: [draw(true, multiply), draw(false, multiply)],
             view_layout,
             material_layout,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -451,6 +468,8 @@ impl Pipelines {
             ParticleBlend::Add => 1.0,
             ParticleBlend::AddOver => 2.0,
             ParticleBlend::Opaque => 3.0,
+            ParticleBlend::Multiply { twice: true } => 4.0,
+            ParticleBlend::Multiply { twice: false } => 5.0,
         };
         let card = material.shader == ParticleShader::SpriteCard;
         let mut numbers = [0.0; MATERIAL_LEN];
@@ -1023,7 +1042,11 @@ impl Renderer3D {
         pass.set_vertex_buffer(0, quads.slice(..));
         for (key, depth_test, range) in &frame.batches {
             if let Some(Some(material)) = state.materials.get(key) {
-                pass.set_pipeline(&pipelines.draws[usize::from(!*depth_test)]);
+                let pipelines = match material.material.blend {
+                    ParticleBlend::Multiply { .. } => &pipelines.multiplies,
+                    _ => &pipelines.draws,
+                };
+                pass.set_pipeline(&pipelines[usize::from(!*depth_test)]);
                 pass.set_bind_group(1, &material.bind_group, &[]);
                 pass.draw(0..6, range.clone());
             }

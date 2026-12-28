@@ -17,7 +17,8 @@ struct View {
 
 struct Material {
     tint: vec4<f32>,
-    // x: how it blends, 0 mixed, 1 added, 2 added over what is first dimmed, 3 opaque.
+    // x: how it blends, 0 mixed, 1 added, 2 added over what is first dimmed, 3 opaque,
+    // 4 multiplied by twice itself and 5 by itself.
     // y: $overbrightfactor. z: $addself. w: $addbasetexture2. When it refracts, z is how
     // far and w whether it blurs.
     blend: vec4<f32>,
@@ -200,6 +201,11 @@ fn fs_particle(input: QuadOut) -> @location(0) vec4<f32> {
     let alpha = texel.a * tint.a;
     var color: vec3<f32>;
     var cover = clamp(alpha, 0.0, 1.0);
+    if (material.blend.x > 3.5) {
+        let neutral = select(1.0, 0.5, material.blend.x < 4.5);
+        let factor = mix(vec3<f32>(neutral), texel.rgb * tint.rgb, cover);
+        return vec4<f32>(select(factor * 0.5, factor, material.blend.x < 4.5), 1.0);
+    }
     if (material.blend.x > 2.5) {
         color = texel.rgb * tint.rgb;
         cover = 1.0;
