@@ -2283,7 +2283,7 @@ impl MaterialLoader {
     }
 
     /// Opens a texture's VTF file, named without `materials/` or its extension.
-    fn texture_file(&self, name: &str) -> Option<GameFile<'_>> {
+    pub(crate) fn texture_file(&self, name: &str) -> Option<GameFile<'_>> {
         self.filesystem.open(&format!("materials/{name}.vtf"))
     }
 
@@ -2519,6 +2519,39 @@ impl MaterialLoader {
         self.filesystem.exists(&format!("{stem}.phy"))
     }
 
+    /// A material's shader in lower case and its keys as they are written, by name in
+    /// lower case, with those of the materials it patches, for what [`Properties`] does
+    /// not hold.
+    pub(crate) fn written_keys(&self, key: &str, depth: usize) -> Option<(String, HashMap<String, String>)> {
+        let data = self.filesystem.read(&format!("materials/{key}.vmt"))?;
+        let items = mallet_kv::parse(&String::from_utf8_lossy(&data)).ok()?;
+        let root = items.iter().find_map(|item| match item {
+            Item::Block(block) => Some(block),
+            Item::Pair(_) => None,
+        })?;
+        let written = |block: &Block| -> Vec<(String, String)> {
+            settle_conditions(block)
+                .pairs()
+                .map(|pair| (pair.key.to_ascii_lowercase(), pair.value.clone()))
+                .collect()
+        };
+        if !root.name.eq_ignore_ascii_case("patch") {
+            let mut keys = HashMap::new();
+            for (name, value) in written(root) {
+                keys.entry(name).or_insert(value);
+            }
+            return Some((root.name.to_ascii_lowercase(), keys));
+        }
+        if depth >= MAX_PATCH_DEPTH {
+            return None;
+        }
+        let (shader, mut keys) = self.written_keys(&material_key(root.get("include")?), depth + 1)?;
+        for block in ["insert", "replace"].iter().filter_map(|name| root.blocks_named(name).next()) {
+            keys.extend(written(block));
+        }
+        Some((shader, keys))
+    }
+
     /// Reads a material's properties. The texture is `%tooltexture` if set, as Hammer's
     /// texture browser shows, otherwise `$basetexture`. A `patch` material takes the
     /// properties of the material it includes and applies its `insert` and `replace`
@@ -2731,7 +2764,7 @@ pub(crate) fn material_pair(text: &str) -> Option<[f32; 2]> {
 
 /// The cache key for a material: lower case, forward slashes, without the `materials/`
 /// prefix or `.vmt` extension.
-fn material_key(material: &str) -> String {
+pub(crate) fn material_key(material: &str) -> String {
     let key = normalize(material);
     let key = key.strip_prefix("materials/").unwrap_or(&key);
     key.strip_suffix(".vmt").unwrap_or(key).to_owned()

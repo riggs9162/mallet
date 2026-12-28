@@ -12,10 +12,12 @@ mod four_way;
 pub mod material;
 pub mod model;
 mod motion;
+mod particle;
 pub mod physics;
 mod plain;
 pub mod pose;
 mod ray_tree;
+mod sheet;
 pub mod sound;
 pub mod steam;
 pub mod vpk;
@@ -37,7 +39,9 @@ pub use model::{
     PropData, PropTraits, PROP_CLASSES,
 };
 pub use physics::{load_collision, parse_collision, CollisionModel, CollisionSolid};
+pub use particle::{ParticleBlend, ParticleMaterial, ParticleMaps, ParticleShader};
 pub use plain::plain_io_error;
 pub use ray_tree::RayCache;
+pub use sheet::{Sequence, Sheet, SheetFrame, SheetMoment};
 pub use water::{CheapWater, Water};
 pub use sound::{decode_sound, load_sound, SoundData};

@@ -138,6 +138,9 @@ const FLAG_ENVMAP: u32 = 0x4000;
 /// The flags that say a picture's alpha means something, one bit deep or eight.
 const FLAGS_ALPHA: u32 = 0x1000 | 0x2000;
 const RESOURCE_HIGH_RES_IMAGE: [u8; 3] = [0x30, 0, 0];
+const RESOURCE_SHEET: [u8; 3] = [0x10, 0, 0];
+/// The longest sprite sheet read, far more than any texture has.
+const MOST_SHEET_BYTES: u32 = 4 << 20;
 /// Bytes read from the start of a VTF to find out where its picture lies. The longest
 /// header, with every resource a 7.5 file may list, is shorter.
 const HEADER_BYTES: u64 = 1024;
@@ -417,6 +420,30 @@ pub fn reflectivity(read: impl Fn(u64, u64) -> Option<Vec<u8>>) -> Result<[f32; 
 /// for [`load`].
 pub fn has_alpha(read: impl Fn(u64, u64) -> Option<Vec<u8>>) -> Result<bool, String> {
     Ok(Header::read(&read)?.alpha)
+}
+
+/// The sprite sheet a VTF carries, which [`crate::Sheet`] reads; `None` for a texture
+/// without one. `read` gives part of the file, as for [`load`].
+pub fn sheet_data(read: impl Fn(u64, u64) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let header = read(0, HEADER_BYTES)?;
+    let number = |data: &[u8], at: usize| {
+        let bytes = data.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    };
+    if header.get(0..4) != Some(b"VTF\0") || number(&header, 8)? < 3 {
+        return None;
+    }
+    let resources = number(&header, 68)? as usize;
+    let entry = (0..resources)
+        .map(|index| 80 + index * 8)
+        .take_while(|at| at + 8 <= header.len())
+        .find(|at| header[*at..at + 3] == RESOURCE_SHEET)?;
+    let start = u64::from(number(&header, entry + 4)?);
+    let length = number(&read(start, 4)?, 0)?;
+    if length > MOST_SHEET_BYTES {
+        return None;
+    }
+    read_exactly(&read, start + 4, u64::from(length)).ok()
 }
 
 /// Decodes the largest size of a VTF's picture whose sides are at most `max_side` pixels.
