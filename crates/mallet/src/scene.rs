@@ -14,7 +14,7 @@ use mallet_vmf::displacement::{collapsed_vertices, Surface};
 use mallet_vmf::geometry::{faces_bounds, solid_faces, Bounds, Plane};
 use mallet_vmf::edit::Touched;
 use mallet_vmf::instance;
-use mallet_vmf::light::{Beam, Glow, Light, MapLighting};
+use mallet_vmf::light::MapLighting;
 use mallet_vmf::overlay::{self, Piece};
 use mallet_vmf::particles::ParticleEntity;
 use mallet_vmf::scalable::SpawnScales;
@@ -1128,9 +1128,9 @@ pub struct Scene {
     /// The particle systems the map's instances place, which [`Scene::particles`] holds
     /// as well.
     instance_particles: Vec<ParticleEntity>,
-    /// The lights, glows and beams the map's instances place, each owned by its
-    /// instance entity, which [`Scene::lighting`] holds as well.
-    instance_lighting: MapLighting,
+    /// The lights, glows and beams the map's instances place, which [`Scene::lighting`]
+    /// holds as well.
+    instance_lighting: Vec<PlacedLighting>,
     /// The soundscapes, triggers and ambient sounds the map's instances place, each
     /// noting its instance entity, which [`Scene::sounds`] holds as well.
     instance_sounds: MapSounds,
@@ -1222,6 +1222,15 @@ pub struct Retexture {
 
 /// How many retexture steps a scene remembers; a renderer further behind rebuilds all.
 const MAX_RETEXTURES: usize = 64;
+
+/// The lighting of one map an instance places.
+struct PlacedLighting {
+    /// The instance entity, which owns the lights.
+    owner: u32,
+    /// Which of the instance's maps it is: 0 for its own, higher for one inside it.
+    part: usize,
+    lighting: MapLighting,
+}
 
 impl Scene {
     /// Builds wireframes for every visible brush and point entity in the map.
@@ -1450,7 +1459,7 @@ impl Scene {
         }
         self.join_displacements(&mut PatchStep::default());
         self.land_decals_on_instances(vmf, game_data, decals, own);
-        self.merge_instance_lighting();
+        self.merge_instance_lighting(vmf);
         self.sounds.merge(&self.instance_sounds);
         self.merge_instance_particles();
     }
@@ -1540,23 +1549,16 @@ impl Scene {
                 }
                 meshes.push(mesh);
             }
-            let lighting = built.lighting;
+            let mut lighting = built.lighting;
             let owned = Some(owner);
-            self.instance_lighting.lights.extend(
-                lighting
-                    .lights
-                    .into_iter()
-                    .map(|light| Light { entity: owned, ..light }),
-            );
-            self.instance_lighting
-                .glows
-                .extend(lighting.glows.into_iter().map(|glow| Glow { entity: owned, ..glow }));
-            self.instance_lighting
-                .beams
-                .extend(lighting.beams.into_iter().map(|beam| Beam { entity: owned, ..beam }));
-            if self.instance_lighting.ambient.is_none() {
-                self.instance_lighting.ambient = lighting.ambient;
-            }
+            lighting.lights.iter_mut().for_each(|light| light.entity = owned);
+            lighting.glows.iter_mut().for_each(|glow| glow.entity = owned);
+            lighting.beams.iter_mut().for_each(|beam| beam.entity = owned);
+            self.instance_lighting.push(PlacedLighting {
+                owner,
+                part: index,
+                lighting,
+            });
         }
         self.instance_info.insert(owner, info);
         meshes
@@ -1565,10 +1567,7 @@ impl Scene {
     /// Forgets what the instance entities `ids` placed: their lights, glows, beams and
     /// sound entities, what they place and what kept them from showing.
     fn forget_instances(&mut self, ids: &HashSet<u32>) {
-        let kept = |entity: &Option<u32>| entity.is_none_or(|id| !ids.contains(&id));
-        self.instance_lighting.lights.retain(|light| kept(&light.entity));
-        self.instance_lighting.glows.retain(|glow| kept(&glow.entity));
-        self.instance_lighting.beams.retain(|beam| kept(&beam.entity));
+        self.instance_lighting.retain(|placed| !ids.contains(&placed.owner));
         self.instance_sounds.forget_instances(&|owner| ids.contains(&owner));
         self.instance_particles.retain(|system| !system.instance.is_some_and(|owner| ids.contains(&owner)));
         self.instance_problems.retain(|problem| !ids.contains(&problem.entity));
@@ -1586,15 +1585,25 @@ impl Scene {
             || vmf.entity_by_id(id).is_some_and(instance::is_instance)
     }
 
-    /// Adds the instances' lights, glows and beams to the map's, and their ambient light
-    /// when the map has none of its own.
-    fn merge_instance_lighting(&mut self) {
-        let placed = &self.instance_lighting;
-        self.lighting.lights.extend(placed.lights.iter().cloned());
-        self.lighting.glows.extend(placed.glows.iter().cloned());
-        self.lighting.beams.extend(placed.beams.iter().cloned());
-        if self.lighting.ambient.is_none() {
-            self.lighting.ambient = placed.ambient;
+    /// Adds the instances' lights, glows and beams to the map's, and the sun and sky light
+    /// of the first instance that has them when the map has none of its own.
+    ///
+    /// Instances go in the order of their entities in `vmf` and those inside other
+    /// instances last, as VBSP merges them, so the same sun is picked whichever instance
+    /// an edit placed again.
+    fn merge_instance_lighting(&mut self, vmf: &Vmf) {
+        if self.instance_lighting.is_empty() {
+            return;
+        }
+        let order: HashMap<u32, usize> = vmf
+            .entities()
+            .enumerate()
+            .filter_map(|(at, entity)| Some((entity.id()?, at)))
+            .collect();
+        self.instance_lighting
+            .sort_by_key(|placed| (placed.part > 0, order.get(&placed.owner).copied(), placed.part));
+        for placed in &self.instance_lighting {
+            self.lighting.add_placed(&placed.lighting);
         }
     }
 
@@ -1843,7 +1852,7 @@ impl Scene {
             self.smoke = smoke;
             self.particles = particles;
             self.read_entities = read_entities;
-            self.merge_instance_lighting();
+            self.merge_instance_lighting(vmf);
             self.sounds.merge(&self.instance_sounds);
         }
         self.merge_instance_particles();

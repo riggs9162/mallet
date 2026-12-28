@@ -126,7 +126,7 @@ pub const CATALOGUE: &[LightingClass] = &[
         classname: "light_environment",
         group: LightingGroup::Baked,
         description: "Sunlight and sky light: the sun shines through sky faces, and the sky lights what can see it.",
-        preview: "Sunlight with shadows, and ambient sky light traced from many directions.",
+        preview: "Sunlight with shadows, and ambient sky light traced from many directions. Only the first one in a map counts, as in VRAD.",
         defaults: &[
             ("pitch", "-45"),
             ("angles", "0 0 0"),
@@ -657,6 +657,11 @@ pub struct Light {
 }
 
 impl Light {
+    /// Whether this is a light_environment's sun, rather than a light_directional.
+    fn is_sun(&self) -> bool {
+        self.classname == "light_environment"
+    }
+
     /// The colour and brightness for an HDR or an LDR compile.
     pub fn color(&self, hdr: bool) -> DVec3 {
         if hdr {
@@ -786,6 +791,9 @@ pub struct Sky {
 pub struct MapLighting {
     pub lights: Vec<Light>,
     pub ambient: Option<Ambient>,
+    /// The last `SunSpreadAngle` any light_environment sets, ignored ones included, which
+    /// VRAD gives the sun.
+    pub sun_spread: Option<f64>,
     pub fog: Option<Fog>,
     pub sky: Sky,
     pub glows: Vec<Glow>,
@@ -798,6 +806,10 @@ pub struct MapLighting {
 impl MapLighting {
     /// Reads every lighting entity of a map. Entities with an `origin` that does not parse
     /// are skipped, as the compilers skip them.
+    ///
+    /// Only the first light_environment makes a sun and sky light, as in VRAD's
+    /// ParseLightEnvironment, which ignores the others but for their `SunSpreadAngle`.
+    /// Every light_directional is a light of its own.
     pub fn read(vmf: &Vmf) -> Self {
         let mut lighting = Self::default();
         let targets: HashMap<String, DVec3> = vmf
@@ -866,17 +878,25 @@ impl MapLighting {
                     });
                 }
                 "light_environment" | "light_directional" => {
+                    let environment = classname == "light_environment";
+                    let spread = number(entity, "SunSpreadAngle").unwrap_or(0.0).max(0.0);
+                    if environment && entity.get("SunSpreadAngle").is_some() {
+                        lighting.sun_spread = Some(spread);
+                    }
+                    if environment && lighting.ambient.is_some() {
+                        continue;
+                    }
                     let default_scale = if classname == "light_directional" { 0.7 } else { 1.0 };
                     let (ldr, hdr) = light_colors(entity, "_light", "_lightHDR", "_lightscaleHDR", default_scale);
                     lighting.lights.push(Light {
                         ldr,
                         hdr,
                         falloff: Falloff::None,
-                        spread: number(entity, "SunSpreadAngle").unwrap_or(0.0).max(0.0),
+                        spread,
                         pattern: None,
                         ..base(LightKind::Directional, vrad_direction(entity))
                     });
-                    if classname == "light_environment" && lighting.ambient.is_none() {
+                    if environment {
                         let (ldr, hdr) = light_colors(entity, "_ambient", "_ambientHDR", "_AmbientScaleHDR", 1.0);
                         lighting.ambient = Some(Ambient { ldr, hdr });
                     }
@@ -1091,12 +1111,35 @@ impl MapLighting {
             }
         }
         lighting.sky.sun = sun_glow;
+        lighting.spread_sun();
         lighting
     }
 
     /// The first light_environment's sun.
     pub fn sun(&self) -> Option<&Light> {
-        self.lights.iter().find(|light| light.classname == "light_environment")
+        self.lights.iter().find(|light| light.is_sun())
+    }
+
+    /// Adds the lights, glows and beams an instance places. VBSP puts what instances place
+    /// behind the map's own entities, so an instance's sun and sky light count only when
+    /// nothing before it has a light_environment. Instances are added in VBSP's order.
+    pub fn add_placed(&mut self, placed: &MapLighting) {
+        let lit = self.ambient.is_some();
+        self.lights
+            .extend(placed.lights.iter().filter(|light| !(lit && light.is_sun())).cloned());
+        self.glows.extend_from_slice(&placed.glows);
+        self.beams.extend_from_slice(&placed.beams);
+        self.ambient = self.ambient.or(placed.ambient);
+        self.sun_spread = placed.sun_spread.or(self.sun_spread);
+        self.spread_sun();
+    }
+
+    /// Gives the sun the size the last light_environment with one sets.
+    fn spread_sun(&mut self) {
+        let sun = self.lights.iter_mut().find(|light| light.is_sun());
+        if let (Some(sun), Some(spread)) = (sun, self.sun_spread) {
+            sun.spread = spread;
+        }
     }
 }
 
