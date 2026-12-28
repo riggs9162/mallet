@@ -11,6 +11,7 @@ describe every argument; this file covers how to combine them well.
 - Building brushes without carve
 - Materials and faces
 - Props
+- Particle effects
 - Entities and I/O
 - Displacements
 - Lighting preview
