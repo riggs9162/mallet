@@ -33,6 +33,7 @@ mod map_dialogs;
 mod asset_browser;
 mod model_browser;
 mod particle_browser;
+mod particle_lines;
 mod new_objects;
 mod nudge_3d;
 mod options;
@@ -1791,6 +1792,7 @@ impl MalletApp {
                 if editor.config.view.connections {
                     let lines = self.logic_lines.lines(editor);
                     logic_lines::draw_3d(&painter, &editor.camera, rect, &lines);
+                    particle_lines::draw_3d(&painter, &editor.camera, rect, &particle_lines::lines(editor));
                 }
                 let label = match style {
                     CameraStyle::Textured | CameraStyle::Shaded | CameraStyle::Lit if editor.materials.is_none() => "camera (no game set)",
@@ -2325,6 +2327,7 @@ impl MalletApp {
         if editor.config.view.connections {
             let lines = self.logic_lines.lines(editor);
             logic_lines::draw_2d(&painter, &view, rect, &lines);
+            particle_lines::draw_2d(&painter, &view, rect, &particle_lines::lines(editor));
         }
         camera_tool::draw_cameras(&painter, &view, rect, editor);
         if let Some(position) = response.hover_pos() {
