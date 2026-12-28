@@ -31,6 +31,13 @@ pub(super) struct SkyboxFaces {
     pub(super) translucent: Vec<TranslucentFace>,
 }
 
+impl SkyboxFaces {
+    /// The room the sky_camera stands in.
+    pub(super) fn room(&self) -> Option<&Bounds> {
+        self.bounds.as_ref()
+    }
+}
+
 /// Where the 3D skybox is seen from in one frame.
 pub(super) struct SkyboxView {
     /// The camera's view and projection, with the skybox moved and scaled to where the

@@ -61,10 +61,6 @@ impl Effects {
         self.systems.values()
     }
 
-    pub fn len(&self) -> usize {
-        self.systems.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.systems.is_empty()
     }

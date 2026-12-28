@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use eframe::wgpu::{self, util::DeviceExt};
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use mallet_content::{MaterialLoader, ParticleBlend, ParticleMaps, ParticleMaterial, ParticleShader, Sheet};
-use mallet_particles::sim::{Axes, EmptyWorld, Hit, Program, System, World};
+use mallet_particles::sim::{Axes, EmptyWorld, Hit, Particle, Program, System, World};
 use mallet_vmf::geometry::Bounds;
 use mallet_vmf::particles::{Anchor, ParticleEntity};
 
@@ -41,6 +41,9 @@ const REPLAY_DELAY: f64 = 0.7;
 const CARD_ALPHA_TEST: f32 = 0.01;
 /// How far around a system's particles the brushes are gathered it may bounce off.
 const WORLD_REACH: f64 = 512.0;
+/// How opaque a particle has to be to be clicked, and how much of its radius counts.
+const CLICK_ALPHA: f32 = 0.3;
+const CLICK_RADIUS: f32 = 0.35;
 /// How opaque a particle has to be, how much of its radius its picture fills, and how many
 /// of a hundred count, for the box a preview is framed by.
 const SEEN_ALPHA: f32 = 0.06;
@@ -654,6 +657,33 @@ impl Renderer3D {
             let (low, high) = (corner(-1.0), corner(1.0));
             (low.min(high), high.max(low))
         })
+    }
+
+    /// The entities whose effects a ray meets in the map, nearest first, with how far away:
+    /// those last drawn with a particle that is easy to see close to the ray.
+    pub fn particles_hit(&self, scene: &Scene, origin: DVec3, direction: DVec3) -> Vec<(u32, f64)> {
+        let state = self.particles.borrow();
+        let room = self.skybox.as_ref().and_then(|skybox| skybox.room());
+        let (start, ahead) = (origin.as_vec3(), direction.normalize_or_zero().as_vec3());
+        let meets = |particle: &Particle| {
+            let along = (particle.position - start).dot(ahead);
+            let aside = particle.position.distance_squared(start + ahead * along);
+            let reach = particle.radius * CLICK_RADIUS;
+            (along > 0.0 && particle.alpha > CLICK_ALPHA && aside < reach * reach).then_some(along)
+        };
+        let mut hits: Vec<(u32, f64)> = scene
+            .particles
+            .iter()
+            .filter(|entity| !room.is_some_and(|room| super::skybox3d::contains(room, entity.anchor.origin)))
+            .filter_map(|entity| {
+                let playing = state.playing.get(&entity.entity).filter(|playing| playing.seen >= state.time - MAX_STEP)?;
+                let systems = playing.system.all().into_iter();
+                let nearest = systems.flat_map(|system| system.particles()).filter_map(meets).min_by(f32::total_cmp)?;
+                Some((entity.owner(), f64::from(nearest)))
+            })
+            .collect();
+        hits.sort_by(|a, b| a.1.total_cmp(&b.1));
+        hits
     }
 
     /// Another renderer on the same graphics card.

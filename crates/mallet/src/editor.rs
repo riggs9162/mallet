@@ -3447,6 +3447,9 @@ impl Editor {
 
     /// The object a ray from the 3D view in `slot` picks, among what that view draws.
     pub fn pick_ray_in(&self, slot: usize, origin: DVec3, direction: DVec3) -> Option<Owner> {
+        if !self.effects_hit(origin, direction).is_empty() {
+            return self.pick_ray_all_in(slot, origin, direction).first().map(|(owner, _)| *owner);
+        }
         let solids = self.solid_picks();
         self.with_sight(slot, |sight| self.scene.pick_ray_seen(origin, direction, &self.models, solids, sight))
     }
@@ -3455,7 +3458,22 @@ impl Editor {
     /// nearest first, as [`Scene::pick_ray_all`] gives them.
     pub fn pick_ray_all_in(&self, slot: usize, origin: DVec3, direction: DVec3) -> Vec<(Owner, f64)> {
         let solids = self.solid_picks();
-        self.with_sight(slot, |sight| self.scene.pick_ray_all(origin, direction, &self.models, solids, sight))
+        let mut hits =
+            self.with_sight(slot, |sight| self.scene.pick_ray_all(origin, direction, &self.models, solids, sight));
+        for (owner, distance) in self.effects_hit(origin, direction) {
+            if hits.iter().all(|(hit, _)| *hit != owner) {
+                let place = hits.partition_point(|(_, other)| *other < distance);
+                hits.insert(place, (owner, distance));
+            }
+        }
+        hits
+    }
+
+    /// The entities whose particle effects a ray passes through the thick of, nearest
+    /// first.
+    fn effects_hit(&self, origin: DVec3, direction: DVec3) -> Vec<(Owner, f64)> {
+        let hits = self.gpu.as_ref().map(|gpu| gpu.particles_hit(&self.scene, origin, direction));
+        hits.unwrap_or_default().into_iter().map(|(entity, distance)| (Owner::Entity(entity), distance)).collect()
     }
 
     /// The brush face a ray from the 3D view in `slot` hits first among what that view
