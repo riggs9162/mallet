@@ -443,7 +443,9 @@ impl<'a> PakList<'a> {
     /// Adds a particle file with its materials and models.
     pub fn add_particle(&mut self, internal: &str) {
         let Some(external) = self.add_found(internal, Category::Particle) else {
-            if !self.known.contains_key(&internal_form(internal).to_lowercase()) {
+            let key = internal_form(internal).to_lowercase();
+            let had = self.known.contains_key(&key) || self.held.contains(&normalize(&key));
+            if !had && !self.sources.is_shipped(&key) {
                 self.warnings.push(format!("Could not find the particle file {internal}"));
             }
             return;

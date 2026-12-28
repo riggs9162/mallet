@@ -1157,6 +1157,11 @@ const PACK_OPTIONS: &[OptionSpec] = &[
         "Packs only files that have no place in an add-on: those Garry's Mod allows in none, such as soundscapes, and those that replace the game's own. Leaves out files of other mounted games. For a map whose other content a Workshop add-ons step writes.",
     ),
     option(
+        "-particlemanifest",
+        "Write particle manifest",
+        "When the map plays a particle effect whose file the game does not load and the map has no maps/<map>_particles.txt, writes one into the map that lists the files.",
+    ),
+    option(
         "-dryrun",
         "Dry run",
         "Writes the list of files that would be packed and leaves the map as it is.",

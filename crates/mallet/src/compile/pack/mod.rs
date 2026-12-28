@@ -16,6 +16,7 @@ mod entities;
 mod held;
 mod map;
 mod pak;
+mod particles;
 mod sources;
 
 use std::collections::HashSet;
@@ -33,15 +34,17 @@ pub use self::pak::{Category, Destination, Entry, Missing};
 use self::sources::SourceOptions;
 pub use self::sources::{clean, comparable, wildcard_matches, Origin, OriginKind, Sources};
 use super::{addons, CommandLine};
+use crate::particles::map_folder;
 
 /// The options of a pack step that are a switch.
-const SWITCHES: [&str; 6] = [
+const SWITCHES: [&str; 7] = [
     "-verbose",
     "-dryrun",
     "-detailedreport",
     "-noswvtx",
     "-nomountedvpk",
     "-addonleftovers",
+    "-particlemanifest",
 ];
 /// The options of a pack step that take one or more paths.
 const LISTS: [&str; 7] = [
@@ -69,6 +72,9 @@ pub struct PackOptions {
     pub skip_mounted_archives: bool,
     /// Packs only the files that have no place in a Workshop add-on.
     pub addon_leftovers: bool,
+    /// Writes the map's particle manifest into it when an effect needs one and there is
+    /// none.
+    pub particle_manifest: bool,
     /// Files to pack whether or not the map refers to them.
     pub include_files: Vec<String>,
     /// Folders whose files are all packed.
@@ -101,6 +107,7 @@ impl PackOptions {
                     "-detailedreport" => options.detailed_report = true,
                     "-noswvtx" => options.skip_software_vtx = true,
                     "-addonleftovers" => options.addon_leftovers = true,
+                    "-particlemanifest" => options.particle_manifest = true,
                     _ => options.skip_mounted_archives = true,
                 }
             } else if let Some(option) = LISTS.iter().find(|option| **option == lower) {
@@ -333,8 +340,11 @@ pub fn search(search: &Search, host: &mut dyn Host, cancelled: &dyn Fn() -> bool
     }
 
     host.note(Note::Info, "Finding the game's content...");
+    let own_folder = map_folder(search.bsp);
+    let mut extra_folders = options.source_folders.clone();
+    extra_folders.extend(own_folder.iter().map(|folder| folder.display().to_string()));
     let source_options = SourceOptions {
-        extra_folders: options.source_folders.clone(),
+        extra_folders,
         excluded_folders: excludes.folders.clone(),
         mounted_archives: !options.skip_mounted_archives,
     };
@@ -370,7 +380,9 @@ pub fn search(search: &Search, host: &mut dyn Host, cancelled: &dyn Fn() -> bool
                 .to_owned(),
         );
     }
-    let content = MapContent::gather(&bsp, search.map_name, &mut sources);
+    let mut content = MapContent::gather(&bsp, search.map_name, &mut sources);
+    let particle_folders: Vec<PathBuf> = own_folder.into_iter().collect();
+    particles::check(search, &bsp, &mut content, &particle_folders, host);
     if cancelled() {
         return Err("cancelled".to_owned());
     }
