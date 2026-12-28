@@ -23,6 +23,7 @@ mod model;
 pub mod overlay;
 pub mod primitive;
 pub mod push;
+pub mod scalable;
 pub mod sides;
 pub mod particles;
 pub mod smoke;

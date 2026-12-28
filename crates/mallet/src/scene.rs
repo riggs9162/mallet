@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use eframe::egui::Color32;
-use glam::{DMat3, DMat4, DVec2, DVec3};
+use glam::{DMat3, DMat4, DVec2, DVec3, DVec4};
 use mallet_content::model::ModelVariant;
 use mallet_content::{parallel_map, EntityClass, GameData, Model};
 use mallet_vmf::displacement::{collapsed_vertices, Surface};
@@ -17,6 +17,7 @@ use mallet_vmf::instance;
 use mallet_vmf::light::{Beam, Glow, Light, MapLighting};
 use mallet_vmf::overlay::{self, Piece};
 use mallet_vmf::particles::ParticleEntity;
+use mallet_vmf::scalable::SpawnScales;
 use mallet_vmf::smoke::SmokeVolume;
 use mallet_vmf::sound::MapSounds;
 use mallet_vmf::{parse_vec3, Entity, Side, Solid, TexAxis, Vmf};
@@ -364,7 +365,7 @@ impl EntityGhost {
     /// entity without an origin.
     pub fn of(entity: &Entity, game_data: Option<&GameData>, models: &ModelCache) -> Option<Self> {
         let class = game_data.and_then(|data| data.class(entity.classname()));
-        let mesh = point_mesh(entity, class, models)?;
+        let mesh = point_mesh(entity, class, models, DVec3::ONE)?;
         Some(Self {
             origin: entity.origin()?,
             bounds: mesh.bounds,
@@ -1122,6 +1123,8 @@ pub struct Scene {
     /// The map's `info_particle_system` entities, and after them those its instances
     /// place.
     pub particles: Vec<ParticleEntity>,
+    /// The sizes the map gives its scalable props as it starts.
+    scales: SpawnScales,
     /// The particle systems the map's instances place, which [`Scene::particles`] holds
     /// as well.
     instance_particles: Vec<ParticleEntity>,
@@ -1267,6 +1270,7 @@ impl Scene {
     /// Fills an empty scene with the map's meshes, as [`Scene::build`] describes them.
     fn add_meshes(&mut self, vmf: &Vmf, models: &ModelCache, game_data: Option<&GameData>, decals: &DecalSizes) {
         let scene = self;
+        scene.scales = SpawnScales::read(vmf);
         let mut parts = Vec::new();
         for entity in vmf.all_entities() {
             let is_world = is_worldspawn(entity);
@@ -1292,7 +1296,7 @@ impl Scene {
         }
         let meshes = map_many(&parts, |part| match *part {
             Part::Brush(entity, solid, class) => owned_brush_mesh(entity, solid, class),
-            Part::Point(entity, class) => point_mesh(entity, class, models),
+            Part::Point(entity, class) => point_mesh(entity, class, models, scene.scales.of(entity)),
         });
         scene.meshes = meshes.into_iter().flatten().collect();
         scene.add_decals(vmf, game_data, decals);
@@ -1629,7 +1633,7 @@ impl Scene {
         touched: &Touched,
         placed: Placed,
     ) -> bool {
-        if !self.patches(touched) {
+        if !self.patches(touched) || !self.scales.unchanged(vmf, touched.entities.iter().copied()) {
             return false;
         }
         let whole_entities = (!self.cordon.is_empty()).then(|| with_brush_owners(vmf, touched));
@@ -1745,7 +1749,7 @@ impl Scene {
         gone.extend(leftovers.into_iter().filter(|at| !claimed.contains(at)));
         let made = map_many(&parts, |(_, part)| match *part {
             Part::Brush(entity, solid, class) => owned_brush_mesh(entity, solid, class),
-            Part::Point(entity, class) => point_mesh(entity, class, models),
+            Part::Point(entity, class) => point_mesh(entity, class, models, self.scales.of(entity)),
         });
         let mut step = PatchStep::default();
         for ((at, _), mesh) in parts.iter().zip(made) {
@@ -3472,13 +3476,19 @@ fn shadows_off(entity: &Entity) -> bool {
 /// without an origin.
 pub fn point_entity_bounds(entity: &Entity, game_data: Option<&GameData>, models: &ModelCache) -> Option<Bounds> {
     let class = game_data.and_then(|data| data.class(entity.classname()));
-    point_mesh(entity, class, models).map(|mesh| mesh.bounds)
+    point_mesh(entity, class, models, DVec3::ONE).map(|mesh| mesh.bounds)
 }
 
 /// The mesh of an entity without brushes: its loaded model, outlined by the model's
 /// rotated bounding box, or else the box its FGD class gives, or a small box, which also
-/// stands in for a model that is still loading. `None` for an entity without an origin.
-fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache) -> Option<WireMesh> {
+/// stands in for a model that is still loading. `scale` stretches the model along the
+/// world's axes. `None` for an entity without an origin.
+fn point_mesh(
+    entity: &Entity,
+    class: Option<&EntityClass>,
+    models: &ModelCache,
+    scale: DVec3,
+) -> Option<WireMesh> {
     let origin = entity.origin()?;
     let color = to_color(entity.editor_color().or_else(|| class.and_then(|class| class.color)));
     let owner = entity.id().map(Owner::Entity);
@@ -3540,7 +3550,7 @@ fn point_mesh(entity: &Entity, class: Option<&EntityClass>, models: &ModelCache)
         transform: if class.is_some_and(|class| class.light_prop) {
             light_prop_transform(origin, entity)
         } else {
-            entity_transform(origin, entity)
+            stretched(entity_transform(origin, entity), scale)
         },
         casts_shadows: own_model && !shadows_off(entity),
         helper: !own_model,
@@ -4091,6 +4101,12 @@ pub fn entity_transform(origin: DVec3, entity: &Entity) -> DMat4 {
         .unwrap_or(1.0);
     let rotation = DMat3::from_rotation_z(yaw) * DMat3::from_rotation_y(pitch) * DMat3::from_rotation_x(roll);
     DMat4::from_translation(origin) * DMat4::from_mat3(rotation) * DMat4::from_scale(DVec3::splat(scale))
+}
+
+/// A model's transform with the model stretched along the world's axes about its origin.
+fn stretched(transform: DMat4, scale: DVec3) -> DMat4 {
+    let axis = |column: DVec4| column * scale.extend(1.0);
+    DMat4::from_cols(axis(transform.x_axis), axis(transform.y_axis), axis(transform.z_axis), transform.w_axis)
 }
 
 /// Model space to world for a `lightprop()` model, such as light_spot's lamp: turned so
