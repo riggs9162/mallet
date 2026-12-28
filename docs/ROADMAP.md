@@ -261,6 +261,7 @@ items bring the same to the other modes and add Hammer's and Hammer++'s other pr
 - [x] Water as the game draws it, after the Source SDK's shaders: moving waves, reflections of the world, bent and murky depths, clear shores and the view from below, in the textured views and the lighting preview, with the reflections' detail in the options. H++
 - [x] Material proxies: animated, scrolling, turning and pulsing textures, for every proxy that time alone drives. H++
 - [x] Detail textures, blend modulate textures, self-illum masks, refracting glass and modulate materials in the 3D views.
+- [x] Seamless materials (`$seamless_scale`): cave rock runs on from floor to wall to roof in the 3D views, as in the game.
 - [x] Models that glow through `$EmissiveBlendEnabled`, as converted Half-Life: Alyx models do, and `$selfillum` on models in the shaded view and the model browser as well as the lighting preview. Mallet
 - [x] Volume clouds, as the glowing middle of Episode 2's portal storm is made of, on models. Mallet
 - [x] `prop_scalable` at the size the map gives it as it starts. Mallet

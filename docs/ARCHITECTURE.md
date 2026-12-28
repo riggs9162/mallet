@@ -1503,11 +1503,20 @@ move, so two that differ in height stay apart, as in the game. `Surface::drawn_t
 gives the triangles to draw and to test rays against, while `Surface::triangles` is always
 the whole grid, which triangle tags are stored by.
 
+`displacement/joined.rs` evens out the normals of vertices that several surfaces share, as
+`SmoothNeighboringDispSurfNormals` in VRAD's `disp_vrad.cpp` does: `meeting_vertices` finds
+the edge vertices at one place of the flat faces, and `joined_normals` averages what meets
+there, again only for surfaces that changed and those beside them. `Surface::normals` stays
+as it is; `Surface::joined_normal` gives the evened out one, which only `$seamless_scale`
+materials are drawn with, as their texture goes by it.
+
 `Scene::join_displacements` applies this to every displacement of the scene, those that
 instances place included, after a build, a patch and a retexture. The result depends on
 corners and powers alone, so it is kept with a hash of them, and painting or sculpting works
 nothing out anew. A neighbour that changes without being edited itself joins the step noted in
-`Scene::retextures`, so the renderer draws it again. Editing tools work on `Patch`es read
+`Scene::retextures`, so the renderer draws it again. One of which only the shared normals
+changed is listed in `Retexture::joined` instead, and is drawn again only when its material
+is seamless. Editing tools work on `Patch`es read
 from the map, whose surfaces are never reduced.
 
 `Editor::collapsed_vertex_points` caches the result by geometry generation for the
@@ -1882,6 +1891,23 @@ changes, never for selection changes or camera moves:
   normal into the one whose plain light equals the engine's mix of three bumped lightmaps.
   `FourWayMix::mixed` is the same formula on the processor, for Propper's atlas; a change to
   one belongs in the other.
+- `$seamless_scale` is drawn by `render3d/seamless.wgsl`, also added to the end of both
+  shaders, after `GetBaseTextureAndNormal` in the Source SDK's
+  `common_lightmappedgeneric_fxc.h` (its PC branch) and `lightmappedgeneric_vs20.fxc`. Each
+  texture is read three times, at the point's `zy`, `xz` and `xy` in the map times the
+  scale, and weighted by the squares of the normal, which are worked out at the vertices.
+  `Material::seamless` holds the scale for the three shaders that work this way:
+  `LightmappedGeneric`, `WorldVertexTransition` and `Lightmapped_4WayBlend`, whose compiled
+  shaders in Garry's Mod were checked to do the same. The base textures and `$bumpmap` are
+  laid on so, the textures of a four-texture mix times their `$textureN_uvscale`. The normal
+  map still tilts the surface along the texture axes of the face. `$blendmodulatetexture` and
+  `$envmapmask` keep to those axes, `$bumpmap2` of a four-texture mix is read at one place
+  alone, and `$basetexturetransform` and `$detail` have no effect. `WorldTwoTextureBlend`
+  also takes the key, but its pixel shader only reads the texture from above. Its faces and
+  models with `$seamless_base` or `$seamless_detail` are drawn as if they had no key.
+  `FacePipelines` has pipelines of its own for these materials, with and without four
+  textures. Shadows of alpha-tested faces, Propper's atlas and glTF export still read the
+  texture along the axes of the face.
 - Propper's atlas (`editor/propper/atlas.rs`) paints displacements from the textures
   themselves. Two-texture blends fade by the vertex alpha between the colours as they are
   stored. A material with a `FourWayMix` is mixed by `Surface::weights` instead, in linear
