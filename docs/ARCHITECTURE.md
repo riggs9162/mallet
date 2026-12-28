@@ -2291,6 +2291,14 @@ light, fog, sky, glows and beams:
   does, with `_hardfalloff` and `_distance`. Spotlights fade between their cones raised to
   the focus. Directions use SetupLightNormalFromProps (`pitch`, `angle`, `angles`, or the
   `target`), and projected textures and beams the engine's AngleVectors.
+- Only the first light_environment makes a sun and sky light, as in VRAD's
+  ParseLightEnvironment. Later ones are ignored but for `SunSpreadAngle`, where the last
+  one that sets it wins. `MapLighting::add_placed` adds what instances place by the same
+  rule: the map's own light_environment comes first, then the instances in the order of
+  their entities, then instances inside instances, as VBSP merges them. The scene keeps
+  each instance's lighting apart, so placing one again picks the same sun as a fresh
+  load. Every light_directional stays a light of its own. Valve's public VRAD does not
+  know that class; other compilers do.
 - light_dynamic is split the way C_DynamicLight splits it: its colour bytes times two to
   the `brightness`, without a gamma curve. Without a cone it is one light for brushes and
   models out to `distance`. With a cone, models get the cone and brushes get a round

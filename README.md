@@ -762,7 +762,8 @@ instance with a name hang, and several copies of one instance keep their ropes a
 What an instance places is drawn a little cooler and darker in the 3D views, and in a
 colour leaning towards the instance's in the 2D views. It cannot be edited from the map:
 clicking it selects the `func_instance`, which moves, turns and copies with all of it, and
-saving the map writes only the instance entity. Its lights shine in the lighting preview,
+saving the map writes only the instance entity. Its lights shine in the lighting preview
+(its `light_environment` only when the map has none of its own),
 its soundscapes and ambient sounds play in the sound preview, and its brushes and props
 cast and catch shadows like the map's own and hide the glows behind them. Moving or
 turning an instance rebuilds only what that instance places, so it stays quick on maps
@@ -960,7 +961,7 @@ hard falloff, `_distance`, spotlight cones and focus, `pitch`, `angles` and aim 
 | Light | In the preview |
 | --- | --- |
 | `light`, `light_spot` | Point and spot lights with VRAD's falloff; they cast shadows |
-| `light_environment` | Sunlight that shines in through sky faces, with shadows, and sky light that reaches what can see the sky |
+| `light_environment` | Sunlight that shines in through sky faces, with shadows, and sky light that reaches what can see the sky. As in VRAD, only the first one in a map counts, which matters for decompiled maps that hold several |
 | `light_directional` | Light from one direction with shadows, like the sun without sky light |
 | `light_dynamic` | Without a cone, lights everything out to its maximum distance. With one, lights models in the cone and brushes in a round spot where its middle lands, as the game does. No shadows, as in the game |
 | `env_projectedtexture` | Projects its texture through its field of view out to its far distance, with shadows |
