@@ -506,6 +506,7 @@ pub struct MalletApp {
     cordon_window: cordon_window::CordonWindow,
     /// The connection lines of the selection, kept until the map or selection changes.
     logic_lines: logic_lines::LineCache,
+    particle_lines: particle_lines::LineCache,
     /// What Discord shows about this Mallet.
     presence: Presence,
     /// Looking for, installing and restarting into a newer Mallet.
@@ -623,6 +624,7 @@ impl MalletApp {
             logic_window: Default::default(),
             cordon_window: Default::default(),
             logic_lines: Default::default(),
+            particle_lines: Default::default(),
             presence: Presence::start(),
             updates: update_window::Updates::default(),
             recovery: recovery::Recovery::find(),
@@ -1792,7 +1794,8 @@ impl MalletApp {
                 if editor.config.view.connections {
                     let lines = self.logic_lines.lines(editor);
                     logic_lines::draw_3d(&painter, &editor.camera, rect, &lines);
-                    particle_lines::draw_3d(&painter, &editor.camera, rect, &particle_lines::lines(editor));
+                    let lines = self.particle_lines.lines(editor);
+                    particle_lines::draw_3d(&painter, &editor.camera, rect, &lines);
                 }
                 let label = match style {
                     CameraStyle::Textured | CameraStyle::Shaded | CameraStyle::Lit if editor.materials.is_none() => "camera (no game set)",
@@ -2327,7 +2330,8 @@ impl MalletApp {
         if editor.config.view.connections {
             let lines = self.logic_lines.lines(editor);
             logic_lines::draw_2d(&painter, &view, rect, &lines);
-            particle_lines::draw_2d(&painter, &view, rect, &particle_lines::lines(editor));
+            let lines = self.particle_lines.lines(editor);
+            particle_lines::draw_2d(&painter, &view, rect, &lines);
         }
         camera_tool::draw_cameras(&painter, &view, rect, editor);
         if let Some(position) = response.hover_pos() {

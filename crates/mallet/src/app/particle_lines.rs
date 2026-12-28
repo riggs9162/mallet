@@ -3,6 +3,7 @@
 //! and hide with Show Connections.
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke};
 use glam::DVec3;
@@ -25,9 +26,30 @@ pub(super) struct Line {
     label: String,
 }
 
+/// The lines last worked out, and the selection and geometry generations they were worked
+/// out for.
+#[derive(Default)]
+pub(super) struct LineCache {
+    generations: Option<(u64, u64)>,
+    lines: Arc<Vec<Line>>,
+}
+
+impl LineCache {
+    /// The lines for the editor's selection, worked out again only after the map or the
+    /// selection changed.
+    pub(super) fn lines(&mut self, editor: &Editor) -> Arc<Vec<Line>> {
+        let generations = Some((editor.scene.selection_generation, editor.scene.geometry_generation));
+        if generations != self.generations {
+            self.generations = generations;
+            self.lines = Arc::new(selection_lines(editor));
+        }
+        Arc::clone(&self.lines)
+    }
+}
+
 /// The lines of the selected particle systems. Systems that instances place get none,
 /// since they cannot be selected on their own.
-pub(super) fn lines(editor: &Editor) -> Vec<Line> {
+fn selection_lines(editor: &Editor) -> Vec<Line> {
     if editor.scene.particles.is_empty() || editor.selection.is_empty() {
         return Vec::new();
     }
