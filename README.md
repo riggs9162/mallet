@@ -20,6 +20,8 @@ a Hammer++-style 3D Lighting Preview that lights the map with every Source light
 sound preview that plays the map's soundscapes and ambient sounds as the game would.
 Mallet also checks for newer releases and can install one in place.
 It is a work in progress: see the [roadmap](docs/ROADMAP.md) for what comes next.
+The [Mallet page](https://developer.valvesoftware.com/wiki/Mallet) on the Valve Developer Community wiki has an overview
+and a walkthrough for a first map.
 
 ## Running
 
