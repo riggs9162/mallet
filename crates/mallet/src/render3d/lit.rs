@@ -1764,6 +1764,7 @@ impl LitState {
                     include_str!("self_illum.wgsl"),
                     include_str!("tonemap.wgsl"),
                     include_str!("four_way.wgsl"),
+                    include_str!("seamless.wgsl"),
                     include_str!("face_grid.wgsl")
                 )
                 .into(),
@@ -1901,12 +1902,12 @@ impl LitState {
         });
         let face_buffers = [super::face_buffer_layout()];
         let model_buffers = super::model_buffer_layouts();
-        let face = |depth, layout, fragment| {
+        let face = |depth, layout, vertex, fragment| {
             pipeline(
                 device,
                 layout,
                 &shader,
-                ("vs_lit_face", fragment),
+                (vertex, fragment),
                 &face_buffers,
                 wgpu::PrimitiveTopology::TriangleList,
                 depth,
@@ -1914,8 +1915,15 @@ impl LitState {
             )
         };
         let faces = |depth| FacePipelines {
-            plain: face(depth, &lit_layout, "fs_lit"),
-            four_way: face(depth, &four_way_lit_layout, "fs_lit_four_way"),
+            plain: face(depth, &lit_layout, "vs_lit_face", "fs_lit"),
+            four_way: face(depth, &four_way_lit_layout, "vs_lit_face", "fs_lit_four_way"),
+            seamless: face(depth, &lit_layout, "vs_lit_face_seamless", "fs_lit_seamless"),
+            four_way_seamless: face(
+                depth,
+                &four_way_lit_layout,
+                "vs_lit_face_seamless",
+                "fs_lit_four_way_seamless",
+            ),
         };
         let models = |depth| {
             ModelPipelines::new(device, &lit_layout, &shader, ("vs_lit_model", "fs_lit"), &model_buffers, depth)

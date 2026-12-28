@@ -652,6 +652,11 @@ pub struct Material {
     pub four_way_mix: Option<FourWayMix>,
     /// Such a material has a normal map that shapes the light on it.
     pub four_way_bump: bool,
+    /// `$seamless_scale`: brush faces and displacements show the material's textures laid
+    /// on from the three axes of the map, repeated this many times a unit, instead of along
+    /// their texture axes. `None` for materials without the key and for shaders that do not
+    /// read it that way.
+    pub seamless: Option<f32>,
     /// `$basetexturetransform`, which the game applies to the texture coordinates of
     /// `$basetexture` after working them out from a face's axes in its own pixels. Not
     /// applied when the editor shows a `%tooltexture` instead.
@@ -705,6 +710,7 @@ impl Material {
             four_way: false,
             four_way_mix: None,
             four_way_bump: false,
+            seamless: None,
             base_transform: TextureTransform::IDENTITY,
             gloss: None,
             model_tint: [1.0; 3],
@@ -756,6 +762,7 @@ struct Properties {
     third_texture: Option<String>,
     fourth_texture: Option<String>,
     four_way: FourWayKeys,
+    seamless_scale: Option<f32>,
     translucent: Option<bool>,
     additive: Option<bool>,
     alpha_test: Option<bool>,
@@ -1295,6 +1302,7 @@ impl Properties {
             third_texture: texture_key(block, "$basetexture3"),
             fourth_texture: texture_key(block, "$basetexture4"),
             four_way: FourWayKeys::read(block),
+            seamless_scale: number("$seamless_scale"),
             translucent: flag("$translucent"),
             additive: flag("$additive"),
             alpha_test: flag("$alphatest"),
@@ -1383,6 +1391,7 @@ impl Properties {
             third_texture: other.third_texture.or(self.third_texture),
             fourth_texture: other.fourth_texture.or(self.fourth_texture),
             four_way: self.four_way.overridden_by(other.four_way),
+            seamless_scale: other.seamless_scale.or(self.seamless_scale),
             translucent: other.translucent.or(self.translucent),
             additive: other.additive.or(self.additive),
             alpha_test: other.alpha_test.or(self.alpha_test),
@@ -1430,6 +1439,20 @@ impl Properties {
     /// How the material mixes four textures, when `Lightmapped_4WayBlend` draws it.
     fn four_way_mix(&self) -> Option<FourWayMix> {
         (self.shader.as_deref() == Some("lightmapped_4wayblend")).then(|| self.four_way.mix())
+    }
+
+    /// `$seamless_scale` for the shaders of brush faces that lay textures on from the axes
+    /// of the map by it. `WorldTwoTextureBlend` takes the key too but only stretches its
+    /// texture down the walls, and `VertexLitGeneric` goes by keys of its own on models.
+    /// Not used where a `%tooltexture` stands in for the base texture.
+    fn seamless(&self) -> Option<f32> {
+        let shader = self.shader.as_deref()?;
+        let projects = matches!(
+            shader,
+            "lightmappedgeneric" | "worldvertextransition" | "lightmapped_4wayblend"
+        );
+        self.seamless_scale
+            .filter(|scale| projects && *scale != 0.0 && scale.is_finite() && !self.shows_tool_texture())
     }
 
     /// Whether the views draw the material with its own base texture whatever its
@@ -1508,7 +1531,8 @@ impl Properties {
     /// out, for the shaders that draw one. `WorldTwoTextureBlend` always lays it over the
     /// base texture by its own alpha. `VertexLitGeneric` takes `$detailtint` as a
     /// colour on screen, the brush shaders as it is written. Not shown where a
-    /// `%tooltexture` stands in for the base texture.
+    /// `%tooltexture` stands in for the base texture, nor on [`Self::seamless`] materials,
+    /// for which the game's shaders have no detail pattern.
     fn detail(&self) -> Option<Detail> {
         let shader = self.shader.as_deref()?;
         let draws = matches!(
@@ -1520,7 +1544,7 @@ impl Properties {
                 | "unlitgeneric"
                 | "worldtwotextureblend"
         );
-        if !draws || self.shows_tool_texture() {
+        if !draws || self.shows_tool_texture() || self.seamless().is_some() {
             return None;
         }
         self.detail.as_ref()?;
@@ -1701,6 +1725,8 @@ impl Properties {
         let two_textures =
             !shows_tool_texture && self.shader.as_deref() == Some("unlittwotexture") && self.texture2.is_some();
         let motion = self.motion.clone().filter(|_| !shows_tool_texture);
+        let seamless = self.seamless();
+        let moves_base = motion.as_ref().is_some_and(|motion| motion.moves_base());
         Material {
             texture: None,
             size: None,
@@ -1723,7 +1749,8 @@ impl Properties {
                 .is_some_and(|shader| matches!(shader, "lightmapped_4wayblend" | "multiblend")),
             four_way_mix: self.four_way_mix(),
             four_way_bump: self.four_way_mix().is_some() && self.gloss.bumped() && self.four_way.bumps_light(),
-            base_transform: if shows_tool_texture || motion.as_ref().is_some_and(|motion| motion.moves_base()) {
+            seamless,
+            base_transform: if shows_tool_texture || seamless.is_some() || moves_base {
                 TextureTransform::IDENTITY
             } else {
                 self.base_transform.unwrap_or_default()
@@ -3105,6 +3132,35 @@ mod tests {
         let patched = four.overridden_by(properties_of("replace { \"$basetexture\" \"path\" \"$ssbump\" \"1\" }"));
         assert_eq!(patched.drawn_texture().map(String::as_str), Some("path"));
         assert!(!patched.material().four_way_bump);
+    }
+
+    #[test]
+    fn seamless_materials_leave_out_what_the_game_does_not_lay_on_with_them() {
+        let keys = "\"$basetexture\" \"a\" \"$SEAMLESS_SCALE\" \".005\" \"$detail\" \"d\"
+            \"$basetexturetransform\" \"center .5 .5 scale 2 2 rotate 0 translate 0 0\"";
+        for shader in ["WorldVertexTransition", "LightmappedGeneric", "Lightmapped_4WayBlend"] {
+            let material = properties_of(&format!("{shader} {{ {keys} }}")).material();
+            assert_eq!(material.seamless, Some(0.005), "{shader}");
+            assert!(material.detail.is_none(), "{shader}");
+            assert!(material.base_transform.is_identity(), "{shader}");
+        }
+        for shader in ["VertexLitGeneric", "UnlitGeneric", "WorldTwoTextureBlend"] {
+            let material = properties_of(&format!("{shader} {{ {keys} }}")).material();
+            assert_eq!(material.seamless, None, "{shader}");
+            assert!(material.detail.is_some() && !material.base_transform.is_identity(), "{shader}");
+        }
+    }
+
+    #[test]
+    fn a_seamless_scale_of_zero_counts_as_none_and_a_patch_can_set_it() {
+        let plain = properties_of("LightmappedGeneric { \"$basetexture\" \"a\" \"$seamless_scale\" \"0\" }");
+        assert_eq!(plain.material().seamless, None);
+        let patched = plain.overridden_by(properties_of("patch { \"$seamless_scale\" \".007\" }"));
+        assert_eq!(patched.material().seamless, Some(0.007));
+        let tool = properties_of(
+            "LightmappedGeneric { \"$basetexture\" \"a\" \"%tooltexture\" \"b\" \"$seamless_scale\" \"1\" }",
+        );
+        assert_eq!(tool.material().seamless, None, "the tool texture shows on the face's own axes");
     }
 
     #[test]

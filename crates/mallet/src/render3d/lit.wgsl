@@ -52,6 +52,7 @@ struct Material {
     // $basetexturetransform on models, whose texture coordinates come without it, laid out
     // as base_matrix and offsets.xy are. Those of faces have it worked in.
     model_matrix: vec4<f32>,
+    // xy: what that transform adds; z: $seamless_scale, 0 for none.
     model_offset: vec4<f32>,
     // How the material mixes four textures, as four_way.wgsl lists it.
     four_way: array<vec4<f32>, 8>,
@@ -264,6 +265,20 @@ const ENTITY_BOX: f32 = 0.25;
 
 @vertex
 fn vs_lit_face(input: FaceIn) -> LitOut {
+    return placed_face(input);
+}
+
+// Faces with $seamless_scale. Nothing moves their textures, and masks keep to the texture
+// axes of the face.
+@vertex
+fn vs_lit_face_seamless(input: FaceIn) -> LitOut {
+    var out = placed_face(input);
+    out.uv = input.uv;
+    out.second_uv = seamless_weights(input.normal).xy;
+    return out;
+}
+
+fn placed_face(input: FaceIn) -> LitOut {
     var out: LitOut;
     out.clip = view.view_proj * vec4<f32>(input.position, 1.0);
     out.uv = placed(input.uv, material.base_matrix, material.offsets.xy);
@@ -860,8 +875,21 @@ fn tonemap(color: vec3<f32>) -> vec3<f32> {
 fn fs_lit(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let first_texel = textureSample(face_texture, face_sampler, input.uv);
     let second_texel = textureSample(gloss_texture, face_sampler, input.second_uv);
+    let bump_texel = textureSample(bump_texture, face_sampler, input.uv);
     let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
-    return lit_color(input, front, plain_picture(select(first_texel, first_texel * second_texel, two_textures)));
+    let picture = plain_picture(select(first_texel, first_texel * second_texel, two_textures));
+    return lit_color(input, front, picture, bump_texel);
+}
+
+// Faces with $seamless_scale. The normal map is laid on like the texture and then tilts the
+// surface along the texture axes of the face, as in the game.
+@fragment
+fn fs_lit_seamless(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let place = seamless_place(input.world);
+    let weights = unpacked_weights(input.second_uv);
+    let texel = seamless(face_texture, place, weights, vec2<f32>(1.0));
+    let bump_texel = seamless(bump_texture, place, weights, vec2<f32>(1.0));
+    return lit_color(input, front, plain_picture(texel), bump_texel);
 }
 
 // Faces whose material mixes four textures by the weights painted on a displacement.
@@ -871,22 +899,43 @@ fn fs_lit_four_way(input: LitOut, @builtin(front_facing) front: bool) -> @locati
     let second = textureSample(gloss_texture, face_sampler, input.uv * material.four_way[4].xy);
     let third = textureSample(glow_mask_texture, face_sampler, input.uv * material.four_way[4].zw);
     let fourth = textureSample(fourth_layer, face_sampler, input.uv * material.four_way[3].zw);
-    var picture = four_way(first, second, third, fourth, input.weights);
-    let first_bump = textureSample(bump_texture, face_sampler, input.uv).xyz;
+    let picture = four_way(first, second, third, fourth, input.weights);
+    let first_bump = textureSample(bump_texture, face_sampler, input.uv);
     let second_bump = textureSample(second_bump_texture, face_sampler, input.uv * material.four_way[4].xy).xyz;
-    if ((u32(material.alpha.z) & FLAG_FOUR_WAY_BUMPED) != 0u) {
-        picture.bumped = true;
-        picture.tilt = four_way_tilt(first_bump, second_bump, picture.shares);
-    }
-    return lit_color(input, front, picture);
+    return lit_color(input, front, four_way_bumped(picture, first_bump.xyz, second_bump), first_bump);
 }
 
-// The colour of a face or a prop that shows `picture`, with the light on it.
-fn lit_color(input: LitOut, front: bool, picture: Picture) -> vec4<f32> {
+// Faces with both. The game reads the second normal map at one place alone then.
+@fragment
+fn fs_lit_four_way_seamless(input: LitOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let place = seamless_place(input.world);
+    let weights = unpacked_weights(input.second_uv);
+    let first = seamless(face_texture, place, weights, vec2<f32>(1.0));
+    let second = seamless(gloss_texture, place, weights, material.four_way[4].xy);
+    let third = seamless(glow_mask_texture, place, weights, material.four_way[4].zw);
+    let fourth = seamless(fourth_layer, place, weights, material.four_way[3].zw);
+    let picture = four_way(first, second, third, fourth, input.weights);
+    let first_bump = seamless(bump_texture, place, weights, vec2<f32>(1.0));
+    let second_bump = textureSampleLevel(second_bump_texture, face_sampler, vec2<f32>(0.0), 0.0).xyz;
+    return lit_color(input, front, four_way_bumped(picture, first_bump.xyz, second_bump), first_bump);
+}
+
+// A four-texture mix with the shape its normal maps give it, when it has any.
+fn four_way_bumped(mixed: Picture, first: vec3<f32>, second: vec3<f32>) -> Picture {
+    var picture = mixed;
+    if ((u32(material.alpha.z) & FLAG_FOUR_WAY_BUMPED) != 0u) {
+        picture.bumped = true;
+        picture.tilt = four_way_tilt(first, second, picture.shares);
+    }
+    return picture;
+}
+
+// The colour of a face or a prop that shows `picture`, with the light on it. `bump_texel`
+// is what its normal map holds there.
+fn lit_color(input: LitOut, front: bool, picture: Picture, bump_texel: vec4<f32>) -> vec4<f32> {
     let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
     let glow_mask = textureSample(glow_mask_texture, face_sampler, input.uv);
     let texel = detailed(picture.color, pattern, picture.detail);
-    let bump_texel = textureSample(bump_texture, face_sampler, input.uv);
     let gloss_texel = textureSample(gloss_texture, face_sampler, input.uv);
     let world_x = dpdx(input.world);
     let world_y = dpdy(input.world);

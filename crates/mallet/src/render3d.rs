@@ -415,6 +415,9 @@ struct MaterialFacts {
     /// Mixes four textures on displacements by their painted weights and their brightness,
     /// all in one go in the shaders.
     four_way_mix: Option<FourWayMix>,
+    /// `$seamless_scale`: the textures are laid on from the axes of the map, repeated this
+    /// many times a unit.
+    seamless: Option<f32>,
     /// The normal maps such a mix has: any at all, and one for its second texture.
     four_way_bumps: [bool; 2],
     /// `$basetexturetransform`, applied to the texture coordinates of faces as they are
@@ -493,6 +496,7 @@ impl MaterialFacts {
             water: None,
             four_way: false,
             four_way_mix: None,
+            seamless: None,
             four_way_bumps: [false; 2],
             base_transform: TextureTransform::IDENTITY,
             gloss: None,
@@ -513,13 +517,15 @@ impl MaterialFacts {
     }
 
     /// How the second texture of a blend is drawn: opaque where its vertices are, at the
-    /// place, moved by the proxies and under the detail pattern of the first, which `look`
-    /// tells of, and up to the edge a modulate texture among its `maps` draws.
+    /// place, moved by the proxies, laid on from the same axes and under the detail pattern
+    /// of the first, which `look` tells of, and up to the edge a modulate texture among its
+    /// `maps` draws.
     fn blend_layer(look: &Material, maps: &GlossMaps) -> Self {
         Self {
             base_transform: look.base_transform,
             motion: look.motion.clone(),
             detail: look.detail,
+            seamless: look.seamless,
             blend_modulate: maps.glow_mask.is_some(),
             ..Self::opaque()
         }
@@ -531,7 +537,8 @@ impl MaterialFacts {
     /// pulse, which [`Renderer3D::animate_materials`] writes each frame for materials
     /// with proxies; the detail pattern and its tint; the self-illum tint; the
     /// colour of the texture light it is, if any; how it shines and glows, as `lit.wgsl`
-    /// lists it; the transform of the texture on models; then how it mixes four textures,
+    /// lists it; the transform of the texture on models and `$seamless_scale`; then how it
+    /// mixes four textures,
     /// as [`four_way_uniform`] puts it, or how it looks as water, as
     /// [`water::water_uniform`] does. Sky, nodraw and the other tool textures are unlit, so the
     /// lighting preview draws them full bright as Hammer++ does.
@@ -613,6 +620,7 @@ impl MaterialFacts {
         let [across, down] = self.base_transform.matrix;
         uniform[64..68].copy_from_slice(&[across[0], across[1], down[0], down[1]]);
         uniform[68..70].copy_from_slice(&self.base_transform.offset);
+        uniform[70] = self.seamless.unwrap_or(0.0);
         if let Some(water) = &self.water {
             uniform[FOUR_WAY_UNIFORM..].copy_from_slice(&water::water_uniform(water));
         }
@@ -1526,6 +1534,7 @@ impl Renderer3D {
                     include_str!("render3d.wgsl"),
                     include_str!("render3d/self_illum.wgsl"),
                     include_str!("render3d/four_way.wgsl"),
+                    include_str!("render3d/seamless.wgsl"),
                     include_str!("render3d/face_grid.wgsl")
                 )
                 .into(),
@@ -1619,14 +1628,14 @@ impl Renderer3D {
             attributes: &line_attributes,
         };
         let model_buffers = model_buffer_layouts();
-        let faces = |depth, layout: &wgpu::PipelineLayout, fragment: &str| {
+        let faces = |depth, layout: &wgpu::PipelineLayout, vertex: &str, fragment: &str| {
             let topology = wgpu::PrimitiveTopology::TriangleList;
             let buffers = [face_buffer.clone()];
             pipeline(
                 device,
                 layout,
                 &shader,
-                ("vs_face", fragment),
+                (vertex, fragment),
                 &buffers,
                 topology,
                 depth,
@@ -1654,13 +1663,20 @@ impl Renderer3D {
         let translucent_model_pipeline = models(Depth::Translucent);
         let both = |depth| {
             FacePipelines {
-                plain: faces(depth, &face_layout, "fs_face"),
-                four_way: faces(depth, &four_way_face_layout, "fs_face_four_way"),
+                plain: faces(depth, &face_layout, "vs_face", "fs_face"),
+                four_way: faces(depth, &four_way_face_layout, "vs_face", "fs_face_four_way"),
+                seamless: faces(depth, &face_layout, "vs_face_seamless", "fs_face_seamless"),
+                four_way_seamless: faces(
+                    depth,
+                    &four_way_face_layout,
+                    "vs_face_seamless",
+                    "fs_face_four_way_seamless",
+                ),
             }
         };
         let face_pipeline = both(Depth::Test);
         let overdraw_pipeline = both(Depth::Overdraw);
-        let sky_mask_pipeline = faces(Depth::Mask, &face_layout, "fs_face");
+        let sky_mask_pipeline = faces(Depth::Mask, &face_layout, "vs_face", "fs_face");
         let translucent_pipeline = both(Depth::Translucent);
         let line_pipeline = lines(Depth::Ignore);
         let hidden_line_pipeline = lines(Depth::Translucent);
@@ -4290,6 +4306,16 @@ impl Renderer3D {
         self.textures.get(key).and_then(Option::as_ref).unwrap_or(&self.missing)
     }
 
+    /// Whether a mesh has a displacement with a `$seamless_scale` material, whose look goes
+    /// by the normals it shares with its neighbours.
+    fn shows_seamless(&self, mesh: &WireMesh) -> bool {
+        mesh.faces
+            .iter()
+            .filter(|face| face.displacement.is_some())
+            .filter_map(|face| face.material.as_deref())
+            .any(|material| self.texture_for(&material_key(material)).facts.seamless.is_some())
+    }
+
     /// Builds a vertex buffer for the faces of `meshes`. With `chunked`, brushes are
     /// grouped by which world cube their centre is in, so whole chunks can be culled.
     /// Translucent faces are always returned separately, for sorting.
@@ -4298,9 +4324,16 @@ impl Renderer3D {
     fn update_static_faces(&mut self, scene: &Scene) {
         if let Some(mut faces) = self.faces.take() {
             if let Some((changed, previous)) = changed_meshes(scene, faces.generation) {
+                let joined = steps_since(scene, faces.generation).unwrap_or_default();
+                let joined = joined.iter().flat_map(|step| &step.joined);
                 let dirty: HashSet<[i32; 3]> = changed
                     .iter()
                     .filter_map(|at| scene.meshes.get(*at))
+                    .chain(
+                        joined
+                            .filter_map(|at| scene.meshes.get(*at))
+                            .filter(|mesh| self.shows_seamless(mesh)),
+                    )
                     .filter(|mesh| !mesh.faces.is_empty())
                     .map(|mesh| &mesh.bounds)
                     .chain(&previous)
@@ -5353,6 +5386,7 @@ fn load_material(loader: &MaterialLoader, key: &str, blocks: bool) -> (Option<(M
         water: material.water.clone(),
         four_way: material.four_way,
         four_way_mix: material.four_way_mix.map(|mix| shown_layers(mix, &gloss.layers)),
+        seamless: material.seamless,
         four_way_bumps: [
             gloss.bump.is_some() && material.four_way_bump,
             gloss.second_bump.is_some(),
@@ -5641,8 +5675,9 @@ fn displacement_triangles(
         ((point.dot(axis.axis) / scale + axis.offset) / f64::from(size)) as f32
     };
     let opaque = alpha_uniform(layer.texture.alpha);
+    let seamless = layer.texture.facts.seamless.is_some();
     let vertex = |index: usize| {
-        let normal = surface.normals[index];
+        let normal = if seamless { surface.joined_normal(index) } else { surface.normals[index] };
         let normal = remap.map_or(normal, |remap| {
             remap.matrix.transform_vector3(normal).normalize_or(normal)
         });
@@ -5848,21 +5883,33 @@ const ADDED_LIGHT: wgpu::BlendState = {
     wgpu::BlendState { color: sum, alpha: sum }
 };
 
-/// The pipelines that draw map faces at one depth setting. Mixing four textures has its own,
-/// so that the shader of every other face carries none of it.
+/// The pipelines that draw map faces at one depth setting. Mixing four textures and
+/// `$seamless_scale` have their own, so that the shader of every other face carries none of
+/// it.
 struct FacePipelines {
     plain: wgpu::RenderPipeline,
     four_way: wgpu::RenderPipeline,
+    seamless: wgpu::RenderPipeline,
+    four_way_seamless: wgpu::RenderPipeline,
 }
 
+/// Which of the [`FacePipelines`] draws a material: whether it mixes four textures, and
+/// whether it is seamless.
+type FaceKind = (bool, bool);
+
 impl FacePipelines {
-    /// Sets the pipeline that draws faces with `texture`, and the texture. `set` says
-    /// whether the pass draws with the four-texture pipeline now, if with either.
-    fn set_for(&self, pass: &mut wgpu::RenderPass<'_>, texture: &GpuTexture, set: &mut Option<bool>) {
-        let four_way = texture.four_way.is_some();
-        if *set != Some(four_way) {
-            pass.set_pipeline(if four_way { &self.four_way } else { &self.plain });
-            *set = Some(four_way);
+    /// Sets the pipeline that draws faces with `texture`, and the texture. `set` says which
+    /// of the pipelines the pass draws with now, if with any.
+    fn set_for(&self, pass: &mut wgpu::RenderPass<'_>, texture: &GpuTexture, set: &mut Option<FaceKind>) {
+        let kind = (texture.four_way.is_some(), texture.facts.seamless.is_some());
+        if *set != Some(kind) {
+            pass.set_pipeline(match kind {
+                (false, false) => &self.plain,
+                (true, false) => &self.four_way,
+                (false, true) => &self.seamless,
+                (true, true) => &self.four_way_seamless,
+            });
+            *set = Some(kind);
         }
         pass.set_bind_group(1, texture.four_way.as_ref().unwrap_or(&texture.bind_group), &[]);
     }
@@ -6124,6 +6171,18 @@ mod tests {
             ..GlossMaps::default()
         };
         assert!(MaterialFacts::blend_layer(&look, &maps).blend_modulate);
+    }
+
+    #[test]
+    fn a_seamless_scale_reaches_the_shaders_for_both_textures_of_a_blend() {
+        assert_eq!(MaterialFacts::opaque().uniform(None)[70], 0.0);
+        let look = Material {
+            seamless: Some(0.005),
+            ..Material::missing()
+        };
+        let second = MaterialFacts::blend_layer(&look, &GlossMaps::default());
+        assert_eq!(second.seamless, Some(0.005));
+        assert_eq!(second.uniform(None)[68..72], [0.0, 0.0, 0.005, 0.0]);
     }
 
     #[test]

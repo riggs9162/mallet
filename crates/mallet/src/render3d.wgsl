@@ -52,6 +52,7 @@ struct Material {
     // $basetexturetransform on models, whose texture coordinates come without it, laid out
     // as base_matrix and offsets.xy are. Those of faces have it worked in.
     model_matrix: vec4<f32>,
+    // xy: what that transform adds; z: $seamless_scale, 0 for none.
     model_offset: vec4<f32>,
     // How the material mixes four textures, as four_way.wgsl lists it.
     four_way: array<vec4<f32>, 8>,
@@ -152,9 +153,23 @@ struct FaceOut {
     @location(8) weights: vec4<f32>,
 };
 
-// Faces are shaded by direction when the view asks for it.
 @vertex
 fn vs_face(input: FaceIn) -> FaceOut {
+    return shaded_face(input);
+}
+
+// Faces with $seamless_scale. Nothing moves their textures, and a $blendmodulatetexture
+// keeps to the texture axes of the face.
+@vertex
+fn vs_face_seamless(input: FaceIn) -> FaceOut {
+    var out = shaded_face(input);
+    out.uv = input.uv;
+    out.second_uv = seamless_weights(input.normal).xy;
+    return out;
+}
+
+// Faces are shaded by direction when the view asks for it.
+fn shaded_face(input: FaceIn) -> FaceOut {
     let shade = facing_shade(input.normal, input.box_shade);
     var out: FaceOut;
     out.clip = uniforms.view_proj * vec4<f32>(input.position, 1.0);
@@ -199,6 +214,26 @@ fn fs_face_four_way(input: FaceOut) -> @location(0) vec4<f32> {
     let second = textureSample(second_texture, face_sampler, input.uv * material.four_way[4].xy);
     let third = textureSample(modulate_texture, face_sampler, input.uv * material.four_way[4].zw);
     let fourth = textureSample(fourth_layer, face_sampler, input.uv * material.four_way[3].zw);
+    return face_color(input, four_way(first, second, third, fourth, input.weights));
+}
+
+// Faces with $seamless_scale.
+@fragment
+fn fs_face_seamless(input: FaceOut) -> @location(0) vec4<f32> {
+    let place = seamless_place(input.world);
+    let weights = unpacked_weights(input.second_uv);
+    return face_color(input, plain_picture(seamless(face_texture, place, weights, vec2<f32>(1.0))));
+}
+
+// Faces with both.
+@fragment
+fn fs_face_four_way_seamless(input: FaceOut) -> @location(0) vec4<f32> {
+    let place = seamless_place(input.world);
+    let weights = unpacked_weights(input.second_uv);
+    let first = seamless(face_texture, place, weights, vec2<f32>(1.0));
+    let second = seamless(second_texture, place, weights, material.four_way[4].xy);
+    let third = seamless(modulate_texture, place, weights, material.four_way[4].zw);
+    let fourth = seamless(fourth_layer, place, weights, material.four_way[3].zw);
     return face_color(input, four_way(first, second, third, fourth, input.weights));
 }
 

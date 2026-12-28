@@ -413,6 +413,9 @@ fn description(
         summary["blend_textures"] = json!(details.blend_textures);
         summary["four_texture_blend"] = json!(material.four_way);
     }
+    if let Some(scale) = material.seamless {
+        summary["seamless_scale"] = json!(scale);
+    }
     if let Some(bump_map) = &details.bump_map {
         summary["bump_map"] = json!(bump_map);
     }
