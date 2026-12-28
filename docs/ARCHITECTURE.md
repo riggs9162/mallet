@@ -2153,7 +2153,10 @@ changes, never for selection changes or camera moves:
     the order the game loads them, so a later file replaces a system of the same name: files
     nothing loads first, then `particles/particles_manifest.txt`, then the map's
     `maps/<map>_particles.txt`. `Effect::loaded_by` says which of the three a system is from.
-    The `<map>_pak` folder beside a map is searched before the game.
+    The `<map>_pak` folder beside a map is searched before the game. Nothing is read until a
+    map plays an effect or the browser, a tool or Check for Problems asks. The library keeps
+    the systems of the last four maps and the game's files as they were parsed, because the
+    window and connected programs can turn from one map to another in every frame.
   - `mallet-particles` runs them. `Program` is a definition made ready to run and shared,
     `System` one that runs, with its children inside it. A step runs the operators that set
     control points, then the emitters with the initializers for what they made, then the other
@@ -2166,7 +2169,12 @@ changes, never for selection changes or camera moves:
     `spritecard_ps2x.fxc` and `refract_ps2x.fxc`. The pass reads the depth buffer it tests
     against, bound read-only, to fade `$depthblend` materials near surfaces.
     `mallet_content::ParticleMaterial` and `Sheet` hold what a material and the sprite sheet in
-    its VTF say.
+    its VTF say; `Modulate` materials have a pipeline of their own that multiplies what is
+    behind them. What runs in the last two maps is set aside and goes on when they come back.
+  - `problems.rs` reports entities without an effect or with an unknown one, effects in files
+    nothing loads, control points that name nothing and files the map's manifest lists in vain.
+    `files_to_list` works out what the manifest lacks, for Fix and for the pack step's
+    `-particlemanifest` (`compile/pack/particles.rs`).
   - A system out of view stands still and costs a box test. One that never ends is run on four
     seconds before it first shows (`RUN_IN`), so it does not start from nothing whenever the
     camera turns to it.
@@ -2182,7 +2190,11 @@ changes, never for selection changes or camera moves:
   time, a spline-less rope is as wide as its particles' radius, not twice that, and trails with
   a `SpriteCard` material are not drawn. Random numbers and noise are Mallet's own, with the
   same spread; the `reference` feature of the crate lets a test put the library's in their
-  place. A function Mallet does not run is listed in `Program::unsupported` and shown by the
+  place. Of 376 shipped systems run for 1.2 seconds in both, 245 had every particle the same.
+  Most others differ in when a fade starts or ends by one step, in the directions of
+  `random force`, or because the measuring program has no sprite sheets and models. A function
+  Mallet does not run is listed in `Program::unsupported`, one it runs in a simpler way than
+  the game (`partly`) in `Program::partial`, and both are shown by the
   browser and the tools.
 - A `move_rope` or `keyframe_rope` hangs its rope to the entity its `NextKey` names
   (`rope.rs`). The shape is the game's: `CRopeKeyframe`'s node count for the `Type`,
@@ -2721,6 +2733,8 @@ Tools:
 | `show_sound_browser` | Open the sound browser with a search |
 | `list_sounds` | The game's sound files by path under `sound/`, or its game sounds from the sound scripts and Lua `sound.Add` calls with their channel, sound level, volume and pitch ranges and files |
 | `show_instance_browser` | Open the instance browser with a search |
+| `list_particle_systems`, `describe_particle_system`, `preview_particle_system` | The game's and the map's particle systems with the file each is in and whether the game loads it; what one is made of, its children, control points and the functions Mallet does not run; and a picture sheet of one at several moments, drawn with `particle_preview.rs` |
+| `play_particles` | Pauses, resumes, restarts and speeds up the particle systems of the 3D views |
 | `list_soundscapes`, `describe_soundscape` | The game's soundscapes, read straight from its scripts on every call, and what one plays line by line, with the sound files the game lacks and the positions the map's entities are missing |
 | `soundscape_at` | Which soundscape a player hears at points of the map, with the nearest soundscape entities and whether each is in range and in sight |
 | `set_camera`, `set_view_2d` | Aim the 3D camera, pan and zoom the 2D views |

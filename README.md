@@ -632,12 +632,12 @@ distance keep crowded maps fast. An effect out of view stands still and costs ne
 Tools > Particle Browser (Ctrl+Shift+J) lists every effect with a search and the files on the
 left, and plays the one you click on the right: drag to turn it, use the wheel to zoom, pause
 it, start it over, or run it slower or faster. It names the effect's material, the systems it
-starts, the control points it uses and anything in it Mallet does not play. Double-click an
-effect, or press Use, to put it on the selected `info_particle_system` entities or to place new
-ones with the Entity tool. Browse on `effect_name` in Object Properties opens it too. View >
-Particles also pauses and restarts all effects in the views. Click the thick of an effect in the
-3D view to select its entity; while it is selected, lines lead to its control points
-(View > Show Connections).
+starts, the control points it uses and anything in it Mallet does not play or plays only in
+part. Double-click an effect, or press Use, to put it on the selected `info_particle_system`
+entities or to place new ones with the Entity tool. Browse on `effect_name` in Object
+Properties opens it too. View > Particles also pauses and restarts all effects in the views.
+Click the thick of an effect in the 3D view to select its entity; while it is selected, lines
+lead to its control points (View > Show Connections).
 
 The game only knows the effects in files that `particles/particles_manifest.txt` or the map's
 own `maps/<map>_particles.txt` lists. Mallet shows the others too and says so, because the
@@ -648,8 +648,10 @@ and that list before the game's folders.
 What an effect does was measured against the particle library of Valve's public Source SDK
 2013, so it can differ where Garry's Mod's own library does. Not played yet: particles that
 follow the bones or hitboxes of a model (they stay at the control point), collisions with
-displacements, blobs (`render_blobs`), and light on particles from the map. Particles are drawn
-after glass and other see-through faces, so one behind a window shows in front of it.
+displacements, blobs (`render_blobs`), light on particles from the map, and the time a
+`func_rotating` brush takes to reach its speed. Trails with a `SpriteCard` material do not
+show, as in Valve's library. Particles are drawn after glass and other see-through faces, so
+one behind a window shows in front of it.
 
 Options > Viewports > Frame rate limit caps how many frames Mallet draws each second, from
 10 to 1000, which keeps the graphics card cool and quiet while flying around with vertical
@@ -1563,6 +1565,9 @@ does what CompilePal's PACK step does:
 - It follows each file to what that file needs: a model's materials, physics gibs and
   included models, a material's textures and the materials it includes, the particle
   files of the map's particle manifest, the sounds of its soundscapes and sound scripts.
+- It warns when the map plays a particle effect whose file the game would not load, and with
+  Write particle manifest it lists those files in `maps/<map>_particles.txt` inside the BSP
+  and packs them.
 - It adds the files that go with a map by name: the nav mesh, `maps/<map>.txt` and the
   loading image, the soundscapes, the level sounds, the particle manifest, overviews and
   radar images, and `resource/roundinfo/<map>.res`.
