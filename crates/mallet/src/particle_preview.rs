@@ -200,7 +200,13 @@ impl ParticlePreview {
 
     /// Draws the system into the renderer's first slot, `size` pixels large. Returns
     /// whether its picture was made anew.
-    pub fn draw(&mut self, editor: &mut Editor, angle: PreviewAngle, playback: ParticlePlayback, size: [u32; 2]) -> bool {
+    pub fn draw(
+        &mut self,
+        editor: &mut Editor,
+        angle: PreviewAngle,
+        playback: ParticlePlayback,
+        size: [u32; 2],
+    ) -> bool {
         self.draw_view(editor, angle, playback, size).1
     }
 

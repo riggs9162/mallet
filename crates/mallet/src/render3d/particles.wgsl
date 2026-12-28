@@ -167,6 +167,16 @@ fn refracted(input: QuadOut) -> vec4<f32> {
     return vec4<f32>(color * cover, cover);
 }
 
+// What modulate_ps2x.fxc multiplies the view by. The game does so with the colours as they
+// are stored, here it happens in linear light, so the factor is raised to the power that
+// makes both the same. Drawing it twice, which `render_particles` does, reaches the
+// factors above the 2 that blending can do at once, so each time takes half that power.
+fn multiplied(texel: vec3<f32>, tint: vec3<f32>, cover: f32, twice: bool) -> vec3<f32> {
+    let shown = clamp(srgb_encode(texel) * tint, vec3<f32>(0.0), vec3<f32>(1.0));
+    let factor = mix(vec3<f32>(0.5), shown, cover) * select(1.0, 2.0, twice);
+    return 0.5 * pow(factor, vec3<f32>(1.1));
+}
+
 @fragment
 fn fs_particle(input: QuadOut) -> @location(0) vec4<f32> {
     let flags = u32(material.more.y);
@@ -179,7 +189,8 @@ fn fs_particle(input: QuadOut) -> @location(0) vec4<f32> {
     let second_next = textureSample(picture, picture_sampler, input.second_uv.zw);
     var texel = frames(first, next, input.mixes.x, flags, BRIGHTER_FRAME);
     if ((flags & DUAL_SEQUENCE) != 0u) {
-        let second = frames(second_first, second_next, input.mixes.y, (flags & ~GREEN_ALPHA) | BLEND_FRAMES, BRIGHTER_SECOND);
+        let ways = (flags & ~GREEN_ALPHA) | BLEND_FRAMES;
+        let second = frames(second_first, second_next, input.mixes.y, ways, BRIGHTER_SECOND);
         if (material.more.z < 0.5) {
             texel = 0.5 * (texel + second);
         } else if (material.more.z < 1.5) {
@@ -202,9 +213,7 @@ fn fs_particle(input: QuadOut) -> @location(0) vec4<f32> {
     var color: vec3<f32>;
     var cover = clamp(alpha, 0.0, 1.0);
     if (material.blend.x > 3.5) {
-        let neutral = select(1.0, 0.5, material.blend.x < 4.5);
-        let factor = mix(vec3<f32>(neutral), texel.rgb * tint.rgb, cover);
-        return vec4<f32>(select(factor * 0.5, factor, material.blend.x < 4.5), 1.0);
+        return vec4<f32>(multiplied(texel.rgb, tint.rgb, cover, material.blend.x < 4.5), 1.0);
     }
     if (material.blend.x > 2.5) {
         color = texel.rgb * tint.rgb;

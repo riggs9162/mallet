@@ -1078,13 +1078,15 @@ impl Renderer3D {
         pass.set_vertex_buffer(0, quads.slice(..));
         for (key, depth_test, range) in &frame.batches {
             if let Some(Some(material)) = state.materials.get(key) {
-                let pipelines = match material.material.blend {
-                    ParticleBlend::Multiply { .. } => &pipelines.multiplies,
-                    _ => &pipelines.draws,
+                let (pipelines, times) = match material.material.blend {
+                    ParticleBlend::Multiply { .. } => (&pipelines.multiplies, 2),
+                    _ => (&pipelines.draws, 1),
                 };
                 pass.set_pipeline(&pipelines[usize::from(!*depth_test)]);
                 pass.set_bind_group(1, &material.bind_group, &[]);
-                pass.draw(0..6, range.clone());
+                for _ in 0..times {
+                    pass.draw(0..6, range.clone());
+                }
             }
         }
     }
