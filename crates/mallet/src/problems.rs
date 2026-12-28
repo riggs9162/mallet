@@ -111,7 +111,7 @@ const NAMED_ENTITIES: usize = 3;
 /// What a problem calls the entity of a particle system.
 fn particle_label(system: &ParticleEntity) -> String {
     match system.instance {
-        Some(instance) => format!("The {PARTICLE_CLASS} in instance {instance}"),
+        Some(instance) => format!("{PARTICLE_CLASS} in instance {instance}"),
         None => format!("{PARTICLE_CLASS} {}", system.entity),
     }
 }
@@ -576,7 +576,7 @@ impl Editor {
         for (file, users) in unloaded {
             let mut who: Vec<String> = users.iter().take(NAMED_ENTITIES).map(|system| particle_label(system)).collect();
             if users.len() > NAMED_ENTITIES {
-                who.push(format!("{} more", users.len() - NAMED_ENTITIES));
+                who.push(format!("and {} more", users.len() - NAMED_ENTITIES));
             }
             let (needs, items) = match &manifest {
                 Some(manifest) => (format!("{manifest} listing it"), vec![file.clone(), manifest.clone()]),

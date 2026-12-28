@@ -37,7 +37,7 @@ fn described(files: &BTreeMap<String, BTreeSet<String>>) -> (String, String) {
     let effects: BTreeSet<&str> = files.values().flatten().map(String::as_str).collect();
     let mut named: Vec<String> = effects.iter().take(NAMED_EFFECTS).map(|name| (*name).to_owned()).collect();
     if effects.len() > NAMED_EFFECTS {
-        named.push(format!("{} more", effects.len() - NAMED_EFFECTS));
+        named.push(format!("and {} more", effects.len() - NAMED_EFFECTS));
     }
     let files: Vec<&str> = files.keys().map(String::as_str).collect();
     (files.join(", "), named.join(", "))

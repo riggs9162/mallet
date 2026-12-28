@@ -33,6 +33,13 @@ impl Editor {
         }
     }
 
+    /// Reads the particle files again and waits for them, as the files of a map's own
+    /// folder can change without Mallet noticing.
+    pub fn reread_particles(&mut self) {
+        self.particles.forget();
+        self.wait_for_particles();
+    }
+
     /// Starts every particle system of the views over.
     pub fn restart_particles(&mut self) {
         self.particle_playback.restarts += 1;

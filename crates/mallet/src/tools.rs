@@ -2746,7 +2746,7 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             Ok(ToolResult::text(editor.message.clone()))
         }
         "check_for_problems" => {
-            editor.wait_for_particles();
+            editor.reread_particles();
             if args.get("fix").and_then(Value::as_bool) == Some(true) {
                 let problems = editor.check_for_problems();
                 editor.fix_problems(&problems)?;
