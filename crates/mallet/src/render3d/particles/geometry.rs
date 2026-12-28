@@ -112,7 +112,14 @@ fn card_size(material: &ParticleMaterial, radius: f32, distance: f32) -> Option<
 }
 
 /// The frames a particle shows of a sequence, `elapsed` seconds into its life.
-fn moment(sheet: Option<&Sheet>, number: f32, elapsed: f32, life: f32, renderer: &Renderer, second: bool) -> SheetMoment {
+fn moment(
+    sheet: Option<&Sheet>,
+    number: f32,
+    elapsed: f32,
+    life: f32,
+    renderer: &Renderer,
+    second: bool,
+) -> SheetMoment {
     let Some(sequence) = sheet.and_then(|sheet| sheet.sequence(number.max(0.0) as usize)) else {
         return SheetMoment::WHOLE;
     };

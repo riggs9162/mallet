@@ -41,6 +41,11 @@ const REPLAY_DELAY: f64 = 0.7;
 const CARD_ALPHA_TEST: f32 = 0.01;
 /// How far around a system's particles the brushes are gathered it may bounce off.
 const WORLD_REACH: f64 = 512.0;
+/// How opaque a particle has to be, how much of its radius its picture fills, and how many
+/// of a hundred count, for the box a preview is framed by.
+const SEEN_ALPHA: f32 = 0.06;
+const SEEN_RADIUS: f32 = 0.7;
+const STRAY_SHARE: usize = 95;
 /// Numbers in the uniform of a view and of a material, as `particles.wgsl` lists them.
 const VIEW_LEN: usize = 20;
 const MATERIAL_LEN: usize = 12;
@@ -248,7 +253,8 @@ impl ParticleState {
         let mut left = Vec::new();
         for batch in std::mem::take(&mut self.incoming) {
             loop {
-                let wait = deadline.map_or(Duration::ZERO, |deadline| deadline.saturating_duration_since(Instant::now()));
+                let left_until = |deadline: Instant| deadline.saturating_duration_since(Instant::now());
+                let wait = deadline.map_or(Duration::ZERO, left_until);
                 match batch.recv_timeout(wait) {
                     Ok(prepared) => self.take(device, queue, prepared),
                     Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -415,7 +421,13 @@ impl Pipelines {
         }
     }
 
-    fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, material: ParticleMaterial, maps: ParticleMaps) -> GpuMaterial {
+    fn upload(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        material: ParticleMaterial,
+        maps: ParticleMaps,
+    ) -> GpuMaterial {
         let refracts = material.shader == ParticleShader::Refract;
         let picture = texture_view(device, queue, &maps.base, !refracts);
         let ramp = maps.ramp.as_ref().map(|ramp| texture_view(device, queue, ramp, true));
@@ -616,11 +628,26 @@ impl Renderer3D {
         self.particles.borrow().playing.values().map(|playing| playing.system.particle_count()).sum()
     }
 
-    /// The box around all particles, when there are any.
+    /// The box around the particles that can be seen, when there are any, without the few
+    /// that stray far from the rest.
     pub fn particle_bounds(&self) -> Option<(Vec3, Vec3)> {
         let state = self.particles.borrow();
-        let running = state.playing.values().filter(|playing| playing.system.particle_count() > 0);
-        running.map(|playing| playing.bounds).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        let systems = state.playing.values().flat_map(|playing| playing.system.all());
+        let seen: Vec<(Vec3, f32)> = systems
+            .flat_map(|system| system.particles())
+            .filter(|particle| particle.alpha > SEEN_ALPHA)
+            .map(|particle| (particle.position, particle.radius.abs() * SEEN_RADIUS))
+            .collect();
+        let edge = |axis: usize, sign: f32| {
+            let mut edges: Vec<f32> = seen.iter().map(|(place, radius)| place[axis] * sign + radius).collect();
+            edges.sort_by(f32::total_cmp);
+            edges[(edges.len() - 1) * STRAY_SHARE / 100] * sign
+        };
+        (!seen.is_empty()).then(|| {
+            let corner = |sign: f32| Vec3::new(edge(0, sign), edge(1, sign), edge(2, sign));
+            let (low, high) = (corner(-1.0), corner(1.0));
+            (low.min(high), high.max(low))
+        })
     }
 
     /// Another renderer on the same graphics card.
@@ -745,7 +772,9 @@ impl Renderer3D {
                 .entry(entity.entity)
                 .or_insert_with(|| Playing::new(entity, program, clock, &world));
             let (mut min, mut max) = playing.bounds;
-            let dragged = mesh.and_then(|mesh| mesh.appearance(overlay).1).filter(|_| selected && entity.instance.is_none());
+            let dragged = mesh
+                .and_then(|mesh| mesh.appearance(overlay).1)
+                .filter(|_| selected && entity.instance.is_none());
             let origin = entity.anchor.at(clock).0.as_vec3();
             if entity.moves() || dragged.is_some() {
                 let grown = Vec3::splat((max - min).max_element());
@@ -763,9 +792,9 @@ impl Renderer3D {
             let step = if state.playback.paused { 0.0 } else { since.clamp(0.0, MAX_STEP) * state.playback.speed };
             playing.place(clock, |origin| dragged.as_ref().map_or(origin, |remap| remap.apply(origin)));
             if program.traces() {
-                let stale = playing.walls.as_ref().is_none_or(|(generation, _)| *generation != scene.geometry_generation);
-                if stale {
-                    playing.walls = Some((scene.geometry_generation, self.walls_near(scene, playing.bounds)));
+                let current = scene.geometry_generation;
+                if playing.walls.as_ref().is_none_or(|(generation, _)| *generation != current) {
+                    playing.walls = Some((current, self.walls_near(scene, playing.bounds)));
                 }
             }
             let world = match &mut playing.walls {

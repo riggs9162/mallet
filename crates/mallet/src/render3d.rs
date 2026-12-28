@@ -1371,6 +1371,8 @@ pub struct Renderer3D {
     smoke_setup: Option<smoke::SmokeSetup>,
     /// The time, in seconds since [`Self::started`], the smoke was last run to.
     smoke_time: f64,
+    /// What a 3D view without a sky is cleared to, in place of the colour in the options.
+    backdrop: Option<Color32>,
     /// The running particle systems and what they are drawn with.
     particles: RefCell<particles::ParticleState>,
     /// Which of the scene's meshes are props, icons, sprites, text and selected.
@@ -1721,6 +1723,7 @@ impl Renderer3D {
             smoke: HashMap::new(),
             smoke_setup: None,
             smoke_time: 0.0,
+            backdrop: None,
             particles: RefCell::default(),
             mesh_lists: MeshLists::unmade(),
             text_cache: None,
@@ -1770,6 +1773,11 @@ impl Renderer3D {
             lit: None,
             texture_lights: Arc::new(TextureLights::new()),
         }
+    }
+
+    /// Clears 3D views to `color`, for pictures of single things.
+    pub fn set_backdrop(&mut self, color: Color32) {
+        self.backdrop = Some(color);
     }
 
     /// Forgets every uploaded texture, for example after the game folder changed, and the
@@ -2189,7 +2197,8 @@ impl Renderer3D {
         } else {
             self.occlusion[slot].reset();
         }
-        let look = view_style::current();
+        let mut look = view_style::current();
+        look.background = self.backdrop.unwrap_or(look.background);
         let signature = signature(|hasher| {
             (slot, style, size, filter).hash(hasher);
             self.occlusion[slot].version().hash(hasher);

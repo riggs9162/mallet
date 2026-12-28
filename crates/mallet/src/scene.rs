@@ -1781,7 +1781,8 @@ impl Scene {
         let (mut ends, read) = std::thread::scope(|scope| {
             let lighting = reread.then(|| scope.spawn(|| MapLighting::read(vmf)));
             let sounds = reread.then(|| scope.spawn(|| MapSounds::read(vmf)));
-            let rest = reread.then(|| scope.spawn(|| (SmokeVolume::read_all(vmf), ParticleEntity::read_all(vmf), read_entities(vmf))));
+            let rest = || (SmokeVolume::read_all(vmf), ParticleEntity::read_all(vmf), read_entities(vmf));
+            let rest = reread.then(|| scope.spawn(rest));
             let draped = !step.moved.is_empty() && vmf.entities().any(rope::collides);
             let ends = ((renamed && vmf.entities().any(rope::is_rope)) || draped).then(|| rope::Ends::of(vmf));
             let read = lighting.zip(sounds).zip(rest).map(|((lighting, sounds), rest)| {

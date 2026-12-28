@@ -1,6 +1,7 @@
 //! Shows a particle system on its own, for the particle browser and the tools: a small
 //! map with one `info_particle_system` in it, drawn with the 3D views' renderer.
 
+use eframe::egui::Color32;
 use glam::DVec3;
 use mallet_vmf::geometry::Bounds;
 use mallet_vmf::Vmf;
@@ -18,6 +19,11 @@ const POINT_SPACING: f64 = 128.0;
 const LEAST_RADIUS: f64 = 24.0;
 /// The preview's field of view, in degrees.
 const FOV: f64 = 60.0;
+
+/// How much further back than needed the camera stands.
+const MARGIN: f64 = 1.03;
+/// What is behind the effect: dark enough for glows and light enough for smoke.
+const BACKDROP: Color32 = Color32::from_rgb(58, 64, 74);
 
 /// Where the camera of a preview stands around the effect.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,7 +92,8 @@ fn map_text(name: &str, points: &[usize], spacing: f64) -> String {
 }
 
 impl ParticlePreview {
-    pub fn new(renderer: Renderer3D) -> Self {
+    pub fn new(mut renderer: Renderer3D) -> Self {
+        renderer.set_backdrop(BACKDROP);
         Self {
             renderer,
             scene: Scene::default(),
@@ -157,9 +164,19 @@ impl ParticlePreview {
         camera.fov = FOV;
         camera.aspect = aspect;
         let radius = (bounds.size().length() * 0.5).max(LEAST_RADIUS);
-        let across = (FOV * 0.5).to_radians();
-        let down = (across.tan() / aspect.max(0.01)).atan();
-        let distance = radius / across.min(down).sin() / angle.zoom.max(0.01);
+        let across = (FOV * 0.5).to_radians().tan();
+        let down = across / aspect.max(0.01);
+        let (forward, right) = (camera.forward(), camera.right());
+        let up = right.cross(forward);
+        let half = (bounds.size() * 0.5).max(DVec3::splat(LEAST_RADIUS * 0.5));
+        let distance = (0..8)
+            .map(|corner| {
+                let side = |axis: i32| if corner >> axis & 1 == 0 { -1.0 } else { 1.0 };
+                let corner = half * DVec3::new(side(0), side(1), side(2));
+                (corner.dot(right).abs() / across).max(corner.dot(up).abs() / down) - corner.dot(forward)
+            })
+            .fold(0.0, f64::max);
+        let distance = distance * MARGIN / angle.zoom.max(0.01);
         camera.position = bounds.center() - camera.forward() * distance;
         camera.far = distance + radius * 4.0;
         camera
