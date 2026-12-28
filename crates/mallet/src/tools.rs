@@ -562,7 +562,10 @@ fn editor_definitions() -> Value {
              at their luxel scale (fix gives each the finest scale that fits), brushes whose corners saved for \
              Hammer++ are not where the brush is (fix takes the corners out) and duplicate ids. It also finds props whose class loses their \
              model in the map compiler or in game, such as a model with prop data on a prop_static, and says \
-             why. With fix, also fixes the ones that can be fixed (as one undo step) and checks again; a prop \
+             why. For particle systems, the instances' too, it finds an info_particle_system with no effect or \
+             one no file has, control points naming nothing, files the game will not load for this map (fix \
+             lists them in maps/<map>_particles.txt, which undo leaves as it is) and files that manifest \
+             lists but that do not exist. With fix, also fixes the ones that can be fixed (as one undo step) and checks again; a prop \
              with the wrong class is given the class its entry names under fix, such as prop_dynamic_override.",
             json!({ "fix": { "type": "boolean", "description": "Fix what can be fixed first." } }),
             &[],
@@ -2743,9 +2746,11 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
             Ok(ToolResult::text(editor.message.clone()))
         }
         "check_for_problems" => {
+            editor.wait_for_particles();
             if args.get("fix").and_then(Value::as_bool) == Some(true) {
                 let problems = editor.check_for_problems();
                 editor.fix_problems(&problems)?;
+                editor.wait_for_particles();
             }
             let problems: Vec<Value> = editor
                 .check_for_problems()

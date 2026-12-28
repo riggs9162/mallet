@@ -113,7 +113,7 @@ pub fn manifest_files(text: &str) -> Vec<String> {
 }
 
 /// Reads every particle file of the game and of the map's own `folders`.
-fn read(filesystem: &GameFs, map_name: Option<&str>, folders: &[PathBuf]) -> Effects {
+pub fn read_effects(filesystem: &GameFs, map_name: Option<&str>, folders: &[PathBuf]) -> Effects {
     let mut effects = Effects::default();
     let own = |path: &str| folders.iter().find_map(|folder| std::fs::read(folder.join(path)).ok());
     let open = |path: &str| own(path).or_else(|| filesystem.read(path));
@@ -206,7 +206,7 @@ impl ParticleLibrary {
             let (sender, receiver) = mpsc::channel();
             let (name, folders) = (source.map.clone(), source.folders.clone());
             let started = std::thread::Builder::new().name("mallet particles".to_owned()).spawn(move || {
-                let _ = sender.send(read(&filesystem, name.as_deref(), &folders));
+                let _ = sender.send(read_effects(&filesystem, name.as_deref(), &folders));
             });
             self.incoming = started.is_ok().then_some(receiver);
             self.source = Some(source);
@@ -257,6 +257,40 @@ impl ParticleLibrary {
 pub fn manifest_text(files: &[String]) -> String {
     let lines: String = files.iter().map(|file| format!("\t\"file\"\t\t\"{file}\"\n")).collect();
     format!("particles_manifest\n{{\n{lines}}}\n")
+}
+
+/// A manifest's `text` with `files` listed after what it lists already, everything else
+/// kept as it is. `None` when the text is not a manifest.
+pub fn add_to_manifest(text: &[u8], files: &[String]) -> Option<Vec<u8>> {
+    if text.iter().all(u8::is_ascii_whitespace) {
+        return Some(manifest_text(files).into_bytes());
+    }
+    let (mut depth, mut at, mut quoted) = (0_usize, 0, false);
+    let close = loop {
+        match *text.get(at)? {
+            b'"' => quoted = !quoted,
+            b'/' if !quoted && text.get(at + 1) == Some(&b'/') => {
+                at += text[at..].iter().position(|byte| *byte == b'\n')?;
+            }
+            b'{' if !quoted => depth += 1,
+            b'}' if !quoted => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    break at;
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    };
+    let newline = if text.windows(2).any(|pair| pair == b"\r\n") { "\r\n" } else { "\n" };
+    let start = if text[..close].ends_with(b"\n") { "" } else { newline };
+    let lines: String = files.iter().map(|file| format!("\t\"file\"\t\t\"{file}\"{newline}")).collect();
+    let mut added = text[..close].to_vec();
+    added.extend_from_slice(start.as_bytes());
+    added.extend_from_slice(lines.as_bytes());
+    added.extend_from_slice(&text[close..]);
+    Some(added)
 }
 
 /// The particle files a map has to list for the game to find all of `names` and what

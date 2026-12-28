@@ -18,6 +18,7 @@ pub(super) struct ProblemsDialog {
 impl MalletApp {
     /// Map > Check for Problems: checks the map and shows what it found.
     pub(super) fn check_for_problems(&mut self, editor: &mut Editor) {
+        editor.wait_for_particles();
         let problems = editor.check_for_problems();
         editor.message = match problems.len() {
             0 => "No problems were found".to_owned(),

@@ -1,7 +1,8 @@
 //! Hammer's Check for Problems (Alt+P): what would make the map fail to compile or play,
 //! with a fix for the problems Hammer can fix itself.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 
 use mallet_content::{ClassKind, MaterialLoader, PropTraits};
 use mallet_vmf::edit::Edit;
@@ -9,10 +10,12 @@ use mallet_vmf::displacement::{polygon_corners, DEFAULT_LIGHTMAP_SCALE};
 use mallet_vmf::geometry::{faces_bounds, solid_faces, stale_corner_sides, Bounds, Face, MAP_LIMIT};
 use mallet_vmf::lightmap::{displacement_luxels, MAX_DISPLACEMENT_LUXELS};
 use mallet_vmf::kv::{clean_text, is_unsafe_text, Pair};
+use mallet_vmf::particles::{ParticleEntity, PARTICLE_CLASS};
 use mallet_vmf::{Connection, Entity, Solid};
 
 use crate::editor::Editor;
 use crate::logic::IssueKind;
+use crate::particles::{add_to_manifest, map_folder, LoadedBy};
 use crate::scene::Owner;
 
 /// The classes that count as a place for players to start.
@@ -102,6 +105,23 @@ fn stale_corners_problem(solid: &Solid, faces: &[Face], object: Option<Owner>) -
     })
 }
 
+/// How many entities a problem with a particle file names before it only counts the rest.
+const NAMED_ENTITIES: usize = 3;
+
+/// What a problem calls the entity of a particle system.
+fn particle_label(system: &ParticleEntity) -> String {
+    match system.instance {
+        Some(instance) => format!("The {PARTICLE_CLASS} in instance {instance}"),
+        None => format!("{PARTICLE_CLASS} {}", system.entity),
+    }
+}
+
+/// The manifest's path in the game for the map in the file `map`.
+fn manifest_name(map: &std::path::Path) -> Option<String> {
+    let stem = map.file_stem()?.to_string_lossy().to_ascii_lowercase();
+    Some(format!("maps/{stem}_particles.txt"))
+}
+
 /// What kind of problem a check found, which decides what Fix does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ProblemKind {
@@ -134,6 +154,14 @@ pub enum ProblemKind {
     MissingParent,
     MissingInstance,
     OutsideMap,
+    /// An `info_particle_system` that names no effect.
+    NoParticleEffect,
+    /// An `info_particle_system` that names an effect no particle file has.
+    UnknownParticleEffect,
+    /// A particle file the map's effects need and the game does not load for it.
+    ParticleNotLoaded,
+    /// A file the map's particle manifest lists that does not exist.
+    MissingParticleFile,
     /// The leak line shown says the map leaks.
     Leak,
 }
@@ -162,6 +190,10 @@ impl ProblemKind {
             Self::MissingParent => "Missing parent",
             Self::MissingInstance => "Instance not shown",
             Self::OutsideMap => "Brush at the map border",
+            Self::NoParticleEffect => "Particle system with no effect",
+            Self::UnknownParticleEffect => "Unknown particle effect",
+            Self::ParticleNotLoaded => "Particle file the game will not load",
+            Self::MissingParticleFile => "Missing particle file",
             Self::Leak => "Map leaks",
         }
     }
@@ -175,7 +207,9 @@ pub struct Problem {
     pub detail: String,
     /// For unused keyvalues, the keys; for a bad lightmap scale or a displacement lightmap
     /// that is too big, the side ids; for wrong saved corners, the brush id; for a prop
-    /// with the wrong class, the class Fix gives it, when one stands in for its own.
+    /// with the wrong class, the class Fix gives it, when one stands in for its own; for a
+    /// particle file the game will not load, the file and the manifest Fix lists it in,
+    /// when the map has a name.
     pub items: Vec<String>,
 }
 
@@ -192,6 +226,7 @@ impl Problem {
             | ProblemKind::DisplacementLightmapTooBig
             | ProblemKind::StaleCorners => true,
             ProblemKind::WrongPropClass => !self.items.is_empty(),
+            ProblemKind::ParticleNotLoaded => self.items.len() > 1,
             ProblemKind::UnsafeText => self.object.is_some(),
             ProblemKind::NoPlayerStart
             | ProblemKind::MissingTarget
@@ -204,6 +239,9 @@ impl Problem {
             | ProblemKind::MissingParent
             | ProblemKind::MissingInstance
             | ProblemKind::OutsideMap
+            | ProblemKind::NoParticleEffect
+            | ProblemKind::UnknownParticleEffect
+            | ProblemKind::MissingParticleFile
             | ProblemKind::Leak => false,
         }
     }
@@ -211,6 +249,11 @@ impl Problem {
     /// What Fix does about it, where the kind of problem does not say: the class a prop
     /// with the wrong class is given.
     pub fn fix_note(&self) -> Option<String> {
+        if let (ProblemKind::ParticleNotLoaded, Some(manifest)) = (self.kind, self.items.get(1)) {
+            return Some(format!(
+                "Fix adds the file to {manifest}, which is written at once and is not undone by Undo."
+            ));
+        }
         let class = self
             .items
             .first()
@@ -456,6 +499,7 @@ impl Editor {
                 items: Vec::new(),
             });
         }
+        self.check_particles(&names, &mut problems);
         for (ids, noun) in [(&solid_ids, "brushes"), (&entity_ids, "entities")] {
             let mut duplicates: Vec<(&u32, &usize)> = ids.iter().filter(|(_, count)| **count > 1).collect();
             duplicates.sort();
@@ -471,6 +515,140 @@ impl Editor {
             }
         }
         problems
+    }
+
+    /// The checks of the particle systems, the map's own and those its instances place.
+    /// What needs the particle files is left out while they are not read; callers that
+    /// can wait for them call [`Editor::wait_for_particles`] first.
+    fn check_particles(&self, names: &HashSet<String>, problems: &mut Vec<Problem>) {
+        let effects = self.particles.effects();
+        let known = !effects.is_empty() && !self.particles.is_loading();
+        let map = self.document.as_ref().and_then(|document| document.path.as_deref());
+        let manifest = map.and_then(manifest_name);
+        let mut unloaded: BTreeMap<String, Vec<&ParticleEntity>> = BTreeMap::new();
+        for system in &self.scene.particles {
+            let owner = Some(Owner::Entity(system.owner()));
+            let label = particle_label(system);
+            let problem = |kind: ProblemKind, detail: String| Problem {
+                kind,
+                object: owner,
+                detail,
+                items: Vec::new(),
+            };
+            if system.effect.is_empty() {
+                problems.push(problem(
+                    ProblemKind::NoParticleEffect,
+                    format!("{label} has no effect_name, so it shows nothing"),
+                ));
+            } else if known && !system.effect.contains('$') {
+                if effects.get(&system.effect).is_none() {
+                    problems.push(problem(
+                        ProblemKind::UnknownParticleEffect,
+                        format!("{label} plays \"{}\", which no particle file has", system.effect),
+                    ));
+                }
+                for effect in effects.family(&system.effect) {
+                    if effect.loaded_by == LoadedBy::Nothing {
+                        let users = unloaded.entry(effect.file.to_string()).or_default();
+                        if users.last().is_none_or(|last| last.entity != system.entity) {
+                            users.push(system);
+                        }
+                    }
+                }
+            }
+            let own_points_are_checked = system.instance.is_none()
+                && self.entity_class(PARTICLE_CLASS).is_some_and(|class| {
+                    class.property("cpoint1").is_some_and(|property| property.kind == "target_destination")
+                });
+            if own_points_are_checked {
+                continue;
+            }
+            for point in system.points.iter().filter(|point| point.anchor.is_none()) {
+                let name = point.name.split(',').next().unwrap_or_default().trim().to_ascii_lowercase();
+                if !name.contains('$') && !name.starts_with(SPECIAL_TARGETS_PREFIX) && !names.contains(&name) {
+                    problems.push(problem(
+                        ProblemKind::MissingTarget,
+                        format!("{label}'s cpoint{} names \"{}\", which nothing is called", point.index, point.name),
+                    ));
+                }
+            }
+        }
+        for (file, users) in unloaded {
+            let mut who: Vec<String> = users.iter().take(NAMED_ENTITIES).map(|system| particle_label(system)).collect();
+            if users.len() > NAMED_ENTITIES {
+                who.push(format!("{} more", users.len() - NAMED_ENTITIES));
+            }
+            let (needs, items) = match &manifest {
+                Some(manifest) => (format!("{manifest} listing it"), vec![file.clone(), manifest.clone()]),
+                None => (
+                    "a maps/<map>_particles.txt listing it, so save the map first".to_owned(),
+                    Vec::new(),
+                ),
+            };
+            problems.push(Problem {
+                kind: ProblemKind::ParticleNotLoaded,
+                object: users.first().map(|system| Owner::Entity(system.owner())),
+                detail: format!(
+                    "The game does not load {file}, so it cannot show {}. The map needs {needs}",
+                    who.join(", ")
+                ),
+                items,
+            });
+        }
+        if let Some(manifest) = &manifest {
+            for file in effects.missing.iter().filter(|_| !self.particles.is_loading()) {
+                problems.push(Problem {
+                    kind: ProblemKind::MissingParticleFile,
+                    object: None,
+                    detail: format!("{manifest} lists {file}, which does not exist"),
+                    items: Vec::new(),
+                });
+            }
+        }
+    }
+
+    /// Lists `files` in the open map's particle manifest: the one there is, or else a new
+    /// one in the `maps` folder of the map's `_pak` folder, or of the game without one.
+    /// What a manifest holds already is kept.
+    fn list_particle_files(&mut self, files: &[String]) -> Result<PathBuf, String> {
+        let map = self
+            .document
+            .as_ref()
+            .and_then(|document| document.path.clone())
+            .ok_or("save the map first, as its particle manifest is named after it")?;
+        let manifest = manifest_name(&map).ok_or("the map's file has no name")?;
+        self.wait_for_particles();
+        let effects = self.particles.effects();
+        let (path, text) = match &effects.map_manifest {
+            Some(path) => {
+                let text = std::fs::read(path).map_err(|error| format!("could not read {}: {error}", path.display()))?;
+                (path.clone(), text)
+            }
+            None => {
+                let folder = map_folder(&map)
+                    .or_else(|| self.game_dir().map(std::path::Path::to_owned))
+                    .ok_or("choose a game folder first")?;
+                let text = match effects.map_files.as_slice() {
+                    [] => Vec::new(),
+                    listed => crate::particles::manifest_text(listed).into_bytes(),
+                };
+                (folder.join(&manifest), text)
+            }
+        };
+        let listed = crate::particles::manifest_files(&String::from_utf8_lossy(&text));
+        let new: Vec<String> = files.iter().filter(|file| !listed.contains(file)).cloned().collect();
+        if new.is_empty() {
+            return Ok(path);
+        }
+        let added = add_to_manifest(&text, &new)
+            .ok_or_else(|| format!("{} is not a particle manifest; add the files by hand", path.display()))?;
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)
+                .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
+        }
+        std::fs::write(&path, added).map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        self.particles.forget();
+        Ok(path)
     }
 
     /// The checks of one entity other than the world.
@@ -645,13 +823,16 @@ impl Editor {
     /// set to 16, displacements whose lightmaps are too big given the finest scale at which
     /// they fit, wrong corners saved for Hammer++ taken out, line breaks and quotation
     /// marks taken out of keys, values and outputs, and a prop with the wrong class is
-    /// given the class that stands in for its own. Returns how many problems were fixed.
+    /// given the class that stands in for its own. Particle files the game will not load
+    /// are listed in the map's particle manifest, which Undo leaves as it is. Returns how
+    /// many problems were fixed.
     pub fn fix_problems(&mut self, problems: &[Problem]) -> Result<usize, String> {
         let mut edits = Vec::new();
         let mut fixed = 0;
         let mut scales: Vec<u32> = Vec::new();
         let mut too_big: BTreeSet<u32> = BTreeSet::new();
         let mut stale: BTreeSet<u32> = BTreeSet::new();
+        let mut particle_files: Vec<String> = Vec::new();
         for problem in problems.iter().filter(|problem| problem.fixable()) {
             match (problem.kind, problem.object) {
                 (ProblemKind::NoClass | ProblemKind::EmptyBrushEntity, Some(Owner::Entity(entity))) => {
@@ -684,6 +865,9 @@ impl Editor {
                 (ProblemKind::StaleCorners, _) => {
                     stale.extend(problem.items.iter().filter_map(|id| id.parse::<u32>().ok()));
                 }
+                (ProblemKind::ParticleNotLoaded, _) => {
+                    particle_files.extend(problem.items.first().cloned());
+                }
                 (ProblemKind::WrongPropClass, Some(Owner::Entity(entity))) => {
                     let Some(class) = problem.items.first() else { continue };
                     edits.extend(self.prop_class_edits(entity, class));
@@ -709,6 +893,10 @@ impl Editor {
             })?;
         }
         self.message = format!("Fixed {fixed} problems");
+        if !particle_files.is_empty() {
+            let path = self.list_particle_files(&particle_files)?;
+            self.message = format!("Fixed {fixed} problems; wrote {}", path.display());
+        }
         Ok(fixed)
     }
 }
