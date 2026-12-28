@@ -204,6 +204,16 @@ pub enum Action {
     ToggleConnections,
     /// Open or close the particle browser.
     ParticleBrowser,
+    /// Play no particle effects in the 3D views.
+    ParticlesOff,
+    /// Play the particle effects of the selected entities only.
+    ParticlesSelected,
+    /// Play every particle effect that starts active, and the selected ones.
+    ParticlesAll,
+    /// Stop the particle effects where they are, or let them go on.
+    ToggleParticlePause,
+    /// Start every particle effect over.
+    RestartParticles,
     /// Find entities by name, as Hammer's Find Entities does.
     FindEntities,
     /// Open the Transform dialog.

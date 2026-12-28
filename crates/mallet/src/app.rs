@@ -91,6 +91,7 @@ use crate::debug::{self, timing};
 use crate::netgraph::{NetGraph, NetGraphExtra};
 use crate::presence::{Presence, Status};
 use crate::render3d::{CameraStyle, LightingInput, Renderer3D};
+use crate::config::ParticleShow;
 use crate::scene::Remap;
 use crate::translation_plane::{Constraint, TranslationPlane};
 use select_3d::{LiveMove, Press3D, Site};
@@ -212,6 +213,11 @@ const KEY_ACTIONS: &[Action] = &[
     Action::GoToBrush,
     Action::SoundBrowser,
     Action::ParticleBrowser,
+    Action::ParticlesOff,
+    Action::ParticlesSelected,
+    Action::ParticlesAll,
+    Action::ToggleParticlePause,
+    Action::RestartParticles,
     Action::CheckForProblems,
     Action::ReloadInstances,
     Action::FindEntities,
@@ -978,6 +984,20 @@ impl MalletApp {
                     menu_toggle(ui, keymap, "Sky Textures", sky, Action::ToggleSkyTextures, &mut chosen);
                     let skybox = editor.config.view.skybox_3d;
                     menu_toggle(ui, keymap, "3D Skybox", skybox, Action::Toggle3DSkybox, &mut chosen);
+                    let shown = editor.config.view.particles;
+                    let paused = editor.particle_playback.paused;
+                    ui.menu_button("Particles", |ui| {
+                        for (show, action) in [
+                            (ParticleShow::Off, Action::ParticlesOff),
+                            (ParticleShow::Selected, Action::ParticlesSelected),
+                            (ParticleShow::All, Action::ParticlesAll),
+                        ] {
+                            menu_toggle(ui, keymap, show.label(), shown == show, action, &mut chosen);
+                        }
+                        ui.separator();
+                        menu_toggle(ui, keymap, "Pause Particles", paused, Action::ToggleParticlePause, &mut chosen);
+                        menu_item(ui, keymap, "Restart Particles", Action::RestartParticles, &mut chosen);
+                    });
                     menu_toggle(
                         ui,
                         keymap,
@@ -4196,6 +4216,24 @@ fn run(action: Action, editor: &mut Editor) {
             editor.config.view.connections = shown;
             editor.save_config();
             editor.message = format!("Connection lines {}", if shown { "shown" } else { "hidden" });
+        }
+        Action::ParticlesOff | Action::ParticlesSelected | Action::ParticlesAll => {
+            editor.config.view.particles = match action {
+                Action::ParticlesOff => ParticleShow::Off,
+                Action::ParticlesSelected => ParticleShow::Selected,
+                _ => ParticleShow::All,
+            };
+            editor.save_config();
+            editor.message = format!("Particles in the 3D views: {}", editor.config.view.particles.label());
+        }
+        Action::ToggleParticlePause => {
+            let paused = !editor.particle_playback.paused;
+            editor.particle_playback.paused = paused;
+            editor.message = format!("Particles {}", if paused { "paused" } else { "playing" });
+        }
+        Action::RestartParticles => {
+            editor.restart_particles();
+            editor.message = "Started every particle effect over".to_owned();
         }
         Action::ToggleWalkableTriangles => {
             let shown = !editor.config.view.walkable_triangles;
