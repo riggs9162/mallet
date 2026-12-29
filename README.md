@@ -402,6 +402,10 @@ it reaches the file the next time you save. A map without view types, such as on
 saved, opens with the types on show. If the map was saved from another layout, a camera
 viewport that the map names no type for takes the first one it names.
 
+The 3D camera opens where the map was saved from. A new map, or one that holds no camera, starts
+it at the origin (0 0 0) with level angles (0 0 0), looking along +X, as Hammer does. View >
+Center 3D Views on Selection with nothing selected moves it back until the whole map is in view.
+
 The toolbar and the tool palette can sit against a side, float over the window or be hidden.
 The toolbar can sit against the top or the bottom, and the tool palette against the left or the
 right. To move one, drag its grip, the six dots at the start of the toolbar or the top of the

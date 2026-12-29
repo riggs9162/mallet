@@ -111,6 +111,7 @@ The tools a mapper reaches for every few minutes.
 - [x] 3D view clipping plane on 1 and 2. Hammer
 - [x] Go to Coordinates and Go to Brush Number (Ctrl+Shift+G). Hammer
 - [x] Camera tool (Shift+C): several cameras, switched with Page Up and Page Down. Hammer
+- [x] The 3D camera starts at the origin with level angles in a new map or one without a saved camera. Hammer
 - [x] Magnify tool (Shift+G). Hammer
 - [x] Drag select: with the Selection tool, holding Shift and the left button selects everything the cursor or crosshair passes over, in 2D and 3D (Hammer++ holds Ctrl). H++
 - [ ] Show selected brush numbers alongside the count and dimensions already in the status bar. Hammer
