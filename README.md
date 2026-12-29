@@ -1846,3 +1846,5 @@ three seconds, the program gets the picture as far as it is, with a note to take
 
 [skills/mallet-mapping](skills/mallet-mapping/SKILL.md) holds staged mapping guidelines for
 clients that read skill files.
+[docs/MAPPING_FOR_AI_AGENTS.md](docs/MAPPING_FOR_AI_AGENTS.md) is a shorter guide in one file that
+you can hand to any AI agent: setup, sizes, interiors, light, limits and common mistakes.
