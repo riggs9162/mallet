@@ -1791,6 +1791,10 @@ and hands it to `set_tab_camera_modes`: `show_camera_modes` applies it at once w
 layout shows the tab, and otherwise it is filed in `tab_modes` for when the window brings
 the tab to the front. A map without the setting changes nothing.
 
+`show_document` ends with `frame_map`, which fits the 2D views to the map and puts the 3D
+camera at the map's active camera. Without one, `Camera3D::go_to_origin` places it at the
+origin with level angles, the same view `Camera3D::new` gives a new map.
+
 The two textured modes share their pipelines: the view uniform
 carries how strongly `facing_shade` in `render3d.wgsl` darkens faces by their normal,
 which is zero for 3D Textured and `view.shade_strength` for 3D Shaded Textured.

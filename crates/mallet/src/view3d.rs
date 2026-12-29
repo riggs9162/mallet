@@ -144,11 +144,12 @@ impl Default for Camera3D {
 }
 
 impl Camera3D {
+    /// A camera where Hammer starts one: at the map's origin, level and looking along +X.
     pub fn new() -> Self {
         Self {
-            position: DVec3::new(-512.0, -512.0, 512.0),
-            yaw: 45.0,
-            pitch: -30.0,
+            position: DVec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
             fov: DEFAULT_FOV,
             aspect: DEFAULT_ASPECT,
             far: DEFAULT_DRAW_DISTANCE,
@@ -302,6 +303,11 @@ impl Camera3D {
             self.set_pitch(direction.z.clamp(-1.0, 1.0).asin().to_degrees());
         }
         self.velocity = Velocity::default();
+    }
+
+    /// Puts the camera back at the map's origin, level and looking along +X.
+    pub fn go_to_origin(&mut self) {
+        self.set_view(DVec3::ZERO, DVec3::X);
     }
 
     /// Moves the camera back from the bounds' centre until all of it is in view.

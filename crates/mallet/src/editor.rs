@@ -2730,18 +2730,18 @@ impl Editor {
         slot.ok_or_else(|| format!("no viewport currently shows the {name} view"))
     }
 
-    /// Moves the 3D camera back until the whole map is in view.
     /// Fits the map into the 2D views, and puts the 3D camera where the map was saved
-    /// from, or back far enough to see all of it.
+    /// from, or at the origin with level angles when the map holds no camera.
     fn frame_map(&mut self) {
         self.fit_2d();
         let saved = self.document.as_ref().and_then(|document| document.vmf.active_camera());
         match saved {
             Some(camera) => self.camera.set_view(camera.position, camera.look),
-            None => self.fit_3d(),
+            None => self.camera.go_to_origin(),
         }
     }
 
+    /// Moves the 3D camera back until the whole map is in view.
     pub fn fit_3d(&mut self) {
         self.camera.look_at(&self.scene.bounds);
     }
