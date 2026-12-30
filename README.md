@@ -762,6 +762,18 @@ default and draws nothing while no entity with logic is selected.
 
 ## Instances
 
+**Turn a selection into a linked VMF**
+
+1. Save the parent map. Select the brushes and entities that should move together, including overlays and the faces they use.
+2. Choose **Tools > Instances > Create Instance from Selection...** or right-click the selection and open **Instances**.
+3. Pick a **new** file, for example `instances/stairwell.vmf`. Mallet puts the selection pivot at the child map's origin, using the rounded selection center if there is no pivot. A single `func_instance` replaces the selection in place. Undo restores the original objects and leaves the new file on disk.
+4. Copy the instance to reuse it. New instances made from a selection preserve existing names. For independent copies of logic, give each wrapper a unique targetname and choose Prefix or Postfix for name fix-up.
+5. Select one copy and choose **Instances > Edit Instance**. Save the child tab to update every linked copy. In multiplayer, share the linked VMFs separately with the same relative paths on each machine.
+
+Select one or more instances and choose **Instances > Collapse Selected Instances**. The placed brushes and entities become editable and selected, including the contents of nested instances. Other copies stay linked. Undo restores all selected links in one step.
+
+Save open child tabs first. Missing files, cycles, hidden objects in source VMFs and unsupported instance I/O proxies or wrapper outputs stop the whole operation. Ordinary entity outputs inside a child follow name fix-up and parameter replacements.
+
 A `func_instance` shows the map its `file` key names where the compiler will put it: its
 brushes and displacements, overlays, props and point entities, moved to the instance's
 `origin` and turned by its `angles`, in the 2D views and both 3D views. Mallet looks for the

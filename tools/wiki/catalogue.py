@@ -71,7 +71,12 @@ SUBHEADS = {
     "Layout": {"The object panel": "Object panels", "Every dialog": "Docking dialogs", "The label in each": "Viewport layouts",
                "The toolbar and": "Toolbars", "As in Hammer++": "Visibility and selection", "Behind everything": "Sky and camera"},
     "Map logic": {"**Outputs": "Connect an output", "**Inputs": "Trace inputs", "**Map": "Inspect the graph"},
-    "Instances": {"Tools > Instance": "Instance Browser", "Mallet notices": "Refresh saved maps"},
+    "Instances": {
+        "Select one or more instances": "Make one copy independent",
+        "A `func_instance`": "Placement and preview",
+        "Tools > Instance": "Instance Browser",
+        "Mallet notices": "Refresh saved maps",
+    },
     "Overlays and decals": {"The Overlay tool": "Place an overlay", "Moving, rotating": "Edit and attach", "The Decal tool": "Place a decal"},
     "Transforming": {"The 3D-first": "3D-first editing", "In the 3D view": "Push a face", "Tools > Align": "Align objects"},
     "Lighting": {"The preview draws": "Preview behaviour", "Light bounces": "Indirect light", "Brush faces": "Luxels and lightmaps", "The sun button": "Preview controls"},
