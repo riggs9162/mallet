@@ -11,6 +11,7 @@ use mallet_session::{valid_tab, Host, LIMIT, MAIN, MAX_TABS, ROUTE};
 use mallet_vmf::Vmf;
 use url::{Host as UrlHost, Url};
 
+use crate::dock_layout::{DockPane, DockSide, PanePlace};
 use crate::editor::Editor;
 
 #[derive(Clone)]
@@ -699,12 +700,24 @@ impl Multiplayer {
             return;
         }
         let mut open = true;
-        egui::Window::new("Multiplayer")
-            .open(&mut open)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_width(410.);
-                ui.horizontal(|ui| {
+        let pane = DockPane::Multiplayer;
+        let right = PanePlace::Docked(DockSide::Right);
+        super::dialogs::show(
+            ctx,
+            pane,
+            "Multiplayer",
+            Some(&mut open),
+            |window| window.default_width(410.).min_width(245.).resizable(true).vscroll(true),
+            |ui| {
+                let docked = editor.config.interface.docks.place_of(pane) == right;
+                if ui.small_button(if docked { "Undock" } else { "Dock right" }).clicked() {
+                    let place = if docked { PanePlace::Floating } else { right };
+                    if super::docks::put_pane(editor, pane, place) {
+                        editor.save_config();
+                        ctx.request_repaint();
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Nickname");
                     let nickname = ui
                         .add(
@@ -771,7 +784,8 @@ impl Multiplayer {
                         }
                     }
                 });
-            });
+            },
+        );
         self.open = open;
     }
 }

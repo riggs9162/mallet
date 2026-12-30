@@ -57,6 +57,7 @@ pub enum DockPane {
     Skies,
     Instances,
     Particles,
+    Multiplayer,
     GoToBrush,
     GoToCoordinates,
     MapInformation,
@@ -96,7 +97,7 @@ impl DockPane {
 
     /// The dialogs, all of which can be docked, in the order menus list them: the tool
     /// dialogs first, then the ones that inform or take a few settings, then the questions.
-    pub const DIALOGS: [DockPane; 38] = [
+    pub const DIALOGS: [DockPane; 39] = [
         Self::Properties,
         Self::FaceEdit,
         Self::EntityReport,
@@ -114,6 +115,7 @@ impl DockPane {
         Self::Skies,
         Self::Instances,
         Self::Particles,
+        Self::Multiplayer,
         Self::Options,
         Self::TransformDialog,
         Self::PasteSpecial,
@@ -162,6 +164,7 @@ impl DockPane {
             Self::Skies => "Skies",
             Self::Instances => "Instances",
             Self::Particles => "Particles",
+            Self::Multiplayer => "Multiplayer",
             Self::GoToBrush => "Go to Brush Number",
             Self::GoToCoordinates => "Go to Coordinates",
             Self::MapInformation => "Map Information",
@@ -220,6 +223,7 @@ impl DockPane {
             || matches!(
                 self,
                 Self::Properties
+                    | Self::Multiplayer
                     | Self::FaceEdit
                     | Self::EntityReport
                     | Self::Problems
@@ -268,8 +272,8 @@ impl DockPane {
     /// The dialogs as the Panels menu lists them, a submenu for each kind: the tool
     /// dialogs, the ones that inform or take a few settings, and the questions.
     pub fn dialog_menus() -> [(&'static str, &'static [DockPane]); 3] {
-        const DIALOGS: &[DockPane; 38] = &DockPane::DIALOGS;
-        [("Tool dialogs", &DIALOGS[..17]), ("Other dialogs", &DIALOGS[17..25]), ("Questions", &DIALOGS[25..])]
+        const DIALOGS: &[DockPane; 39] = &DockPane::DIALOGS;
+        [("Tool dialogs", &DIALOGS[..18]), ("Other dialogs", &DIALOGS[18..26]), ("Questions", &DIALOGS[26..])]
     }
 
     /// Whether the pane's contents fill whatever room they are given, as a resizable
@@ -293,6 +297,7 @@ impl DockPane {
             Self::EditVisgroups => 360.0,
             Self::Cordons => 350.0,
             Self::Leak => 330.0,
+            Self::Multiplayer => 264.0,
             _ => 0.0,
         }
     }

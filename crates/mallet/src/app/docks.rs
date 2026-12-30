@@ -570,6 +570,7 @@ fn glyph(pane: DockPane) -> &'static str {
         DockPane::MapInformation | DockPane::About => icon::INFO,
         DockPane::AtlasPreview => icon::IMAGE,
         DockPane::Update => icon::ARROW_CIRCLE_UP,
+        DockPane::Multiplayer => icon::USERS,
         DockPane::RunMap => icon::PLAY,
         DockPane::GoToBrush | DockPane::GoToCoordinates => icon::MAP_PIN,
         DockPane::MakeHollow => icon::CUBE_TRANSPARENT,
