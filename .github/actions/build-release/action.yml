@@ -3,18 +3,22 @@ description: Reuse the editor compiler cache across version bumps.
 runs:
   using: composite
   steps:
-    - name: Identify the compiler and cache date
+    - name: Identify the compiler and editor inputs
       id: compiler
       shell: bash
       run: |
         echo "prefix=editor-${{ runner.os }}-${{ runner.arch }}-$(rustc -V | cut -d' ' -f2)-" >> "$GITHUB_OUTPUT"
-        echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          echo "snapshot=$(git rev-parse HEAD:crates)-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}" >> "$GITHUB_OUTPUT"
+        else
+          echo "snapshot=$(date -u +%F)-${{ hashFiles('crates/*/Cargo.toml') }}" >> "$GITHUB_OUTPUT"
+        fi
 
     - name: Reuse the editor's incremental compilation cache
       uses: actions/cache@v4
       with:
         path: target/release/incremental
-        key: ${{ steps.compiler.outputs.prefix }}${{ steps.compiler.outputs.date }}-${{ hashFiles('crates/*/Cargo.toml') }}
+        key: ${{ steps.compiler.outputs.prefix }}${{ steps.compiler.outputs.snapshot }}
         restore-keys: ${{ steps.compiler.outputs.prefix }}
 
     - name: Compile and check the release version
