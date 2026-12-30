@@ -297,7 +297,26 @@ p {
   color: var(--text);
 }
 
-@media (max-width: 860px) {
+.nav-hosting {
+  display: none;
+}
+
+@media (max-width: 980px) {
+  .nav-inner {
+    gap: clamp(8px, 3vw, 24px);
+  }
+
+  .nav-hosting {
+    display: block;
+    margin-left: auto;
+    font-size: 13px;
+    text-decoration: none;
+  }
+
+  .nav-hosting + .nav-download {
+    margin-left: 0;
+  }
+
   .nav nav {
     display: none;
   }
