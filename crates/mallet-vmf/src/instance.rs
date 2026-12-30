@@ -222,6 +222,19 @@ pub fn instance_matrix(entity: &Entity) -> DMat4 {
 /// contents are placed from. Instances inside it are placed with the rest, so they keep
 /// their place relative to it, but their maps are not read here.
 pub fn place(contents: &Vmf, placement: &Placement) -> Vmf {
+    let mut placement = placement.clone();
+    for entity in contents.entities().filter(|entity| entity.classname().eq_ignore_ascii_case("func_instance_parms")) {
+        for pair in entity.keys().filter(|pair| pair.key.to_ascii_lowercase().starts_with("parm")) {
+            let mut fields = pair.value.split_whitespace();
+            let Some(name) = fields.next().filter(|name| name.starts_with('$') && name.len() > 1) else {
+                continue;
+            };
+            if fields.next().is_some() && !placement.replacements.iter().any(|(key, _)| key == name) {
+                placement.replacements.push((name.to_owned(), fields.collect::<Vec<_>>().join(" ")));
+            }
+        }
+    }
+    placement.replacements.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
     let pivot = contents
         .entities()
         .find(|entity| entity.classname().eq_ignore_ascii_case("func_instance_origin"))
@@ -241,17 +254,19 @@ pub fn place(contents: &Vmf, placement: &Placement) -> Vmf {
             }
             TopLevel::Entity(entity) if !is_placement_entity(entity) => {
                 let mut entity = entity.clone();
-                fix_keys(&mut entity, placement);
+                fix_keys(&mut entity, &placement);
                 transform_entity(&mut entity, &matrix);
                 Some(TopLevel::Entity(entity))
             }
+            TopLevel::Other(block) if block.name.eq_ignore_ascii_case("visgroups") => Some(item.clone()),
             _ => None,
         })
         .collect();
     Vmf::with_items(items)
 }
 
-fn is_placement_entity(entity: &Entity) -> bool {
+/// Whether this helper controls placement and is stripped from placed geometry.
+pub fn is_placement_entity(entity: &Entity) -> bool {
     PLACEMENT_CLASSES
         .iter()
         .any(|class| entity.classname().eq_ignore_ascii_case(class))
@@ -270,6 +285,17 @@ fn is_name_key(classname: &str, key: &str) -> bool {
 fn fix_keys(entity: &mut Entity, placement: &Placement) {
     let classname = entity.classname().to_owned();
     for item in &mut entity.items {
+        if let EntityItem::Other(block) = item {
+            if block.name.eq_ignore_ascii_case("connections") {
+                for entry in &mut block.items {
+                    if let crate::kv::Item::Pair(pair) = entry {
+                        let value = placement.replace(&pair.value);
+                        let split = value.find('\x1b').or_else(|| value.find(',')).unwrap_or(value.len());
+                        pair.value = placement.fix_name(value[..split].trim()) + &value[split..];
+                    }
+                }
+            }
+        }
         let EntityItem::Key(pair) = item else {
             continue;
         };
