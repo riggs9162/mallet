@@ -1939,6 +1939,24 @@ pub(super) fn agents(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, mc
              windows, so you can keep looking around while they edit. Their edits to the map still show at once.",
             &mut agents.own_view,
         );
+        form.toggle(
+            ui,
+            "Show MCP as a multiplayer guest",
+            "Share the independent camera with editors on the same shared tab. It leaves after about a minute of inactivity.",
+            &mut agents.share_camera,
+        );
+        form.row(ui, "MCP nickname", "All programs using this editor share one MCP camera.", |ui| {
+            let changed = ui.add_enabled(
+                agents.own_view && agents.share_camera,
+                egui::TextEdit::singleline(&mut agents.nickname)
+                    .hint_text("Codex")
+                    .char_limit(mallet_session::presence::NAME_LIMIT),
+            ).changed();
+            if changed {
+                agents.nickname.retain(|c| c.is_alphanumeric() || " _-.".contains(c));
+            }
+            changed
+        });
     });
     form.card(ui, "Connect a program", |ui, form| {
         let config = format!(r#"{{ "mcpServers": {{ "mallet": {{ "type": "http", "url": "{url}" }} }} }}"#);
