@@ -262,6 +262,26 @@ impl InstanceLibrary {
         contents
     }
 
+    /// Rejects sources whose editor-only data would be silently lost by flattening.
+    pub fn check_collapse(&self, path: &Path) -> Result<(), String> {
+        let map = self.files.get(path).and_then(|file| file.contents.as_ref().ok()).ok_or("Instance unavailable")?;
+        let (brushes, entities) = mallet_vmf::edit::hidden_ids(map);
+        if !brushes.is_empty() || !entities.is_empty() {
+            return Err(format!("Unhide the hidden objects in {} before collapsing", path.display()));
+        }
+        for entity in map.entities() {
+            if entity.classname().eq_ignore_ascii_case("func_instance_io_proxy")
+                || (instance::is_instance(entity) && !entity.connections().is_empty())
+            {
+                return Err(format!("Cannot flatten instance I/O in {}", path.display()));
+            }
+            if instance::is_instance(entity) && instance::instance_file(entity).is_none() {
+                return Err(format!("An instance in {} has no file", path.display()));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether an instance map read so far has changed on disk or a missing one has
     /// appeared since the last look, checking at most once a [`CHECK_INTERVAL`]. Changed
     /// maps are forgotten, so placing the instances again reads them anew.

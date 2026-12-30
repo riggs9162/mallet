@@ -1150,6 +1150,7 @@ impl MalletApp {
                         browse_instances = true;
                         ui.close_menu();
                     }
+                    instance_browser::instance_menu(ui, editor);
                     menu_item(ui, &self.keymap, "Transform...", Action::Transform, &mut chosen);
                     menu_item(
                         ui,

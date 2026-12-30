@@ -2401,6 +2401,15 @@ impl Editor {
     /// What stands last in the map is removed first, so nothing that is still to be
     /// removed has to move up, which keeps deleting a large selection quick.
     pub fn delete_selection(&mut self) -> Result<usize, String> {
+        let edits = self.removal_edits()?;
+        let count = edits.len();
+        self.apply_edit(&Edit::Batch(edits))?;
+        self.message = format!("Deleted {count} objects");
+        Ok(count)
+    }
+
+    /// Removes in reverse document order, also when replacing the selection with an instance.
+    fn removal_edits(&self) -> Result<Vec<Edit>, String> {
         if self.selection.is_empty() {
             return Err("nothing is selected".to_owned());
         }
@@ -2424,10 +2433,7 @@ impl Editor {
                 Owner::Entity(entity) => Edit::RemoveEntity { entity },
             })
             .collect();
-        let count = edits.len();
-        self.apply_edit(&Edit::Batch(edits))?;
-        self.message = format!("Deleted {count} objects");
-        Ok(count)
+        Ok(edits)
     }
 
     /// Creates a box brush in the world with the current material and selects it.

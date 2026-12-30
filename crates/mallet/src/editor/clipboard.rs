@@ -209,9 +209,8 @@ impl Default for PasteOptions {
 }
 
 impl Editor {
-    /// Copies the selected brushes and entities to the clipboard and the system
-    /// clipboard. Returns how many were copied.
-    pub fn copy_selection(&mut self) -> Result<usize, String> {
+    /// Collects whole objects without changing either clipboard.
+    fn selected_objects(&self) -> Result<Clipboard, String> {
         let vmf = &self.document.as_ref().ok_or("no map is open")?.vmf;
         if self.selection.is_empty() {
             return Err("nothing is selected".to_owned());
@@ -231,6 +230,13 @@ impl Editor {
                 Owner::Entity(id) => clipboard.entities.push(find_entity(vmf, id)?.clone()),
             }
         }
+        Ok(clipboard)
+    }
+
+    /// Copies the selected brushes and entities to the clipboard and the system
+    /// clipboard. Returns how many were copied.
+    pub fn copy_selection(&mut self) -> Result<usize, String> {
+        let clipboard = self.selected_objects()?;
         let count = clipboard.len();
         self.system_clipboard = Some(clipboard.to_text());
         self.clipboard = clipboard;
@@ -410,7 +416,6 @@ impl Editor {
             return Err(format!("paste between 1 and {MAX_COPIES} copies"));
         }
         let vmf = &self.document.as_ref().ok_or("no map is open")?.vmf;
-        let world_id = vmf.world().and_then(Entity::id).ok_or("the map has no world")?;
         let clipboard = &self.clipboard;
         let bounds = clipboard.bounds();
         let at = if options.start_at_original {
@@ -419,17 +424,46 @@ impl Editor {
             at
         };
         let shift = paste_shift(at, &bounds, &seat, self.snap_step());
-        let pivot = match clipboard.pivot {
-            Some(pivot) if options.around_pivot => pivot,
-            _ => bounds.center(),
-        };
         let lock = if self.config.transform.texture_lock {
             TextureLock::Full
         } else {
             TextureLock::Off
         };
         let mut ids = IdAllocator::for_map(vmf);
-        let mut names = MapNames::new(vmf);
+        let (edits, pasted) = clipboard.plan_paste(vmf, &mut ids, options, shift, lock)?;
+        let count = pasted.len();
+        self.apply_edit(&Edit::Batch(edits))?;
+        self.select(pasted, SelectMode::Replace);
+        self.message = if options.copies == 1 {
+            format!("Pasted {}", objects(count))
+        } else {
+            format!("Pasted {} copies, {}", options.copies, objects(count))
+        };
+        Ok(count)
+    }
+}
+
+#[path = "instance_edit.rs"]
+mod instance_edit;
+
+impl Clipboard {
+    /// Plans a paste into a map, sharing the id allocator across independently numbered sources.
+    fn plan_paste(
+        &self,
+        vmf: &Vmf,
+        ids: &mut IdAllocator,
+        options: &PasteOptions,
+        shift: DVec3,
+        lock: TextureLock,
+    ) -> Result<(Vec<Edit>, Vec<Owner>), String> {
+        let clipboard = self;
+        let world_id = vmf.world().and_then(Entity::id).ok_or("the map has no world")?;
+        let pivot = match clipboard.pivot {
+            _ if options.rotation == DVec3::ZERO => DVec3::ZERO,
+            Some(pivot) if options.around_pivot => pivot,
+            _ => clipboard.bounds().center(),
+        };
+        let mut names = options.unique_names.then(|| MapNames::new(vmf)).unwrap_or_default();
         let mut edits = Vec::new();
         let mut pasted = Vec::new();
         let mut copy_groups = CopyGroups::new(
@@ -457,10 +491,10 @@ impl Editor {
             let mut sides = CopiedSides::default();
             for source in &clipboard.solids {
                 let mut solid = source.clone();
-                sides.renumber_solid(&mut solid, &mut ids);
+                sides.renumber_solid(&mut solid, ids);
                 solid.apply_matrix(&matrix, lock);
                 let solid_group =
-                    group.or_else(|| copy_groups.group_for(source.editor(), &mut ids, world_id, &mut edits));
+                    group.or_else(|| copy_groups.group_for(source.editor(), ids, world_id, &mut edits));
                 set_group(solid_editor(&mut solid), solid_group);
                 pasted.extend(solid.id().map(Owner::Solid));
                 edits.push(Edit::AddSolid {
@@ -472,27 +506,19 @@ impl Editor {
             let mut entities = clipboard.entities.clone();
             for entity in &mut entities {
                 rename_entity(entity, &renames);
-                sides.renumber_entity(entity, &mut ids);
+                sides.renumber_entity(entity, ids);
             }
             for mut entity in entities {
                 sides.remap_entity(&mut entity, OtherFaces::Drop);
                 transform_entity(&mut entity, &matrix, lock, turned);
                 let entity_group =
-                    group.or_else(|| copy_groups.group_for(entity.editor(), &mut ids, world_id, &mut edits));
+                    group.or_else(|| copy_groups.group_for(entity.editor(), ids, world_id, &mut edits));
                 set_group(entity_editor(&mut entity), entity_group);
                 pasted.extend(entity.id().map(Owner::Entity));
                 edits.push(Edit::AddEntity { index: None, entity });
             }
         }
-        let count = pasted.len();
-        self.apply_edit(&Edit::Batch(edits))?;
-        self.select(pasted, SelectMode::Replace);
-        self.message = if options.copies == 1 {
-            format!("Pasted {}", objects(count))
-        } else {
-            format!("Pasted {} copies, {}", options.copies, objects(count))
-        };
-        Ok(count)
+        Ok((edits, pasted))
     }
 }
 
@@ -745,6 +771,7 @@ fn transform_entity(entity: &mut Entity, matrix: &DMat4, lock: TextureLock, turn
 }
 
 /// The entity names already in a map, so pasted names can be told apart from them.
+#[derive(Default)]
 struct MapNames {
     taken: HashSet<String>,
 }

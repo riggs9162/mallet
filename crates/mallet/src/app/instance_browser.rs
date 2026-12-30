@@ -334,6 +334,64 @@ impl MalletApp {
     }
 }
 
+/// Selection commands shared by Tools and the viewport context menu.
+pub(super) fn instance_menu(ui: &mut egui::Ui, editor: &mut Editor) {
+    ui.menu_button("Instances", |ui| {
+        let targets = editor.instance_targets();
+        let create = ui
+            .add_enabled(!editor.selection.is_empty(), egui::Button::new("Create Instance from Selection..."))
+            .on_hover_text("Save a new VMF around the pivot or selection center. Undo keeps the file.")
+            .clicked();
+        let edit = ui
+            .add_enabled(targets.len() == 1, egui::Button::new("Edit Instance"))
+            .on_hover_text("Open the linked VMF. Saving changes updates every copy.")
+            .clicked();
+        let collapse = ui
+            .add_enabled(!targets.is_empty(), egui::Button::new("Collapse Selected Instances"))
+            .on_hover_text("Replace selected instances and their nested links with editable objects from disk.")
+            .clicked();
+        let result = if create {
+            create_instance(editor)
+        } else if edit {
+            let file = editor.entity(targets[0]).and_then(instance::instance_file).map(str::to_owned);
+            file.ok_or_else(|| "The selected instance has no file".to_owned())
+                .and_then(|file| open_instance_in_tab(editor, &file))
+        } else if collapse {
+            editor.collapse_instances()
+        } else {
+            return;
+        };
+        ui.close_menu();
+        if let Err(error) = result {
+            editor.message = format!("Instances: {error}");
+        }
+    });
+}
+
+/// Chooses a new linked VMF and resolves nested links relative to its new home.
+fn create_instance(editor: &mut Editor) -> Result<(), String> {
+    let source = Lookup::of(editor).ok_or("Save the parent map before creating an instance")?;
+    let Some(mut path) = rfd::FileDialog::new()
+        .set_title("Create Instance from Selection")
+        .set_directory(&source.folder)
+        .add_filter("Valve Map File", &["vmf"])
+        .set_file_name("instance.vmf")
+        .save_file()
+    else {
+        return Ok(());
+    };
+    path.set_extension("vmf");
+    let child = Lookup {
+        folder: canonical(path.parent().ok_or("Choose a folder for the instance")?),
+        instance_folders: source.instance_folders.clone(),
+    };
+    let target = child.folder.join(path.file_name().ok_or("Choose a VMF name")?);
+    let key = relative_name(&target, &canonical(&source.folder))
+        .filter(|name| !name.contains(['"', '\r', '\n']))
+        .ok_or("Choose a file closer to the parent map, preferably in an instances subfolder")?;
+    editor.create_instance_from_selection(&path, &key, |file| child.key_for(&source.resolve(file)?))
+}
+
 /// Opens the map that the instance name `file` places in a tab of its own, looked for
 /// the way the compilers look for it from the open map's folder.
 pub(super) fn open_instance_in_tab(editor: &mut Editor, file: &str) -> Result<(), String> {
