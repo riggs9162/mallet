@@ -28,9 +28,9 @@ use sha2::{Digest, Sha256};
 pub const REPOSITORY: &str = "riggs9162/mallet";
 
 /// How long the automatic check waits before asking GitHub again, in seconds, whether
-/// Mallet stays open or restarts in between. Twelve checks an hour stay well inside the
+/// Mallet stays open or restarts in between. Thirty checks an hour stay well inside the
 /// sixty unauthenticated requests GitHub allows, however often Mallet restarts.
-pub const CHECK_INTERVAL_SECS: u64 = 5 * 60;
+pub const CHECK_INTERVAL_SECS: u64 = 2 * 60;
 
 /// Set by the Mallet that installed an update to its own process id when it starts the
 /// new program. The new program waits for that process to exit first.

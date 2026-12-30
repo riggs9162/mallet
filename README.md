@@ -187,7 +187,7 @@ does nothing to Mallet.
 
 ## Updates
 
-Mallet checks the releases at github.com/riggs9162/mallet when it starts and every five
+Mallet checks the releases at github.com/riggs9162/mallet when it starts and every two
 minutes while it is open, so a new release shows up soon after it is published. Restarting
 does not check sooner than that. A debug build made for development never checks by itself.
 To turn the check off, go to Edit > Mallet Options > Interface and switch off "Check for

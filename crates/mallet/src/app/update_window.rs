@@ -1,6 +1,6 @@
 //! The update notice in the menu bar and the Update Mallet window.
 //!
-//! Mallet asks GitHub for the newest release when it starts and again every five minutes
+//! Mallet asks GitHub for the newest release when it starts and again every two minutes
 //! while it stays open (see [`crate::update`]), and Help > Check for Updates asks at once. A newer release
 //! shows an "Update available" button in the menu bar, unless the user skipped that
 //! version. Install and Restart downloads, checks and swaps in the new program, then
@@ -154,7 +154,7 @@ impl MalletApp {
         self.update_window(ctx, editor);
     }
 
-    /// Asks GitHub for the newest release when Mallet starts and every five minutes after,
+    /// Asks GitHub for the newest release when Mallet starts and every two minutes after,
     /// unless that is turned off or an update is being installed. While the next check is
     /// not due, Mallet asks to be woken for it, so an idle window still checks.
     fn automatic_update_check(&mut self, ctx: &egui::Context, editor: &Editor) {

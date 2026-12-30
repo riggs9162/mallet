@@ -1813,7 +1813,7 @@ pub(super) fn interface(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor)
         form.toggle(
             ui,
             "Check for updates automatically",
-            "Asks GitHub for a newer release when Mallet starts and every five minutes while it is open, and shows Update available in the menu bar when              there is one. Help > Check for Updates asks at any time.",
+            "Asks GitHub for a newer release when Mallet starts and every two minutes while it is open, and shows Update available in the menu bar when there is one. Help > Check for Updates asks at any time.",
             &mut updates.check_on_start,
         );
     });
