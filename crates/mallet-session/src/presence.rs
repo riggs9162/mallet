@@ -1,0 +1,85 @@
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tiny_http::Request;
+
+pub const ROUTE: &str = "/mallet/v1/presence";
+pub const SLOTS: usize = 16;
+pub const NAME_LIMIT: usize = 24;
+pub const EXPIRY: Duration = Duration::from_secs(8);
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Camera {
+    pub name: String,
+    pub position: [f64; 3],
+    pub forward: [f64; 3],
+}
+
+impl Camera {
+    pub fn valid(&self) -> bool {
+        let length = self.forward.iter().map(|n| n * n).sum::<f64>();
+        self.name.chars().count() <= NAME_LIMIT
+            && self.name.chars().all(|c| c.is_alphanumeric() || " _-.".contains(c))
+            && self.position.iter().all(|n| n.abs() <= 1_000_000.0)
+            && (0.99..=1.01).contains(&length)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Update {
+    pub token: String,
+    pub camera: Camera,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Roster {
+    pub me: usize,
+    pub cameras: Vec<(usize, Camera)>,
+}
+
+struct Peer {
+    update: Update,
+    seen: Instant,
+}
+
+#[derive(Default)]
+pub(super) struct Peers {
+    slots: [Option<Peer>; SLOTS],
+}
+
+impl Peers {
+    pub fn update(&mut self, request: &mut Request) -> Result<Vec<u8>, u16> {
+        let size = request.body_length().filter(|n| *n <= 1024).ok_or(413u16)?;
+        let mut bytes = vec![0; size];
+        request.as_reader().read_exact(&mut bytes).map_err(|_| 400u16)?;
+        let update: Update = serde_json::from_slice(&bytes).map_err(|_| 400u16)?;
+        if update.token.len() != 32 || !update.token.bytes().all(|b| b.is_ascii_hexdigit()) || !update.camera.valid() {
+            return Err(400);
+        }
+        let now = Instant::now();
+        for slot in &mut self.slots {
+            if slot
+                .as_ref()
+                .is_some_and(|peer| now.duration_since(peer.seen) >= EXPIRY)
+            {
+                *slot = None;
+            }
+        }
+        let me = self
+            .slots
+            .iter()
+            .position(|s| s.as_ref().is_some_and(|peer| peer.update.token == update.token))
+            .or_else(|| self.slots.iter().position(Option::is_none))
+            .ok_or(429u16)?;
+        self.slots[me] = Some(Peer { update, seen: now });
+        let cameras: Vec<_> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(id, slot)| Some((id, slot.as_ref()?.update.camera.clone())))
+            .collect();
+        serde_json::to_vec(&Roster { me, cameras }).map_err(|_| 500)
+    }
+}

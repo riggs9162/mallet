@@ -1,3 +1,4 @@
+pub mod presence;
 mod storage;
 
 use std::io::Read;
@@ -46,6 +47,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vmf, String> {
 }
 
 struct Room {
+    peers: presence::Peers,
     storage: Option<storage::Storage>,
     auth: String,
     revision: String,
@@ -62,10 +64,26 @@ fn header<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
 
 impl Room {
     fn handle(&mut self, mut request: Request) {
-        let status = if request.url() != ROUTE {
+        let presence = request.url() == presence::ROUTE;
+        let mut roster = Vec::new();
+        let status = if !presence && request.url() != ROUTE {
             404
         } else if header(&request, "Authorization") != Some(self.auth.as_str()) {
             401
+        } else if presence {
+            if request.method() != &Method::Put {
+                405
+            } else if self.map.is_empty() {
+                409
+            } else {
+                match self.peers.update(&mut request) {
+                    Ok(bytes) => {
+                        roster = bytes;
+                        200
+                    }
+                    Err(status) => status,
+                }
+            }
         } else if request.method() == &Method::Put {
             self.publish(&mut request)
         } else if request.method() != &Method::Get {
@@ -75,7 +93,9 @@ impl Room {
         } else {
             200
         };
-        let body = if status == 200 && request.method() == &Method::Get {
+        let body = if presence {
+            &roster[..]
+        } else if status == 200 && request.method() == &Method::Get {
             &self.map[..]
         } else {
             &[]
@@ -143,6 +163,7 @@ fn listen(port: u16, key: &str, storage: Option<storage::Storage>) -> Result<Hos
     let (revision, map) = saved.unwrap_or_else(|| ("0".into(), Vec::new()));
     let server = Server::http(("0.0.0.0", port)).map_err(|e| e.to_string())?;
     let mut room = Room {
+        peers: presence::Peers::default(),
         auth: format!("Bearer {key}"),
         revision,
         map,
