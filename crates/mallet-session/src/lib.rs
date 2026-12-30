@@ -1,6 +1,7 @@
 pub mod presence;
 mod storage;
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
@@ -46,10 +47,24 @@ pub fn decode(bytes: &[u8]) -> Result<Vmf, String> {
     Ok(map)
 }
 
+pub const MAIN: &str = "main";
+pub const MAX_TABS: usize = 12;
+
+pub fn valid_tab(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
+}
+
 struct Room {
-    peers: presence::Peers,
+    tabs: BTreeMap<String, SharedTab>,
     storage: Option<storage::Storage>,
     auth: String,
+}
+
+struct SharedTab {
+    peers: presence::Peers,
     revision: String,
     map: Vec<u8>,
 }
@@ -64,19 +79,51 @@ fn header<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
 
 impl Room {
     fn handle(&mut self, mut request: Request) {
-        let presence = request.url() == presence::ROUTE;
+        let reply = |request: Request, status, body: Vec<u8>| {
+            let _ = request.respond(
+                Response::from_data(body)
+                    .with_status_code(status)
+                    .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()),
+            );
+        };
+        if header(&request, "Authorization") != Some(self.auth.as_str()) {
+            return reply(request, 401u16, Vec::new());
+        }
+        let (path, query) = request.url().split_once('?').unwrap_or((request.url(), ""));
+        if path == ROUTE && query == "tabs" && request.method() == &Method::Get {
+            let names: Vec<_> = self.tabs.keys().collect();
+            return reply(request, 200, serde_json::to_vec(&names).unwrap());
+        }
+        let presence = path == presence::ROUTE;
+        if !presence && path != ROUTE {
+            return reply(request, 404, Vec::new());
+        }
+        let name = if query.is_empty() {
+            MAIN
+        } else {
+            query.strip_prefix("tab=").unwrap_or("")
+        };
+        if !valid_tab(name) {
+            return reply(request, 400, Vec::new());
+        }
+        let name = name.to_owned();
+        if !self.tabs.contains_key(&name) && self.tabs.len() >= MAX_TABS && request.method() == &Method::Put {
+            return reply(request, 429, Vec::new());
+        }
+        let mut empty = SharedTab {
+            peers: presence::Peers::default(),
+            revision: "0".into(),
+            map: Vec::new(),
+        };
+        let tab = self.tabs.get_mut(&name).unwrap_or(&mut empty);
         let mut roster = Vec::new();
-        let status = if !presence && request.url() != ROUTE {
-            404
-        } else if header(&request, "Authorization") != Some(self.auth.as_str()) {
-            401
-        } else if presence {
+        let status = if presence {
             if request.method() != &Method::Put {
                 405
-            } else if self.map.is_empty() {
+            } else if tab.map.is_empty() {
                 409
             } else {
-                match self.peers.update(&mut request) {
+                match tab.peers.update(&mut request) {
                     Ok(bytes) => {
                         roster = bytes;
                         200
@@ -85,10 +132,10 @@ impl Room {
                 }
             }
         } else if request.method() == &Method::Put {
-            self.publish(&mut request)
+            tab.publish(&mut request, self.storage.as_ref(), &name)
         } else if request.method() != &Method::Get {
             405
-        } else if self.map.is_empty() || header(&request, "X-Mallet-Revision") == Some(&self.revision) {
+        } else if tab.map.is_empty() || header(&request, "X-Mallet-Revision") == Some(&tab.revision) {
             204
         } else {
             200
@@ -96,7 +143,7 @@ impl Room {
         let body = if presence {
             &roster[..]
         } else if status == 200 && request.method() == &Method::Get {
-            &self.map[..]
+            &tab.map[..]
         } else {
             &[]
         };
@@ -104,12 +151,18 @@ impl Room {
             .with_status_code(status)
             .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
         if status == 200 || status == 204 {
-            response.add_header(Header::from_bytes("X-Mallet-Revision", self.revision.as_bytes()).unwrap());
+            response.add_header(Header::from_bytes("X-Mallet-Revision", tab.revision.as_bytes()).unwrap());
         }
+        response.add_header(Header::from_bytes("X-Mallet-Tab", name.as_bytes()).unwrap());
         let _ = request.respond(response);
+        if !empty.map.is_empty() {
+            self.tabs.insert(name, empty);
+        }
     }
+}
 
-    fn publish(&mut self, request: &mut Request) -> u16 {
+impl SharedTab {
+    fn publish(&mut self, request: &mut Request, storage: Option<&storage::Storage>, name: &str) -> u16 {
         if header(request, "X-Mallet-Revision") != Some(&self.revision) {
             return 409;
         }
@@ -128,8 +181,8 @@ impl Room {
             return 400;
         }
         let Ok(next) = random_key() else { return 500 };
-        if let Some(storage) = &self.storage {
-            if let Err(error) = storage.save(&next, &bytes) {
+        if let Some(storage) = storage {
+            if let Err(error) = storage.save(name, &next, &bytes) {
                 eprintln!("Could not save the shared map: {error}");
                 return 507;
             }
@@ -149,7 +202,7 @@ pub fn host(port: u16, key: &str) -> Result<Host, String> {
     listen(port, key, None)
 }
 
-/// Runs a standalone room backed by the current server directory.
+/// Runs a standalone server backed by the current server directory.
 pub fn host_persistent(port: u16, key: &str) -> Result<Host, String> {
     let storage = storage::Storage::open().map_err(|e| format!("Cannot open the shared map: {e}"))?;
     listen(port, key, Some(storage))
@@ -159,14 +212,15 @@ fn listen(port: u16, key: &str, storage: Option<storage::Storage>) -> Result<Hos
     if !valid_key(key) || port == 0 {
         return Err("Use a nonzero port and a 20–128 character key (letters, digits, - or _)".into());
     }
-    let saved = storage.as_ref().map(storage::Storage::load).transpose()?.flatten();
-    let (revision, map) = saved.unwrap_or_else(|| ("0".into(), Vec::new()));
+    let tabs = storage
+        .as_ref()
+        .map(storage::Storage::load)
+        .transpose()?
+        .unwrap_or_default();
     let server = Server::http(("0.0.0.0", port)).map_err(|e| e.to_string())?;
     let mut room = Room {
-        peers: presence::Peers::default(),
+        tabs,
         auth: format!("Bearer {key}"),
-        revision,
-        map,
         storage,
     };
     let (stop, running) = mpsc::channel();
