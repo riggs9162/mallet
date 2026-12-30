@@ -207,10 +207,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build the Windows executable
+        uses: ./.github/actions/build-release
+
+      - name: Package the Windows executable
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release --locked -p mallet
           exe="mallet-$TAG-windows-x64.exe"
           cp target/release/mallet.exe "$exe"
           sha256sum "$exe" > "$exe.sha256"
@@ -260,7 +262,12 @@ jobs:
           sudo apt-get install --yes --no-install-recommends \
             pkg-config libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev
 
-      - name: Build the Linux program
+      - name: Build the Linux program and dedicated server
+        if: ${{ !inputs.linux_for }}
+        uses: ./.github/actions/build-release
+
+      - name: Build an older Linux release from its original sources
+        if: inputs.linux_for
         run: |
           set -euo pipefail
           packages=(-p mallet)
@@ -268,6 +275,10 @@ jobs:
             packages+=(-p mallet-session)
           fi
           cargo build --release --locked "${packages[@]}"
+
+      - name: Package the Linux program
+        run: |
+          set -euo pipefail
           archive="mallet-$TAG-linux-x64.tar.gz"
           tar -czf "$archive" -C target/release mallet
           sha256sum "$archive" > "$archive.sha256"

@@ -1,0 +1,28 @@
+name: Build Mallet for release
+description: Reuse the editor compiler cache across version bumps.
+runs:
+  using: composite
+  steps:
+    - name: Identify the compiler and cache date
+      id: compiler
+      shell: bash
+      run: |
+        echo "prefix=editor-${{ runner.os }}-${{ runner.arch }}-$(rustc -V | cut -d' ' -f2)-" >> "$GITHUB_OUTPUT"
+        echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+    - name: Reuse the editor's incremental compilation cache
+      uses: actions/cache@v4
+      with:
+        path: target/release/incremental/mallet-*
+        key: ${{ steps.compiler.outputs.prefix }}${{ steps.compiler.outputs.date }}-${{ hashFiles('crates/*/Cargo.toml') }}
+        restore-keys: ${{ steps.compiler.outputs.prefix }}
+
+    - name: Compile and check the release version
+      shell: bash
+      run: |
+        unset CARGO_INCREMENTAL
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          python tools/versioning/build_release.py
+        else
+          python3 tools/versioning/build_release.py
+        fi
