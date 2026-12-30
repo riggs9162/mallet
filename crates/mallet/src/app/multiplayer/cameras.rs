@@ -149,13 +149,19 @@ impl Cameras {
         });
     }
 
-    pub fn tick_agent(&mut self, ctx: &egui::Context, view: &Camera3D, options: &crate::config::AgentOptions) {
+    pub fn tick_agent(
+        &mut self,
+        ctx: &egui::Context,
+        view: &Camera3D,
+        name: &str,
+        options: &crate::config::AgentOptions,
+    ) {
         self.poll(ctx, true, Duration::from_millis(350), || {
-            let mut camera = snapshot(view, &options.nickname, options.guest_color);
+            let mut camera = snapshot(view, name, options.guest_color);
             camera.name.retain(|c| c.is_alphanumeric() || " _-.".contains(c));
             camera.name = camera.name.chars().take(mallet_session::presence::NAME_LIMIT).collect();
             if camera.name.trim().is_empty() {
-                camera.name = "Codex".into();
+                camera.name = "MCP".into();
             }
             camera
         });

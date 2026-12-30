@@ -115,6 +115,13 @@ fn editor_definitions() -> Value {
             &[],
         ),
         tool(
+            "set_agent_name",
+            "Set your own MCP session's multiplayer guest nickname. Other sessions keep their names and views.",
+            json!({ "name": { "type": "string", "minLength": 1, "maxLength": mallet_session::presence::NAME_LIMIT,
+                "description": "Letters, numbers, spaces, dots, underscores and hyphens." } }),
+            &["name"],
+        ),
+        tool(
             "set_game_dir",
             "Mount a Source game's content so the 3D view shows textures, and remember it for next time. \
              The folder is the one that contains gameinfo.txt, such as .../GarrysMod/garrysmod or \
@@ -1805,6 +1812,10 @@ fn run_checked(editor: &mut Editor, name: &str, args: &Value) -> Result<ToolResu
     }
     match name {
         "get_status" => Ok(ToolResult::json(&status_json(editor))),
+        "set_agent_name" => {
+            editor.set_agent_name(string_arg(args, "name")?)?;
+            Ok(ToolResult::json(&json!({ "agent_name": editor.agent_name() })))
+        }
         "set_game_dir" => {
             let path = PathBuf::from(string_arg(args, "path")?);
             let mounts = editor.choose_game(&path)?;
@@ -3280,6 +3291,7 @@ fn status_json(editor: &Editor) -> Value {
         "tab": editor.active_tab(),
         "tab_count": editor.tabs().len(),
         "own_view": editor.in_agent_view(),
+        "agent_name": editor.agent_name(),
         "window_tab": editor.window_tab(),
         "timings_ms": {
             "update": editor.timings.update_ms,

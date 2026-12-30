@@ -1945,11 +1945,11 @@ pub(super) fn agents(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, mc
             "Share the independent camera with editors on the same shared tab. It leaves after about a minute of inactivity.",
             &mut agents.share_camera,
         );
-        form.row(ui, "MCP nickname", "All programs using this editor share one MCP camera.", |ui| {
+        form.row(ui, "Fallback MCP nickname", "Used when a client supplies no name. Each session can call set_agent_name.", |ui| {
             let changed = ui.add_enabled(
                 agents.own_view && agents.share_camera,
                 egui::TextEdit::singleline(&mut agents.nickname)
-                    .hint_text("Codex")
+                    .hint_text("MCP")
                     .char_limit(mallet_session::presence::NAME_LIMIT),
             ).changed();
             if changed {

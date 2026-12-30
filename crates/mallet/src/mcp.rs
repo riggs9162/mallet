@@ -9,6 +9,7 @@
 //! undo history as edits made by hand. A panicking tool becomes an error result instead of
 //! stopping the server.
 
+use std::collections::VecDeque;
 use std::io::{self, Read};
 use std::panic::{self, AssertUnwindSafe};
 use std::thread;
@@ -27,7 +28,7 @@ const JSON_LINE_WIDTH: usize = 180;
 const JSON_DECIMALS: i32 = 6;
 
 const INSTRUCTIONS: &str = "Mallet is a Hammer-style editor for Source engine VMF maps. \
-Use get_status first to see which map is open. Edits made through these tools are undoable \
+Use get_status first to check the map and agent_name. Use set_agent_name to name your own session. Edits made through these tools are undoable \
 in the editor. Use screenshot to see the camera, top, front and side viewports. \
 Unless the user turns it off in Mallet Options > Automation, you work in your own view: \
 your tab, camera, 2D views, grid, selection and tools are yours, the map is shared, and \
@@ -209,9 +210,9 @@ fn scalar_text(value: &Value) -> String {
 }
 
 /// Runs a tool by name with its JSON arguments.
-pub trait ToolHandler: Fn(&str, &Value) -> ToolResult + Send + 'static {}
+pub trait ToolHandler: Fn(&Client, &str, &Value) -> ToolResult + Send + 'static {}
 
-impl<F: Fn(&str, &Value) -> ToolResult + Send + 'static> ToolHandler for F {}
+impl<F: Fn(&Client, &str, &Value) -> ToolResult + Send + 'static> ToolHandler for F {}
 
 /// Starts the server on a background thread and returns its endpoint URL.
 ///
@@ -236,17 +237,41 @@ pub fn configured_port(options: &crate::config::AgentOptions) -> Result<Option<u
     }
 }
 
+/// A transport session owns one editor view and multiplayer presence.
+#[derive(Clone, Default)]
+pub struct Client {
+    pub id: String,
+    pub name: String,
+}
+
+pub const MAX_CLIENTS: usize = 16;
+
+/// Map SDK identifiers to short labels without forwarding version strings or system details.
+fn client_name(raw: &str) -> &str {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("claude") || lower.contains("anthropic") {
+        "Claude"
+    } else if lower.contains("codex") || lower.contains("openai") {
+        "Codex"
+    } else {
+        ""
+    }
+}
+
+type Clients = VecDeque<Client>;
+
 pub fn start(port: u16, tools: Value, handler: impl ToolHandler) -> io::Result<String> {
     let server = Server::http(("127.0.0.1", port)).map_err(io::Error::other)?;
     thread::Builder::new().name("mcp".to_owned()).spawn(move || {
+        let mut clients = Clients::new();
         for request in server.incoming_requests() {
-            handle(request, &handler, &tools);
+            handle(request, &handler, &tools, &mut clients);
         }
     })?;
     Ok(format!("http://127.0.0.1:{port}/mcp"))
 }
 
-fn handle(mut request: Request, handler: &dyn ToolHandler, tools: &Value) {
+fn handle(mut request: Request, handler: &dyn ToolHandler, tools: &Value, clients: &mut Clients) {
     let path = request.url().split('?').next().unwrap_or("");
     let response = if path != "/mcp" {
         Response::from_string("not found").with_status_code(404)
@@ -260,14 +285,20 @@ fn handle(mut request: Request, handler: &dyn ToolHandler, tools: &Value) {
         let mut body = String::new();
         let read = request.as_reader().take(MAX_BODY_BYTES).read_to_string(&mut body);
         match read {
-            Ok(_) => answer(&body, handler, tools),
+            Ok(_) => answer(&body, &request, handler, tools, clients),
             Err(error) => Response::from_string(error.to_string()).with_status_code(400),
         }
     };
     let _ = request.respond(response);
 }
 
-fn answer(body: &str, handler: &dyn ToolHandler, tools: &Value) -> Response<io::Cursor<Vec<u8>>> {
+fn answer(
+    body: &str,
+    request: &Request,
+    handler: &dyn ToolHandler,
+    tools: &Value,
+    clients: &mut Clients,
+) -> Response<io::Cursor<Vec<u8>>> {
     let message: Value = match serde_json::from_str(body) {
         Ok(message) => message,
         Err(error) => return rpc_response(Value::Null, Err((-32700, format!("parse error: {error}")))),
@@ -277,10 +308,67 @@ fn answer(body: &str, handler: &dyn ToolHandler, tools: &Value) -> Response<io::
     };
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     let params = message.get("params").cloned().unwrap_or(Value::Null);
-    rpc_response(id, dispatch(method, &params, handler, tools))
+    let field = |key| {
+        request
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv(key))
+            .map(|h| h.value.as_str())
+    };
+    let software = client_name(field("User-Agent").unwrap_or(""));
+    let legacy = Client {
+        id: format!("legacy-{software}"),
+        name: software.to_owned(),
+    };
+    if method == "initialize" {
+        let Ok(token) = mallet_session::random_key() else {
+            return rpc_response(id, Err((-32603, "Cannot start MCP session".into())));
+        };
+        let raw = params["clientInfo"]["name"].as_str().unwrap_or("");
+        let known = client_name(raw);
+        let name = if !known.is_empty() {
+            known.to_owned()
+        } else if !software.is_empty() {
+            software.to_owned()
+        } else {
+            raw.chars()
+                .filter(|c| c.is_alphanumeric() || " _-.".contains(*c))
+                .take(mallet_session::presence::NAME_LIMIT)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        let client = Client {
+            id: token.clone(),
+            name,
+        };
+        let result = dispatch(method, &params, handler, tools, &client);
+        if clients.len() >= MAX_CLIENTS {
+            clients.pop_front();
+        }
+        clients.push_back(client);
+        return rpc_response(id, result).with_header(header("Mcp-Session-Id", &token));
+    }
+    let client = if let Some(token) = field("Mcp-Session-Id") {
+        let Some(index) = clients.iter().position(|client| client.id == token) else {
+            return Response::from_string("MCP session expired").with_status_code(404);
+        };
+        let client = clients.remove(index).unwrap();
+        clients.push_back(client);
+        clients.back().unwrap()
+    } else {
+        &legacy
+    };
+    rpc_response(id, dispatch(method, &params, handler, tools, client))
 }
 
-fn dispatch(method: &str, params: &Value, handler: &dyn ToolHandler, tools: &Value) -> Result<Value, (i64, String)> {
+fn dispatch(
+    method: &str,
+    params: &Value,
+    handler: &dyn ToolHandler,
+    tools: &Value,
+    client: &Client,
+) -> Result<Value, (i64, String)> {
     match method {
         "initialize" => {
             let requested = params.get("protocolVersion").and_then(Value::as_str);
@@ -307,7 +395,7 @@ fn dispatch(method: &str, params: &Value, handler: &dyn ToolHandler, tools: &Val
                 .and_then(Value::as_str)
                 .ok_or((-32602, "missing tool name".to_owned()))?;
             let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            let result = panic::catch_unwind(AssertUnwindSafe(|| handler(name, &arguments)))
+            let result = panic::catch_unwind(AssertUnwindSafe(|| handler(client, name, &arguments)))
                 .unwrap_or_else(|_| ToolResult::error(format!("the \"{name}\" tool crashed")));
             Ok(result.to_json())
         }

@@ -186,7 +186,7 @@ struct Pending {
 
 struct Session {
     cameras: cameras::Cameras,
-    agent: Option<cameras::Cameras>,
+    agents: std::collections::HashMap<String, cameras::Cameras>,
     connection: Connection,
     error: String,
     tab: u64,
@@ -201,18 +201,23 @@ struct Session {
 impl Session {
     /// Returns whether the guest overlay takes the place of the local MCP marker.
     fn tick_agent(&mut self, ctx: &egui::Context, editor: &Editor) -> bool {
-        let Some(view) = editor.active_agent_camera(self.tab) else {
-            if self.agent.as_ref().is_some_and(cameras::Cameras::expired) {
-                self.agent = None;
+        let mut visible = false;
+        self.agents.retain(|id, camera| {
+            !camera.expired() || editor.active_agent_cameras(self.tab).any(|(key, _, _)| key == id)
+        });
+        for (id, name, view) in editor.active_agent_cameras(self.tab) {
+            if !self.agents.contains_key(id) {
+                let Ok(camera) = cameras::Cameras::new(self.connection.clone(), ctx.clone()) else {
+                    continue;
+                };
+                self.agents.insert(id.to_owned(), camera);
             }
-            return editor.config.agents.share_camera;
-        };
-        if self.agent.is_none() {
-            self.agent = cameras::Cameras::new(self.connection.clone(), ctx.clone()).ok();
+            if let Some(camera) = self.agents.get_mut(id) {
+                camera.tick_agent(ctx, view, name, &editor.config.agents);
+                visible |= self.cameras.sees(camera);
+            }
         }
-        let Some(agent) = &mut self.agent else { return false };
-        agent.tick_agent(ctx, view, &editor.config.agents);
-        self.cameras.sees(agent)
+        visible || (editor.config.agents.share_camera && self.agents.is_empty())
     }
 
     fn request(&mut self, ctx: &egui::Context, upload: Option<SharedMap>, changes: u64, sent: Vec<(u64, u64)>) {
@@ -617,7 +622,7 @@ impl Multiplayer {
         connection.name = name;
         let mut session = Session {
             cameras: cameras::Cameras::new(connection.clone(), ctx.clone())?,
-            agent: None,
+            agents: Default::default(),
             connection,
             error: String::new(),
             tab: editor.active_tab_id(),

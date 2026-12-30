@@ -76,7 +76,66 @@ pub struct AgentView {
     tools: AgentTools,
 }
 
+/// Keep the session identity outside the view while a tool borrows its camera.
+#[derive(Default)]
+pub(super) struct AgentSession {
+    client: crate::mcp::Client,
+    view: Option<AgentView>,
+}
+
+impl AgentSession {
+    fn name<'a>(&'a self, fallback: &'a str) -> &'a str {
+        if !self.client.name.is_empty() {
+            &self.client.name
+        } else if fallback.trim().is_empty() {
+            "MCP"
+        } else {
+            fallback.trim()
+        }
+    }
+}
+
 impl Editor {
+    /// MCP dispatch is serial, so a batch and its history marks always use one session.
+    pub(crate) fn select_agent(&mut self, client: &crate::mcp::Client) {
+        if self.agent.client.id == client.id {
+            return;
+        }
+        let next = self
+            .other_agents
+            .iter()
+            .position(|a| a.client.id == client.id)
+            .map(|index| self.other_agents.remove(index))
+            .unwrap_or_else(|| AgentSession {
+                client: client.clone(),
+                view: None,
+            });
+        let previous = std::mem::replace(&mut self.agent, next);
+        if !previous.client.id.is_empty() {
+            self.other_agents.push(previous);
+        }
+        if self.other_agents.len() >= crate::mcp::MAX_CLIENTS {
+            self.other_agents.remove(0);
+        }
+    }
+
+    pub(crate) fn agent_name(&self) -> &str {
+        self.agent.name(&self.config.agents.nickname)
+    }
+
+    /// A nickname belongs only to the caller, including when a batch changes it.
+    pub(crate) fn set_agent_name(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.chars().count() > mallet_session::presence::NAME_LIMIT
+            || !name.chars().all(|c| c.is_alphanumeric() || " _-.".contains(c))
+        {
+            return Err("Use 1–24 letters, numbers, spaces, dots, underscores or hyphens.".into());
+        }
+        self.agent.client.name = name.to_owned();
+        Ok(())
+    }
+
     /// Whether a tool call is running in the agent's own view right now.
     pub fn in_agent_view(&self) -> bool {
         self.window_tab.is_some()
@@ -94,21 +153,30 @@ impl Editor {
             return self.active_tab;
         }
         self.agent
+            .view
             .as_ref()
             .and_then(|agent| self.tab_index(agent.tab))
             .unwrap_or(self.active_tab)
     }
 
-    /// Only the agent's own tab may publish its camera, even when the window changes tabs.
-    pub(crate) fn active_agent_camera(&self, tab: u64) -> Option<&Camera3D> {
-        let agent = self.agent.as_ref()?;
-        (self.config.agents.own_view
+    /// Publish independent cameras only on their own shared tab.
+    pub(crate) fn active_agent_cameras(&self, tab: u64) -> impl Iterator<Item = (&str, &str, &Camera3D)> {
+        let enabled = self.config.agents.own_view
             && self.config.agents.share_camera
             && !self.in_agent_view()
-            && agent.tab == tab
-            && self.tab_index(tab).is_some()
-            && agent.last_used.elapsed() < Duration::from_secs(60))
-            .then_some(&agent.map.camera)
+            && self.tab_index(tab).is_some();
+        std::iter::once(&self.agent)
+            .chain(&self.other_agents)
+            .filter_map(move |session| {
+                let view = session.view.as_ref()?;
+                (enabled && view.tab == tab && view.last_used.elapsed() < Duration::from_secs(60)).then(|| {
+                    (
+                        session.client.id.as_str(),
+                        session.name(&self.config.agents.nickname),
+                        &view.map.camera,
+                    )
+                })
+            })
     }
 
     /// Edges that show where the agent's camera is, for the window's views: only while
@@ -117,14 +185,19 @@ impl Editor {
         if self.in_agent_view() || !self.config.agents.own_view {
             return Vec::new();
         }
-        let Some(agent) = &self.agent else {
-            return Vec::new();
-        };
-        if self.agent_overlay_tab == Some(agent.tab) || self.tab_index(agent.tab) != Some(self.active_tab) {
+        let tab = self.active_tab_id();
+        if self.agent_overlay_tab == Some(tab) {
             return Vec::new();
         }
-        let camera = &agent.map.camera;
-        camera_marker_edges(camera.position, camera.forward(), camera.fov)
+        std::iter::once(&self.agent)
+            .chain(&self.other_agents)
+            .filter_map(|session| session.view.as_ref())
+            .filter(|view| view.tab == tab && view.last_used.elapsed() < Duration::from_secs(60))
+            .flat_map(|view| {
+                let camera = &view.map.camera;
+                camera_marker_edges(camera.position, camera.forward(), camera.fov)
+            })
+            .collect()
     }
 
     fn tab_index(&self, id: u64) -> Option<usize> {
@@ -211,7 +284,7 @@ impl Editor {
         self.refresh_clip_preview();
         self.message = message;
         self.system_clipboard = system_clipboard;
-        self.agent = Some(agent);
+        self.agent.view = Some(agent);
         result
     }
 
@@ -226,7 +299,7 @@ impl Editor {
             agent.tab = self.tab_ids[index];
             agent.map = self.agent_map(index);
         }
-        self.agent = Some(agent);
+        self.agent.view = Some(agent);
         Ok(())
     }
 
@@ -279,14 +352,14 @@ impl Editor {
         }
         self.swap_agent_tools(&mut agent.tools);
         self.message = message;
-        self.agent = Some(agent);
+        self.agent.view = Some(agent);
         result
     }
 
     /// The agent's state, starting it on the window's tab when it has none or its tab
     /// was closed.
     fn take_agent(&mut self) -> AgentView {
-        match self.agent.take() {
+        match self.agent.view.take() {
             Some(agent) if self.tab_index(agent.tab).is_some() => agent,
             previous => AgentView {
                 tab: self.tab_ids[self.active_tab],

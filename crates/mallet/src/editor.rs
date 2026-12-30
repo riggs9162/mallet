@@ -83,7 +83,7 @@ use self::clipboard::{entity_editor, set_group, solid_editor};
 use self::groups::CopyGroups;
 use self::selection_history::SelectionHistory;
 
-pub use agent::{AgentView, HistoryMark};
+pub use agent::HistoryMark;
 pub use autosave::{AutosaveState, Rescued};
 pub use brush_entities::DEFAULT_SOLID_ENTITY;
 pub use disk::{AfterSave, SaveOver};
@@ -828,7 +828,8 @@ pub struct Editor {
     /// The tab the 3D view types in [`Self::layout`] belong to, by its id.
     modes_tab: u64,
     /// The tab, camera, selection and tools of an MCP agent working in its own view.
-    agent: Option<AgentView>,
+    agent: agent::AgentSession,
+    other_agents: Vec<agent::AgentSession>,
     /// The shared tab whose guest overlay replaces the local MCP marker.
     pub(crate) agent_overlay_tab: Option<u64>,
     /// The tab the window shows, while a tool call runs in the agent's view.
@@ -962,7 +963,8 @@ impl Default for Editor {
             active_tab: 0,
             tab_modes: HashMap::new(),
             modes_tab: 0,
-            agent: None,
+            agent: agent::AgentSession::default(),
+            other_agents: Vec::new(),
             agent_overlay_tab: None,
             window_tab: None,
         }

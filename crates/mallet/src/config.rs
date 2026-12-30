@@ -1127,7 +1127,7 @@ impl Default for AgentOptions {
             own_view: true,
             share_camera: true,
             guest_color: None,
-            nickname: "Codex".into(),
+            nickname: "MCP".into(),
         }
     }
 }

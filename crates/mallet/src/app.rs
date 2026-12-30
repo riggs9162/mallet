@@ -660,7 +660,8 @@ impl MalletApp {
         };
         let shared = Arc::clone(&self.editor);
         let ctx = ctx.clone();
-        let handler = move |name: &str, arguments: &serde_json::Value| {
+        let handler = move |client: &mcp::Client, name: &str, arguments: &serde_json::Value| {
+            editor::lock(&shared).select_agent(client);
             if name == "batch" {
                 return tools::batch(&shared, arguments, &mut |name, arguments| {
                     call_tool(&shared, &ctx, name, arguments)
