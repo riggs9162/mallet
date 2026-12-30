@@ -112,7 +112,7 @@ While you move or resize a selection or draw a block, other editors see a colore
 outline. Camera updates check for new revisions about every 125 ms, with a separate
 750 ms check if camera updates are delayed. Incoming edits wait while you drag or
 type. Background tabs keep syncing about every two seconds. Only the active tab
-shares your camera. Each edit batch uploads a complete
+shares your personal camera. Each edit batch uploads a complete
 UTF-8 VMF, limited to 16 MiB and 256 faces per brush. The remote version replaces
 local undo history. Save locally to keep an independent copy.
 
@@ -138,3 +138,16 @@ Choose **Dock right** to keep Multiplayer beside the editor or **Undock** to
 float it again. Each editor's camera uses their roster color. Updated guests
 share their field of view and viewport proportions so their wireframes show
 the shape of their view. Older guests use the viewer's lens settings.
+
+## MCP guests
+
+When a connected program uses its independent view on a shared map, the other
+editors and the host see its camera and nickname in a separate guest color.
+It follows the program's tab, even while you work on a different map. Programs
+connected to the same Mallet window share one MCP view and one guest slot.
+
+Under **Options > Automation**, change **MCP nickname** (default **Codex**) or
+turn off **Show MCP as a multiplayer guest** to keep the camera local. Both
+camera sharing and **Connected programs work in their own view** must be on
+to publish it. The guest stops sending updates after a minute without independent
+view activity. The server removes inactive cameras after eight seconds.
