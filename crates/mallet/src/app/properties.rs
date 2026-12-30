@@ -141,6 +141,7 @@ enum Change {
     BrowseInstance(String),
     /// Open the map an instance places, as its `file` key names it, in a tab of its own.
     OpenInstance(String),
+    FlattenInstances,
     /// Start picking faces for this side list key in the 3D view, or stop when it is
     /// being picked already.
     PickFaces(String),
@@ -298,6 +299,7 @@ impl MalletApp {
                     open_instance = Some(file);
                     Ok(())
                 }
+                Change::FlattenInstances => editor.collapse_instances(),
                 Change::PickFaces(key) => {
                     if snapshot.picking.as_ref() == Some(&key) {
                         editor.stop_face_pick();
@@ -565,6 +567,21 @@ fn draw(ui: &mut egui::Ui, state: &mut PropertiesState, snapshot: &Snapshot, cha
             .clicked()
         {
             apply_drafts(state, changes);
+        }
+        if snapshot
+            .classname
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case(mallet_vmf::instance::INSTANCE_CLASS))
+        {
+            let label = if snapshot.ids.len() == 1 { "Flatten Instance" } else { "Flatten Instances" };
+            if ui
+                .add_enabled(!pending && changes.is_empty(), egui::Button::new(label))
+                .on_hover_text("Make nested contents editable in this VMF. Other copies stay linked.")
+                .on_disabled_hover_text("Apply pending property changes before flattening.")
+                .clicked()
+            {
+                changes.push(Change::FlattenInstances);
+            }
         }
     });
 }
