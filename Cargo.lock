@@ -1922,7 +1922,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "mallet"
-version = "0.183.0"
+version = "0.184.0"
 dependencies = [
  "ab_glyph",
  "base64 0.22.1",
@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "mallet-content"
-version = "0.183.0"
+version = "0.184.0"
 dependencies = [
  "glam",
  "mallet-kv",
@@ -1972,7 +1972,7 @@ dependencies = [
 
 [[package]]
 name = "mallet-format"
-version = "0.183.0"
+version = "0.184.0"
 dependencies = [
  "crc32fast",
  "glam",
@@ -1983,18 +1983,18 @@ dependencies = [
 
 [[package]]
 name = "mallet-kv"
-version = "0.183.0"
+version = "0.184.0"
 
 [[package]]
 name = "mallet-particles"
-version = "0.183.0"
+version = "0.184.0"
 dependencies = [
  "glam",
 ]
 
 [[package]]
 name = "mallet-session"
-version = "0.183.0"
+version = "0.184.0"
 dependencies = [
  "getrandom 0.2.17",
  "mallet-vmf",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "mallet-vmf"
-version = "0.183.0"
+version = "0.184.0"
 dependencies = [
  "glam",
  "mallet-kv",
