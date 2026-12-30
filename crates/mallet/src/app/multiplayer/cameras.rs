@@ -25,16 +25,16 @@ fn label(id: usize, camera: &Camera) -> String {
 }
 
 fn exchange(connection: &Connection, update: &Update) -> Option<(String, Roster)> {
-    let endpoint = connection.endpoint.strip_suffix(mallet_session::ROUTE)?;
+    let endpoint = connection.url(ROUTE);
     let result = connection
         .agent
-        .put(&format!("{endpoint}{ROUTE}"))
+        .put(&endpoint)
         .timeout(Duration::from_secs(3))
         .set("Authorization", &format!("Bearer {}", connection.key))
         .set("Content-Type", "application/json")
         .send_bytes(&serde_json::to_vec(update).ok()?)
         .ok()?;
-    if result.status() != 200 {
+    if result.status() != 200 || !connection.matches_tab(&result) {
         return None;
     }
     let revision = result.header("X-Mallet-Revision")?.to_owned();
@@ -172,9 +172,10 @@ impl Multiplayer {
         editor: &Editor,
         project: impl Fn(DVec3) -> Option<Pos2>,
     ) {
-        let Some(session) = &self.session else { return };
-        if session.tab != editor.active_tab_id()
-            || !self.error.is_empty()
+        let Some(session) = self.for_tab(editor.active_tab_id()) else {
+            return;
+        };
+        if !session.error.is_empty()
             || !editor
                 .document
                 .as_ref()

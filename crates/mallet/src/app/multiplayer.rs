@@ -1,4 +1,4 @@
-//! One shared map per server. Every upload names the revision its edits started from.
+//! Each shared tab owns a separate map revision, camera feed and transfer queue.
 mod cameras;
 
 use std::io::Read;
@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use mallet_session::{Host, LIMIT, ROUTE};
+use mallet_session::{valid_tab, Host, LIMIT, MAIN, MAX_TABS, ROUTE};
 use mallet_vmf::Vmf;
 use url::{Host as UrlHost, Url};
 
@@ -16,6 +16,7 @@ use crate::editor::Editor;
 struct Connection {
     agent: ureq::Agent,
     endpoint: String,
+    name: String,
     key: String,
 }
 
@@ -48,14 +49,60 @@ impl Connection {
                 .timeout(Duration::from_secs(30))
                 .build(),
             endpoint: url.into(),
+            name: MAIN.into(),
             key: key.to_owned(),
         })
+    }
+
+    fn url(&self, route: &str) -> String {
+        let base = self.endpoint.trim_end_matches(ROUTE);
+        if self.name == MAIN {
+            format!("{base}{route}")
+        } else {
+            format!("{base}{route}?tab={}", self.name)
+        }
+    }
+
+    fn matches_tab(&self, response: &ureq::Response) -> bool {
+        response.header("X-Mallet-Tab").unwrap_or(MAIN) == self.name
+    }
+
+    fn list(&self) -> Result<Vec<String>, String> {
+        let response = self
+            .agent
+            .get(&format!("{}?tabs", self.endpoint))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .call();
+        let response = match response {
+            Ok(response) if response.status() == 200 => response,
+            Err(ureq::Error::Status(401, _)) => return Err("Incorrect room key".into()),
+            Err(ureq::Error::Status(404, _)) => {
+                let response = self
+                    .agent
+                    .get(&self.endpoint)
+                    .set("Authorization", &format!("Bearer {}", self.key))
+                    .call()
+                    .map_err(|_| "Could not reach a Mallet server")?;
+                return match (response.status(), response.header("X-Mallet-Revision")) {
+                    (200, Some(_)) => Ok(vec![MAIN.to_owned()]),
+                    (204, Some("0")) => Ok(Vec::new()),
+                    _ => Err("Unexpected server response".into()),
+                };
+            }
+            _ => return Err("Could not list shared tabs. Check the address and server.".into()),
+        };
+        let names: Vec<String> =
+            serde_json::from_reader(response.into_reader().take(4096)).map_err(|_| "Invalid shared tab list")?;
+        if names.len() > MAX_TABS || !names.iter().all(|n| valid_tab(n)) {
+            return Err("Invalid shared tab list".into());
+        }
+        Ok(names)
     }
 
     fn exchange(&self, base: &str, upload: Option<Vmf>) -> Result<Reply, String> {
         let request = self
             .agent
-            .request(if upload.is_some() { "PUT" } else { "GET" }, &self.endpoint)
+            .request(if upload.is_some() { "PUT" } else { "GET" }, &self.url(ROUTE))
             .set("Authorization", &format!("Bearer {}", self.key))
             .set("X-Mallet-Revision", base);
         let response = if let Some(map) = &upload {
@@ -73,9 +120,11 @@ impl Connection {
             Ok(r) if r.status() == 200 || (r.status() == 204 && upload.is_none()) => r,
             Err(ureq::Error::Status(401, _)) => return Err("Incorrect room key".into()),
             Err(ureq::Error::Status(409, _)) if base == "0" => {
-                return Err("Room already has a map. Join it instead.".into())
+                return Err("That tab already exists. Refresh and join it.".into())
             }
             Err(ureq::Error::Status(409, _)) => return Err("Another edit arrived first. Your copy is safe.".into()),
+            Err(ureq::Error::Status(429, _)) => return Err("The server has reached its shared tab limit".into()),
+            Err(ureq::Error::Status(404, _)) => return Err("Update the server to use named tabs".into()),
             Err(ureq::Error::Status(413, _)) => return Err("Map exceeds the server upload limit".into()),
             Err(ureq::Error::Status(507, _)) => {
                 return Err("Server save failed. Save locally and check server storage.".into())
@@ -84,12 +133,15 @@ impl Connection {
             Err(ureq::Error::Transport(e)) => return Err(format!("Connection failed: {}", e.kind())),
             _ => return Err("Unexpected server response. Check the address and proxy.".into()),
         };
+        if !self.matches_tab(&response) {
+            return Err("Wrong shared tab returned by server".into());
+        }
         let revision = response
             .header("X-Mallet-Revision")
             .ok_or("Missing server revision")?
             .to_owned();
         if revision == "0" {
-            return Err("Room empty. Share a map first.".into());
+            return Err("This tab is empty. Share a map first.".into());
         }
         if revision.len() != 32 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("Invalid server revision".into());
@@ -123,7 +175,7 @@ struct Pending {
 struct Session {
     cameras: cameras::Cameras,
     connection: Connection,
-    host: Option<Host>,
+    error: String,
     tab: u64,
     document: u64,
     changes: u64,
@@ -146,20 +198,22 @@ impl Session {
     }
 
     fn tick(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Result<(), String> {
-        if self.tab != editor.active_tab_id() && self.document != 0 {
-            if !editor.tabs().iter().any(|tab| tab.id == self.tab) {
-                return Err("Shared tab closed".into());
-            }
-            return Ok(());
+        let joining = self.document == 0;
+        let active = joining || self.tab == editor.active_tab_id();
+        let dragging = active && ctx.input(|i| i.pointer.any_down()) && !editor.camera.mouse_look();
+        let typing = active && ctx.wants_keyboard_input();
+        let doc = if joining {
+            editor.document.as_ref()
+        } else {
+            editor.tab_document(self.tab)
         }
-        let dragging = ctx.input(|i| i.pointer.any_down()) && !editor.camera.mouse_look();
-        let doc = editor.document.as_ref().ok_or("No active map")?;
-        if self.document != 0 && doc.serial() != self.document {
+        .ok_or("Shared tab closed")?;
+        if !joining && doc.serial() != self.document {
             return Err("Shared document was replaced".into());
         }
         let changes = doc.history.changes();
         if let Some(pending) = &self.pending {
-            if dragging || ctx.wants_keyboard_input() {
+            if dragging || typing {
                 return Ok(());
             }
             let reply = match pending.result.try_recv() {
@@ -171,29 +225,26 @@ impl Session {
             if let Some(map) = reply.map {
                 if self.document == 0 {
                     editor.open_shared(map);
+                    self.tab = editor.active_tab_id();
                 } else if changes == self.changes {
-                    editor.receive_shared(map);
+                    editor.receive_shared(self.document, map);
                 } else {
                     return Err("Edits overlapped. Your local copy is safe.".into());
                 }
-                let doc = editor.document.as_ref().unwrap();
+                let doc = editor.tab_document(self.tab).ok_or("Shared tab closed")?;
                 self.document = doc.serial();
-                self.tab = editor.active_tab_id();
                 self.changes = doc.history.changes();
             }
             self.revision = reply.revision;
             self.pending = None;
-            self.next = Instant::now() + Duration::from_millis(750);
+            self.next = Instant::now() + Duration::from_millis(if active { 750 } else { 2000 });
             ctx.request_repaint();
         } else if !dragging && changes != self.changes {
             self.request(ctx, Some(doc.vmf.clone()), changes);
-        } else if !dragging
-            && !ctx.wants_keyboard_input()
-            && (self.cameras.changed_since(&self.revision) || Instant::now() >= self.next)
-        {
+        } else if !dragging && !typing && (self.cameras.changed_since(&self.revision) || Instant::now() >= self.next) {
             self.request(ctx, None, changes);
         }
-        if self.pending.is_none() && !dragging && !ctx.wants_keyboard_input() {
+        if self.pending.is_none() && !dragging && !typing {
             ctx.request_repaint_after(self.next.saturating_duration_since(Instant::now()));
         }
         Ok(())
@@ -208,26 +259,64 @@ pub(super) struct Multiplayer {
     key: String,
     port: String,
     error: String,
-    session: Option<Session>,
+    host: Option<Host>,
+    server: Option<Connection>,
+    listing: Option<Receiver<Result<Vec<String>, String>>>,
+    names: Vec<String>,
+    new_name: String,
+    sessions: Vec<Session>,
 }
 
 impl Multiplayer {
-    fn start(&mut self, ctx: &egui::Context, editor: &Editor, lan: bool, share: bool) -> Result<(), String> {
-        let host = if lan {
-            let port = self.port.parse::<u16>().map_err(|_| "Enter a port from 1 to 65535")?;
-            let key = mallet_session::random_key()?;
-            let host = mallet_session::host(port, &key)?;
-            self.address = format!("http://127.0.0.1:{port}");
-            self.key = key;
-            Some(host)
-        } else {
-            None
-        };
+    fn for_tab(&self, id: u64) -> Option<&Session> {
+        self.sessions.iter().find(|s| s.document != 0 && s.tab == id)
+    }
+
+    pub(super) fn badge(&self, id: u64) -> Option<(&str, bool)> {
+        self.for_tab(id)
+            .map(|s| (s.connection.name.as_str(), !s.error.is_empty()))
+    }
+
+    fn refresh(&mut self, ctx: &egui::Context) -> Result<(), String> {
         let connection = Connection::new(&self.address, &self.key)?;
+        let (sender, receiver) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(connection.list());
+            ctx.request_repaint();
+        });
+        self.listing = Some(receiver);
+        self.error.clear();
+        Ok(())
+    }
+
+    fn host_lan(&mut self, ctx: &egui::Context, editor: &Editor) -> Result<(), String> {
+        let port = self.port.parse::<u16>().map_err(|_| "Enter a port from 1 to 65535")?;
+        let key = mallet_session::random_key()?;
+        let host = mallet_session::host(port, &key)?;
+        self.address = format!("http://127.0.0.1:{port}");
+        self.key = key;
+        self.server = Some(Connection::new(&self.address, &self.key)?);
+        self.host = Some(host);
+        self.start(ctx, editor, MAIN.to_owned(), true)
+    }
+
+    fn start(&mut self, ctx: &egui::Context, editor: &Editor, name: String, share: bool) -> Result<(), String> {
+        if !valid_tab(&name) {
+            return Err("Use 1–32 letters, digits, hyphens or underscores".into());
+        }
+        if self.sessions.iter().any(|s| s.connection.name == name) {
+            return Err("This shared tab is already open".into());
+        }
+        if self.sessions.len() >= MAX_TABS {
+            return Err("Close another shared tab first".into());
+        }
+        let mut connection = self.server.clone().ok_or("Connect to a server first")?;
+        connection.name = name;
         let mut session = Session {
             cameras: cameras::Cameras::new(connection.clone(), ctx.clone())?,
             connection,
-            host,
+            error: String::new(),
             tab: editor.active_tab_id(),
             document: 0,
             changes: 0,
@@ -242,18 +331,18 @@ impl Multiplayer {
         };
         session.request(ctx, upload, 0);
         self.error.clear();
-        self.session = Some(session);
+        self.sessions.push(session);
         Ok(())
     }
 
     pub(super) fn indicator(&mut self, ui: &mut egui::Ui) {
-        if let Some(session) = &self.session {
-            let label = if !self.error.is_empty() {
-                "Sync paused"
-            } else if session.pending.is_some() {
-                "Syncing…"
+        if self.server.is_some() {
+            let count = self.sessions.len();
+            let paused = self.sessions.iter().filter(|s| !s.error.is_empty()).count();
+            let label = if paused > 0 {
+                format!("Multiplayer · {paused} paused")
             } else {
-                "Multiplayer"
+                format!("Multiplayer · {count}")
             };
             if ui.button(label).clicked() {
                 self.open = true;
@@ -261,105 +350,263 @@ impl Multiplayer {
         }
     }
 
-    pub(super) fn show(&mut self, ctx: &egui::Context, editor: &mut Editor, moving: bool) {
-        if let Some(session) = &mut self.session {
-            let active = self.error.is_empty()
-                && session.tab == editor.active_tab_id()
-                && editor
-                    .document
-                    .as_ref()
-                    .is_some_and(|doc| doc.serial() == session.document);
-            session.cameras.tick(ctx, editor, &self.nickname, active, moving);
-        }
-        if let Some(session) = &mut self.session {
-            if self.error.is_empty() {
-                if let Err(error) = session.tick(ctx, editor) {
-                    self.error = error;
-                    self.open = true;
-                    if session.document == 0 && session.host.is_none() {
-                        self.session = None;
+    fn update(&mut self, ctx: &egui::Context, editor: &mut Editor, moving: bool) {
+        if let Some(receiver) = &self.listing {
+            let result = match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Disconnected) => Some(Err("Connection interrupted".into())),
+                Err(TryRecvError::Empty) => None,
+            };
+            if let Some(result) = result {
+                self.listing = None;
+                match result {
+                    Ok(names) => {
+                        self.server = Connection::new(&self.address, &self.key).ok();
+                        self.names = names;
+                        if self.names.is_empty() && self.new_name.is_empty() {
+                            self.new_name = MAIN.into();
+                        }
                     }
+                    Err(error) => self.error = error,
                 }
             }
         }
+        self.sessions
+            .retain(|s| s.document == 0 || editor.tab_document(s.tab).is_some_and(|doc| doc.serial() == s.document));
+        for session in &mut self.sessions {
+            if !session.error.is_empty() {
+                continue;
+            }
+            let active = session.document != 0 && session.tab == editor.active_tab_id();
+            session.cameras.tick(ctx, editor, &self.nickname, active, moving);
+            let joining = session.document == 0;
+            if let Err(error) = session.tick(ctx, editor) {
+                session.error = error;
+                self.open = true;
+            } else if joining && session.document != 0 {
+                let name = &session.connection.name;
+                if !self.names.contains(name) {
+                    self.names.push(name.clone());
+                    self.names.sort();
+                }
+                if self.new_name.trim().eq_ignore_ascii_case(name) {
+                    self.new_name.clear();
+                }
+            }
+        }
+        self.sessions.retain(|s| {
+            if s.document == 0 && !s.error.is_empty() {
+                self.error = format!("{} · {}", s.connection.name, s.error);
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn browser(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
+        if self.host.is_some() {
+            ui.label(format!("Hosting on LAN · http://<your LAN IPv4>:{}", self.port));
+        } else {
+            ui.label(&self.address);
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Copy room key").clicked() {
+                ui.ctx().copy_text(self.key.clone());
+            }
+            if ui
+                .add_enabled(self.listing.is_none(), egui::Button::new("Refresh tabs"))
+                .clicked()
+            {
+                if let Err(error) = self.refresh(ui.ctx()) {
+                    self.error = error;
+                }
+            }
+        });
+        ui.separator();
+        ui.strong("Shared tabs");
+        let mut join = None;
+        let mut leave = None;
+        let mut names = self.names.clone();
+        for session in &self.sessions {
+            if !names.contains(&session.connection.name) {
+                names.push(session.connection.name.clone());
+            }
+        }
+        if names.is_empty() {
+            ui.weak("No maps shared yet. Share the active map below.");
+        }
+        egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+            for name in names {
+                ui.push_id(&name, |ui| {
+                    let Some(session) = self.sessions.iter_mut().find(|s| s.connection.name == name) else {
+                        ui.horizontal(|ui| {
+                            if ui.button("Join").clicked() {
+                                join = Some(name.clone());
+                            }
+                            ui.label(&name);
+                        });
+                        return;
+                    };
+                    if session.document == 0 {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(format!("Opening {name}…"));
+                        });
+                        return;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(session.tab == editor.active_tab_id(), &name)
+                            .clicked()
+                        {
+                            if let Some(index) = editor.tabs().iter().position(|tab| tab.id == session.tab) {
+                                let _ = editor.switch_tab(index);
+                            }
+                        }
+                        if session.error.is_empty() {
+                            ui.weak(if session.tab == editor.active_tab_id() {
+                                "Active"
+                            } else {
+                                "Open"
+                            });
+                        } else if ui.button("Rejoin in new tab").clicked() {
+                            session.error.clear();
+                            session.document = 0;
+                            session.revision = "0".into();
+                            session.request(ui.ctx(), None, 0);
+                        }
+                        if ui
+                            .small_button("Leave")
+                            .on_hover_text("Stop syncing this tab and keep its local copy")
+                            .clicked()
+                        {
+                            leave = Some(name.clone());
+                        }
+                    });
+                    if !session.error.is_empty() {
+                        ui.colored_label(ui.visuals().warn_fg_color, &session.error);
+                    }
+                });
+            }
+        });
+        if let Some(name) = leave {
+            self.sessions.retain(|s| s.connection.name != name);
+        }
+        if let Some(name) = join {
+            if let Err(error) = self.start(ui.ctx(), editor, name, false) {
+                self.error = error;
+            }
+        }
+        ui.separator();
+        ui.label("Share a copy of the active map");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_name)
+                    .hint_text("New tab name")
+                    .char_limit(32)
+                    .desired_width(200.),
+            );
+            if ui.button("Share as new tab").clicked() {
+                let name = self.new_name.trim().to_ascii_lowercase();
+                if let Err(error) = self.start(ui.ctx(), editor, name, true) {
+                    self.error = error;
+                }
+            }
+        });
+        ui.weak("1–32 letters, digits, hyphens or underscores. Names are lowercase.");
+        if let Some(session) = self.for_tab(editor.active_tab_id()) {
+            ui.separator();
+            session.cameras.list(ui);
+        }
+        ui.separator();
+        if ui
+            .button(if self.host.is_some() {
+                "Stop LAN server for everyone"
+            } else {
+                "Disconnect all tabs"
+            })
+            .clicked()
+        {
+            self.sessions.clear();
+            self.names.clear();
+            self.listing = None;
+            self.server = None;
+            self.host = None;
+            self.key.clear();
+            self.error.clear();
+            self.new_name.clear();
+        }
+    }
+
+    pub(super) fn show(&mut self, ctx: &egui::Context, editor: &mut Editor, moving: bool) {
+        self.update(ctx, editor, moving);
         if !self.open {
             return;
         }
         let mut open = true;
-        egui::Window::new("Multiplayer").open(&mut open).resizable(false).show(ctx, |ui| {
-            ui.set_width(390.0);
-            ui.horizontal(|ui| {
-                ui.label("Nickname");
-                ui.add(egui::TextEdit::singleline(&mut self.nickname)
-                    .hint_text("Guest")
-                    .char_limit(mallet_session::presence::NAME_LIMIT))
+        egui::Window::new("Multiplayer")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_width(410.);
+                ui.horizontal(|ui| {
+                    ui.label("Nickname");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.nickname)
+                            .hint_text("Guest")
+                            .char_limit(mallet_session::presence::NAME_LIMIT),
+                    )
                     .on_hover_text("Up to 24 letters, numbers, spaces, dots, underscores or hyphens");
-                self.nickname.retain(|c| c.is_alphanumeric() || " _-.".contains(c));
-            });
-            if !self.error.is_empty() {
-                ui.colored_label(ui.visuals().warn_fg_color, &self.error);
-            }
-            if let Some(session) = &mut self.session {
-                if session.host.is_some() {
-                    ui.label(format!("Hosting on LAN • TCP {}", self.port));
-                    ui.label(format!("Share http://<your LAN IPv4>:{} and the room key.", self.port));
-                } else {
-                    ui.label(&self.address);
-                }
-                if ui.button("Copy room key").clicked() { ctx.copy_text(self.key.clone()); }
-                ui.separator();
+                    self.nickname.retain(|c| c.is_alphanumeric() || " _-.".contains(c));
+                });
                 if !self.error.is_empty() {
-                    ui.label("Rejoin in a new tab to keep both versions. Copy local edits across manually.");
-                    if ui.button("Rejoin in new tab").clicked() {
-                        self.error.clear();
-                        session.document = 0;
-                        session.revision = "0".into();
-                        session.request(ctx, None, 0);
-                    }
-                } else if session.document == 0 {
+                    ui.colored_label(ui.visuals().warn_fg_color, &self.error);
+                }
+                if self.server.is_some() {
+                    self.browser(ui, editor);
+                    return;
+                }
+                if self.listing.is_some() {
+                    ui.spinner();
                     ui.label("Connecting…");
-                } else if session.tab != editor.active_tab_id() {
-                    if ui.button("Return to shared tab to resume sync").clicked() {
-                        if let Some(index) = editor.tabs().iter().position(|tab| tab.id == session.tab) {
-                            let _ = editor.switch_tab(index);
+                    return;
+                }
+                ui.label("Anyone with the room key can read and edit all shared tabs.");
+                ui.separator();
+                ui.heading("Connect to a server");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.address)
+                        .hint_text("https://maps.example.org")
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.key)
+                        .password(true)
+                        .hint_text("Room key")
+                        .desired_width(f32::INFINITY),
+                );
+                if ui.button("Connect").clicked() {
+                    if let Err(error) = self.refresh(ctx) {
+                        self.error = error;
+                    }
+                }
+                ui.separator();
+                ui.heading("Host on LAN");
+                ui.label("Unencrypted. Use only on a trusted private network.");
+                if self.port.is_empty() {
+                    self.port = "28470".into();
+                }
+                ui.horizontal(|ui| {
+                    ui.label("TCP port");
+                    ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(65.0));
+                    if ui.button("Host active map").clicked() {
+                        if let Err(error) = self.host_lan(ctx, editor) {
+                            self.error = error;
                         }
                     }
-                } else {
-                    ui.label("Sharing this tab. Save locally to keep a copy.");
-                    ui.label("Incoming revisions reset undo history.");
-                }
-                session.cameras.list(ui);
-                if ui.button(if session.host.is_some() { "Stop LAN server" } else { "Disconnect" }).clicked() {
-                    self.session = None;
-                    self.error.clear();
-                    self.key.clear();
-                }
-                return;
-            }
-            ui.label("Share with trusted editors only. Changes sync automatically in a new tab. Overlapping edits pause sync.");
-            ui.separator();
-            ui.heading("Connect to a server");
-            ui.add(egui::TextEdit::singleline(&mut self.address).hint_text("https://maps.example.org").desired_width(f32::INFINITY));
-            ui.add(egui::TextEdit::singleline(&mut self.key).password(true).hint_text("Room key").desired_width(f32::INFINITY));
-            ui.horizontal(|ui| {
-                for (title, share) in [("Join map", false), ("Share active map to empty server", true)] {
-                    if ui.button(title).clicked() {
-                        if let Err(error) = self.start(ctx, editor, false, share) { self.error = error; }
-                    }
-                }
+                });
             });
-            ui.separator();
-            ui.heading("Host on LAN");
-            ui.label("Unencrypted. Use only on a trusted private network.");
-            if self.port.is_empty() { self.port = "28470".into(); }
-            ui.horizontal(|ui| {
-                ui.label("TCP port");
-                ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(65.0));
-                if ui.button("Host active map").clicked() {
-                    if let Err(error) = self.start(ctx, editor, true, true) { self.error = error; }
-                }
-            });
-        });
         self.open = open;
     }
 }

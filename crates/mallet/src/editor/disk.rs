@@ -100,6 +100,10 @@ impl Editor {
         })
     }
 
+    pub(crate) fn tab_document(&self, id: u64) -> Option<&Document> {
+        self.document_in(self.tab_ids.iter().position(|tab| *tab == id)?)
+    }
+
     fn document_in(&self, index: usize) -> Option<&Document> {
         match self.tabs.get(index)? {
             Some(map) if index != self.active_tab => map.document.as_ref(),
@@ -197,31 +201,38 @@ impl Editor {
         let changes = document.history.changes();
         if index == self.active_tab {
             self.document = Some(document);
-            self.refresh_replaced_map(changes);
         } else if let Some(Some(map)) = self.tabs.get_mut(index) {
             map.document = Some(document);
+        }
+        self.refresh_replaced_tab(index, changes);
+    }
+
+    /// Applies a remote revision while keeping the local save destination and camera.
+    pub(crate) fn receive_shared(&mut self, serial: u64, vmf: mallet_vmf::Vmf) {
+        let Some(index) = self.tab_of_document(serial) else {
+            return;
+        };
+        let Some(document) = self.document_of(serial) else {
+            return;
+        };
+        document.vmf = vmf;
+        document.dirty = true;
+        document.history = History::after(document.history.changes());
+        let changes = document.history.changes();
+        self.refresh_replaced_tab(index, changes);
+    }
+
+    fn refresh_replaced_tab(&mut self, index: usize, changes: u64) {
+        if index == self.active_tab {
+            self.overlay = kept_overlay(&mut self.overlay);
+            self.reload_texture_lights();
+            self.rebuild_scene();
+            self.selection_history = SelectionHistory::starting_with(&self.selection, &self.face_selection, changes);
+        } else if let Some(Some(map)) = self.tabs.get_mut(index) {
             map.overlay = kept_overlay(&mut map.overlay);
             map.selection_history = SelectionHistory::starting_with(&map.selection, &map.face_selection, changes);
             map.stale = true;
         }
-    }
-
-    /// Applies a remote revision while keeping the local save destination and camera.
-    pub(crate) fn receive_shared(&mut self, vmf: mallet_vmf::Vmf) {
-        if let Some(document) = &mut self.document {
-            document.vmf = vmf;
-            document.dirty = true;
-            document.history = History::after(document.history.changes());
-            let changes = document.history.changes();
-            self.refresh_replaced_map(changes);
-        }
-    }
-
-    fn refresh_replaced_map(&mut self, changes: u64) {
-        self.overlay = kept_overlay(&mut self.overlay);
-        self.reload_texture_lights();
-        self.rebuild_scene();
-        self.selection_history = SelectionHistory::starting_with(&self.selection, &self.face_selection, changes);
     }
 
     /// Reads the open map's file again in place of what is open, as another program left
