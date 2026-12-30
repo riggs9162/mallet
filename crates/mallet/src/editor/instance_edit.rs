@@ -115,7 +115,7 @@ impl Editor {
         let map = &document.vmf;
         let mut library = crate::instances::InstanceLibrary::default();
         library.set_instance_folders(self.instances.instance_folders().to_vec());
-        let placed = library.place_some(map, document.path.as_deref(), &targets);
+        let placed = library.place_document(document, Some(&targets));
         if let Some(problem) = placed.problems.first() {
             return Err(format!("Instance {} {}", problem.entity, problem.detail));
         }

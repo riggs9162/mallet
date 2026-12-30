@@ -165,6 +165,8 @@ pub struct Document {
     pub path: Option<PathBuf>,
     /// The parsed map.
     pub vmf: Vmf,
+    /// An isolated snapshot of the shared tab’s child maps. Local saves keep ordinary VMF links.
+    pub bundle: Option<std::sync::Arc<crate::shared_instances::Bundle>>,
     /// Undo and redo stacks for this map.
     pub history: History,
     /// Whether the map has changed since it was opened or last saved.
@@ -210,6 +212,7 @@ impl Document {
             backup: None,
             file,
             encoding,
+            bundle: None,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
         })
     }
@@ -224,6 +227,7 @@ impl Document {
             backup: None,
             file: FileNotes::default(),
             encoding: TextEncoding::Utf8,
+            bundle: None,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
         }
     }

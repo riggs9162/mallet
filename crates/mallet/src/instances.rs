@@ -13,6 +13,7 @@ use mallet_vmf::instance::{self, Placement, MAX_DEPTH};
 use mallet_vmf::{Entity, TopLevel, Vmf};
 
 use crate::disk::{stamp, Stamp};
+use crate::shared_instances::Bundle;
 
 /// How often the files of placed instances are checked for changes.
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -91,14 +92,14 @@ impl InstanceLibrary {
     /// city's instances into the map is most of the time a large map takes to open; the
     /// maps read are shared, so each file is still read once.
     pub fn place_all(&mut self, vmf: &Vmf, map: Option<&Path>) -> Placed {
-        self.place_where(vmf, map, |_| true)
+        self.place_where(vmf, map, None, |_| true)
     }
 
-    /// Places the instances of `vmf` whose entity ids are in `ids`, as
-    /// [`InstanceLibrary::place_all`] places every one, so an edit to a few instances
-    /// reads and places only those.
-    pub fn place_some(&mut self, vmf: &Vmf, map: Option<&Path>, ids: &HashSet<u32>) -> Placed {
-        self.place_where(vmf, map, |id| ids.contains(&id))
+    /// Rebuilds the whole tab or just the affected links, keeping shared snapshots isolated.
+    pub fn place_document(&mut self, doc: &crate::document::Document, ids: Option<&HashSet<u32>>) -> Placed {
+        let bundle = doc.bundle.as_deref();
+        let path = doc.path.as_deref().filter(|_| bundle.is_none());
+        self.place_where(&doc.vmf, path, bundle, |id| ids.is_none_or(|ids| ids.contains(&id)))
     }
 
     /// Uses `folders` as the game's instance folders from now on, reading every map again
@@ -116,7 +117,13 @@ impl InstanceLibrary {
     }
 
     /// Places the instances of `vmf` whose entity ids `wanted` accepts.
-    fn place_where(&mut self, vmf: &Vmf, map: Option<&Path>, wanted: impl Fn(u32) -> bool) -> Placed {
+    fn place_where(
+        &mut self,
+        vmf: &Vmf,
+        map: Option<&Path>,
+        bundle: Option<&Bundle>,
+        wanted: impl Fn(u32) -> bool,
+    ) -> Placed {
         let top = map.and_then(Path::parent).map(Path::to_path_buf);
         let entities: Vec<(u32, &Entity)> = vmf
             .entities()
@@ -131,7 +138,7 @@ impl InstanceLibrary {
                 files: Vec::new(),
                 problems: Vec::new(),
             };
-            Self::place_one(&library, entity, top.as_deref(), &mut Vec::new(), &mut gathered);
+            Self::place_one(&library, entity, top.as_deref(), bundle, &mut Vec::new(), &mut gathered);
             gathered
         });
         *self = library.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -163,6 +170,7 @@ impl InstanceLibrary {
         library: &Mutex<Self>,
         entity: &Entity,
         holder: Option<&Path>,
+        bundle: Option<&Bundle>,
         chain: &mut Vec<PathBuf>,
         gathered: &mut Gathered,
     ) {
@@ -179,7 +187,17 @@ impl InstanceLibrary {
             return;
         }
         let lock = || library.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(path) = lock().find(file, holder) else {
+        let found = match bundle {
+            Some(bundle) => bundle.resolve(file, holder),
+            None => lock().find(file, holder),
+        };
+        let Some(path) = found else {
+            if bundle.is_some() {
+                gathered.problems.push(format!(
+                    "could not find {file} in the shared snapshot. Share linked VMFs again."
+                ));
+                return;
+            }
             let place = match holder {
                 Some(folder) => format!(
                     "; put it in {} or in the game's instance folder, where the compiler looks",
@@ -223,7 +241,7 @@ impl InstanceLibrary {
         let inner = path.parent().map(Path::to_path_buf);
         chain.push(path);
         for entity in &nested {
-            Self::place_one(library, entity, inner.as_deref(), chain, gathered);
+            Self::place_one(library, entity, inner.as_deref(), bundle, chain, gathered);
         }
         chain.pop();
     }

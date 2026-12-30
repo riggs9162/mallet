@@ -38,6 +38,7 @@ mod gltf_export;
 mod handoff;
 mod input;
 mod instances;
+mod shared_instances;
 mod keymap;
 mod leak;
 mod lighting;

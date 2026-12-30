@@ -4,15 +4,16 @@ mod recent;
 
 use std::io::Read;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use mallet_session::{valid_tab, Host, LIMIT, MAIN, MAX_TABS, ROUTE};
-use mallet_vmf::Vmf;
 use url::{Host as UrlHost, Url};
 
 use crate::dock_layout::{DockPane, DockSide, PanePlace};
 use crate::editor::Editor;
+use crate::shared_instances::{Bundle, SharedMap};
 
 #[derive(Clone)]
 struct Connection {
@@ -24,7 +25,7 @@ struct Connection {
 
 struct Reply {
     revision: String,
-    map: Option<Vmf>,
+    map: Option<SharedMap>,
 }
 
 impl Connection {
@@ -106,17 +107,19 @@ impl Connection {
         Ok(names)
     }
 
-    fn exchange(&self, base: &str, upload: Option<Vmf>) -> Result<Reply, String> {
+    fn exchange(
+        &self,
+        base: &str,
+        mut upload: Option<SharedMap>,
+        previous: Option<&Arc<Bundle>>,
+    ) -> Result<Reply, String> {
         let request = self
             .agent
             .request(if upload.is_some() { "PUT" } else { "GET" }, &self.url(ROUTE))
             .set("Authorization", &format!("Bearer {}", self.key))
             .set("X-Mallet-Revision", base);
-        let response = if let Some(map) = &upload {
-            let text = map.to_text();
-            if text.len() > LIMIT {
-                return Err("Map exceeds the 16 MiB VMF limit".into());
-            }
+        let response = if let Some(map) = &mut upload {
+            let text = map.encode()?;
             request
                 .set("Content-Type", "application/octet-stream")
                 .send_bytes(text.as_bytes())
@@ -168,7 +171,7 @@ impl Connection {
                 .take(LIMIT as u64 + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|_| "Map download failed")?;
-            Some(mallet_session::decode(&bytes)?)
+            Some(SharedMap::decode(&bytes, previous)?)
         };
         Ok(Reply { revision, map })
     }
@@ -190,6 +193,7 @@ struct Session {
     revision: String,
     next: Instant,
     pending: Option<Pending>,
+    bundle: Option<Arc<Bundle>>,
 }
 
 impl Session {
@@ -209,13 +213,14 @@ impl Session {
         self.cameras.sees(agent)
     }
 
-    fn request(&mut self, ctx: &egui::Context, upload: Option<Vmf>, changes: u64) {
+    fn request(&mut self, ctx: &egui::Context, upload: Option<SharedMap>, changes: u64) {
         let (sender, result) = mpsc::channel();
         let connection = self.connection.clone();
         let base = self.revision.clone();
+        let bundle = self.bundle.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(connection.exchange(&base, upload));
+            let _ = sender.send(connection.exchange(&base, upload, bundle.as_ref()));
             ctx.request_repaint();
         });
         self.pending = Some(Pending { result, changes });
@@ -247,6 +252,7 @@ impl Session {
             };
             self.changes = pending.changes;
             if let Some(map) = reply.map {
+                self.bundle = map.bundle.clone();
                 if self.document == 0 {
                     editor.open_shared(map);
                     self.tab = editor.active_tab_id();
@@ -264,7 +270,7 @@ impl Session {
             self.next = Instant::now() + Duration::from_millis(if active { 750 } else { 2000 });
             ctx.request_repaint();
         } else if !dragging && changes != self.changes {
-            self.request(ctx, Some(doc.vmf.clone()), changes);
+            self.request(ctx, Some(SharedMap::from_document(doc, false)), changes);
         } else if !dragging && !typing && (self.cameras.changed_since(&self.revision) || Instant::now() >= self.next) {
             self.request(ctx, None, changes);
         }
@@ -285,12 +291,11 @@ struct ShareTarget {
 }
 
 impl ShareTarget {
-    fn source_map<'a>(&self, editor: &'a Editor) -> Result<&'a Vmf, String> {
+    fn source_map<'a>(&self, editor: &'a Editor) -> Result<&'a crate::document::Document, String> {
         editor
             .document
             .as_ref()
             .filter(|doc| doc.serial() == self.document && doc.history.changes() == self.changes)
-            .map(|doc| &doc.vmf)
             .ok_or_else(|| "The active map changed. Share it again to review the new copy.".into())
     }
 }
@@ -298,6 +303,7 @@ impl ShareTarget {
 enum ServerEvent {
     Checked(ShareTarget),
     Replaced(String),
+    Attached(String, usize),
     Connected {
         connection: Connection,
         names: Vec<String>,
@@ -440,7 +446,19 @@ impl Multiplayer {
         }
     }
 
+    /// Avoid publishing a map with no base folder to resolve its child files.
+    fn publishable(editor: &Editor) -> Result<(), String> {
+        let doc = editor.document.as_ref().ok_or("Open a map first")?;
+        if doc.path.is_none() && doc.bundle.is_none() && doc.vmf.entities().any(mallet_vmf::instance::is_instance) {
+            return Err(
+                "Save the parent beside its instances first, or use Share linked VMFs on the shared tab.".into(),
+            );
+        }
+        Ok(())
+    }
+
     fn host_lan(&mut self, ctx: &egui::Context, editor: &Editor) -> Result<(), String> {
+        Self::publishable(editor)?;
         let port = self.port.parse::<u16>().map_err(|_| "Enter a port from 1 to 65535")?;
         let key = mallet_session::random_key()?;
         let host = mallet_session::host(port, &key)?;
@@ -453,6 +471,7 @@ impl Multiplayer {
 
     /// Rechecks the room even if the cached tab list predates another guest's upload.
     fn share(&mut self, ctx: &egui::Context, editor: &Editor, name: String) -> Result<(), String> {
+        Self::publishable(editor)?;
         if !valid_tab(&name) {
             return Err("Use 1–32 letters, digits, hyphens or underscores".into());
         }
@@ -468,7 +487,7 @@ impl Multiplayer {
         connection.name = name;
         self.run(ctx, move || {
             if connection.list()?.contains(&connection.name) {
-                target.revision = connection.exchange("0", None)?.revision;
+                target.revision = connection.exchange("0", None, None)?.revision;
             }
             Ok(ServerEvent::Checked(target))
         });
@@ -477,12 +496,39 @@ impl Multiplayer {
 
     /// The normal revision check refuses an overwrite if another guest edits during confirmation.
     fn replace(&mut self, ctx: &egui::Context, editor: &Editor, target: ShareTarget) -> Result<(), String> {
-        let map = target.source_map(editor)?.clone();
+        let map = SharedMap::from_document(target.source_map(editor)?, true);
         let mut connection = self.server.clone().ok_or("Disconnected")?;
         connection.name = target.name;
         self.run(ctx, move || {
-            connection.exchange(&target.revision, Some(map))?;
+            connection.exchange(&target.revision, Some(map), None)?;
             Ok(ServerEvent::Replaced(connection.name))
+        });
+        Ok(())
+    }
+
+    /// Repairs a previously shared parent without replacing it with a local map.
+    fn attach_instances(&mut self, ctx: &egui::Context, editor: &Editor) -> Result<(), String> {
+        let session = self
+            .for_tab(editor.active_tab_id())
+            .ok_or("Join the shared tab first")?;
+        let doc = editor.document.as_ref().ok_or("Open a map first")?;
+        if !session.error.is_empty() || session.changes != doc.history.changes() {
+            return Err("Wait for this tab to finish syncing first".into());
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Share linked VMFs from this local parent map")
+            .add_filter("Local parent map", &["vmf", "mallet"])
+            .pick_file()
+        else {
+            return Ok(());
+        };
+        let connection = session.connection.clone();
+        let base = session.revision.clone();
+        let mut map = SharedMap::from_document(doc, false);
+        self.run(ctx, move || {
+            let count = map.attach(&path)?;
+            connection.exchange(&base, Some(map), None)?;
+            Ok(ServerEvent::Attached(connection.name, count))
         });
         Ok(())
     }
@@ -547,9 +593,13 @@ impl Multiplayer {
             revision: "0".into(),
             next: Instant::now(),
             pending: None,
+            bundle: None,
         };
         let upload = if share {
-            Some(editor.document.as_ref().ok_or("Open a map first")?.vmf.clone())
+            Some(SharedMap::from_document(
+                editor.document.as_ref().ok_or("Open a map first")?,
+                true,
+            ))
         } else {
             None
         };
@@ -594,6 +644,12 @@ impl Multiplayer {
                         } else {
                             self.open = true;
                             self.replacement = Some(target);
+                        }
+                    }
+                    Ok(ServerEvent::Attached(name, count)) => {
+                        editor.message = format!("Shared {count} instance files on {name}");
+                        if let Some(session) = self.sessions.iter_mut().find(|s| s.connection.name == name) {
+                            session.next = Instant::now();
                         }
                     }
                     Ok(ServerEvent::Replaced(name)) => {
@@ -806,6 +862,16 @@ impl Multiplayer {
         }
         ui.separator();
         ui.label("Share a copy of the active map");
+        if let Some(doc) = &editor.document {
+            if let Some(bundle) = &doc.bundle {
+                ui.weak(format!(
+                    "{} linked VMFs included. Child edits need a new snapshot.",
+                    bundle.len()
+                ));
+            } else if doc.vmf.entities().any(mallet_vmf::instance::is_instance) {
+                ui.weak("Sharing includes linked VMFs saved under the map folder. Save child maps first.");
+            }
+        }
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.new_name)
@@ -831,6 +897,24 @@ impl Multiplayer {
             }
         }
         ui.weak("1–32 letters, digits, hyphens or underscores. Names are lowercase.");
+        if self.for_tab(editor.active_tab_id()).is_some()
+            && editor
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.vmf.entities().any(mallet_vmf::instance::is_instance))
+        {
+            ui.separator();
+            ui.strong("Shared instances");
+            ui.weak("Choose the matching local parent map to update its linked files for everyone. Keeps the shared map edits.");
+            if ui
+                .add_enabled(self.listing.is_none(), egui::Button::new("Share linked VMFs..."))
+                .clicked()
+            {
+                if let Err(error) = self.attach_instances(ui.ctx(), editor) {
+                    self.error = error;
+                }
+            }
+        }
         if let Some(session) = self.for_tab(editor.active_tab_id()) {
             ui.separator();
             session.cameras.list(ui);

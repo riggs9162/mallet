@@ -1298,10 +1298,11 @@ impl Editor {
     }
 
     /// Starts a shared copy without exposing the source file to remote writes.
-    pub(crate) fn open_shared(&mut self, vmf: mallet_vmf::Vmf) {
+    pub(crate) fn open_shared(&mut self, map: crate::shared_instances::SharedMap) {
         self.new_tab();
         let mut document = Document::untitled();
-        document.vmf = vmf;
+        document.vmf = map.vmf;
+        document.bundle = map.bundle;
         document.dirty = true;
         self.show_document(document);
     }
@@ -1559,8 +1560,7 @@ impl Editor {
         let placed = if instances.is_empty() {
             Placed::default()
         } else {
-            self.instances
-                .place_some(&document.vmf, document.path.as_deref(), &instances)
+            self.instances.place_document(&document, Some(&instances))
         };
         let entities = || touched.entities.iter().filter_map(|id| document.vmf.entity_by_id(*id));
         self.ensure_models(entities().chain(placed.entities()));
@@ -1612,11 +1612,10 @@ impl Editor {
     fn build_scene(&mut self, document: &Document) -> Scene {
         let cordon = mallet_vmf::cordon::active_boxes(&document.vmf);
         let placed = if cordon.is_empty() {
-            self.instances.place_all(&document.vmf, document.path.as_deref())
+            self.instances.place_document(document, None)
         } else {
             let inside = instances_within(&document.vmf, &cordon);
-            self.instances
-                .place_some(&document.vmf, document.path.as_deref(), &inside)
+            self.instances.place_document(document, Some(&inside))
         };
         self.ensure_models(document.vmf.entities().chain(placed.entities()));
         self.ensure_decal_sizes(document.vmf.entities().chain(placed.entities()));

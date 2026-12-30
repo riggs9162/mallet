@@ -208,14 +208,15 @@ impl Editor {
     }
 
     /// Applies a remote revision while keeping the local save destination and camera.
-    pub(crate) fn receive_shared(&mut self, serial: u64, vmf: mallet_vmf::Vmf) {
+    pub(crate) fn receive_shared(&mut self, serial: u64, map: crate::shared_instances::SharedMap) {
         let Some(index) = self.tab_of_document(serial) else {
             return;
         };
         let Some(document) = self.document_of(serial) else {
             return;
         };
-        document.vmf = vmf;
+        document.vmf = map.vmf;
+        document.bundle = map.bundle;
         document.dirty = true;
         document.history = History::after(document.history.changes());
         let changes = document.history.changes();

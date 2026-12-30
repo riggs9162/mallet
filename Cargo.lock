@@ -1950,6 +1950,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tar",
+ "tempfile",
  "texpresso",
  "tiny-skia",
  "tiny_http",
