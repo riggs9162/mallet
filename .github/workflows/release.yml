@@ -268,6 +268,16 @@ jobs:
           tar -czf "$archive" -C target/release mallet
           sha256sum "$archive" > "$archive.sha256"
 
+      - name: Package the dedicated server and Pelican egg
+        if: hashFiles('crates/mallet-session/Cargo.toml') != ''
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p mallet-session
+          archive="mallet-session-$TAG-linux-x64.tar.gz"
+          tar -czf "$archive" -C "$GITHUB_WORKSPACE/target/release" mallet-session \
+            -C "$GITHUB_WORKSPACE/tools/pelican" egg-mallet.json README.md
+          sha256sum "$archive" > "$archive.sha256"
+
       # The Windows job publishes the release and usually finishes later, so wait for the release to exist.
       - name: Add it to the GitHub release
         run: |
@@ -282,3 +292,7 @@ jobs:
             "mallet-$TAG-linux-x64.tar.gz" \
             "mallet-$TAG-linux-x64.tar.gz.sha256" \
             --clobber
+          server="mallet-session-$TAG-linux-x64.tar.gz"
+          if [[ -f "$server" ]]; then
+            gh release upload "$TAG" "$server" "$server.sha256" --clobber
+          fi
