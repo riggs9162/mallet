@@ -1907,6 +1907,8 @@ impl MalletApp {
                 leak_panel::draw_leak_3d(&painter, &editor.camera, rect, editor);
             }
         }
+        self.multiplayer
+            .draw_cameras(&painter, rect, editor, |point| editor.camera.project(rect, point));
         if moving {
             ctx.request_repaint();
         }
@@ -2342,6 +2344,9 @@ impl MalletApp {
             particle_lines::draw_2d(&painter, &view, rect, &lines);
         }
         camera_tool::draw_cameras(&painter, &view, rect, editor);
+        self.multiplayer.draw_cameras(&painter, rect, editor, |point| {
+            Some(view.to_screen(rect, view.axis.project(point)))
+        });
         if let Some(position) = response.hover_pos() {
             let point = snap(view.to_world(rect, position), editor.snap_step());
             self.cursor = Some(point);

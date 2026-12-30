@@ -4,6 +4,19 @@ Open **File → Multiplayer**. The first editor shares a map. Everyone else join
 Both actions open a separate, unsaved tab. The original stays open. Use the same
 game content on each machine. Only the map travels over the network.
 
+## Finding other editors
+
+Enter a nickname before joining or change it in **File → Multiplayer**. Use up to
+24 letters, numbers, spaces, dots, underscores or hyphens. Blank names appear as
+Guest. Each connected camera gets a color and number, so matching names stay
+distinct. The editor list shows your own color. Other editors appear as labeled
+markers with direction arrows in 2D and 3D views.
+
+The active shared tab sends camera position, direction and nickname separately
+from map edits. Up to 16 cameras can be visible in a room. Inactive cameras expire
+after eight seconds. Camera markers and nicknames stay out of the saved map.
+Older clients can still edit, but need the updated editor to share cameras.
+
 ## Internet hosting with Pelican
 
 One running server holds one room. It keeps working when the first editor leaves.
@@ -30,8 +43,9 @@ that reach the server are persisted. Keep separate backups for version history.
 ### Installation
 
 1. Import [the Mallet egg](egg-mallet.json) in Pelican. Create a server on an
-   x86-64 Linux node with a private TCP allocation, for example 127.0.0.1 port
-   28470 for a reverse proxy running on the same host. Leave automatic startup off.
+   x86-64 Linux node with a private TCP allocation, for example 172.18.0.1 port
+   28470 for a reverse proxy running on the same host. Verify the bridge address with
+   `docker port <container>` and use that address below. Leave automatic startup off.
 2. Generate a fresh room key with `openssl rand -hex 32`. Set it in the server's
    **Room key** variable. Share it privately with trusted collaborators only.
    This key grants full map access. Use a separate key for each server.
@@ -47,7 +61,13 @@ location = /mallet/v1/map {
     client_max_body_size 16m;
     proxy_request_buffering on;
     proxy_cache off;
-    proxy_pass http://127.0.0.1:28470;
+    proxy_pass http://172.18.0.1:28470;
+}
+
+location = /mallet/v1/presence {
+    client_max_body_size 1k;
+    proxy_cache off;
+    proxy_pass http://172.18.0.1:28470;
 }
 ```
 

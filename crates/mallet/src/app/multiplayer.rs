@@ -1,4 +1,6 @@
 //! One shared map per server. Every upload names the revision its edits started from.
+mod cameras;
+
 use std::io::Read;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -119,6 +121,7 @@ struct Pending {
 }
 
 struct Session {
+    cameras: cameras::Cameras,
     connection: Connection,
     host: Option<Host>,
     tab: u64,
@@ -194,6 +197,7 @@ impl Session {
 #[derive(Default)]
 pub(super) struct Multiplayer {
     pub open: bool,
+    nickname: String,
     address: String,
     key: String,
     port: String,
@@ -213,8 +217,10 @@ impl Multiplayer {
         } else {
             None
         };
+        let connection = Connection::new(&self.address, &self.key)?;
         let mut session = Session {
-            connection: Connection::new(&self.address, &self.key)?,
+            cameras: cameras::Cameras::new(connection.clone(), ctx.clone())?,
+            connection,
             host,
             tab: editor.active_tab_id(),
             document: 0,
@@ -261,12 +267,29 @@ impl Multiplayer {
                 }
             }
         }
+        if let Some(session) = &mut self.session {
+            let active = self.error.is_empty()
+                && session.tab == editor.active_tab_id()
+                && editor
+                    .document
+                    .as_ref()
+                    .is_some_and(|doc| doc.serial() == session.document);
+            session.cameras.tick(ctx, editor, &self.nickname, active);
+        }
         if !self.open {
             return;
         }
         let mut open = true;
         egui::Window::new("Multiplayer").open(&mut open).resizable(false).show(ctx, |ui| {
             ui.set_width(390.0);
+            ui.horizontal(|ui| {
+                ui.label("Nickname");
+                ui.add(egui::TextEdit::singleline(&mut self.nickname)
+                    .hint_text("Guest")
+                    .char_limit(mallet_session::presence::NAME_LIMIT))
+                    .on_hover_text("Up to 24 letters, numbers, spaces, dots, underscores or hyphens");
+                self.nickname.retain(|c| c.is_alphanumeric() || " _-.".contains(c));
+            });
             if !self.error.is_empty() {
                 ui.colored_label(ui.visuals().warn_fg_color, &self.error);
             }
@@ -299,6 +322,7 @@ impl Multiplayer {
                     ui.label("Sharing this tab. Save locally to keep a copy.");
                     ui.label("Incoming revisions reset undo history.");
                 }
+                session.cameras.list(ui);
                 if ui.button(if session.host.is_some() { "Stop LAN server" } else { "Disconnect" }).clicked() {
                     self.session = None;
                     self.error.clear();
