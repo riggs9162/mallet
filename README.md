@@ -132,6 +132,12 @@ Use **File → Multiplayer** to edit a shared map over a trusted LAN or through
 a standalone HTTPS server. See [hosting and joining a room](https://riggs9162.github.io/mallet/wiki/multiplayer/)
 for Pelican setup, map limits and overlapping edits.
 
+Guests can delete, move and edit different objects at the same time. Mallet merges
+independent changes automatically, including edits inside shared instances. When
+two changes conflict, the shared tab keeps the server’s version of that change.
+A separate **Recovered** tab holds your local copy so you can review it while
+multiplayer stays connected.
+
 ## Debug mode
 
 Every Mallet has a debug mode built in; there is no separate program to download. It turns on

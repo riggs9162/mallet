@@ -281,7 +281,7 @@ sudo systemctl status mallet-session
 <p><strong>New maps.</strong> Save the parent and all child VMFs first. Keep the children inside the parent folder or a subfolder. Share the saved parent as usual. Mallet follows nested links, compresses each distinct file once and stores the snapshot with the server revision. Use current Mallet clients for live instance editing. The existing named-tab server can store the changes.</p>
 <p><strong>Edit a building together.</strong> Join the shared parent and keep it open. Select a placement and choose <strong>Tools → Instances → Edit Instance</strong>. Check the tab for the room name and relative VMF path. Opening another placement of that file returns to the same tab. Repeat inside a child to edit a nested instance.</p>
 <p>Finish an edit and Mallet sends it automatically. Everyone sees the change in every placement and in any open tab for that instance. Check <strong>File → Multiplayer</strong> in the child tab for <strong>Instance synced</strong> before closing. A dot on the tab tracks unsaved local changes. Large maps can take several seconds per transfer.</p>
-<p>Parent and child edits share one revision. If two uploads overlap, sync pauses to protect your work. Save a local copy of any pending edits, rejoin the parent, reopen the instance from that new tab and reconcile the changes. Leaving the parent disconnects its children.</p>
+<p>Parent and child edits share one revision. Mallet merges independent edits to the parent, different children or separate objects inside one child. Check for a <strong>Recovered</strong> tab if two changes conflict. Leaving the parent disconnects its children.</p>
 <p><strong>Repair missing files or import from disk.</strong> Use the following steps only when you need files from a local project. This replaces the room’s linked VMFs, including live edits. Back up the current children first. The shared parent keeps its edits.</p>
 <ol>
 <li>Join the existing tab. Wait for edits to sync and ask other editors to pause briefly.</li>
@@ -320,10 +320,13 @@ sudo systemctl status mallet-session
 <section id="sync">
 <h2><a href="#sync">Handle overlapping edits</a></h2>
 <p>Mallet sends a complete UTF-8 VMF for each committed batch. The limit is <strong>16 MiB per map</strong> and <strong>256 faces per brush</strong>. Incoming changes can wait while you drag or type. A dot on a tab means local changes remain unsaved. It does not confirm whether the server received them.</p>
+<p>If you delete a crate while another guest moves a light, both changes sync. When another upload arrives first, Mallet downloads that revision, compares both sets of edits with the last shared copy and automatically retries the remaining changes. A large map can take an extra transfer to catch up.</p>
+<p>Changes to separate entity properties can merge. Mallet treats each brush as a whole. If two people change the same property or brush in incompatible ways, or one deletes an object the other edits, the first accepted version stays live. Mallet opens a local <strong>Recovered</strong> copy for the other editor and keeps syncing the shared tab. An unsafe combination such as duplicate object IDs can also send local work to recovery.</p>
+<p>Save the recovered copy under a new filename. Compare it with the shared tab and bring back only the edits you want. A recovered tab is private. Changes there do not sync.</p>
 <blockquote>
 <p><strong>When a tab turns amber, save your work first.</strong> A <strong>Paused</strong> tab still contains your local changes. Keep it open until you have recovered the edits.</p>
 </blockquote>
-<p>If two people start from the same revision, the server accepts the first upload. The other editor must reconcile the changes, even when the edits affected different rooms.</p>
+<p>For a transfer failure, check the error in Multiplayer and fix the connection or server problem before rejoining.</p>
 <ol>
 <li>Save the paused copy under a distinct filename. Ask the other editors to pause briefly.</li>
 <li>Choose <strong>Rejoin in new tab</strong>. Compare the latest shared map with the paused copy.</li>
@@ -380,7 +383,7 @@ sudo systemctl status mallet-session
 <p>Join the same shared tab and make it active on both machines. Check the presence route accepts PUT, the camera preview setting, the 16-camera limit and the installed versions. If custom colors alone are missing, check <code>X-Mallet-Color</code> forwarding and update both the server and viewers.</p>
 <h3>409, 413, 429 or 507</h3>
 <ul>
-<li><strong>409</strong> means another guest claimed the name during creation, the map is missing for a camera update, or another upload won. Refresh the list or <a href="#sync">recover paused edits</a>.</li>
+<li><strong>409</strong> means another guest claimed the name during creation, the map is missing for a camera update, or another upload won. Normal edits retry automatically. Refresh the list before confirming a replacement.</li>
 <li><strong>413</strong> means an upload exceeded a size limit. Check proxy limits and the serialized VMF size. Raising the proxy limit cannot raise Mallet’s 16 MiB maximum.</li>
 <li><strong>429</strong> can indicate 12 maps or 16 occupied camera slots. Retire an unused map or let disconnected cameras expire.</li>
 <li><strong>507</strong> means the server could not persist the change. Save locally, then check disk space, volume quotas and write permissions before rejoining.</li>
