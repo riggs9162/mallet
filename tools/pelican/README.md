@@ -121,3 +121,20 @@ The other editor pauses with their changes intact. Choose **Rejoin in new tab**
 and copy the desired edits from the old tab into the latest version. There is no
 automatic merge. After a connection failure, check the latest version before
 repeating work. Disconnecting leaves your local tab open.
+
+## Returning to a session
+
+Leave **Remember this session** checked when connecting. Mallet keeps up to eight
+servers in **Recent sessions**. Choose **Reconnect**, then **Reopen previous tabs**
+to join the maps again. **Disconnect** keeps the saved login. **Forget** removes
+the entry and its saved key from this profile. A new LAN host generates a new key.
+
+Mallet stores server addresses, nicknames and tab names in multiplayer.json in
+your profile. Room keys go into Windows Credential Manager or the Linux desktop
+keyring via secret-tool from libsecret. If the key store is unavailable, you can
+still connect by entering the key manually.
+
+Choose **Dock right** to keep Multiplayer beside the editor or **Undock** to
+float it again. Each editor's camera uses their roster color. Updated guests
+share their field of view and viewport proportions so their wireframes show
+the shape of their view. Older guests use the viewer's lens settings.
