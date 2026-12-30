@@ -344,7 +344,7 @@ pub(super) fn instance_menu(ui: &mut egui::Ui, editor: &mut Editor) {
             .clicked();
         let edit = ui
             .add_enabled(targets.len() == 1, egui::Button::new("Edit Instance"))
-            .on_hover_text("Open the linked VMF. Saving changes updates every copy.")
+            .on_hover_text("Open the linked VMF. Shared edits sync automatically. Local edits update every copy on save.")
             .clicked();
         let collapse = ui
             .add_enabled(!targets.is_empty(), egui::Button::new("Collapse Selected Instances"))
@@ -395,6 +395,9 @@ fn create_instance(editor: &mut Editor) -> Result<(), String> {
 /// Opens the map that the instance name `file` places in a tab of its own, looked for
 /// the way the compilers look for it from the open map's folder.
 pub(super) fn open_instance_in_tab(editor: &mut Editor, file: &str) -> Result<(), String> {
+    if editor.document.as_ref().is_some_and(|doc| doc.bundle.is_some()) {
+        return editor.open_shared_instance(file);
+    }
     let lookup = Lookup::of(editor).ok_or_else(|| "Save the map first, so its instances can be found".to_owned())?;
     let path = lookup
         .resolve(file)

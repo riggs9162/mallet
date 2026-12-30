@@ -24,11 +24,19 @@ pub struct Bundle {
     folder: tempfile::TempDir,
 }
 
+/// A live instance tab belongs to one open parent, even for nested links.
+pub struct ChildLink {
+    pub parent: u64,
+    pub name: String,
+    pub synced: u64,
+}
+
 /// A server revision, including the snapshot kept across edits to the parent.
 pub struct SharedMap {
     pub vmf: Vmf,
     pub bundle: Option<Arc<Bundle>>,
     source: Option<PathBuf>,
+    pub edits: Vec<(String, Vmf)>,
 }
 
 impl SharedMap {
@@ -37,6 +45,7 @@ impl SharedMap {
         Self {
             vmf: doc.vmf.clone(),
             bundle: doc.bundle.clone(),
+            edits: Vec::new(),
             source: if publish && doc.bundle.is_none() {
                 doc.path.clone()
             } else {
@@ -83,6 +92,25 @@ impl SharedMap {
             let folder = path.parent().ok_or("Missing map directory")?;
             self.bundle = Bundle::collect(&self.vmf, folder)?;
         }
+        if !self.edits.is_empty() {
+            let mut block = self.bundle.as_ref().ok_or("Missing shared instances")?.block.clone();
+            for (name, vmf) in self.edits.drain(..) {
+                let pair = block
+                    .items
+                    .iter_mut()
+                    .find_map(|item| match item {
+                        mallet_kv::Item::Pair(pair) if pair.key == name => Some(pair),
+                        _ => None,
+                    })
+                    .ok_or_else(|| format!("Missing shared instance: {name}"))?;
+                let data = vmf.to_text();
+                if data.len() > LIMIT {
+                    return Err(format!("{name} exceeds the 16 MiB instance limit"));
+                }
+                pair.value = compress(data.as_bytes())?;
+            }
+            self.bundle = Some(Bundle::unpack(block)?);
+        }
         if let Some(bundle) = &self.bundle {
             text.push('\n');
             text.push_str(&mallet_kv::write_block(&bundle.block));
@@ -118,6 +146,7 @@ impl SharedMap {
         Ok(Self {
             vmf,
             bundle,
+            edits: Vec::new(),
             source: None,
         })
     }
@@ -160,6 +189,33 @@ impl Bundle {
         let folder = holder.unwrap_or(root).strip_prefix(root).ok()?;
         let path = root.join(relative_link(folder, file)?);
         path.is_file().then_some(path)
+    }
+
+    /// Find a published link relative to the containing VMF, including nested ../ links.
+    pub fn child_name(&self, parent: Option<&str>, file: &str) -> Option<String> {
+        let folder = parent
+            .and_then(|name| Path::new(name).parent())
+            .unwrap_or(Path::new(""));
+        let path = relative_link(folder, file)?.to_string_lossy().replace('\\', "/");
+        self.block
+            .pairs()
+            .find(|p| p.key == path)
+            .or_else(|| self.block.pairs().find(|p| p.key.eq_ignore_ascii_case(&path)))
+            .map(|p| p.key.clone())
+    }
+
+    pub fn entry(&self, name: &str) -> Option<&str> {
+        self.block
+            .pairs()
+            .find(|pair| pair.key == name)
+            .map(|p| p.value.as_str())
+    }
+
+    /// Only read files previously validated and unpacked into this revision.
+    pub fn child(&self, name: &str) -> Result<Vmf, String> {
+        self.entry(name).ok_or("Instance missing from shared map")?;
+        let data = fs::read(self.folder.path().join(name)).map_err(|e| e.to_string())?;
+        mallet_session::decode(&data).map_err(|e| e.to_string())
     }
 
     pub fn len(&self) -> usize {
@@ -222,6 +278,12 @@ impl Bundle {
     }
 }
 
+fn compress(data: &[u8]) -> Result<String, String> {
+    let mut compressor = ZlibEncoder::new(Vec::new(), Compression::fast());
+    compressor.write_all(data).map_err(|e| e.to_string())?;
+    Ok(STANDARD.encode(compressor.finish().map_err(|e| e.to_string())?))
+}
+
 struct Pack {
     root: PathBuf,
     files: BTreeMap<String, String>,
@@ -262,9 +324,7 @@ impl Pack {
             }
             self.left -= data.len();
             let child = mallet_session::decode(&data).map_err(|e| format!("{name}: {e}"))?;
-            let mut compressor = ZlibEncoder::new(Vec::new(), Compression::fast());
-            compressor.write_all(&data).map_err(|e| e.to_string())?;
-            let encoded = STANDARD.encode(compressor.finish().map_err(|e| e.to_string())?);
+            let encoded = compress(&data)?;
             self.encoded += encoded.len();
             if self.encoded > LIMIT {
                 return Err("Compressed instances exceed the 16 MiB server limit".into());

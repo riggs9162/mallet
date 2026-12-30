@@ -207,20 +207,114 @@ impl Editor {
         self.refresh_replaced_tab(index, changes);
     }
 
-    /// Applies a remote revision while keeping the local save destination and camera.
-    pub(crate) fn receive_shared(&mut self, serial: u64, map: crate::shared_instances::SharedMap) {
-        let Some(index) = self.tab_of_document(serial) else {
-            return;
+    /// Reuse one editable tab per published path across all placements of a child.
+    pub(crate) fn open_shared_instance(&mut self, file: &str) -> Result<(), String> {
+        let doc = self.document.as_ref().ok_or("Open a map first")?;
+        let bundle = doc.bundle.clone().ok_or("No shared instances")?;
+        let link = doc.shared_child.as_ref();
+        let parent = link.map_or(doc.serial(), |link| link.parent);
+        if parent == 0 {
+            return Err("The shared map no longer contains this instance.".into());
+        }
+        let name = bundle
+            .child_name(link.map(|link| link.name.as_str()), file)
+            .ok_or_else(|| format!("{file} is missing. Use Share linked VMFs on the parent first."))?;
+        let existing = (0..self.tabs.len()).find(|&index| {
+            self.document_in(index)
+                .and_then(|d| d.shared_child.as_ref())
+                .is_some_and(|link| link.parent == parent && link.name == name)
+        });
+        if let Some(index) = existing {
+            return self.switch_tab(index);
+        }
+        let mut child = Document::untitled();
+        child.vmf = bundle.child(&name)?;
+        child.bundle = Some(bundle);
+        child.shared_child = Some(crate::shared_instances::ChildLink {
+            parent,
+            name,
+            synced: child.history.changes(),
+        });
+        self.new_tab();
+        self.show_document(child);
+        Ok(())
+    }
+
+    /// Find edits in both the active child and any parked tabs.
+    pub(crate) fn edited_children(&self, parent: u64) -> impl Iterator<Item = &Document> {
+        self.documents().filter(move |doc| {
+            doc.shared_child
+                .as_ref()
+                .is_some_and(|link| link.parent == parent && link.synced != doc.history.changes())
+        })
+    }
+
+    /// Install a room revision. An upload acknowledges only the history counters sent.
+    pub(crate) fn receive_shared(
+        &mut self,
+        serial: u64,
+        map: crate::shared_instances::SharedMap,
+        sent: &[(u64, u64)],
+    ) -> Result<(), String> {
+        let parent = self.document_of(serial).ok_or("Shared tab closed")?;
+        let changed = match (&parent.bundle, &map.bundle) {
+            (Some(old), Some(new)) => !std::sync::Arc::ptr_eq(old, new),
+            (None, None) => false,
+            _ => true,
         };
-        let Some(document) = self.document_of(serial) else {
-            return;
-        };
-        document.vmf = map.vmf;
-        document.bundle = map.bundle;
-        document.dirty = true;
-        document.history = History::after(document.history.changes());
-        let changes = document.history.changes();
-        self.refresh_replaced_tab(index, changes);
+        let replace = sent.is_empty() && parent.vmf != map.vmf;
+        if replace {
+            parent.vmf = map.vmf;
+            parent.dirty = true;
+            parent.history = History::after(parent.history.changes());
+        }
+        parent.bundle = map.bundle.clone();
+        let mut refresh = vec![(serial, parent.history.changes(), replace)];
+        if changed {
+            for doc in self.documents_mut() {
+                let id = doc.serial();
+                let Some(link) = doc.shared_child.as_mut().filter(|link| link.parent == serial) else {
+                    continue;
+                };
+                let Some(bundle) = map.bundle.as_ref().filter(|b| b.entry(&link.name).is_some()) else {
+                    link.parent = 0;
+                    doc.dirty = true;
+                    continue;
+                };
+                let different = doc.bundle.as_ref().and_then(|b| b.entry(&link.name)) != bundle.entry(&link.name);
+                let mut replaced = false;
+                if let Some((_, stamp)) = sent.iter().find(|(child, _)| *child == id) {
+                    link.synced = *stamp;
+                } else if different {
+                    let child = bundle.child(&link.name)?;
+                    if link.synced != doc.history.changes() {
+                        return Err("Instance reopened with overlapping edits. Your local copy is safe.".into());
+                    }
+                    doc.vmf = child;
+                    doc.history = History::after(doc.history.changes());
+                    link.synced = doc.history.changes();
+                    doc.dirty = true;
+                    replaced = true;
+                }
+                doc.bundle = Some(bundle.clone());
+                if replaced || doc.vmf.entities().any(mallet_vmf::instance::is_instance) {
+                    refresh.push((id, doc.history.changes(), replaced));
+                }
+            }
+        }
+        for (id, changes, replaced) in refresh {
+            let Some(index) = self.tab_of_document(id) else {
+                continue;
+            };
+            if replaced {
+                self.refresh_replaced_tab(index, changes);
+            } else if index == self.active_tab {
+                self.rebuild_scene();
+            } else if let Some(Some(map)) = self.tabs.get_mut(index) {
+                map.stale = true;
+            }
+        }
+        Ok(())
     }
 
     fn refresh_replaced_tab(&mut self, index: usize, changes: u64) {

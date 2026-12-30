@@ -165,6 +165,8 @@ pub struct Document {
     pub path: Option<PathBuf>,
     /// The parsed map.
     pub vmf: Vmf,
+    /// The shared parent and relative file when editing a linked instance.
+    pub shared_child: Option<crate::shared_instances::ChildLink>,
     /// An isolated snapshot of the shared tab’s child maps. Local saves keep ordinary VMF links.
     pub bundle: Option<std::sync::Arc<crate::shared_instances::Bundle>>,
     /// Undo and redo stacks for this map.
@@ -212,6 +214,7 @@ impl Document {
             backup: None,
             file,
             encoding,
+            shared_child: None,
             bundle: None,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
         })
@@ -227,6 +230,7 @@ impl Document {
             backup: None,
             file: FileNotes::default(),
             encoding: TextEncoding::Utf8,
+            shared_child: None,
             bundle: None,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
         }
@@ -338,7 +342,9 @@ impl Document {
                 || path.display().to_string(),
                 |name| name.to_string_lossy().into_owned(),
             ),
-            None => "untitled".to_owned(),
+            None => self.shared_child.as_ref().map_or_else(|| "untitled".to_owned(), |link| {
+                link.name.rsplit('/').next().unwrap_or(&link.name).to_owned()
+            }),
         }
     }
 

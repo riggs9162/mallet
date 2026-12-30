@@ -540,10 +540,17 @@ impl MalletApp {
                     ui.horizontal(|ui| {
                         for (index, tab) in editor.tabs().iter().enumerate() {
                             let active = index == editor.active_tab();
-                            let shared = self.multiplayer.badge(tab.id);
+                            let child = editor.tab_document(tab.id).and_then(|doc| doc.shared_child.as_ref());
+                            let shared = self.multiplayer.badge(tab.id, child.map(|link| link.parent));
                             let mut title = shared.map_or_else(|| tab.title.clone(), |(name, paused)| {
                                 let status = if paused { "Paused" } else { "Shared" };
-                                format!("{} {status} · {name}", icon::USERS)
+                                if let Some(link) = child {
+                                    let pending = editor.tab_document(tab.id).is_some_and(|doc| doc.history.changes() != link.synced);
+                                    let state = if pending && !paused { "Syncing" } else { status };
+                                    format!("{} {state} · {name} / {}", icon::USERS, link.name)
+                                } else {
+                                    format!("{} {status} · {name}", icon::USERS)
+                                }
                             });
                             if tab.dirty {
                                 title.push_str(" •");

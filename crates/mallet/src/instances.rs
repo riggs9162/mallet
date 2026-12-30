@@ -98,7 +98,8 @@ impl InstanceLibrary {
     /// Rebuilds the whole tab or just the affected links, keeping shared snapshots isolated.
     pub fn place_document(&mut self, doc: &crate::document::Document, ids: Option<&HashSet<u32>>) -> Placed {
         let bundle = doc.bundle.as_deref();
-        let path = doc.path.as_deref().filter(|_| bundle.is_none());
+        let child = doc.shared_child.as_ref().and_then(|link| bundle?.resolve(&link.name, None));
+        let path = child.as_deref().or_else(|| doc.path.as_deref().filter(|_| bundle.is_none()));
         self.place_where(&doc.vmf, path, bundle, |id| ids.is_none_or(|ids| ids.contains(&id)))
     }
 

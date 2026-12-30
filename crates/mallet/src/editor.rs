@@ -1202,7 +1202,7 @@ impl Editor {
     fn tab_is_blank(&self) -> bool {
         self.document
             .as_ref()
-            .is_none_or(|document| document.path.is_none() && !document.dirty)
+            .is_none_or(|document| document.path.is_none() && document.bundle.is_none() && !document.dirty)
             && self.scene.meshes.is_empty()
     }
 

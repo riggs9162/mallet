@@ -118,6 +118,7 @@ impl Connection {
             .request(if upload.is_some() { "PUT" } else { "GET" }, &self.url(ROUTE))
             .set("Authorization", &format!("Bearer {}", self.key))
             .set("X-Mallet-Revision", base);
+        let children = upload.as_ref().is_some_and(|map| !map.edits.is_empty());
         let response = if let Some(map) = &mut upload {
             let text = map.encode()?;
             request
@@ -157,7 +158,7 @@ impl Connection {
             return Err("Invalid server revision".into());
         }
         let map = if upload.is_some() {
-            if base == "0" {
+            if base == "0" || children {
                 upload
             } else {
                 None
@@ -178,6 +179,7 @@ impl Connection {
 }
 
 struct Pending {
+    sent: Vec<(u64, u64)>,
     result: Receiver<Result<Reply, String>>,
     changes: u64,
 }
@@ -213,7 +215,7 @@ impl Session {
         self.cameras.sees(agent)
     }
 
-    fn request(&mut self, ctx: &egui::Context, upload: Option<SharedMap>, changes: u64) {
+    fn request(&mut self, ctx: &egui::Context, upload: Option<SharedMap>, changes: u64, sent: Vec<(u64, u64)>) {
         let (sender, result) = mpsc::channel();
         let connection = self.connection.clone();
         let base = self.revision.clone();
@@ -223,12 +225,18 @@ impl Session {
             let _ = sender.send(connection.exchange(&base, upload, bundle.as_ref()));
             ctx.request_repaint();
         });
-        self.pending = Some(Pending { result, changes });
+        self.pending = Some(Pending { result, changes, sent });
     }
 
     fn tick(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Result<(), String> {
         let joining = self.document == 0;
-        let active = joining || self.tab == editor.active_tab_id();
+        let active = joining
+            || self.tab == editor.active_tab_id()
+            || editor
+                .document
+                .as_ref()
+                .and_then(|d| d.shared_child.as_ref())
+                .is_some_and(|link| link.parent == self.document);
         let dragging = active && ctx.input(|i| i.pointer.any_down()) && !editor.camera.mouse_look();
         let typing = active && ctx.wants_keyboard_input();
         let doc = if joining {
@@ -256,23 +264,35 @@ impl Session {
                 if self.document == 0 {
                     editor.open_shared(map);
                     self.tab = editor.active_tab_id();
-                } else if changes == self.changes {
-                    editor.receive_shared(self.document, map);
+                } else if !pending.sent.is_empty() {
+                    editor.receive_shared(self.document, map, &pending.sent)?;
+                } else if changes == self.changes && editor.edited_children(self.document).next().is_none() {
+                    editor.receive_shared(self.document, map, &[])?;
                 } else {
                     return Err("Edits overlapped. Your local copy is safe.".into());
                 }
                 let doc = editor.tab_document(self.tab).ok_or("Shared tab closed")?;
                 self.document = doc.serial();
-                self.changes = doc.history.changes();
+                if pending.sent.is_empty() {
+                    self.changes = doc.history.changes();
+                }
             }
             self.revision = reply.revision;
             self.pending = None;
             self.next = Instant::now() + Duration::from_millis(if active { 750 } else { 2000 });
             ctx.request_repaint();
-        } else if !dragging && changes != self.changes {
-            self.request(ctx, Some(SharedMap::from_document(doc, false)), changes);
+        } else if !dragging && (changes != self.changes || editor.edited_children(self.document).next().is_some()) {
+            let mut map = SharedMap::from_document(doc, false);
+            let mut sent = Vec::new();
+            for child in editor.edited_children(self.document) {
+                if let Some(link) = &child.shared_child {
+                    map.edits.push((link.name.clone(), child.vmf.clone()));
+                    sent.push((child.serial(), child.history.changes()));
+                }
+            }
+            self.request(ctx, Some(map), changes, sent);
         } else if !dragging && !typing && (self.cameras.changed_since(&self.revision) || Instant::now() >= self.next) {
-            self.request(ctx, None, changes);
+            self.request(ctx, None, changes, Vec::new());
         }
         if self.pending.is_none() && !dragging && !typing {
             ctx.request_repaint_after(self.next.saturating_duration_since(Instant::now()));
@@ -338,8 +358,13 @@ impl Multiplayer {
         self.sessions.iter().find(|s| s.document != 0 && s.tab == id)
     }
 
-    pub(super) fn badge(&self, id: u64) -> Option<(&str, bool)> {
+    pub(super) fn badge(&self, id: u64, parent: Option<u64>) -> Option<(&str, bool)> {
         self.for_tab(id)
+            .or_else(|| {
+                self.sessions
+                    .iter()
+                    .find(|s| s.document != 0 && Some(s.document) == parent)
+            })
             .map(|s| (s.connection.name.as_str(), !s.error.is_empty()))
     }
 
@@ -449,6 +474,11 @@ impl Multiplayer {
     /// Avoid publishing a map with no base folder to resolve its child files.
     fn publishable(editor: &Editor) -> Result<(), String> {
         let doc = editor.document.as_ref().ok_or("Open a map first")?;
+        if doc.shared_child.is_some() {
+            return Err(
+                "This instance belongs to its parent. Save and reopen a local copy to share separately.".into(),
+            );
+        }
         if doc.path.is_none() && doc.bundle.is_none() && doc.vmf.entities().any(mallet_vmf::instance::is_instance) {
             return Err(
                 "Save the parent beside its instances first, or use Share linked VMFs on the shared tab.".into(),
@@ -512,7 +542,10 @@ impl Multiplayer {
             .for_tab(editor.active_tab_id())
             .ok_or("Join the shared tab first")?;
         let doc = editor.document.as_ref().ok_or("Open a map first")?;
-        if !session.error.is_empty() || session.changes != doc.history.changes() {
+        if !session.error.is_empty()
+            || session.changes != doc.history.changes()
+            || editor.edited_children(session.document).next().is_some()
+        {
             return Err("Wait for this tab to finish syncing first".into());
         }
         let Some(path) = rfd::FileDialog::new()
@@ -603,7 +636,7 @@ impl Multiplayer {
         } else {
             None
         };
-        session.request(ctx, upload, 0);
+        session.request(ctx, upload, 0, Vec::new());
         self.error.clear();
         self.sessions.push(session);
         Ok(())
@@ -832,7 +865,7 @@ impl Multiplayer {
                             session.error.clear();
                             session.document = 0;
                             session.revision = "0".into();
-                            session.request(ui.ctx(), None, 0);
+                            session.request(ui.ctx(), None, 0, Vec::new());
                         }
                         if session.tab != editor.active_tab_id() {
                             replace_button(ui, &name);
@@ -863,9 +896,17 @@ impl Multiplayer {
         ui.separator();
         ui.label("Share a copy of the active map");
         if let Some(doc) = &editor.document {
-            if let Some(bundle) = &doc.bundle {
+            if let Some(link) = &doc.shared_child {
+                ui.label(&link.name);
+                ui.weak(match self.badge(editor.active_tab_id(), Some(link.parent)) {
+                    Some((_, true)) => "Sync paused. Save a local copy before rejoining.",
+                    Some(_) if link.synced != doc.history.changes() => "Syncing instance edits…",
+                    Some(_) => "Instance synced. Keep the parent tab open.",
+                    None => "Parent disconnected. This is a local copy.",
+                });
+            } else if let Some(bundle) = &doc.bundle {
                 ui.weak(format!(
-                    "{} linked VMFs included. Child edits need a new snapshot.",
+                    "{} linked VMFs included. Use Edit Instance to sync changes live.",
                     bundle.len()
                 ));
             } else if doc.vmf.entities().any(mallet_vmf::instance::is_instance) {
@@ -905,7 +946,7 @@ impl Multiplayer {
         {
             ui.separator();
             ui.strong("Shared instances");
-            ui.weak("Choose the matching local parent map to update its linked files for everyone. Keeps the shared map edits.");
+            ui.weak("Edit Instance syncs automatically. Sharing from disk replaces linked files for everyone, including live edits.");
             if ui
                 .add_enabled(self.listing.is_none(), egui::Button::new("Share linked VMFs..."))
                 .clicked()
