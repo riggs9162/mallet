@@ -7,7 +7,27 @@ game content on each machine. Only the map travels over the network.
 ## Internet hosting with Pelican
 
 One running server holds one room. It keeps working when the first editor leaves.
-**Save a local copy before restarting or stopping the server.** Its map lives in memory.
+Every accepted upload is saved to `shared.vmf` in the working directory before
+confirmation. Keep this directory on persistent storage. Pelican uses the server
+volume by default. After a restart, use **Join map** to resume the saved room.
+
+### Saves and recovery
+
+The first line of `shared.vmf` is a VMF comment containing the revision and checksum.
+The server writes a temporary file and atomically replaces the previous save.
+A failed write pauses sync. Save your local edits before rejoining. Only changes
+that reach the server are persisted. Keep separate backups for version history.
+
+- To back up the room, download `shared.vmf` from Pelican Files.
+- To restore, stop the server, keep a copy of the current file, upload the complete
+  backup as `shared.vmf` and start the server. A damaged save blocks startup.
+- To share a different map, stop the server and rename the existing save to a backup.
+  Start the empty room and share from Mallet. Use this method for edited VMF files too.
+- To upgrade an older memory-only server, save the latest map locally first, replace
+  the stopped executable and share that map once. Each standalone process needs its
+  own working directory. Editor-hosted LAN rooms remain temporary.
+
+### Installation
 
 1. Import [the Mallet egg](egg-mallet.json) in Pelican. Create a server on an
    x86-64 Linux node with a private TCP allocation, for example 127.0.0.1 port
@@ -53,7 +73,7 @@ port off the public internet. Stopping the LAN host ends the room.
 Mallet checks for changes about every two seconds while the shared tab is active
 and input is idle. Switching tabs pauses sync. Each edit batch uploads a complete
 UTF-8 VMF, limited to 16 MiB and 256 faces per brush. The remote version replaces
-local undo history. Save locally to keep a durable copy.
+local undo history. Save locally to keep an independent copy.
 
 If two people edit from the same revision, the server accepts the first upload.
 The other editor pauses with their changes intact. Choose **Rejoin in new tab**

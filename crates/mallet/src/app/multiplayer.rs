@@ -75,6 +75,9 @@ impl Connection {
             }
             Err(ureq::Error::Status(409, _)) => return Err("Another edit arrived first. Your copy is safe.".into()),
             Err(ureq::Error::Status(413, _)) => return Err("Map exceeds the server upload limit".into()),
+            Err(ureq::Error::Status(507, _)) => {
+                return Err("Server save failed. Save locally and check server storage.".into())
+            }
             Err(ureq::Error::Status(400, _)) => return Err("Server rejected the map".into()),
             Err(ureq::Error::Transport(e)) => return Err(format!("Connection failed: {}", e.kind())),
             _ => return Err("Unexpected server response. Check the address and proxy.".into()),

@@ -2,7 +2,7 @@
     "meta": { "version": "PTDL_v2", "update_url": null },
     "name": "Mallet shared map",
     "author": "riggs9162@users.noreply.github.com",
-    "description": "One in-memory editing room. Upload the Linux x64 mallet-session executable before starting. Use an HTTPS reverse proxy.",
+    "description": "One editing room with automatic saves to shared.vmf. Upload the Linux x64 mallet-session executable before starting. Use an HTTPS reverse proxy.",
     "features": null,
     "docker_images": { "Debian": "ghcr.io/pelican-eggs/yolks:debian" },
     "file_denylist": [],
