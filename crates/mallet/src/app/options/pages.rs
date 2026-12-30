@@ -1957,6 +1957,11 @@ pub(super) fn agents(ui: &mut egui::Ui, form: &mut Form, editor: &mut Editor, mc
             }
             changed
         });
+        form.row(ui, "MCP color", "Choose a separate guest color for the MCP camera.", |ui| {
+            ui.add_enabled_ui(agents.own_view && agents.share_camera, |ui| {
+                ui.horizontal(|ui| crate::app::multiplayer::guest_color_picker(ui, &mut agents.guest_color, None)).inner
+            }).inner
+        });
     });
     form.card(ui, "Connect a program", |ui, form| {
         let config = format!(r#"{{ "mcpServers": {{ "mallet": {{ "type": "http", "url": "{url}" }} }} }}"#);
