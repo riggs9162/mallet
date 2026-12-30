@@ -420,6 +420,8 @@ struct MaterialFacts {
     seamless: Option<f32>,
     /// The normal maps such a mix has: any at all, and one for its second texture.
     four_way_bumps: [bool; 2],
+    diffuse_bump: bool,
+    ssbump: bool,
     /// `$basetexturetransform`, applied to the texture coordinates of faces as they are
     /// worked out and to those of models by the shaders.
     base_transform: TextureTransform,
@@ -483,6 +485,8 @@ const FLAG_GLOW_FRESNEL: u32 = 4096;
 const FLAG_BLEND_MODULATE: u32 = 8192;
 const FLAG_HALF_LAMBERT: u32 = 16384;
 const FLAG_FOUR_WAY_BUMPED: u32 = 32768;
+const FLAG_SSBUMP: u32 = 65536;
+const FLAG_GLOSS_BUMP: u32 = 131072;
 
 impl MaterialFacts {
     fn opaque() -> Self {
@@ -498,6 +502,8 @@ impl MaterialFacts {
             four_way_mix: None,
             seamless: None,
             four_way_bumps: [false; 2],
+            diffuse_bump: false,
+            ssbump: false,
             base_transform: TextureTransform::IDENTITY,
             gloss: None,
             model_tint: [1.0; 3],
@@ -527,6 +533,8 @@ impl MaterialFacts {
             detail: look.detail,
             seamless: look.seamless,
             blend_modulate: maps.glow_mask.is_some(),
+            diffuse_bump: maps.bump.is_some(),
+            ssbump: look.ssbump,
             ..Self::opaque()
         }
     }
@@ -559,7 +567,9 @@ impl MaterialFacts {
             | flag(phong.is_some_and(|phong| phong.albedo_tint), FLAG_ALBEDO_TINT)
             | flag(phong.is_some_and(|phong| phong.base_alpha_mask), FLAG_BASE_ALPHA_MASK)
             | flag(phong.is_some_and(|phong| phong.invert_mask), FLAG_INVERT_MASK)
-            | flag(gloss.bumped, FLAG_BUMPED)
+            | flag(self.diffuse_bump, FLAG_BUMPED)
+            | flag(self.ssbump, FLAG_SSBUMP)
+            | flag(gloss.bumped, FLAG_GLOSS_BUMP)
             | flag(self.two_textures, FLAG_TWO_TEXTURES)
             | flag(self.self_illum_fresnel.is_some(), FLAG_GLOW_FRESNEL)
             | flag(self.blend_modulate, FLAG_BLEND_MODULATE)
@@ -1534,6 +1544,7 @@ impl Renderer3D {
                     include_str!("render3d.wgsl"),
                     include_str!("render3d/self_illum.wgsl"),
                     include_str!("render3d/four_way.wgsl"),
+                    include_str!("render3d/bump.wgsl"),
                     include_str!("render3d/seamless.wgsl"),
                     include_str!("render3d/face_grid.wgsl")
                 )
@@ -5364,6 +5375,7 @@ fn load_material(loader: &MaterialLoader, key: &str, blocks: bool) -> (Option<(M
     let (material, mips) = loader.load_mips(key, blocks);
     let animated = material.frame_rate > 0.0;
     let extra = material.gloss.is_some()
+        || material.diffuse_bump
         || animated
         || material.two_textures
         || material.detail.is_some()
@@ -5392,7 +5404,12 @@ fn load_material(loader: &MaterialLoader, key: &str, blocks: bool) -> (Option<(M
             gloss.second_bump.is_some(),
         ],
         base_transform: material.base_transform,
-        gloss: material.gloss,
+        diffuse_bump: material.diffuse_bump && gloss.bump.is_some(),
+        ssbump: material.ssbump,
+        gloss: material.gloss.map(|mut shine| {
+            shine.bumped &= gloss.bump.is_some();
+            shine
+        }),
         model_tint: material.model_tint,
         tint_by_alpha: material.tint_by_alpha,
         motion: material.motion.clone(),

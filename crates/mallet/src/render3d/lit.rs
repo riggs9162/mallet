@@ -1403,13 +1403,48 @@ fn luxel_cell(point: Vec3) -> [i32; 3] {
     (point / LUXEL_CELL).floor().as_ivec3().to_array()
 }
 
+/// The flat lightmap and three directional maps share one sampled texture slot.
+struct LuxelAtlas {
+    sampled: wgpu::TextureView,
+    targets: [wgpu::TextureView; 4],
+}
+
+impl LuxelAtlas {
+    fn new(device: &wgpu::Device, size: wgpu::Extent3d) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mallet directional luxel light"),
+            size: wgpu::Extent3d {
+                depth_or_array_layers: 4,
+                ..size
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: LUXEL_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        Self {
+            sampled: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            targets: std::array::from_fn(|layer| {
+                texture.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: layer as u32,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            }),
+        }
+    }
+}
+
 /// The luxel lighting of the faces: their layout, the points the luxels light, and two
 /// light textures, one shown while the other is baked.
 struct Luxels {
     layout: LuxelLayout,
     _points: wgpu::Texture,
     points: wgpu::TextureView,
-    lights: [(wgpu::Texture, wgpu::TextureView); 2],
+    lights: [LuxelAtlas; 2],
     faces: Storage,
     /// The textures' version the luxels were laid out at, and the scene's geometry
     /// generation up to which the faces of meshes that changed since have been struck
@@ -1492,11 +1527,7 @@ impl Luxels {
             size,
         );
         layout.points = Vec::new();
-        let light_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        let lights = [
-            texture("mallet luxel light", LUXEL_FORMAT, light_usage),
-            texture("mallet luxel light", LUXEL_FORMAT, light_usage),
-        ];
+        let lights = std::array::from_fn(|_| LuxelAtlas::new(device, size));
         let mut faces = Storage::new(device, "mallet luxel faces");
         faces.write(device, queue, bytemuck::cast_slice(&layout.faces));
         let seen = vec![0; layout.rects.len()];
@@ -1741,6 +1772,7 @@ pub(super) struct LitState {
     cells_key: Option<(u64, Option<u64>)>,
     /// Stand-ins bound while faces are lit per pixel.
     blank_light: (wgpu::Texture, wgpu::TextureView),
+    blank_luxels: wgpu::TextureView,
     blank_points: (wgpu::Texture, wgpu::TextureView),
     blank_faces: Storage,
     started: Instant,
@@ -1764,6 +1796,7 @@ impl LitState {
                     include_str!("self_illum.wgsl"),
                     include_str!("tonemap.wgsl"),
                     include_str!("four_way.wgsl"),
+                    include_str!("bump.wgsl"),
                     include_str!("seamless.wgsl"),
                     include_str!("face_grid.wgsl")
                 )
@@ -1836,16 +1869,7 @@ impl LitState {
                 },
                 storage(12),
                 depth_array(13),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 14,
-                    visibility: fragment,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                color_array(14),
                 storage(15),
                 wgpu::BindGroupLayoutEntry {
                     binding: 16,
@@ -2049,7 +2073,7 @@ impl LitState {
             &shader,
             ("vs_bake_all", "fs_bake_sky"),
             &[],
-            (wgpu::PrimitiveTopology::TriangleList, None, LUXEL_FORMAT),
+            (wgpu::PrimitiveTopology::TriangleList, None, [LUXEL_FORMAT; 4]),
         );
         let bake_lights = bake_pipeline(
             device,
@@ -2060,7 +2084,7 @@ impl LitState {
             (
                 wgpu::PrimitiveTopology::TriangleStrip,
                 Some(wgpu::BlendState { color: add, alpha: add }),
-                LUXEL_FORMAT,
+                [LUXEL_FORMAT; 4],
             ),
         );
         let patch_buffers = [wgpu::VertexBufferLayout {
@@ -2074,7 +2098,7 @@ impl LitState {
             &shader,
             ("vs_patch", "fs_patch_direct"),
             &patch_buffers,
-            (wgpu::PrimitiveTopology::PointList, None, PATCH_FORMAT),
+            (wgpu::PrimitiveTopology::PointList, None, [PATCH_FORMAT]),
         );
         let blank = |label: &str, format: wgpu::TextureFormat| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -2223,6 +2247,7 @@ impl LitState {
             sight_failed: None,
             cells_key: None,
             blank_light: blank("mallet blank luxel light", LUXEL_FORMAT),
+            blank_luxels: LuxelAtlas::new(device, wgpu::Extent3d::default()).sampled,
             blank_points: blank("mallet blank luxel points", wgpu::TextureFormat::Rgba32Uint),
             blank_faces: Storage::new(device, "mallet blank luxel faces"),
             started: Instant::now(),
@@ -2537,7 +2562,11 @@ impl LitState {
             return;
         }
         {
-            let mut pass = luxel_pass(encoder, &gpu.target.1, wgpu::LoadOp::Clear(wgpu::Color::BLACK));
+            let mut pass = luxel_pass(
+                encoder,
+                std::slice::from_ref(&gpu.target.1),
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            );
             pass.set_pipeline(&self.patch_direct);
             pass.set_bind_group(0, &self.local.layers[0].group, &[]);
             pass.set_bind_group(1, &renderer.texture_for(WHITE_KEY).bind_group, &[]);
@@ -3445,7 +3474,7 @@ impl LitState {
         let (Some(luxels), Some(group)) = (baked_into, group.as_ref()) else {
             return;
         };
-        let target = &luxels.lights[1 - luxels.front].1;
+        let target = &luxels.lights[1 - luxels.front].targets;
         let view_group = &self.local.layers[0].group;
         let texture_group = &renderer.texture_for(WHITE_KEY).bind_group;
         if start {
@@ -3944,8 +3973,12 @@ impl LitState {
         let buffer = buffer_entry;
         let view = view_entry;
         let (luxel_light, luxel_faces, luxel_points) = match luxels {
-            Some(luxels) => (&luxels.lights[luxels.front].1, &luxels.faces.buffer, &luxels.points),
-            None => (&self.blank_light.1, &self.blank_faces.buffer, &self.blank_points.1),
+            Some(luxels) => (
+                &luxels.lights[luxels.front].sampled,
+                &luxels.faces.buffer,
+                &luxels.points,
+            ),
+            None => (&self.blank_luxels, &self.blank_faces.buffer, &self.blank_points.1),
         };
         let (patch_faces, bounce_light, bounce_cubes) = match &self.bounce.gpu {
             Some(gpu) => (&gpu.faces.buffer, &gpu.light.1, &gpu.cubes.1),
@@ -5744,19 +5777,25 @@ fn sky_pipeline(
 /// A render pass into a luxel light texture.
 fn luxel_pass<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
-    target: &'a wgpu::TextureView,
+    targets: &'a [wgpu::TextureView],
     load: wgpu::LoadOp<wgpu::Color>,
 ) -> wgpu::RenderPass<'a> {
+    let attachments: Vec<_> = targets
+        .iter()
+        .map(|view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        })
+        .collect();
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("mallet luxel bake"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load,
-                store: wgpu::StoreOp::Store,
-            },
-        })],
+        color_attachments: &attachments,
         depth_stencil_attachment: None,
         timestamp_writes: None,
         occlusion_query_set: None,
@@ -5765,13 +5804,17 @@ fn luxel_pass<'a>(
 
 /// A pipeline that bakes light into the luxel atlas, from vertices covering whole faces'
 /// luxels or the whole atlas, replacing what is there or, with a blend, adding to it.
-fn bake_pipeline(
+fn bake_pipeline<const N: usize>(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     (vertex_entry, fragment_entry): (&str, &str),
     buffers: &[wgpu::VertexBufferLayout<'_>],
-    (topology, blend, format): (wgpu::PrimitiveTopology, Option<wgpu::BlendState>, wgpu::TextureFormat),
+    (topology, blend, formats): (
+        wgpu::PrimitiveTopology,
+        Option<wgpu::BlendState>,
+        [wgpu::TextureFormat; N],
+    ),
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(fragment_entry),
@@ -5791,11 +5834,13 @@ fn bake_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(fragment_entry),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &formats.map(|format| {
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })
+            }),
             compilation_options: Default::default(),
         }),
         multiview: None,

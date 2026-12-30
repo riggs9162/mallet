@@ -378,7 +378,7 @@ impl Renderer3D {
             .map(|(key, texture)| {
                 let facts = &texture.facts;
                 let extra = [
-                    facts.gloss.is_some_and(|gloss| gloss.bumped) || facts.four_way_bumps[0],
+                    facts.diffuse_bump || facts.gloss.is_some_and(|gloss| gloss.bumped) || facts.four_way_bumps[0],
                     facts.four_way_bumps[1],
                     facts.detail.is_some(),
                     facts.two_textures,

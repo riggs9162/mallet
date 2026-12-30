@@ -204,7 +204,8 @@ fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
     let first_texel = textureSample(face_texture, face_sampler, input.uv);
     let second_texel = textureSample(second_texture, face_sampler, input.second_uv);
     let two_textures = (u32(material.alpha.z) & FLAG_TWO_TEXTURES) != 0u;
-    return face_color(input, plain_picture(select(first_texel, first_texel * second_texel, two_textures)));
+    let picture = plain_picture(select(first_texel, first_texel * second_texel, two_textures));
+    return face_color(input, picture, textureSample(bump_texture, face_sampler, input.uv).xyz);
 }
 
 // Faces whose material mixes four textures by the weights painted on a displacement.
@@ -214,7 +215,10 @@ fn fs_face_four_way(input: FaceOut) -> @location(0) vec4<f32> {
     let second = textureSample(second_texture, face_sampler, input.uv * material.four_way[4].xy);
     let third = textureSample(modulate_texture, face_sampler, input.uv * material.four_way[4].zw);
     let fourth = textureSample(fourth_layer, face_sampler, input.uv * material.four_way[3].zw);
-    return face_color(input, four_way(first, second, third, fourth, input.weights));
+    let picture = four_way(first, second, third, fourth, input.weights);
+    let first_bump = textureSample(bump_texture, face_sampler, input.uv);
+    let second_bump = textureSample(second_bump_texture, face_sampler, input.uv * material.four_way[4].xy).xyz;
+    return face_color(input, four_way_bumped(picture, first_bump.xyz, second_bump), first_bump.xyz);
 }
 
 // Faces with $seamless_scale.
@@ -222,7 +226,8 @@ fn fs_face_four_way(input: FaceOut) -> @location(0) vec4<f32> {
 fn fs_face_seamless(input: FaceOut) -> @location(0) vec4<f32> {
     let place = seamless_place(input.world);
     let weights = unpacked_weights(input.second_uv);
-    return face_color(input, plain_picture(seamless(face_texture, place, weights, vec2<f32>(1.0))));
+    let picture = plain_picture(seamless(face_texture, place, weights, vec2<f32>(1.0)));
+    return face_color(input, picture, seamless(bump_texture, place, weights, vec2<f32>(1.0)).xyz);
 }
 
 // Faces with both.
@@ -234,11 +239,15 @@ fn fs_face_four_way_seamless(input: FaceOut) -> @location(0) vec4<f32> {
     let second = seamless(second_texture, place, weights, material.four_way[4].xy);
     let third = seamless(modulate_texture, place, weights, material.four_way[4].zw);
     let fourth = seamless(fourth_layer, place, weights, material.four_way[3].zw);
-    return face_color(input, four_way(first, second, third, fourth, input.weights));
+    let picture = four_way(first, second, third, fourth, input.weights);
+    let first_bump = seamless(bump_texture, place, weights, vec2<f32>(1.0));
+    let second_bump = textureSampleLevel(second_bump_texture, face_sampler, vec2<f32>(0.0), 0.0).xyz;
+    return face_color(input, four_way_bumped(picture, first_bump.xyz, second_bump), first_bump.xyz);
 }
 
 // The colour of a face or a prop that shows `picture`.
-fn face_color(input: FaceOut, picture: Picture) -> vec4<f32> {
+fn face_color(input: FaceOut, picture: Picture, texel_normal: vec3<f32>) -> vec4<f32> {
+    let bump = surface_bump(input.normal, input.world, input.uv, picture, texel_normal);
     let per_pixel = fwidth(input.world);
     let pattern = textureSample(detail_texture, face_sampler, input.uv * material.detail.xy);
     let modulate = textureSample(modulate_texture, face_sampler, input.uv);
@@ -257,12 +266,18 @@ fn face_color(input: FaceOut, picture: Picture) -> vec4<f32> {
         discard;
     }
     var rgb = base.rgb;
+    if (bump.diffuse && uniforms.eye.w > 0.5 && (u32(material.alpha.z) & FLAG_UNLIT) == 0u) {
+        let surface = unit_or_flat(input.normal);
+        let relief = facing_shade(bump.normal, 0.5) - facing_shade(surface, 0.5);
+        let shade = facing_shade(surface, 0.0);
+        rgb *= max(shade + relief, 0.1) / shade * bump.occlusion;
+    }
     // Where a model glows, the shading leaves its colour alone.
     let flags = u32(material.alpha.z);
     if (input.tint.w < 0.0 && (flags & (FLAG_SELF_ILLUM | FLAG_UNLIT)) == FLAG_SELF_ILLUM) {
         let facing = dot(normalize(input.normal), normalize(uniforms.eye.xyz - input.world));
         let glow = glow_amount(texel.a, modulate, facing);
-        let own = rgb / facing_shade(input.normal, 0.0) * material.self_illum.rgb * glow.w;
+        let own = base.rgb / facing_shade(input.normal, 0.0) * material.self_illum.rgb * glow.w;
         rgb = glowing(rgb, own, glow.rgb);
     }
     rgb = mix(rgb, vec3<f32>(1.0, 0.0, 0.0), input.highlight);

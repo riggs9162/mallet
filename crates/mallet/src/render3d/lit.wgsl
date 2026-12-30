@@ -150,11 +150,9 @@ const FLAG_RIM: u32 = 64u;
 const FLAG_ALBEDO_TINT: u32 = 128u;
 const FLAG_BASE_ALPHA_MASK: u32 = 256u;
 const FLAG_INVERT_MASK: u32 = 512u;
-const FLAG_BUMPED: u32 = 1024u;
 const FLAG_TWO_TEXTURES: u32 = 2048u;
 const FLAG_BLEND_MODULATE: u32 = 8192u;
 const FLAG_HALF_LAMBERT: u32 = 16384u;
-const FLAG_FOUR_WAY_BUMPED: u32 = 32768u;
 
 const MASK_TEXTURE: u32 = 1u;
 const MASK_INVERSE_BASE_ALPHA: u32 = 2u;
@@ -170,8 +168,6 @@ const SURROUNDINGS: f32 = 0.4;
 @group(1) @binding(0) var face_texture: texture_2d<f32>;
 @group(1) @binding(1) var face_sampler: sampler;
 @group(1) @binding(2) var<uniform> material: Material;
-// $bumpmap: normals, with the highlights' mask in alpha.
-@group(1) @binding(3) var bump_texture: texture_2d<f32>;
 // $phongexponenttexture for materials with $phong, $envmapmask for the others that
 // shine, $texture2 for UnlitTwoTexture, which multiplies the base texture by it, and the
 // second texture of a four-texture mix.
@@ -204,7 +200,7 @@ fn placed(uv: vec2<f32>, matrix: vec4<f32>, offset: vec2<f32>) -> vec2<f32> {
 @group(2) @binding(11) var clamp_sampler: sampler;
 @group(2) @binding(12) var<storage, read> sky_samples: array<vec4<f32>>;
 @group(2) @binding(13) var atlas_shadows: texture_depth_2d_array;
-@group(2) @binding(14) var luxel_light: texture_2d<f32>;
+@group(2) @binding(14) var luxel_light: texture_2d_array<f32>;
 @group(2) @binding(15) var<storage, read> luxel_faces: array<LuxelFace>;
 @group(2) @binding(16) var luxel_points: texture_2d<u32>;
 // Where the patches of bounced light of each face sit in `bounce_light`, as
@@ -563,11 +559,11 @@ fn received(arriving: vec3<f32>, toward: vec3<f32>, facing: f32, scatter: f32, g
 // A dynamic light lights brushes the way the engine's dlights do, as strongly as its
 // distance gives on every surface facing it, and models with the usual angle.
 fn shine(light: Light, world: vec3<f32>, normal: vec3<f32>, model: bool) -> vec3<f32> {
-    return shine_all(light, world, normal, model, no_gloss()).diffuse;
+    return shine_all(light, world, normal, normal, model, no_gloss()).diffuse;
 }
 
 // Everything one light gives a surface.
-fn shine_all(light: Light, world: vec3<f32>, normal: vec3<f32>, model: bool, gloss: Gloss) -> Lit {
+fn shine_all(light: Light, world: vec3<f32>, normal: vec3<f32>, surface: vec3<f32>, model: bool, gloss: Gloss) -> Lit {
     let receivers = u32(light.routing.x);
     if ((receivers == 1u && model) || (receivers == 2u && !model)) {
         return no_light();
@@ -582,7 +578,7 @@ fn shine_all(light: Light, world: vec3<f32>, normal: vec3<f32>, model: bool, glo
         }
         var shadow = 1.0;
         if (light.shadow.x >= 0.0) {
-            shadow = sun_shadow(u32(light.shadow.x), world, normal);
+            shadow = sun_shadow(u32(light.shadow.x), world, surface);
         }
         return received(light.color.rgb * shadow, toward, facing, scatter, gloss);
     }
@@ -618,7 +614,7 @@ fn shine_all(light: Light, world: vec3<f32>, normal: vec3<f32>, model: bool, glo
     if (scatter <= 0.0 && bounce <= 0.0 && (!gloss.on || dot(gloss.reflected, toward) <= 0.0)) {
         return no_light();
     }
-    let shadow = local_shadow(light, world, normal, distance);
+    let shadow = local_shadow(light, world, surface, distance);
     return received(light.color.rgb * strength * shadow, toward, facing, scatter + bounce, gloss);
 }
 
@@ -642,7 +638,7 @@ fn add_light(total: Lit, more: Lit) -> Lit {
 // Adds up the light reaching a point. A face that takes its light from its luxels only
 // adds the fill light and the lights that are not baked into them. A prop adds up the
 // lights that reach the props in its part of the cell, once a search has found them.
-fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool, gloss: Gloss) -> Lit {
+fn gather(world: vec3<f32>, normal: vec3<f32>, surface: vec3<f32>, model: bool, lightmapped: bool, gloss: Gloss) -> Lit {
     var ambient = frame.fill.rgb;
     if (!lightmapped && any(frame.sky_light.rgb > vec3<f32>(0.0))) {
         ambient = ambient + frame.sky_light.rgb * sky_visibility(world, normal);
@@ -654,7 +650,7 @@ fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool, g
         if (lightmapped && light.routing.z > 0.5) {
             continue;
         }
-        total = add_light(total, shine_all(light, world, normal, model, gloss));
+        total = add_light(total, shine_all(light, world, normal, surface, model, gloss));
     }
     let cell = cells[cell_index(world)];
     var first = cell.x;
@@ -672,28 +668,9 @@ fn gather(world: vec3<f32>, normal: vec3<f32>, model: bool, lightmapped: bool, g
         }
     }
     for (var index = 0u; index < count; index = index + 1u) {
-        total = add_light(total, shine_all(lights[indices[first + index]], world, normal, model, gloss));
+        total = add_light(total, shine_all(lights[indices[first + index]], world, normal, surface, model, gloss));
     }
     return total;
-}
-
-// A direction given from a surface, z along its normal and x and y along its texture's
-// coordinates, turned into the world. The surface's tangents are worked out from how its
-// place and its texture coordinates change across the screen: models carry no tangents
-// of their own here. The screen counts its rows downwards, so on a surface that faces the
-// camera these changes turn the other way round than its normal, and the tangents with them.
-fn tilted(normal: vec3<f32>, tilt: vec3<f32>, world_x: vec3<f32>, world_y: vec3<f32>, uv_x: vec2<f32>, uv_y: vec2<f32>) -> vec3<f32> {
-    let across = cross(world_y, normal);
-    let along = cross(normal, world_x);
-    let tangent = across * uv_x.x + along * uv_y.x;
-    let bitangent = across * uv_x.y + along * uv_y.y;
-    let longest = max(dot(tangent, tangent), dot(bitangent, bitangent));
-    if (longest <= 0.0) {
-        return normal;
-    }
-    let mirrored = dot(cross(world_x, world_y), normal) < 0.0;
-    let scale = select(1.0, -1.0, mirrored) * inverseSqrt(longest);
-    return tangent * (scale * tilt.x) + bitangent * (scale * tilt.y) + normal * tilt.z;
 }
 
 // The engine's Fresnel term with three ranges: how much of a highlight shows by the
@@ -805,7 +782,7 @@ fn blend_edge(share: f32, modulate: vec4<f32>) -> f32 {
 
 // The light baked into a face's luxels at a point on it, filtered between the four
 // nearest luxels as the engine filters lightmaps; w is 0 when the face shows none.
-fn baked(face: u32, world: vec3<f32>) -> vec4<f32> {
+fn baked(face: u32, world: vec3<f32>, bump: Bump) -> vec4<f32> {
     if (frame.luxels.z == 0u || face >= arrayLength(&luxel_faces)) {
         return vec4<f32>(0.0);
     }
@@ -818,7 +795,16 @@ fn baked(face: u32, world: vec3<f32>) -> vec4<f32> {
         texel = floor(texel) + 0.5;
     }
     let uv = texel / vec2<f32>(textureDimensions(luxel_light));
-    return vec4<f32>(textureSampleLevel(luxel_light, clamp_sampler, uv, 0.0).rgb, 1.0);
+    if (!bump.diffuse) {
+        return vec4<f32>(textureSampleLevel(luxel_light, clamp_sampler, uv, 0, 0.0).rgb, 1.0);
+    }
+    let leans = max(bump.normal * luxel_basis(entry), vec3<f32>(0.0));
+    let shares = select(leans * leans, leans, bump.self_shadowed);
+    let weights = shares / max(dot(shares, vec3<f32>(1.0)), 1e-6);
+    let first = textureSampleLevel(luxel_light, clamp_sampler, uv, 1, 0.0).rgb;
+    let second = textureSampleLevel(luxel_light, clamp_sampler, uv, 2, 0.0).rgb;
+    let third = textureSampleLevel(luxel_light, clamp_sampler, uv, 3, 0.0).rgb;
+    return vec4<f32>(first * weights.x + second * weights.y + third * weights.z, 1.0);
 }
 
 // One side of the ambient cubes at a point, filtered between the eight nearest.
@@ -920,16 +906,6 @@ fn fs_lit_four_way_seamless(input: LitOut, @builtin(front_facing) front: bool) -
     return lit_color(input, front, four_way_bumped(picture, first_bump.xyz, second_bump), first_bump);
 }
 
-// A four-texture mix with the shape its normal maps give it, when it has any.
-fn four_way_bumped(mixed: Picture, first: vec3<f32>, second: vec3<f32>) -> Picture {
-    var picture = mixed;
-    if ((u32(material.alpha.z) & FLAG_FOUR_WAY_BUMPED) != 0u) {
-        picture.bumped = true;
-        picture.tilt = four_way_tilt(first, second, picture.shares);
-    }
-    return picture;
-}
-
 // The colour of a face or a prop that shows `picture`, with the light on it. `bump_texel`
 // is what its normal map holds there.
 fn lit_color(input: LitOut, front: bool, picture: Picture, bump_texel: vec4<f32>) -> vec4<f32> {
@@ -937,10 +913,9 @@ fn lit_color(input: LitOut, front: bool, picture: Picture, bump_texel: vec4<f32>
     let glow_mask = textureSample(glow_mask_texture, face_sampler, input.uv);
     let texel = detailed(picture.color, pattern, picture.detail);
     let gloss_texel = textureSample(gloss_texture, face_sampler, input.uv);
-    let world_x = dpdx(input.world);
-    let world_y = dpdy(input.world);
-    let uv_x = dpdx(input.uv);
-    let uv_y = dpdy(input.uv);
+    let per_pixel = fwidth(input.world);
+    let surface = select(-input.normal, input.normal, front);
+    let bump = surface_bump(surface, input.world, input.uv, picture, bump_texel.xyz);
     if (input.alpha.x > 0.0 && texel.a < input.alpha.x) {
         discard;
     }
@@ -952,34 +927,27 @@ fn lit_color(input: LitOut, front: bool, picture: Picture, bump_texel: vec4<f32>
     let flags = u32(material.alpha.z);
     var color = base;
     if ((flags & FLAG_UNLIT) == 0u) {
-        var normal = normalize(input.normal);
-        if (!front) {
-            normal = -normal;
-        }
+        let normal = unit_or_flat(surface);
         let glow_facing = dot(normal, normalize(frame.eye.xyz - input.world));
         let shiny = (flags & (FLAG_PHONG | FLAG_REFLECTS)) != 0u;
         var gloss = no_gloss();
         gloss.wrap = (flags & (FLAG_PHONG | FLAG_HALF_LAMBERT)) != 0u;
         var facing = 1.0;
+        let reflecting = select(normal, bump.normal, (flags & FLAG_BASE_ALPHA_MASK) == 0u);
         if (shiny) {
-            if ((flags & FLAG_BUMPED) != 0u && (flags & FLAG_BASE_ALPHA_MASK) == 0u) {
-                normal = normalize(tilted(normal, bump_texel.xyz * 2.0 - 1.0, world_x, world_y, uv_x, uv_y));
-            }
             let toward_eye = normalize(frame.eye.xyz - input.world);
-            facing = dot(normal, toward_eye);
+            facing = dot(reflecting, toward_eye);
             gloss.on = true;
-            gloss.reflected = 2.0 * normal * facing - toward_eye;
+            gloss.reflected = 2.0 * reflecting * facing - toward_eye;
             gloss.exponent = select(1.0 + 149.0 * gloss_texel.r, material.phong.x, material.phong.x >= 0.0);
             gloss.rim_exponent = material.phong.z;
         }
-        if (picture.bumped) {
-            normal = tilted(normal, picture.tilt, world_x, world_y, uv_x, uv_y);
-        }
-        let lightmap = baked(input.face, input.world);
-        var lit = gather(input.world, normal, input.model > 0.5, lightmap.w > 0.5, gloss);
-        let bounced = bounced_light(select(NO_FACE, input.face, input.model < 0.5), input.world, normalize(normal));
+        let diffuse_normal = select(normal, bump.normal, bump.diffuse);
+        let lightmap = baked(input.face, input.world, bump);
+        var lit = gather(input.world, diffuse_normal, normal, input.model > 0.5, lightmap.w > 0.5, gloss);
+        let bounced = bounced_light(select(NO_FACE, input.face, input.model < 0.5), input.world, diffuse_normal);
         lit.around = lit.around + lightmap.rgb + bounced;
-        color = base * (lit.diffuse + lightmap.rgb + bounced);
+        color = base * (lit.diffuse + lightmap.rgb + bounced) * bump.occlusion;
         if ((flags & FLAG_SELF_ILLUM) != 0u && (frame.options.x & 2u) != 0u) {
             let glow = glow_amount(texel.a, glow_mask, glow_facing);
             color = glowing(color, base * material.self_illum.rgb * glow.w, glow.rgb);
@@ -989,7 +957,7 @@ fn lit_color(input: LitOut, front: bool, picture: Picture, bump_texel: vec4<f32>
             color = max(color, base * material.emissive.rgb);
         }
         if (shiny) {
-            color = color + glossed(lit, vec4<f32>(base, texel.a), bump_texel.a, gloss_texel, normal, facing);
+            color = color + glossed(lit, vec4<f32>(base, texel.a), bump_texel.a, gloss_texel, reflecting, facing);
         }
         color = tonemap(color);
     }
@@ -1000,7 +968,7 @@ fn lit_color(input: LitOut, front: bool, picture: Picture, bump_texel: vec4<f32>
     }
     color = mix(color, vec3<f32>(1.0, 0.0, 0.0), input.highlight);
     if (input.model < ENTITY_BOX * 0.5 && !in_skybox(input.world)) {
-        color = gridded(color, input.world, input.normal, abs(world_x) + abs(world_y), frame.face_grid.xyz);
+        color = gridded(color, input.world, input.normal, per_pixel, frame.face_grid.xyz);
     }
     var alpha = input.alpha;
     if ((flags & FLAG_BLEND_MODULATE) != 0u) {
@@ -1047,53 +1015,71 @@ fn vs_bake_rect(@builtin(vertex_index) index: u32, @location(0) rect: vec4<f32>)
     return vec4<f32>(x, y, 0.0, 1.0);
 }
 
-// The point a luxel of the atlas lights, and its face's normal in w of the second; the
-// normal is zero for texels no face uses.
-fn luxel_point(position: vec4<f32>) -> array<vec3<f32>, 2> {
-    let data = textureLoad(luxel_points, vec2<i32>(position.xy), 0);
-    if (data.w == 0u) {
-        return array<vec3<f32>, 2>(vec3<f32>(0.0), vec3<f32>(0.0));
-    }
-    return array<vec3<f32>, 2>(bitcast<vec3<f32>>(data.xyz), luxel_faces[data.w - 1u].normal.xyz);
+// The three Source radiosity directions in the plane of a face's luxel grid.
+fn luxel_basis(face: LuxelFace) -> mat3x3<f32> {
+    let n = face.normal.xyz;
+    let s = normalize(face.s.xyz - n * dot(face.s.xyz, n));
+    let t = cross(n, s);
+    return mat3x3<f32>(s, t * sign(dot(t, face.t.xyz)), n) * BUMP_BASIS;
 }
 
-// Bakes sky light and sunlight into every luxel, starting a bake afresh.
+struct LuxelLight {
+    @location(0) flat: vec4<f32>,
+    @location(1) first: vec4<f32>,
+    @location(2) second: vec4<f32>,
+    @location(3) third: vec4<f32>,
+};
+
+// Each light shares one shadow lookup across all four maps. Equal weights reproduce
+// the ordinary lightmap, including at the boundary with an unbumped material.
+fn bake_light(total: LuxelLight, light: Light, world: vec3<f32>, normal: vec3<f32>, basis: mat3x3<f32>) -> LuxelLight {
+    let color = vec4<f32>(shine(light, world, normal, false), 0.0);
+    let sun = u32(light.position.w) == 2u;
+    let toward = select(light.position.xyz - world, -light.direction.xyz, sun);
+    let leans = max(toward * basis, vec3<f32>(0.0));
+    let sum = dot(leans, vec3<f32>(1.0));
+    let scale = select(vec3<f32>(1.0), leans * (3.0 / max(sum, 1e-6)), sum > 1e-6 && dot(normal, toward) > 0.0);
+    return LuxelLight(total.flat + color, total.first + color * scale.x,
+        total.second + color * scale.y, total.third + color * scale.z);
+}
+
 @fragment
-fn fs_bake_sky(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let point = luxel_point(position);
-    let world = point[0];
-    let normal = point[1];
-    if (all(normal == vec3<f32>(0.0))) {
-        return vec4<f32>(0.0);
+fn fs_bake_sky(@builtin(position) position: vec4<f32>) -> LuxelLight {
+    let data = textureLoad(luxel_points, vec2<i32>(position.xy), 0);
+    var total: LuxelLight;
+    if (data.w == 0u) {
+        return total;
     }
-    var total = vec3<f32>(0.0);
+    let world = bitcast<vec3<f32>>(data.xyz);
+    let face = luxel_faces[data.w - 1u];
+    let basis = luxel_basis(face);
     if (any(frame.sky_light.rgb > vec3<f32>(0.0))) {
-        total = total + frame.sky_light.rgb * sky_visibility(world, normal);
+        let sky = vec4<f32>(frame.sky_light.rgb * sky_visibility(world, face.normal.xyz), 1.0);
+        total = LuxelLight(sky, sky, sky, sky);
     }
-    let everywhere = frame.grid_size.w;
-    for (var index = 0u; index < everywhere; index = index + 1u) {
+    for (var index = 0u; index < frame.grid_size.w; index = index + 1u) {
         let light = lights[index];
         if (u32(light.position.w) == 2u && light.routing.z > 0.5) {
-            total = total + shine(light, world, normal, false);
+            total = bake_light(total, light, world, face.normal.xyz, basis);
         }
     }
-    return vec4<f32>(total, 1.0);
+    return total;
 }
 
-// Adds this frame's batch of lights to the luxels of the faces they reach.
 @fragment
-fn fs_bake_lights(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let point = luxel_point(position);
-    let world = point[0];
-    let normal = point[1];
-    if (all(normal == vec3<f32>(0.0))) {
-        return vec4<f32>(0.0);
+fn fs_bake_lights(@builtin(position) position: vec4<f32>) -> LuxelLight {
+    let data = textureLoad(luxel_points, vec2<i32>(position.xy), 0);
+    var total: LuxelLight;
+    if (data.w == 0u) {
+        return total;
     }
-    var total = vec3<f32>(0.0);
+    let world = bitcast<vec3<f32>>(data.xyz);
+    let face = luxel_faces[data.w - 1u];
+    let basis = luxel_basis(face);
     for (var index = 0u; index < frame.luxels.y; index = index + 1u) {
-        total = total + shine(lights[frame.luxels.x + index], world, normal, false);
+        total = bake_light(total, lights[frame.luxels.x + index], world, face.normal.xyz, basis);
     }
-    return vec4<f32>(total, 0.0);
+    return total;
 }
 
 struct PatchOut {
@@ -1125,8 +1111,8 @@ fn vs_patch(
 // luxels, as the face itself is lit, or else every light.
 @fragment
 fn fs_patch_direct(input: PatchOut) -> @location(0) vec4<f32> {
-    let lightmap = baked(input.face, input.world);
-    let lit = gather(input.world, normalize(input.normal), false, lightmap.w > 0.5, no_gloss());
+    let lightmap = baked(input.face, input.world, Bump(input.normal, false, 1.0, false));
+    let lit = gather(input.world, normalize(input.normal), normalize(input.normal), false, lightmap.w > 0.5, no_gloss());
     return vec4<f32>(max(lit.diffuse - frame.fill.rgb, vec3<f32>(0.0)) + lightmap.rgb, 1.0);
 }
 
