@@ -1,0 +1,88 @@
+"""Wiki chapters, in reading order. Section names refer to the editor manual in README.md."""
+
+CHAPTERS = {
+    "Start here": [
+        ("first-map", "Your first map", "Build, light and compile a sealed room with six brushes.", "@first-map"),
+        ("setup", "Installation and game content", "Choose a game folder, mount content and configure the Source tools.", "Running"),
+        ("workspace", "Workspace and viewports", "Arrange panels, split views, save camera positions and pick a sky.", "Layout"),
+        ("menus", "Menus and commands", "Find a command by menu, task or dialog name.", "@menus"),
+        ("files", "Maps and recovery", "Choose VMF or .mallet, restore autosaves and resolve disk changes.",
+         "The .mallet format", "Autosave and crash recovery", "Maps another program writes"),
+        ("shortcuts", "Keyboard and mouse", "Find a command, key combination or viewport gesture.", "@keys", "Controls"),
+    ],
+    "Build and edit": [
+        ("tools", "Tool palette", "Learn all eleven editing tools, from Selection to Cordon.", "@tools"),
+        ("brushes", "Brush operations", "Cut a doorway, hollow a room, merge pieces and shape arches.", "@brushes"),
+        ("transform", "Transforms and copies", "Use local axes, pivots, alignment, nudging and Paste Special.", "Transforming", "Copying and pasting"),
+        ("visibility", "Groups and visibility", "Select inside groups, hide objects and organise VisGroups.", "@visibility"),
+        ("entities", "Entities and properties", "Place point entities, tie brushes to a class and edit flags and keyvalues.", "@entities"),
+        ("logic", "Inputs and outputs", "Connect entities, trace a signal and inspect the Map Logic graph.", "Map logic"),
+        ("instances", "Instances", "Reuse a map, inspect its contents and update its source.", "Instances"),
+        ("editor-text", "Editor text", "Leave labels and notes for other mappers inside the editor.", "Editor text"),
+    ],
+    "Surfaces and assets": [
+        ("texturing", "Textures and face editing", "Browse materials, align faces, adjust UVs and use hotspots.", "Texturing"),
+        ("displacements", "Displacements", "Create terrain, sculpt, blend, sew and check walkable triangles.", "Displacements"),
+        ("overlays", "Overlays and decals", "Place markings, edit corners and manage face attachments.", "Overlays and decals"),
+        ("models", "Models and props", "Preview models, choose a prop class and check skins and collision.", "Models"),
+        ("export", "Propper and glTF export", "Turn grouped geometry into Source models or export it to Blender.", "@export"),
+    ],
+    "Preview the world": [
+        ("lighting", "Lighting preview", "Compare lights, shadows, bounce lighting and lightmap resolution.", "Lighting"),
+        ("environment", "Skies, water and rendering", "Choose a skybox, preview reflections and tune viewport performance.", "@environment"),
+        ("particles", "Particles", "Browse effects, place emitters and restart a preview.", "Particles"),
+        ("sound", "Sounds and soundscapes", "Audition sounds and check what a player hears at the camera.", "Sound"),
+    ],
+    "Compile and publish": [
+        ("compile", "Run Map and compile", "Choose a preset, queue builds and inspect compiler output.", "Compiling", "Compile queue"),
+        ("checks", "Map checks and reports", "Locate invalid objects, inspect entities and fix map errors.", "@checks"),
+        ("leaks", "Leaks and portals", "Follow a pointfile, seal gaps and inspect the portal file.", "Finding leaks", "Portal file"),
+        ("cordons", "Cordons", "Limit a test compile to one part of a large map.", "Cordon"),
+        ("packing", "Packing and Workshop", "Pack content, build cubemaps and prepare Garry’s Mod add-ons.", "Packing content", "Shipping content as Workshop add-ons"),
+    ],
+    "Collaborate and configure": [
+        ("multiplayer", "Multiplayer hosting", "Host on LAN, Pelican or Linux and recover shared maps.", "@hosting"),
+        ("options", "Mallet Options", "Find settings, change defaults and locate your saved configuration.", "Mallet Options"),
+        ("updates", "Updates", "Check releases and install an update from the editor.", "Updates"),
+        ("debug", "Debug mode", "Inspect performance, frame timings, geometry and rendering overlays.", "Debug mode"),
+        ("automation", "MCP automation", "Connect a local client, use a separate camera and share a selection.", "Automation"),
+        ("mcp", "MCP tool reference", "Look up each automation tool by name or purpose.", "@mcp"),
+    ],
+}
+
+ART = {
+    "Start here": ("editor", "Mallet’s four viewports"),
+    "Build and edit": ("showcase/gizmo", "Moving a selection in the 3D view"),
+    "Surfaces and assets": ("showcase/models", "Model browser"),
+    "Preview the world": ("showcase/water", "Water reflections"),
+    "Compile and publish": ("showcase/streetwar", "A Source street scene"),
+    "Collaborate and configure": ("showcase/logic", "The map logic graph"),
+    "lighting": ("lighting", "The lighting preview in Mallet"),
+    "particles": ("showcase/particle-browser", "Particle browser"),
+    "sound": ("showcase/soundscapes", "Soundscapes in Mallet"),
+    "logic": ("showcase/logic", "The Map Logic graph"),
+    "models": ("showcase/models", "Model browser"),
+    "workspace": ("editor", "Mallet’s four viewports and object panel"),
+    "transform": ("showcase/gizmo", "A selection with its 3D gizmo"),
+    "environment": ("showcase/water", "Water in a Source map"),
+}
+
+SUBHEADS = {
+    "Layout": {"The object panel": "Object panels", "Every dialog": "Docking dialogs", "The label in each": "Viewport layouts",
+               "The toolbar and": "Toolbars", "As in Hammer++": "Visibility and selection", "Behind everything": "Sky and camera"},
+    "Map logic": {"**Outputs": "Connect an output", "**Inputs": "Trace inputs", "**Map": "Inspect the graph"},
+    "Instances": {"Tools > Instance": "Instance Browser", "Mallet notices": "Refresh saved maps"},
+    "Overlays and decals": {"The Overlay tool": "Place an overlay", "Moving, rotating": "Edit and attach", "The Decal tool": "Place a decal"},
+    "Transforming": {"The 3D-first": "3D-first editing", "In the 3D view": "Push a face", "Tools > Align": "Align objects"},
+    "Lighting": {"The preview draws": "Preview behaviour", "Light bounces": "Indirect light", "Brush faces": "Luxels and lightmaps", "The sun button": "Preview controls"},
+    "Sound": {"Soundscapes follow": "Soundscapes", "Every `ambient_generic`": "Looping sounds", "Tools > Soundscape": "Soundscape Browser", "Tools > Sound Browser": "Sound Browser"},
+    "Texturing": {"Hotspot textures": "Hotspot materials", "The texture browser": "Texture Browser"},
+    "Displacements": {"Open the Face": "Edit terrain", "Displacements of different": "Shared edges", "Displacements move": "Transform terrain", "A displacement's": "Lightmap limits"},
+    "Models": {"Which classes": "Prop classes", "The sidebar": "Search and preview"},
+    "Compiling": {"The compile window": "Expert presets"},
+    "Shipping content as Workshop add-ons": {"The first run": "Add-on rules", "The output folder": "Review the output"},
+    "Mallet Options": {"Settings are saved": "Configuration files", "Where you leave": "Saved layouts"},
+    "Automation": {"A connected program": "Independent views", "A program in its own": "Use the editor’s selection"},
+    "Debug mode": {"The overlays": "Overlay names", "The windows": "Diagnostics windows"},
+    "Particles": {"Tools > Particle": "Particle Browser", "The game only": "Effects available in game"},
+}

@@ -1,8 +1,4 @@
-# Publishes the website in site/ to GitHub Pages whenever it changes on main. It can also be run by hand from the
-# Actions tab.
-#
-# The site is plain HTML, CSS and JavaScript, so it is uploaded as it is, without a build step. Pages has to be set
-# to deploy from GitHub Actions once, under Settings > Pages > Build and deployment > Source.
+# Publishes the website with the wiki generated from the same revision of the editor.
 
 name: Website
 
@@ -12,6 +8,12 @@ on:
       - main
     paths:
       - site/**
+      - docs/wiki/**
+      - tools/wiki/**
+      - README.md
+      - crates/mallet/src/keymap.rs
+      - crates/mallet/src/tools.rs
+      - crates/mallet/src/tools/**
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -32,9 +34,14 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Build the wiki
+        run: |
+          python3 -m venv "$RUNNER_TEMP/wiki-env"
+          "$RUNNER_TEMP/wiki-env/bin/pip" install Markdown==3.10
+          "$RUNNER_TEMP/wiki-env/bin/python" tools/wiki/build.py _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4

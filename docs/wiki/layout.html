@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title} · Mallet</title>
+  <meta name="description" content="{description}">
+  <meta name="theme-color" content="#0e0e0e">
+  <link rel="canonical" href="https://riggs9162.github.io/mallet/wiki/{path}">
+  <link rel="icon" href="{base}assets/mallet.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{base}style.css">
+  <link rel="stylesheet" href="{home}wiki.css">
+  <script src="{home}wiki.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="{base}"><img src="{base}assets/mallet.svg" alt="" width="28" height="28">Mallet</a>
+      <a class="wiki-home" href="{home}">Wiki</a>
+      <nav aria-label="Quick links"><ul class="nav-links">
+        <li><a href="{home}first-map/">First map</a></li>
+        <li><a href="{home}tools/">Tools</a></li>
+        <li><a href="{home}shortcuts/">Shortcuts</a></li>
+        <li><a href="{home}multiplayer/">Multiplayer</a></li>
+        <li><a href="https://github.com/riggs9162/mallet">GitHub</a></li>
+      </ul></nav>
+      <a class="button button-small nav-download" href="{base}#download">Download</a>
+    </div>
+  </header>
+  <main id="main">
+    <div class="grid-bg mast">
+      <div class="wrap">
+        <p class="eyebrow"><a href="{home}">Wiki</a> / {group}</p>
+        {mark}
+        <h1>{title}</h1>
+        <p>{description}</p>
+        <search data-root="{home}" hidden>
+          <input type="search" aria-label="Search all wiki pages" placeholder="Search the wiki" autocomplete="off">
+          <kbd>/</kbd>
+          <div class="results" hidden></div>
+        </search>
+        {quick}
+      </div>
+    </div>
+    {body}
+  </main>
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <a class="brand" href="{base}"><img src="{base}assets/mallet.svg" alt="" width="24" height="24">Mallet</a>
+      <p>Editor documentation · <a href="{home}">All chapters</a> · <a href="#main">Back to top ↑</a></p>
+      <ul class="footer-links">
+        <li><a href="https://github.com/riggs9162/mallet/issues">Report a problem</a></li>
+        <li><a href="https://developer.valvesoftware.com/wiki/Mallet">Valve Developer Community</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

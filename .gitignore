@@ -1,3 +1,5 @@
 /target
 **/tests/
 *.vmf.tmp
+/_site/
+/tools/wiki/__pycache__/
