@@ -6,6 +6,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+mallet-session = { path = "../mallet-session" }
+url = "2"
 mallet-vmf.workspace = true
 glam.workspace = true
 eframe.workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mallet-kv", "crates/mallet-vmf", "crates/mallet-content", "crates/mallet-format", "crates/mallet-particles", "crates/mallet"]
+members = ["crates/mallet-kv", "crates/mallet-vmf", "crates/mallet-content", "crates/mallet-format", "crates/mallet-particles", "crates/mallet", "crates/mallet-session"]
 
 [workspace.package]
 version = "0.171.0"
