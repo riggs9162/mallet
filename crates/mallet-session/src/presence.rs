@@ -14,6 +14,9 @@ pub struct Camera {
     pub name: String,
     pub position: [f64; 3],
     pub forward: [f64; 3],
+    /// Horizontal field of view in degrees and viewport width divided by height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<[[f64; 3]; 2]>,
 }
@@ -25,6 +28,9 @@ impl Camera {
             && self.name.chars().all(|c| c.is_alphanumeric() || " _-.".contains(c))
             && self.position.iter().all(|n| n.abs() <= 1_000_000.0)
             && (0.99..=1.01).contains(&length)
+            && self
+                .lens
+                .is_none_or(|[fov, aspect]| (1.0..=179.0).contains(&fov) && (0.1..=10.0).contains(&aspect))
             && self.preview.is_none_or(|[min, max]| {
                 (0..3).all(|i| min[i] >= -1_000_000.0 && max[i] <= 1_000_000.0 && min[i] <= max[i])
             })
@@ -78,12 +84,19 @@ impl Peers {
             .position(|s| s.as_ref().is_some_and(|peer| peer.update.token == update.token))
             .or_else(|| self.slots.iter().position(Option::is_none))
             .ok_or(429u16)?;
+        let supports_lens = update.camera.lens.is_some();
         self.slots[me] = Some(Peer { update, seen: now });
         let cameras: Vec<_> = self
             .slots
             .iter()
             .enumerate()
-            .filter_map(|(id, slot)| Some((id, slot.as_ref()?.update.camera.clone())))
+            .filter_map(|(id, slot)| {
+                let mut camera = slot.as_ref()?.update.camera.clone();
+                if !supports_lens {
+                    camera.lens = None;
+                }
+                Some((id, camera))
+            })
             .collect();
         serde_json::to_vec(&Roster { me, cameras }).map_err(|_| 500)
     }

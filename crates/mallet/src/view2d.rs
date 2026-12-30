@@ -434,7 +434,7 @@ impl View2D {
     pub fn draw_overlay(&self, canvas: &mut dyn Canvas, rect: Rect, overlay: &Overlay, active: bool) {
         let style = style::current();
         if let Some(camera) = &overlay.view_camera {
-            self.draw_view_camera(canvas, rect, camera);
+            self.draw_view_camera(canvas, rect, camera, style::current().camera);
         }
         if let Some(handles) = &overlay.handles {
             let mode = overlay.handle_mode;
@@ -523,10 +523,9 @@ impl View2D {
 
     /// Draws the 3D view's camera: a circle where it stands and its view pyramid, so
     /// the field of view and the way it looks show in every 2D view.
-    fn draw_view_camera(&self, canvas: &mut dyn Canvas, rect: Rect, camera: &CameraPreview) {
+    pub(crate) fn draw_view_camera(&self, canvas: &mut dyn Canvas, rect: Rect, camera: &CameraPreview, color: Color32) {
         /// Radius of the circle drawn where the camera stands, in pixels.
         const EYE_PIXELS: f32 = 4.0;
-        let color = style::current().camera;
         self.draw_edges(canvas, rect, &camera.edges(), None, color);
         let eye = self.to_screen(rect, self.axis.project(camera.position));
         canvas.circle(eye, EYE_PIXELS, color);

@@ -24,16 +24,29 @@ fn label(id: usize, camera: &Camera) -> String {
     format!("{} · {}", if name.is_empty() { "Guest" } else { name }, id + 1)
 }
 
-fn exchange(connection: &Connection, update: &Update) -> Option<(String, Roster)> {
+fn exchange(connection: &Connection, mut update: Update, legacy: &mut bool) -> Option<(String, Roster)> {
     let endpoint = connection.url(ROUTE);
-    let result = connection
-        .agent
-        .put(&endpoint)
-        .timeout(Duration::from_secs(3))
-        .set("Authorization", &format!("Bearer {}", connection.key))
-        .set("Content-Type", "application/json")
-        .send_bytes(&serde_json::to_vec(update).ok()?)
-        .ok()?;
+    let send = |update: &Update| {
+        connection
+            .agent
+            .put(&endpoint)
+            .timeout(Duration::from_secs(3))
+            .set("Authorization", &format!("Bearer {}", connection.key))
+            .set("Content-Type", "application/json")
+            .send_bytes(&serde_json::to_vec(update).expect("camera update is serializable"))
+    };
+    if *legacy {
+        update.camera.lens = None;
+    }
+    let result = match send(&update) {
+        Err(ureq::Error::Status(400, _)) if update.camera.lens.is_some() => {
+            update.camera.lens = None;
+            let response = send(&update).ok()?;
+            *legacy = true;
+            response
+        }
+        other => other.ok()?,
+    };
     if result.status() != 200 || !connection.matches_tab(&result) {
         return None;
     }
@@ -76,12 +89,13 @@ impl Cameras {
         std::thread::Builder::new()
             .name("Mallet cameras".into())
             .spawn(move || {
+                let mut legacy = false;
                 while let Ok(camera) = input.recv() {
                     let update = Update {
                         token: token.clone(),
                         camera,
                     };
-                    if output.send(exchange(&connection, &update)).is_err() {
+                    if output.send(exchange(&connection, update, &mut legacy)).is_err() {
                         break;
                     }
                     ctx.request_repaint();
@@ -135,6 +149,10 @@ impl Cameras {
                 name: name.trim().to_owned(),
                 position: editor.camera.position.to_array(),
                 forward: editor.camera.forward().to_array(),
+                lens: Some([
+                    editor.camera.fov.clamp(1.0, 179.0),
+                    editor.camera.aspect.clamp(0.1, 10.0),
+                ]),
             };
             self.waiting = self.send.try_send(camera).is_ok();
             self.next = now + Duration::from_millis(125);
@@ -165,25 +183,27 @@ impl Cameras {
 }
 
 impl Multiplayer {
+    fn roster(&self, editor: &Editor) -> Option<&Roster> {
+        let session = self.for_tab(editor.active_tab_id())?;
+        if !session.error.is_empty() || editor.document.as_ref()?.serial() != session.document {
+            return None;
+        }
+        session.cameras.roster.as_ref()
+    }
+
+    pub(crate) fn camera_color(&self, editor: &Editor) -> Option<Color32> {
+        self.roster(editor).map(|r| color(r.me))
+    }
+
     pub(crate) fn draw_cameras(
         &self,
         painter: &Painter,
         rect: Rect,
         editor: &Editor,
         project: impl Fn(DVec3) -> Option<Pos2>,
+        segment: impl Fn(DVec3, DVec3) -> Option<[Pos2; 2]>,
     ) {
-        let Some(session) = self.for_tab(editor.active_tab_id()) else {
-            return;
-        };
-        if !session.error.is_empty()
-            || !editor
-                .document
-                .as_ref()
-                .is_some_and(|doc| doc.serial() == session.document)
-        {
-            return;
-        }
-        let Some(roster) = &session.cameras.roster else { return };
+        let Some(roster) = self.roster(editor) else { return };
         let mut occupied = Vec::<Rect>::new();
         for (id, camera) in &roster.cameras {
             if *id == roster.me {
@@ -196,25 +216,32 @@ impl Multiplayer {
                     max: max.into(),
                 };
                 for [a, b] in crate::scene::box_edges(&bounds) {
-                    if let (Some(a), Some(b)) = (project(a), project(b)) {
-                        painter.line_segment([a, b], Stroke::new(1.5_f32, tint));
+                    if let Some(line) = segment(a, b) {
+                        painter.line_segment(line, Stroke::new(1.5_f32, tint));
                     }
                 }
             }
             let world = DVec3::from_array(camera.position);
+            if editor.config.view.camera_preview {
+                let [fov, aspect] = camera.lens.unwrap_or([editor.camera.fov, editor.camera.aspect]);
+                let edges = crate::scene::camera_frustum_edges(
+                    world,
+                    camera.forward.into(),
+                    fov,
+                    aspect,
+                    editor.config.view.camera_preview_length.max(1.0),
+                );
+                for [a, b] in edges {
+                    if let Some(line) = segment(a, b) {
+                        painter.line_segment(line, Stroke::new(1.0_f32, tint));
+                    }
+                }
+            }
             let Some(eye) = project(world).filter(|p| rect.contains(*p)) else {
                 continue;
             };
             let dark = Color32::from_black_alpha(220);
-            if let Some(aim) = project(world + DVec3::from_array(camera.forward) * 32.) {
-                let delta = aim - eye;
-                if delta.length_sq() > 0.01 {
-                    let arrow = delta.normalized() * 22.;
-                    painter.arrow(eye, arrow, Stroke::new(4.0_f32, dark));
-                    painter.arrow(eye, arrow, Stroke::new(2.0_f32, tint));
-                }
-            }
-            painter.circle(eye, 5., tint, Stroke::new(1.5_f32, dark));
+            painter.circle(eye, 4., dark, Stroke::new(1.5_f32, tint));
             let text = painter.layout_no_wrap(label(*id, camera), egui::FontId::proportional(13.), tint);
             let size = text.size() + egui::vec2(12., 6.);
             let mut badge = Rect::from_min_size(eye + egui::vec2(9., -size.y - 7.), size);

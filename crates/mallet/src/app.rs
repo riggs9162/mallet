@@ -1907,8 +1907,13 @@ impl MalletApp {
                 leak_panel::draw_leak_3d(&painter, &editor.camera, rect, editor);
             }
         }
-        self.multiplayer
-            .draw_cameras(&painter, rect, editor, |point| editor.camera.project(rect, point));
+        self.multiplayer.draw_cameras(
+            &painter,
+            rect,
+            editor,
+            |point| editor.camera.project(rect, point),
+            |a, b| editor.camera.project_segment(rect, a, b),
+        );
         if moving {
             ctx.request_repaint();
         }
@@ -2322,7 +2327,11 @@ impl MalletApp {
         }
         let painter = ui.painter_at(rect);
         let canvas = &mut PainterCanvas(&painter);
-        let overlay = editor.display_overlay();
+        let mut overlay = editor.display_overlay();
+        let own_camera = self
+            .multiplayer
+            .camera_color(editor)
+            .and_then(|color| overlay.view_camera.take().map(|camera| (camera, color)));
         match frame.wgpu_render_state() {
             Some(render_state) => {
                 let texture = self.render_view(render_state, editor, slot, view_index, rect);
@@ -2344,9 +2353,17 @@ impl MalletApp {
             particle_lines::draw_2d(&painter, &view, rect, &lines);
         }
         camera_tool::draw_cameras(&painter, &view, rect, editor);
-        self.multiplayer.draw_cameras(&painter, rect, editor, |point| {
-            Some(view.to_screen(rect, view.axis.project(point)))
-        });
+        let project = |point| view.to_screen(rect, view.axis.project(point));
+        self.multiplayer.draw_cameras(
+            &painter,
+            rect,
+            editor,
+            |point| Some(project(point)),
+            |a, b| Some([project(a), project(b)]),
+        );
+        if let Some((camera, color)) = own_camera {
+            view.draw_view_camera(canvas, rect, &camera, color);
+        }
         if let Some(position) = response.hover_pos() {
             let point = snap(view.to_world(rect, position), editor.snap_step());
             self.cursor = Some(point);
