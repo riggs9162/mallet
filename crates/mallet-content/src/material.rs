@@ -652,6 +652,10 @@ pub struct Material {
     pub four_way_mix: Option<FourWayMix>,
     /// Such a material has a normal map that shapes the light on it.
     pub four_way_bump: bool,
+    /// Whether a non-layered surface reads its bump map for diffuse lighting.
+    pub diffuse_bump: bool,
+    /// The map stores weights for Source's three lighting directions.
+    pub ssbump: bool,
     /// `$seamless_scale`: brush faces and displacements show the material's textures laid
     /// on from the three axes of the map, repeated this many times a unit, instead of along
     /// their texture axes. `None` for materials without the key and for shaders that do not
@@ -710,6 +714,8 @@ impl Material {
             four_way: false,
             four_way_mix: None,
             four_way_bump: false,
+            diffuse_bump: false,
+            ssbump: false,
             seamless: None,
             base_transform: TextureTransform::IDENTITY,
             gloss: None,
@@ -1749,6 +1755,13 @@ impl Properties {
                 .is_some_and(|shader| matches!(shader, "lightmapped_4wayblend" | "multiblend")),
             four_way_mix: self.four_way_mix(),
             four_way_bump: self.four_way_mix().is_some() && self.gloss.bumped() && self.four_way.bumps_light(),
+            diffuse_bump: !unlit
+                && !shows_tool_texture
+                && !self.draws_water()
+                && self.four_way_mix().is_none()
+                && self.gloss.bump_map.is_some()
+                && self.four_way.bumps_light(),
+            ssbump: self.gloss.self_shadowed_bump == Some(true),
             seamless,
             base_transform: if shows_tool_texture || seamless.is_some() || moves_base {
                 TextureTransform::IDENTITY
@@ -2182,8 +2195,8 @@ impl MaterialLoader {
             emissive: properties.emissive_maps(|name| load(Some(name))),
             clouds: properties.cloud_maps(|name| load(Some(name))),
             frames: self.animation_frames(&properties, blocks),
-            second: load(properties.texture2.as_ref().filter(|_| properties.material().two_textures)),
-            bump: load(properties.gloss.bump_map.as_ref().filter(|_| shines || bumps)),
+            second: load(properties.texture2.as_ref().filter(|_| material.two_textures)),
+            bump: load(properties.gloss.bump_map.as_ref().filter(|_| shines || bumps || material.diffuse_bump)),
             mask: load(properties.gloss.mask_texture().filter(|_| shines)),
             layers: [
                 &properties.second_texture,
@@ -2256,7 +2269,19 @@ impl MaterialLoader {
             let file = self.texture_file(name)?;
             vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
         });
+        let bump = properties
+            .four_way
+            .second_bump_map
+            .as_ref()
+            .or(properties.gloss.bump_map.as_ref());
+        let bump = bump
+            .filter(|_| properties.four_way.bumps_light() && !material.unlit)
+            .and_then(|name| {
+                let file = self.texture_file(name)?;
+                vtf::load_mips(|start, length| file.read(start, length), MAX_TEXTURE_SIDE, blocks).ok()
+            });
         let maps = GlossMaps {
+            bump,
             detail: self.detail_mips(&properties, blocks),
             glow_mask: modulate,
             ..GlossMaps::default()
