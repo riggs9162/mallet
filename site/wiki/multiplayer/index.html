@@ -27,6 +27,8 @@
   <link rel="stylesheet" href="../../style.css">
   <link rel="stylesheet" href="guide.css">
   <script src="guide.js" defer></script>
+  <link rel="stylesheet" href="../media.css">
+  <script src="../media.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to the content</a>
@@ -267,12 +269,23 @@ sudo systemctl status mallet-session
 <li>Paste the room key into its own field. On a shared computer, clear <strong>Remember this session</strong> before connecting. Choose <strong>Connect</strong>.</li>
 <li>Choose <strong>Join</strong> beside the map name. If the host has just published it, use <strong>Refresh tabs</strong>. Look for the teal <strong>Shared</strong> tab before making edits.</li>
 </ol>
+<figure class="demo"><a href="../media/connect.webp"><img src="../media/connect.webp" width="422" height="466" loading="lazy" alt="The floating Multiplayer panel with separate server address and room key fields"></a><figcaption>Use the top fields to join a room. Host on LAN starts a separate server.</figcaption></figure>
 <h3>Publish the first map</h3>
 <p>On a new dedicated server the list starts empty. Open your local map, select it, enter <code>main</code> under <strong>Share a copy of the active map</strong>, then choose <strong>Share as new tab</strong>. The resulting shared copy is the one everyone edits. A LAN host already has <code>main</code>.</p>
 <p>A server holds <strong>12 maps</strong>. Each name uses 1–32 letters from a to z, digits, hyphens or underscores. Mallet lowercases names. For example, keep <code>main</code>, <code>lighting_test</code> and <code>west-wing</code> on the same server. They have separate edits and cameras. Changes never merge between tabs.</p>
 <h3>Return to a room</h3>
 <p><strong>Recent sessions</strong> keeps up to eight connections. Choose <strong>Reconnect</strong>, then <strong>Reopen previous tabs</strong>. Addresses, nicknames and tab names live in the profile’s <code>multiplayer.json</code>. Keys use Windows Credential Manager or the Linux desktop keyring through <code>secret-tool</code> from libsecret. If the keyring is unavailable, enter the key manually.</p>
 <p><strong>Leave</strong> detaches one tab. <strong>Disconnect all tabs</strong> ends the connection. In either case the local copies stay open and a dedicated server keeps its saves. <strong>Forget</strong> removes the saved entry and key from this profile. It does not revoke a key another person already has.</p>
+<h3 id="replace">Replace a shared map under its existing name</h3>
+<p>Use this when the room needs a different starting map, for example to restore a known good build. For an ordinary edit, join the existing tab and keep working. Replacement changes the whole map for everyone on that tab.</p>
+<ol>
+<li>Ask everyone to finish their changes. Join the target and save a separate local copy if you may want to roll back. Then activate the map you want to publish.</li>
+<li>Choose <strong>Replace...</strong> beside the target, or enter its existing name under <strong>Share a copy of the active map</strong> and choose <strong>Replace tab...</strong>.</li>
+</ol>
+<figure class="demo"><a href="../media/share.webp"><img src="../media/share.webp" width="424" height="304" loading="lazy" alt="An open main tab with Replace and Leave buttons"></a><figcaption>The source is the active map. The target is the named row, even when it is open in another tab.</figcaption></figure>
+<figure class="demo"><a href="../media/replace.webp"><img src="../media/replace.webp" width="374" height="144" loading="lazy" alt="Confirmation to replace main with stair_module.vmf on a local server"></a><figcaption>Check the server, source file and target name. Cancel leaves the room unchanged.</figcaption></figure>
+<p>Choose <strong>Replace shared tab</strong> to publish. Switch to the shared tab and check a distinctive feature from the source. Other shared tabs keep their own maps. Undo cannot recover the previous server copy.</p>
+<p>If someone saved an edit while the dialog was open, the server refuses the replacement. Inspect their change and decide whether to include it before trying again. A local map that changed during confirmation also needs a fresh review.</p>
 </section>
 <section id="verify">
 <h2><a href="#verify">Test with two editors</a></h2>
@@ -351,7 +364,7 @@ sudo systemctl status mallet-session
 <p>Join the same shared tab and make it active on both machines. Check the presence route accepts PUT, the camera preview setting, the 16-camera limit and the installed versions. If custom colors alone are missing, check <code>X-Mallet-Color</code> forwarding and update both the server and viewers.</p>
 <h3>409, 413, 429 or 507</h3>
 <ul>
-<li><strong>409</strong> means the requested tab already exists, the map is missing for a camera update, or another upload won. Refresh the list or <a href="#sync">recover paused edits</a>.</li>
+<li><strong>409</strong> means another guest claimed the name during creation, the map is missing for a camera update, or another upload won. Refresh the list or <a href="#sync">recover paused edits</a>.</li>
 <li><strong>413</strong> means an upload exceeded a size limit. Check proxy limits and the serialized VMF size. Raising the proxy limit cannot raise Mallet’s 16 MiB maximum.</li>
 <li><strong>429</strong> can indicate 12 maps or 16 occupied camera slots. Retire an unused map or let disconnected cameras expire.</li>
 <li><strong>507</strong> means the server could not persist the change. Save locally, then check disk space, volume quotas and write permissions before rejoining.</li>
