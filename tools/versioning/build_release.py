@@ -36,11 +36,14 @@ def main() -> None:
     target = Path("target").resolve()
     command = [
         "cargo", "build", "--release", "--locked", "--target-dir", str(target),
-        "--config", "profile.release.package.mallet.incremental=true", "-p", "mallet",
+        "-p", "mallet",
     ]
     if os.name != "nt":
         command.extend(["-p", "mallet-session"])
     subprocess.run(command, cwd=workspace, env={**os.environ, "MALLET_RELEASE_VERSION": version}, check=True)
+    incremental = target / "release" / "incremental"
+    if not any(incremental.glob("mallet-*/s-*/dep-graph.bin")):
+        print("::warning::Cargo did not produce an incremental compiler cache for the editor.")
     program = target / "release" / ("mallet.exe" if os.name == "nt" else "mallet")
     reported = subprocess.check_output([program, "--version"], text=True).strip()
     if reported != f"Mallet {version}":

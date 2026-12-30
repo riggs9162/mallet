@@ -13,14 +13,14 @@ runs:
     - name: Reuse the editor's incremental compilation cache
       uses: actions/cache@v4
       with:
-        path: target/release/incremental/mallet-*
+        path: target/release/incremental
         key: ${{ steps.compiler.outputs.prefix }}${{ steps.compiler.outputs.date }}-${{ hashFiles('crates/*/Cargo.toml') }}
         restore-keys: ${{ steps.compiler.outputs.prefix }}
 
     - name: Compile and check the release version
       shell: bash
       run: |
-        unset CARGO_INCREMENTAL
+        export CARGO_INCREMENTAL=1
         if [[ "$RUNNER_OS" == Windows ]]; then
           python tools/versioning/build_release.py
         else
