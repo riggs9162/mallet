@@ -197,7 +197,10 @@ When a newer release exists, the menu bar shows an "Update available" button wit
 version. It opens the Update Mallet window, with the installed and new versions, the release
 notes and the buttons Install and Restart, Release Page, Skip This Version and Later.
 
-Install and Restart downloads the release's Windows program (or the Linux `.tar.gz`) into the
+On Windows, Install and Restart uses a compressed copy of the program when available.
+It unpacks the program as it downloads and checks the same SHA-256 as the regular `.exe`.
+
+Install and Restart downloads the Windows program (or the Linux `.tar.gz`) into the
 folder Mallet runs from, checks it against the release's published SHA-256 checksum and swaps
 it in for the running program. On Windows the old program is renamed to `mallet.exe.old` and
 deleted the next time Mallet starts. Mallet then closes the normal way, so it still asks about

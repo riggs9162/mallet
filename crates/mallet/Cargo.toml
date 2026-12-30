@@ -28,6 +28,7 @@ discord-rich-presence = "1.1.0"
 log = "0.4"
 texpresso = "2"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
+flate2 = "1"
 sha2 = "0.10"
 notify = { version = "8", default-features = false }
 lzma-rs = "0.3.0"
@@ -41,7 +42,6 @@ libc = "0.2"
 # one of these. The workspace spec carries no backend features, so Windows
 # builds stay exactly as they were.
 [target.'cfg(not(windows))'.dependencies]
-flate2 = "1"
 tar = "0.4"
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu", "persistence", "x11", "wayland"] }
 

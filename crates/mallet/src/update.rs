@@ -112,6 +112,9 @@ pub struct Release {
     pub tag: String,
     /// Its release notes, as Markdown.
     pub notes: String,
+    /// Expected output size when the release offers a compressed Windows executable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uncompressed_exe_size: Option<u64>,
 }
 
 impl Release {
@@ -168,7 +171,14 @@ fn agent() -> ureq::Agent {
 /// Asks GitHub for the newest published release.
 pub fn fetch_latest() -> Result<Release, String> {
     #[derive(Deserialize)]
+    struct Asset {
+        name: String,
+        size: u64,
+    }
+    #[derive(Deserialize)]
     struct Answer {
+        #[serde(default)]
+        assets: Vec<Asset>,
         tag_name: String,
         #[serde(default)]
         body: Option<String>,
@@ -188,7 +198,19 @@ pub fn fetch_latest() -> Result<Release, String> {
         })?;
     let answer: Answer = serde_json::from_reader(response.into_reader().take(4 << 20))
         .map_err(|error| format!("GitHub sent an answer Mallet does not understand. Try again later. [{error}]"))?;
+    let uncompressed_exe_size = asset_name(&answer.tag_name).and_then(|name| {
+        let gzip = format!("{name}.gz");
+        if !cfg!(windows) || !answer.assets.iter().any(|asset| asset.name == gzip) {
+            return None;
+        }
+        answer
+            .assets
+            .iter()
+            .find(|asset| asset.name == name)
+            .map(|asset| asset.size)
+    });
     let release = Release {
+        uncompressed_exe_size,
         tag: answer.tag_name,
         notes: answer.body.unwrap_or_default(),
     };
@@ -308,6 +330,28 @@ fn get(url: &str) -> Result<ureq::Response, Failure> {
     })
 }
 
+/// Streams the original asset bytes so both Windows downloads share one checksum.
+fn download_reader(release: &Release, name: &str) -> Result<(Box<dyn Read>, Option<u64>), Failure> {
+    if cfg!(windows) {
+        if let Some(size) = release
+            .uncompressed_exe_size
+            .filter(|size| *size > 0 && *size < u64::MAX)
+        {
+            match get(&download_url(&release.tag, &format!("{name}.gz"))) {
+                Ok(response) => {
+                    let decoded = flate2::read::GzDecoder::new(response.into_reader());
+                    return Ok((Box::new(decoded.take(size + 1)), Some(size)));
+                }
+                Err(Failure::NotReady) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    let response = get(&download_url(&release.tag, name))?;
+    let total = response.header("Content-Length").and_then(|length| length.parse().ok());
+    Ok((response.into_reader(), total))
+}
+
 /// Downloads `release` beside `exe`, checks it and puts it in place of `exe`.
 fn install(
     release: &Release,
@@ -330,8 +374,7 @@ fn install(
          download the new version from the release page."
             .to_owned()
     })?;
-    let response = get(&download_url(&release.tag, &name))?;
-    let total = response.header("Content-Length").and_then(|length| length.parse().ok());
+    let (mut reader, total) = download_reader(release, &name)?;
     let download = folder.join(DOWNLOAD_NAME);
     let mut file = File::create(&download).map_err(|error| {
         format!(
@@ -340,7 +383,7 @@ fn install(
             plain_io_error(&error)
         )
     })?;
-    let written = copy_hashed(&mut response.into_reader(), &mut file, |done| {
+    let written = copy_hashed(&mut reader, &mut file, |done| {
         let _ = sender.send(InstallEvent::Progress { done, total });
         wake();
     });

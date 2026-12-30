@@ -214,6 +214,7 @@ jobs:
           exe="mallet-$TAG-windows-x64.exe"
           cp target/release/mallet.exe "$exe"
           sha256sum "$exe" > "$exe.sha256"
+          gzip -n -6 -c "$exe" > "$exe.gz"
 
       - name: Fetch the release notes
         uses: actions/download-artifact@v4
@@ -227,6 +228,7 @@ jobs:
           set -euo pipefail
           gh release create "$TAG" \
             "mallet-$TAG-windows-x64.exe" \
+            "mallet-$TAG-windows-x64.exe.gz" \
             "mallet-$TAG-windows-x64.exe.sha256" \
             --verify-tag \
             --title "Mallet $VERSION" \
