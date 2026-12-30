@@ -256,10 +256,13 @@ fn unquoted_length(bytes: &[u8]) -> usize {
 pub fn parse(text: &str) -> Result<Vec<Item>, ParseError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lexer = Lexer { src: text, pos: 0 };
-    parse_items(&mut lexer, None)
+    parse_items(&mut lexer, None, 0)
 }
 
-fn parse_items(lexer: &mut Lexer<'_>, open_at: Option<usize>) -> Result<Vec<Item>, ParseError> {
+fn parse_items(lexer: &mut Lexer<'_>, open_at: Option<usize>, depth: usize) -> Result<Vec<Item>, ParseError> {
+    if depth > 64 {
+        return Err(lexer.error(lexer.pos, "block nesting exceeds 64 levels"));
+    }
     let mut items = Vec::new();
     loop {
         let Some((token, at)) = lexer.next()? else {
@@ -277,7 +280,7 @@ fn parse_items(lexer: &mut Lexer<'_>, open_at: Option<usize>) -> Result<Vec<Item
         match lexer.next()? {
             Some((Token::Open, open)) => items.push(Item::Block(Block {
                 name: key.to_owned(),
-                items: parse_items(lexer, Some(open))?,
+                items: parse_items(lexer, Some(open), depth + 1)?,
             })),
             Some((Token::Text(value), _)) => items.push(Item::Pair(Pair::new(key, value))),
             Some((Token::Close, _)) | None => return Err(lexer.error(at, format!("\"{key}\" has no value after it"))),
