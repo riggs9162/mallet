@@ -9,7 +9,7 @@ runs:
       run: |
         echo "prefix=editor-${{ runner.os }}-${{ runner.arch }}-$(rustc -V | cut -d' ' -f2)-" >> "$GITHUB_OUTPUT"
         if [[ "$RUNNER_OS" == Windows ]]; then
-          echo "snapshot=$(git rev-parse HEAD:crates)-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}" >> "$GITHUB_OUTPUT"
+          echo "snapshot=compact-$(git rev-parse HEAD:crates)-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}" >> "$GITHUB_OUTPUT"
         else
           echo "snapshot=$(date -u +%F)-${{ hashFiles('crates/*/Cargo.toml') }}" >> "$GITHUB_OUTPUT"
         fi

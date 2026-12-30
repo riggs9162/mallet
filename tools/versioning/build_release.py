@@ -12,6 +12,23 @@ import shutil
 import subprocess
 
 
+def retire_old_sessions(incremental: Path, previous: set[Path], workspace: Path) -> None:
+    """Keep the Windows cache archive to one generation of compiler output per crate."""
+    sessions = set(incremental.glob("*/s-*/dep-graph.bin"))
+    refreshed = {graph.parent.parent.name.rsplit("-", 1)[0] for graph in sessions - previous}
+    for graph in sessions & previous:
+        session = graph.parent
+        crate = session.parent
+        if crate.name.rsplit("-", 1)[0] not in refreshed:
+            continue
+        retired = workspace / "previous" / crate.name
+        try:
+            retired.mkdir(parents=True, exist_ok=True)
+            session.rename(retired / session.name)
+        except OSError as error:
+            print(f"::warning::Could not shrink the compiler cache: {error}")
+
+
 def main() -> None:
     tag = os.environ["TAG"]
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
@@ -40,8 +57,12 @@ def main() -> None:
     ]
     if os.name != "nt":
         command.extend(["-p", "mallet-session"])
-    subprocess.run(command, cwd=workspace, env={**os.environ, "MALLET_RELEASE_VERSION": version}, check=True)
     incremental = target / "release" / "incremental"
+    cache_windows = os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
+    previous = set(incremental.glob("*/s-*/dep-graph.bin")) if cache_windows else set()
+    subprocess.run(command, cwd=workspace, env={**os.environ, "MALLET_RELEASE_VERSION": version}, check=True)
+    if previous:
+        retire_old_sessions(incremental, previous, workspace)
     if not any(incremental.glob("mallet-*/s-*/dep-graph.bin")):
         print("::warning::Cargo did not produce an incremental compiler cache for the editor.")
     program = target / "release" / ("mallet.exe" if os.name == "nt" else "mallet")
