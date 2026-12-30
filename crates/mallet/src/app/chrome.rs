@@ -530,48 +530,81 @@ impl MalletApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 panels::grip(ui, Panel::Tabs, area, editor);
-                for (index, tab) in editor.tabs().iter().enumerate() {
-                    let active = index == editor.active_tab();
-                    let title = if tab.dirty {
-                        format!("{} \u{2022}", tab.title)
-                    } else {
-                        tab.title.clone()
-                    };
-                    let text_color = if active {
-                        Color32::WHITE
-                    } else {
-                        Color32::from_gray(170)
-                    };
-                    egui::Frame::default()
-                        .fill(if active { ACTIVE_TAB } else { INACTIVE_TAB })
-                        .corner_radius(4)
-                        .inner_margin(egui::Margin::symmetric(8, 3))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let label = ui
-                                    .add(egui::Label::new(RichText::new(title).color(text_color)).sense(Sense::click()))
-                                    .on_hover_text(&tab.path);
-                                if tab.newer_on_disk {
-                                    ui.label(RichText::new(icon::WARNING).size(12.0).color(NEWER_ON_DISK))
-                                        .on_hover_text("Another program changed this map's file while it has unsaved changes here");
-                                }
-                                if label.clicked() {
-                                    switch = Some(index);
-                                }
-                                if label.middle_clicked() {
-                                    close = Some(index);
-                                }
-                                let close_button = egui::Button::new(RichText::new(icon::X).size(12.0)).frame(false);
-                                if ui.add(close_button).on_hover_text("Close tab (Ctrl+F4)").clicked() {
-                                    close = Some(index);
-                                }
+                let last = ui.id().with("last_map_tab");
+                let reveal = ui.data_mut(|data| {
+                    let changed = data.get_temp::<u64>(last) != Some(editor.active_tab_id());
+                    data.insert_temp(last, editor.active_tab_id());
+                    changed
+                });
+                egui::ScrollArea::horizontal().id_salt("map_tabs").show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (index, tab) in editor.tabs().iter().enumerate() {
+                            let active = index == editor.active_tab();
+                            let shared = self.multiplayer.badge(tab.id);
+                            let mut title = shared.map_or_else(|| tab.title.clone(), |(name, paused)| {
+                                let status = if paused { "Paused" } else { "Shared" };
+                                format!("{} {status} · {name}", icon::USERS)
                             });
-                        });
-                }
-                let new_button = egui::Button::new(RichText::new(icon::PLUS).size(14.0)).frame(false);
-                if ui.add(new_button).on_hover_text("New map (Ctrl+N)").clicked() {
-                    open_new = true;
-                }
+                            if tab.dirty {
+                                title.push_str(" •");
+                            }
+                            let text_color = if active {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_gray(170)
+                            };
+                            let (fill, text_color) = match shared {
+                                Some((_, true)) => (
+                                    if active { Color32::from_rgb(112, 62, 26) } else { Color32::from_rgb(67, 43, 26) },
+                                    Color32::from_rgb(255, 206, 126),
+                                ),
+                                Some(_) => (
+                                    if active { Color32::from_rgb(15, 97, 113) } else { Color32::from_rgb(22, 53, 62) },
+                                    if active { Color32::WHITE } else { Color32::from_rgb(136, 227, 236) },
+                                ),
+                                None => (if active { ACTIVE_TAB } else { INACTIVE_TAB }, text_color),
+                            };
+                            let frame = egui::Frame::default()
+                                .fill(fill)
+                                .corner_radius(4)
+                                .inner_margin(egui::Margin::symmetric(8, 3))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let label = ui
+                                            .add(egui::Label::new(RichText::new(title).color(text_color)).sense(Sense::click()))
+                                            .on_hover_ui(|ui| {
+                                                if let Some((name, paused)) = shared {
+                                                    ui.strong(format!("Multiplayer · {name}"));
+                                                    ui.label(if paused { "Sync paused. Open Multiplayer to rejoin." } else { "Syncing with the server" });
+                                                }
+                                                ui.label(&tab.path);
+                                            });
+                                        if tab.newer_on_disk {
+                                            ui.label(RichText::new(icon::WARNING).size(12.0).color(NEWER_ON_DISK))
+                                                .on_hover_text("Another program changed this map's file while it has unsaved changes here");
+                                        }
+                                        if label.clicked() {
+                                            switch = Some(index);
+                                        }
+                                        if label.middle_clicked() {
+                                            close = Some(index);
+                                        }
+                                        let close_button = egui::Button::new(RichText::new(icon::X).size(12.0)).frame(false);
+                                        if ui.add(close_button).on_hover_text("Close tab (Ctrl+F4)").clicked() {
+                                            close = Some(index);
+                                        }
+                                    });
+                                });
+                            if active && reveal {
+                                frame.response.scroll_to_me(None);
+                            }
+                        }
+                        let new_button = egui::Button::new(RichText::new(icon::PLUS).size(14.0)).frame(false);
+                        if ui.add(new_button).on_hover_text("New map (Ctrl+N)").clicked() {
+                            open_new = true;
+                        }
+                    });
+                });
             });
             ui.add_space(3.0);
         });
