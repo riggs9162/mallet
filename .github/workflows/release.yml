@@ -39,6 +39,10 @@ on:
       - branding/mallet-256.png
   workflow_dispatch:
     inputs:
+      build_only:
+        description: "Build this revision and warm both compiler caches without tagging or publishing"
+        type: boolean
+        default: false
       bump:
         description: "Bump to apply instead of judging each commit (a major bump below 1.0.0 raises the minor version)"
         type: choice
@@ -67,7 +71,7 @@ permissions:
 
 # Runs queue instead of cancelling, so every batch of commits is released once and in order.
 concurrency:
-  group: release
+  group: ${{ inputs.build_only && 'release-build-only' || 'release' }}
   cancel-in-progress: false
 
 # Use the stable toolchain included in each runner image. The build cache keys on rustc.
@@ -77,12 +81,12 @@ env:
 jobs:
   judge:
     name: Judge the commits and tag
-    if: ${{ !inputs.linux_for }}
+    if: ${{ inputs.build_only || !inputs.linux_for }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
       released: ${{ steps.judge.outputs.released }}
-      tag: ${{ steps.judge.outputs.tag }}
+      tag: ${{ steps.judge.outputs.tag || steps.snapshot.outputs.tag }}
     env:
       FORCED_BUMP: ${{ inputs.bump || 'auto' }}
       PREVIEW: ${{ inputs.preview && 'true' || 'false' }}
@@ -95,15 +99,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ inputs.build_only && github.sha || github.event.repository.default_branch }}
           fetch-depth: 0
 
+      - name: Read the workspace version without creating a tag
+        id: snapshot
+        if: inputs.build_only
+        run: |
+          python3 -c 'import tomllib; print("tag=v" + tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])' >> "$GITHUB_OUTPUT"
+
       - name: Set up Node.js
+        if: ${{ !inputs.build_only }}
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Install the Copilot CLI
+        if: ${{ !inputs.build_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -114,6 +126,7 @@ jobs:
           echo "COPILOT_COMMAND=node $loader" >> "$GITHUB_ENV"
 
       - name: Judge the commits and set the version
+        if: ${{ !inputs.build_only }}
         id: judge
         shell: bash
         run: |
@@ -178,7 +191,7 @@ jobs:
   release:
     name: Build the Windows executable and publish
     needs: judge
-    if: ${{ needs.judge.outputs.released == 'true' }}
+    if: ${{ inputs.build_only || needs.judge.outputs.released == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -189,7 +202,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.judge.outputs.tag }}
+          ref: ${{ inputs.build_only && github.sha || needs.judge.outputs.tag }}
 
       - name: Cache the Rust build
         uses: Swatinem/rust-cache@v2
@@ -207,6 +220,7 @@ jobs:
           gzip -n -6 -c "$exe" > "$exe.gz"
 
       - name: Upload Windows downloads and publish the draft
+        if: ${{ !inputs.build_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -217,18 +231,18 @@ jobs:
   linux:
     name: Build the Linux download
     needs: judge
-    if: ${{ always() && (needs.judge.outputs.released == 'true' || inputs.linux_for) }}
+    if: ${{ !cancelled() && (needs.judge.outputs.tag || (!inputs.build_only && inputs.linux_for)) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
-      TAG: ${{ inputs.linux_for || needs.judge.outputs.tag }}
+      TAG: ${{ needs.judge.outputs.tag || inputs.linux_for }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.linux_for || needs.judge.outputs.tag }}
+          ref: ${{ inputs.build_only && github.sha || inputs.linux_for || needs.judge.outputs.tag }}
 
       - name: Cache the Rust build
         uses: Swatinem/rust-cache@v2
@@ -241,11 +255,11 @@ jobs:
             pkg-config libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev
 
       - name: Build the Linux program and dedicated server
-        if: ${{ !inputs.linux_for }}
+        if: ${{ inputs.build_only || !inputs.linux_for }}
         uses: ./.github/actions/build-release
 
       - name: Build an older Linux release from its original sources
-        if: inputs.linux_for
+        if: ${{ !inputs.build_only && inputs.linux_for }}
         run: |
           set -euo pipefail
           packages=(-p mallet)
@@ -271,6 +285,7 @@ jobs:
           sha256sum "$archive" > "$archive.sha256"
 
       - name: Upload Linux downloads
+        if: ${{ !inputs.build_only }}
         run: |
           set -euo pipefail
           archive="mallet-$TAG-linux-x64.tar.gz"
