@@ -126,6 +126,12 @@ opens instead of stopping Mallet.
 Without a path it starts with a new, empty map, like Hammer. You can also open a map with
 File > Open or by dropping a `.vmf` or `.mallet` file onto the window.
 
+## Multiplayer
+
+Use **File → Multiplayer** to edit a shared map over a trusted LAN or through
+a standalone HTTPS server. See [hosting and joining a room](tools/pelican/README.md)
+for Pelican setup, map limits and overlapping edits.
+
 ## Debug mode
 
 Every Mallet has a debug mode built in; there is no separate program to download. It turns on
