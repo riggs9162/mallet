@@ -10,11 +10,16 @@ fn main() {
         .join("../../branding/mallet.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-changed=build.rs");
+    let mut version = env::var("CARGO_PKG_VERSION").expect("cargo sets CARGO_PKG_VERSION");
+    if version == "0.0.0" {
+        println!("cargo:rerun-if-env-changed=MALLET_RELEASE_VERSION");
+        version = env::var("MALLET_RELEASE_VERSION").expect("the release build sets MALLET_RELEASE_VERSION");
+        println!("cargo:rustc-env=CARGO_PKG_VERSION={version}");
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
     let icon = fs::canonicalize(&icon).expect("branding/mallet.ico exists; run branding/make_icons.py");
-    let version = env::var("CARGO_PKG_VERSION").expect("cargo sets CARGO_PKG_VERSION");
     let numbers: Vec<u16> = version
         .split(['.', '-', '+'])
         .take(3)
