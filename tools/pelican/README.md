@@ -1,8 +1,23 @@
 # Editing a map together
 
-Open **File → Multiplayer**. The first editor shares a map. Everyone else joins.
-Both actions open a separate, unsaved tab. The original stays open. Use the same
-game content on each machine. Only the map travels over the network.
+Open **File → Multiplayer**, enter the server address and room key, and choose
+**Connect**. Everyone with the key can list, read and edit all the server’s maps.
+Use the same game content on each machine.
+
+## Working with shared tabs
+
+- Choose **Join** beside a map, or type a unique name and choose **Share as new tab**
+  to publish a copy of the active map. Names use 1–32 letters, digits, hyphens or
+  underscores. Mallet converts letters to lowercase. The server holds up to 12 maps.
+- Choose **Refresh tabs** to see maps added by other editors. Click an open map’s
+  name in Multiplayer to switch to it. Each map has independent sync and cameras.
+- Teal tabs with the group icon and **Shared** are connected. Amber **Paused** tabs
+  need attention. Local tabs remain gray. A dot means there are unsaved local changes.
+- Choose **Leave** to keep a local copy and stop syncing only that tab. Closing a tab
+  also leaves it. The server keeps the map available for others. **Disconnect all tabs**
+  ends your connection and leaves the local copies open.
+- Older editors see only `main`, the original shared map. Use the updated editor and
+  server for multiple maps. A single editor connects to one server at a time.
 
 ## Finding other editors
 
@@ -19,23 +34,24 @@ Older clients can still edit, but need the updated editor to share cameras.
 
 ## Internet hosting with Pelican
 
-One running server holds one room. It keeps working when the first editor leaves.
-Every accepted upload is saved to `shared.vmf` in the working directory before
-confirmation. Keep this directory on persistent storage. Pelican uses the server
-volume by default. After a restart, use **Join map** to resume the saved room.
+The server keeps working when the first editor leaves. It saves each upload before
+confirming it. The original `main` tab uses `shared.vmf`. Other tabs use
+`tab-<name>.vmf` in the working directory, for example `tab-vault.vmf`. Keep this directory on persistent storage. Pelican uses the server
+volume by default. After a restart, use **Join** to resume the saved room.
 
 ### Saves and recovery
 
-The first line of `shared.vmf` is a VMF comment containing the revision and checksum.
+The first line of each server save is a VMF comment containing the revision and checksum.
 The server writes a temporary file and atomically replaces the previous save.
 A failed write pauses sync. Save your local edits before rejoining. Only changes
 that reach the server are persisted. Keep separate backups for version history.
 
-- To back up the room, download `shared.vmf` from Pelican Files.
-- To restore, stop the server, keep a copy of the current file, upload the complete
-  backup as `shared.vmf` and start the server. A damaged save blocks startup.
-- To share a different map, stop the server and rename the existing save to a backup.
-  Start the empty room and share from Mallet. Use this method for edited VMF files too.
+- To back up a tab, download its VMF from Pelican Files.
+- To restore it, stop the server, keep a copy of the current file, upload the complete
+  backup under the same name and start the server. A damaged save blocks startup.
+- To retire a tab, stop the server and move its save outside the server directory
+  or change its extension to `.bak`. Restart the server. Keep backups outside the
+  `tab-*.vmf` naming pattern. Share edited VMF files through the editor.
 - To upgrade an older memory-only server, save the latest map locally first, replace
   the stopped executable and share that map once. Each standalone process needs its
   own working directory. Editor-hosted LAN rooms remain temporary.
@@ -53,7 +69,8 @@ that reach the server are persisted. Keep separate backups for version history.
    Start the server and look for “Mallet session listening on port” in the console.
 4. Point a dedicated DNS name at the reverse proxy. Serve HTTPS with a publicly
    trusted certificate. Keep the raw allocation private. Forward GET, PUT,
-   Authorization and X-Mallet-Revision without caching or redirecting.
+   Authorization, X-Mallet-Revision, X-Mallet-Tab and query strings without
+   caching or redirecting.
    This nginx location goes inside the HTTPS server block.
 
 ```nginx
@@ -72,8 +89,8 @@ location = /mallet/v1/presence {
 ```
 
 5. Enter the **public server address** such as `https://maps.example.org` and
-   the room key in Mallet. Use **Share active map to empty server** once.
-   Others use **Join map** with the same address and key. Keep panel API keys private.
+   the room key in Mallet. Choose **Connect**, then **Share as new tab**.
+   Others choose **Connect**, then **Join** beside the map. Keep panel API keys private.
 
 For a standalone installation, build on Linux with
 `cargo build --release --locked -p mallet-session` and run
@@ -85,7 +102,7 @@ Use the same HTTPS proxy setup. The process listens on all IPv4 interfaces.
 Choose **Host active map**, allow the chosen TCP port on the private network,
 and copy the generated room key. Others enter the host's private IPv4 address
 including scheme and port, for example `http://192.168.1.25:28470`, and choose
-**Join map**. LAN traffic includes the key and map in clear text. Keep this
+**Connect**, then **Join**. The first map appears as `main`. LAN traffic includes the key and map in clear text. Keep this
 port off the public internet. Stopping the LAN host ends the room.
 
 ## Sync and recovery
@@ -94,7 +111,8 @@ Mallet sends completed edits from the active shared tab without waiting for Save
 While you move or resize a selection or draw a block, other editors see a colored
 outline. Camera updates check for new revisions about every 125 ms, with a separate
 750 ms check if camera updates are delayed. Incoming edits wait while you drag or
-type. Switching tabs pauses sync. Each edit batch uploads a complete
+type. Background tabs keep syncing about every two seconds. Only the active tab
+shares your camera. Each edit batch uploads a complete
 UTF-8 VMF, limited to 16 MiB and 256 faces per brush. The remote version replaces
 local undo history. Save locally to keep an independent copy.
 
