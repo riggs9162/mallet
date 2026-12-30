@@ -93,6 +93,8 @@ pub struct Config {
     pub compile: CompileOptions,
     pub view: ViewOptions,
     pub colors: ColorOptions,
+    /// Personal tint for shared maps. None uses the guest slot's palette color.
+    pub guest_color: Option<[u8; 3]>,
     pub editing: EditingOptions,
     pub files: FileOptions,
     pub autosave: AutosaveOptions,
@@ -1113,6 +1115,7 @@ pub struct AgentOptions {
     pub own_view: bool,
     /// Publish the independent MCP camera in shared tabs.
     pub share_camera: bool,
+    pub guest_color: Option<[u8; 3]>,
     pub nickname: String,
 }
 
@@ -1123,6 +1126,7 @@ impl Default for AgentOptions {
             port: crate::mcp::DEFAULT_PORT,
             own_view: true,
             share_camera: true,
+            guest_color: None,
             nickname: "Codex".into(),
         }
     }

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use tiny_http::Request;
 
 pub const ROUTE: &str = "/mallet/v1/presence";
+/// A six-digit RGB value or "auto". Omission keeps older clients' strict camera format.
+pub const COLOR_HEADER: &str = "X-Mallet-Color";
 pub const SLOTS: usize = 16;
 pub const NAME_LIMIT: usize = 24;
 pub const EXPIRY: Duration = Duration::from_secs(8);
@@ -12,6 +14,8 @@ pub const EXPIRY: Duration = Duration::from_secs(8);
 #[serde(deny_unknown_fields)]
 pub struct Camera {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
     pub position: [f64; 3],
     pub forward: [f64; 3],
     /// Horizontal field of view in degrees and viewport width divided by height.
@@ -65,7 +69,16 @@ impl Peers {
         let size = request.body_length().filter(|n| *n <= 1024).ok_or(413u16)?;
         let mut bytes = vec![0; size];
         request.as_reader().read_exact(&mut bytes).map_err(|_| 400u16)?;
-        let update: Update = serde_json::from_slice(&bytes).map_err(|_| 400u16)?;
+        let mut update: Update = serde_json::from_slice(&bytes).map_err(|_| 400u16)?;
+        let color = super::header(request, COLOR_HEADER);
+        update.camera.color = match color {
+            None | Some("auto") => None,
+            Some(hex) if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                let [_, r, g, b] = u32::from_str_radix(hex, 16).map_err(|_| 400u16)?.to_be_bytes();
+                Some([r, g, b])
+            }
+            _ => return Err(400),
+        };
         if update.token.len() != 32 || !update.token.bytes().all(|b| b.is_ascii_hexdigit()) || !update.camera.valid() {
             return Err(400);
         }
@@ -92,6 +105,9 @@ impl Peers {
             .enumerate()
             .filter_map(|(id, slot)| {
                 let mut camera = slot.as_ref()?.update.camera.clone();
+                if color.is_none() {
+                    camera.color = None;
+                }
                 if !supports_lens {
                     camera.lens = None;
                 }

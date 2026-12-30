@@ -205,7 +205,7 @@ impl Session {
             self.agent = cameras::Cameras::new(self.connection.clone(), ctx.clone()).ok();
         }
         let Some(agent) = &mut self.agent else { return false };
-        agent.tick_agent(ctx, view, &editor.config.agents.nickname);
+        agent.tick_agent(ctx, view, &editor.config.agents);
         self.cameras.sees(agent)
     }
 
@@ -288,6 +288,7 @@ enum ServerEvent {
 pub(super) struct Multiplayer {
     pub open: bool,
     nickname: String,
+    color_dirty: bool,
     address: String,
     key: String,
     port: String,
@@ -718,6 +719,10 @@ impl Multiplayer {
 
     pub(super) fn show(&mut self, ctx: &egui::Context, editor: &mut Editor, moving: bool) {
         self.update(ctx, editor, moving);
+        if self.color_dirty && !ctx.input(|i| i.pointer.any_down()) {
+            self.color_dirty = false;
+            editor.save_config();
+        }
         if !self.open {
             return;
         }
@@ -752,6 +757,14 @@ impl Multiplayer {
                     self.nickname.retain(|c| c.is_alphanumeric() || " _-.".contains(c));
                     if nickname.lost_focus() {
                         self.remember_tabs();
+                    }
+                });
+                let current = self.camera_color(editor).map(|c| [c.r(), c.g(), c.b()]);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Your color");
+                    if guest_color_picker(ui, &mut editor.config.guest_color, current) {
+                        self.color_dirty = true;
+                        ctx.request_repaint();
                     }
                 });
                 if !self.error.is_empty() {
@@ -810,4 +823,20 @@ impl Multiplayer {
         );
         self.open = open;
     }
+}
+
+pub(super) fn guest_color_picker(
+    ui: &mut egui::Ui,
+    choice: &mut Option<[u8; 3]>,
+    current: Option<[u8; 3]>,
+) -> bool {
+    let before = *choice;
+    let mut rgb = before.or(current).unwrap_or([77, 225, 255]);
+    if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Choose a guest color").changed() {
+        *choice = Some(rgb);
+    }
+    if ui.selectable_label(choice.is_none(), "Auto").on_hover_text("Use the assigned guest color").clicked() {
+        *choice = None;
+    }
+    before != *choice
 }

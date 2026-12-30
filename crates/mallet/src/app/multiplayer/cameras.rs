@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke};
 use glam::DVec3;
-use mallet_session::presence::{Camera, Roster, Update, EXPIRY, ROUTE, SLOTS};
+use mallet_session::presence::{Camera, Roster, Update, COLOR_HEADER, EXPIRY, ROUTE, SLOTS};
 
 use super::{Connection, Multiplayer};
 use crate::editor::Editor;
@@ -15,7 +15,10 @@ const COLORS: [u32; SLOTS] = [
     0xd895ff, 0x61ffdc, 0xf58fa6, 0xffda96, 0xcbdeff,
 ];
 
-fn color(id: usize) -> Color32 {
+fn color(id: usize, camera: &Camera) -> Color32 {
+    if let Some([r, g, b]) = camera.color {
+        return Color32::from_rgb(r, g, b);
+    }
     let [_, r, g, b] = COLORS[id].to_be_bytes();
     Color32::from_rgb(r, g, b)
 }
@@ -27,12 +30,17 @@ fn label(id: usize, camera: &Camera) -> String {
 
 fn exchange(connection: &Connection, mut update: Update, legacy: &mut bool) -> Option<(String, Roster)> {
     let endpoint = connection.url(ROUTE);
+    let tint = match update.camera.color.take() {
+        Some([r, g, b]) => format!("{r:02x}{g:02x}{b:02x}"),
+        None => "auto".into(),
+    };
     let send = |update: &Update| {
         connection
             .agent
             .put(&endpoint)
             .timeout(Duration::from_secs(3))
             .set("Authorization", &format!("Bearer {}", connection.key))
+            .set(COLOR_HEADER, &tint)
             .set("Content-Type", "application/json")
             .send_bytes(&serde_json::to_vec(update).expect("camera update is serializable"))
     };
@@ -71,8 +79,9 @@ fn exchange(connection: &Connection, mut update: Update, legacy: &mut bool) -> O
     (roster.me < SLOTS && seen[roster.me]).then_some((revision, roster))
 }
 
-fn snapshot(view: &Camera3D, name: &str) -> Camera {
+fn snapshot(view: &Camera3D, name: &str, color: Option<[u8; 3]>) -> Camera {
     Camera {
+        color,
         preview: None,
         name: name.trim().to_owned(),
         position: view.position.to_array(),
@@ -132,7 +141,7 @@ impl Cameras {
 
     pub fn tick(&mut self, ctx: &egui::Context, editor: &Editor, name: &str, active: bool, moving: bool) {
         self.poll(ctx, active, Duration::from_millis(125), || {
-            let mut camera = snapshot(&editor.camera, name);
+            let mut camera = snapshot(&editor.camera, name, editor.config.guest_color);
             if moving || editor.overlay.transform.is_some() || editor.overlay.block.is_some() {
                 camera.preview = editor.handle_box().map(|b| [b.min.to_array(), b.max.to_array()]);
             }
@@ -140,9 +149,9 @@ impl Cameras {
         });
     }
 
-    pub fn tick_agent(&mut self, ctx: &egui::Context, view: &Camera3D, name: &str) {
+    pub fn tick_agent(&mut self, ctx: &egui::Context, view: &Camera3D, options: &crate::config::AgentOptions) {
         self.poll(ctx, true, Duration::from_millis(350), || {
-            let mut camera = snapshot(view, name);
+            let mut camera = snapshot(view, &options.nickname, options.guest_color);
             camera.name.retain(|c| c.is_alphanumeric() || " _-.".contains(c));
             camera.name = camera.name.chars().take(mallet_session::presence::NAME_LIMIT).collect();
             if camera.name.trim().is_empty() {
@@ -200,7 +209,7 @@ impl Cameras {
             for (id, camera) in &roster.cameras {
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(12., 12.), egui::Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 5., color(*id));
+                    ui.painter().circle_filled(rect.center(), 5., color(*id, camera));
                     ui.label(label(*id, camera));
                     if *id == roster.me {
                         ui.weak("(you)");
@@ -221,7 +230,9 @@ impl Multiplayer {
     }
 
     pub(crate) fn camera_color(&self, editor: &Editor) -> Option<Color32> {
-        self.roster(editor).map(|r| color(r.me))
+        let roster = self.roster(editor)?;
+        let (_, camera) = roster.cameras.iter().find(|(id, _)| *id == roster.me)?;
+        Some(color(roster.me, camera))
     }
 
     pub(crate) fn draw_cameras(
@@ -238,7 +249,7 @@ impl Multiplayer {
             if *id == roster.me {
                 continue;
             }
-            let tint = color(*id);
+            let tint = color(*id, camera);
             if let Some([min, max]) = camera.preview {
                 let bounds = mallet_vmf::geometry::Bounds {
                     min: min.into(),
@@ -269,8 +280,13 @@ impl Multiplayer {
             let Some(eye) = project(world).filter(|p| rect.contains(*p)) else {
                 continue;
             };
-            let dark = Color32::from_black_alpha(220);
-            painter.circle(eye, 4., dark, Stroke::new(1.5_f32, tint));
+            let brightness = 299 * tint.r() as u32 + 587 * tint.g() as u32 + 114 * tint.b() as u32;
+            let backdrop = if brightness < 120_000 {
+                Color32::from_white_alpha(240)
+            } else {
+                Color32::from_black_alpha(220)
+            };
+            painter.circle(eye, 4., backdrop, Stroke::new(1.5_f32, tint));
             let text = painter.layout_no_wrap(label(*id, camera), egui::FontId::proportional(13.), tint);
             let size = text.size() + egui::vec2(12., 6.);
             let mut badge = Rect::from_min_size(eye + egui::vec2(9., -size.y - 7.), size);
@@ -288,7 +304,7 @@ impl Multiplayer {
             occupied.push(badge);
             let anchor = badge.clamp(eye);
             painter.line_segment([eye, anchor], Stroke::new(1.0_f32, tint));
-            painter.rect_filled(badge, 4., dark);
+            painter.rect_filled(badge, 4., backdrop);
             painter.galley(badge.min + egui::vec2(6., 3.), text, tint);
         }
     }
