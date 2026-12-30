@@ -20,8 +20,8 @@ a Hammer++-style 3D Lighting Preview that lights the map with every Source light
 sound preview that plays the map's soundscapes and ambient sounds as the game would.
 Mallet also checks for newer releases and can install one in place.
 It is a work in progress: see the [roadmap](docs/ROADMAP.md) for what comes next.
-The [Mallet page](https://developer.valvesoftware.com/wiki/Mallet) on the Valve Developer Community wiki has an overview
-and a walkthrough for a first map.
+The [Mallet Wiki](https://riggs9162.github.io/mallet/wiki/) includes a first map walkthrough,
+tool guides, shortcuts and a searchable automation reference.
 
 ## Running
 
@@ -322,11 +322,11 @@ the starting width. A side dock is made wide enough for the dialog in front of i
 itself when a form's contents would be cut off. One side dock can take up to 0.6 of the window's
 width. With both side docks on show, each can take up to 0.3, so the viewports always keep room.
 
-Every dialog of Mallet can be docked, thirty-seven in all. Sixteen tool dialogs are Object
+Every dialog of Mallet can be docked, thirty-nine in all. Eighteen tool dialogs are Object
 Properties, Face Edit, Entity Report, Check for Problems, Map Logic, Cordons, Leak, Edit
-VisGroups, Propper, Compile, and the six browsers (Textures, Models, Sounds, Soundscapes, Skies
-and Instances). Eight other dialogs, which inform you or take a few settings, are Mallet Options,
-Transform Dialog, Paste Special, Replace Textures, Map Information, Atlas preview, Update Mallet
+VisGroups, Propper, Compile, Multiplayer and the seven browsers (Textures, Models, Sounds,
+Soundscapes, Skies, Instances and Particles). Eight other dialogs, which inform you or take a
+few settings, are Mallet Options, Transform Dialog, Paste Special, Replace Textures, Map Information, Atlas preview, Update Mallet
 and About Mallet. Thirteen questions are Run Map, Go to Brush Number, Go to Coordinates, Make
 Hollow, Arch Properties, Merge Brushes, Merge vertices, Move Selection to VisGroup, Tie to
 Entity, Unsaved changes on close, Unsaved changes on exit, Map changed on disk and Restore
