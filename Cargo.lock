@@ -1996,6 +1996,8 @@ version = "0.172.0"
 dependencies = [
  "getrandom 0.2.17",
  "mallet-vmf",
+ "sha2",
+ "tempfile",
  "tiny_http",
 ]
 

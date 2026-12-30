@@ -1,3 +1,5 @@
+mod storage;
+
 use std::io::Read;
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
@@ -44,6 +46,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vmf, String> {
 }
 
 struct Room {
+    storage: Option<storage::Storage>,
     auth: String,
     revision: String,
     map: Vec<u8>,
@@ -105,6 +108,12 @@ impl Room {
             return 400;
         }
         let Ok(next) = random_key() else { return 500 };
+        if let Some(storage) = &self.storage {
+            if let Err(error) = storage.save(&next, &bytes) {
+                eprintln!("Could not save the shared map: {error}");
+                return 507;
+            }
+        }
         self.revision = next;
         self.map = bytes;
         200
@@ -117,14 +126,27 @@ pub struct Host {
 }
 
 pub fn host(port: u16, key: &str) -> Result<Host, String> {
+    listen(port, key, None)
+}
+
+/// Runs a standalone room backed by the current server directory.
+pub fn host_persistent(port: u16, key: &str) -> Result<Host, String> {
+    let storage = storage::Storage::open().map_err(|e| format!("Cannot open the shared map: {e}"))?;
+    listen(port, key, Some(storage))
+}
+
+fn listen(port: u16, key: &str, storage: Option<storage::Storage>) -> Result<Host, String> {
     if !valid_key(key) || port == 0 {
         return Err("Use a nonzero port and a 20–128 character key (letters, digits, - or _)".into());
     }
+    let saved = storage.as_ref().map(storage::Storage::load).transpose()?.flatten();
+    let (revision, map) = saved.unwrap_or_else(|| ("0".into(), Vec::new()));
     let server = Server::http(("0.0.0.0", port)).map_err(|e| e.to_string())?;
     let mut room = Room {
         auth: format!("Bearer {key}"),
-        revision: "0".into(),
-        map: Vec::new(),
+        revision,
+        map,
+        storage,
     };
     let (stop, running) = mpsc::channel();
     std::thread::Builder::new()

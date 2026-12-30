@@ -6,7 +6,7 @@ fn main() -> Result<(), String> {
         .parse()
         .map_err(|_| "Invalid SERVER_PORT")?;
     let key = env::var("MALLET_KEY").map_err(|_| "Set MALLET_KEY")?;
-    let _host = mallet_session::host(port, &key)?;
+    let _host = mallet_session::host_persistent(port, &key)?;
     println!("Mallet session listening on port {port}");
     loop {
         std::thread::park();
