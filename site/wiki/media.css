@@ -1,0 +1,47 @@
+figure.demo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 18px;
+  margin: 22px 0 32px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 0 14px 12px;
+}
+.demo > a, .demo > img {
+  grid-column: 1 / -1;
+  margin-inline: -14px;
+}
+.demo > a {
+  display: block;
+  background: #101010;
+  cursor: zoom-in;
+  border-bottom: 1px solid var(--line);
+}
+.demo img { display: block; width: auto; height: auto; max-width: 100%; margin: auto; }
+.demo figcaption { color: var(--text-soft); font-size: 15px; line-height: 1.5; }
+.demo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.demo-actions :is(a,button), .viewer > button {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 7px 10px;
+  font-weight: 600;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  text-decoration: none;
+  border-radius: var(--radius);
+}
+.demo-actions button:first-child:not(:only-child) { background: #055e7e; border-color: #63cbef; color: white; }
+.demo-actions :is(button,a):hover, .viewer > button:hover { border-color: white; }
+.viewer { margin: auto; padding: 10px; max-width: 96vw; max-height: 95dvh; color: var(--text); background: var(--surface); border: 1px solid var(--line); }
+.viewer::backdrop { background: rgb(0 0 0 / 84%); }
+.viewer > button { display: block; margin: 0 0 10px auto; }
+.viewer figure { margin: 0; max-width: min(91vw, 1500px); padding: 0; border: 0; }
+.viewer img { grid-column: 1 / -1; margin: auto; max-height: 70dvh; object-fit: contain; }
+body:has(.viewer[open]) { overflow: hidden; }
+@media (max-width: 740px) {
+  figure.demo { grid-template-columns: minmax(0, 1fr); }
+  .demo-actions { justify-content: flex-start; }
+}

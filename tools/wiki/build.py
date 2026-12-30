@@ -150,6 +150,46 @@ def render_article(sources, sections, rows):
     return markup
 
 
+def walkthroughs():
+    """Group illustrated exercises by the published section they accompany."""
+    lessons = {}
+    chunks = re.split(r"^## ([\w-]+)#([\w-]+)$", read(DOCS / "walkthroughs.md"), flags=re.M)
+    for slug, anchor, body in zip(chunks[1::3], chunks[2::3], chunks[3::3]):
+        key = (slug, anchor)
+        if key in lessons:
+            raise ValueError(f"Duplicate exercise at {slug}#{anchor}")
+        lessons[key] = markdown.markdown(body.strip(), extensions=["sane_lists", "tables", "toc"])
+    return lessons
+
+
+def figure(match):
+    """Use a still poster until the reader asks to load a matching motion WebP."""
+    alt, name, caption = match.groups()
+    path = SITE / "wiki/media" / f"{name}.webp"
+    with path.open("rb") as image:
+        header = image.read(25)
+    if header[12:16] != b"VP8L":
+        raise ValueError(f"Export a lossless still for {name}")
+    bits = int.from_bytes(header[21:25], "little")
+    width, height = (bits & 16383) + 1, ((bits >> 14) & 16383) + 1
+    motion = path.with_name(f"{name}-motion.webp")
+    attr = f' data-motion="../media/{motion.name}"' if motion.exists() else ""
+    src = f"../media/{path.name}"
+    return (f'<figure class="demo"{attr}><a href="{src}">'
+            f'<img src="{src}" width="{width}" height="{height}" alt="{alt}" loading="lazy"></a>'
+            f'<figcaption>{caption}</figcaption></figure>')
+
+
+def illustrate(slug, markup, lessons):
+    """Place each exercise at the end of its section, including it in search and navigation."""
+    def insert(match):
+        extra = lessons.pop((slug, match[1]), "")
+        return match[0] + "\n" + extra + "\n"
+
+    markup = re.sub(r'<h2 id="([^"]+)">.*?(?=<h2 id="|\Z)', insert, markup, flags=re.S)
+    return re.sub(r'<p><img alt="([^"]+)" src="\.\./media/([\w-]+)\.webp" title="([^"]+)" /></p>', figure, markup)
+
+
 def records(slug, title, summary, markup):
     yield [slug + "/", title, summary]
     parts = re.split(r'<h[23] id="([^"]+)">(.*?)</h[23]>', markup, flags=re.S)
@@ -198,11 +238,12 @@ def build(out):
     handles = "".join(f'<span class="handle" data-at="{corner}"></span>' for corner in "nw n ne w e sw s se".split())
     mark = f'<div class="selection" aria-hidden="true">{handles}<img src="../assets/mallet.svg" alt=""></div>'
     quick = ('<nav class="quick" aria-label="Start reading"><a href="first-map/">Your first map</a>'
-             '<a href="tools/">Tool palette</a><a href="shortcuts/">Shortcuts</a>'
+             '<a href="workshop/">Visual workshop</a><a href="tools/">Tool palette</a><a href="shortcuts/">Shortcuts</a>'
              '<a href="multiplayer/">Multiplayer hosting</a></nav>')
     sections = source_sections()
     rows = gestures(sections["Controls"])
     index = []
+    lessons = walkthroughs()
     for pos, (slug, title, summary, *sources) in enumerate(PAGES):
         folder = wiki / slug
         if slug == "multiplayer":
@@ -210,15 +251,22 @@ def build(out):
             markup = re.sub(r'<section id="(.*?)">\s*<h2>', r'<section><h2 id="\1">', markup)
         else:
             folder.mkdir()
-            markup = render_article(sources, sections, rows)
+            markup = illustrate(slug, render_article(sources, sections, rows), lessons)
             group = next(group for group, pages in CHAPTERS.items() if PAGES[pos] in pages)
-            photo = cover(slug).replace('src="../', 'src="../../') if slug in ART else ""
+            photo = ""
+            if slug in ART:
+                image, caption = ART[slug]
+                src = f"../../assets/{image}.webp"
+                photo = (f'<figure class="demo"><a href="{src}"><img src="{src}" alt="{caption}"></a>'
+                         f'<figcaption>{caption}</figcaption></figure>')
             content = (f'<div class="wrap reading"><aside>{contents(markup)}</aside>'
                        f'<article>{photo}{markup}{page_links(pos)}</article></div>')
             (folder / "index.html").write_text(layout.format(
                 title=title, description=summary, path=slug + "/", base="../../", home="../",
                 group=group, body=content, mark="", quick=""), encoding="utf-8")
         index.extend(records(slug, title, summary, markup))
+    if lessons:
+        raise ValueError(f"Missing walkthrough sections: {list(lessons)}")
     (wiki / "index.html").write_text(layout.format(
         title="Mallet Wiki", description="Learn the editor, build your first map and find the tools for your next one.",
         path="", base="../", home="./", group="Editor documentation", body=catalogue(), mark=mark, quick=quick), encoding="utf-8")

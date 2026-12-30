@@ -3,6 +3,7 @@
 CHAPTERS = {
     "Start here": [
         ("first-map", "Your first map", "Build, light and compile a sealed room with six brushes.", "@first-map"),
+        ("workshop", "Visual workshop", "Build a staircase, reuse it in a hall and sculpt a bank. Follow the animated examples at your own pace.", "@workshop"),
         ("setup", "Installation and game content", "Choose a game folder, mount content and configure the Source tools.", "Running"),
         ("workspace", "Workspace and viewports", "Arrange panels, split views, save camera positions and pick a sky.", "Layout"),
         ("menus", "Menus and commands", "Find a command by menu, task or dialog name.", "@menus"),
