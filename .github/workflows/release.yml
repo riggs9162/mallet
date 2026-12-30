@@ -8,9 +8,8 @@
 # The judge (tools/versioning/judge_version.py) reads every commit since the newest vMAJOR.MINOR.PATCH tag and asks
 # the Copilot CLI for one bump per commit. Commits that leave the app's files alone count as none without asking.
 # The largest bump becomes the new SemVer version. The judge job then commits the
-# version to Cargo.toml and Cargo.lock, tags it and pushes. Two jobs then build from the new tag at the same time:
-# one builds the Windows executable and publishes the GitHub release, the other builds the Linux program and adds
-# it to that release once it exists.
+# version to Cargo.toml and Cargo.lock, pushes the tag and opens a draft. Both platforms upload as
+# soon as their downloads are ready. The Windows job publishes the draft once the editor is available.
 #
 # Run it with "linux_for" set to an existing tag to build only the Linux download and add it to that release.
 #
@@ -20,7 +19,7 @@
 # "Copilot Requests" permission. Without it the CLI tries the workflow token. If Copilot cannot be reached, each commit
 # is judged from its subject instead, and the run summary says so in the "Judged by" column.
 #
-# The judge only reads commits and edits the version, so it runs on ubuntu-latest, which starts quickest. The
+# The judge runs on ubuntu-latest. The
 # Windows executable is built on windows-latest. The Linux download is built on ubuntu-22.04, so it also starts on
 # systems a few years old.
 
@@ -84,7 +83,6 @@ jobs:
     outputs:
       released: ${{ steps.judge.outputs.released }}
       tag: ${{ steps.judge.outputs.tag }}
-      version: ${{ steps.judge.outputs.version }}
     env:
       FORCED_BUMP: ${{ inputs.bump || 'auto' }}
       PREVIEW: ${{ inputs.preview && 'true' || 'false' }}
@@ -170,20 +168,11 @@ jobs:
           git tag -a "$TAG" -m "Version $VERSION"
           git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
 
+          gh release create "$TAG" --draft --verify-tag --title "Mallet $VERSION" --notes-file "$notes"
           {
             echo "released=true"
             echo "tag=$TAG"
-            echo "version=$VERSION"
           } >> "$GITHUB_OUTPUT"
-
-      - name: Keep the release notes for the publishing job
-        if: steps.judge.outputs.released == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-notes
-          path: ${{ runner.temp }}/release-notes/release-notes.md
-          if-no-files-found: error
-          retention-days: 1
 
   # Keeps the job id "release" so the Rust build cache saved under that id is still found.
   release:
@@ -194,7 +183,6 @@ jobs:
     timeout-minutes: 60
     env:
       TAG: ${{ needs.judge.outputs.tag }}
-      VERSION: ${{ needs.judge.outputs.version }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
@@ -218,23 +206,13 @@ jobs:
           sha256sum "$exe" > "$exe.sha256"
           gzip -n -6 -c "$exe" > "$exe.gz"
 
-      - name: Fetch the release notes
-        uses: actions/download-artifact@v4
-        with:
-          name: release-notes
-          path: ${{ runner.temp }}/release-notes
-
-      - name: Publish the GitHub release
+      - name: Upload Windows downloads and publish the draft
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "$TAG" \
-            "mallet-$TAG-windows-x64.exe" \
-            "mallet-$TAG-windows-x64.exe.gz" \
-            "mallet-$TAG-windows-x64.exe.sha256" \
-            --verify-tag \
-            --title "Mallet $VERSION" \
-            --notes-file "$RUNNER_TEMP/release-notes/release-notes.md"
+          exe="mallet-$TAG-windows-x64.exe"
+          gh release upload "$TAG" "$exe" "$exe.gz" "$exe.sha256" --clobber
+          gh release edit "$TAG" --draft=false
 
   linux:
     name: Build the Linux download
@@ -292,21 +270,13 @@ jobs:
             -C "$GITHUB_WORKSPACE/tools/pelican" egg-mallet.json README.md
           sha256sum "$archive" > "$archive.sha256"
 
-      # The Windows job publishes the release and usually finishes later, so wait for the release to exist.
-      - name: Add it to the GitHub release
+      - name: Upload Linux downloads
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 90); do
-            if gh release view "$TAG" > /dev/null 2>&1; then
-              break
-            fi
-            sleep 10
-          done
-          gh release upload "$TAG" \
-            "mallet-$TAG-linux-x64.tar.gz" \
-            "mallet-$TAG-linux-x64.tar.gz.sha256" \
-            --clobber
+          archive="mallet-$TAG-linux-x64.tar.gz"
+          files=("$archive" "$archive.sha256")
           server="mallet-session-$TAG-linux-x64.tar.gz"
           if [[ -f "$server" ]]; then
-            gh release upload "$TAG" "$server" "$server.sha256" --clobber
+            files+=("$server" "$server.sha256")
           fi
+          gh release upload "$TAG" "${files[@]}" --clobber
