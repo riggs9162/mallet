@@ -1,0 +1,131 @@
+.nav-links [aria-current] { color: var(--text); }
+
+.guide-hero { border-bottom: 1px solid var(--line); }
+.banner, .manual { display: grid; align-items: start; gap: 48px; }
+.banner {
+  grid-template-columns: 1.65fr 1fr;
+  align-items: center;
+  padding-block: clamp(42px, 6vw, 78px);
+}
+
+.banner h1 { font-size: clamp(38px, 5.2vw, 64px); letter-spacing: -.045em; }
+.banner h1 + p {
+  margin: 18px 0 26px;
+  max-width: 47ch;
+  font-size: 19px;
+  color: var(--text-soft);
+}
+
+.actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.blueprint { margin-inline: 8px; font-family: var(--mono); }
+.blueprint svg { display: block; width: 100%; }
+.manual {
+  grid-template-columns: 252px minmax(0, 1fr);
+  gap: clamp(36px, 6vw, 84px);
+  padding-block: 54px 84px;
+}
+
+aside { position: sticky; top: 86px; max-height: calc(100vh - 106px); overflow: auto; }
+aside input {
+  width: 100%;
+  border: 1px solid var(--selection);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 15px;
+}
+
+aside :focus-visible { outline-offset: -2px; }
+aside ol { list-style: none; padding: 0; margin: 18px 0 0; }
+aside a {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 10px;
+  font-size: 14px;
+  color: var(--text-soft);
+  text-decoration: none;
+  border-left: 2px solid var(--line);
+}
+
+aside a:hover, aside a[aria-current] { background: var(--surface); color: var(--text); }
+aside a[aria-current] { border-color: var(--handle); }
+aside span { font: 12px var(--mono); color: var(--text-muted); }
+article { min-width: 0; color: var(--text-soft); overflow-wrap: anywhere; }
+article section { margin-bottom: 48px; }
+article section + section { padding-top: 40px; border-top: 1px solid var(--line); }
+article :is(h2,h3,strong,a) { color: var(--text); }
+article h2 { font-size: clamp(26px, 3.2vw, 36px); max-width: none; margin-bottom: 20px; }
+article h2 a { text-decoration: none; }
+article h2 a:hover { text-decoration: underline; text-decoration-color: var(--selection); }
+article h3 { font-size: 21px; margin: 32px 0 14px; }
+article :is(ul,ol) { padding-left: 1.4em; }
+article li { margin-bottom: 10px; padding-left: 6px; }
+article li::marker { color: var(--text-muted); font: 14px var(--mono); }
+article blockquote {
+  margin: 24px 0;
+  padding: 16px 20px;
+  background: var(--surface);
+  border-left: 2px solid var(--handle);
+}
+article blockquote p { margin: 0; }
+.routes { display: grid; gap: 2px; margin: 26px 5px; }
+.routes a {
+  display: grid;
+  grid-template-columns: 175px 1fr;
+  padding: 18px 20px;
+  gap: 18px;
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 15px;
+  text-decoration: none;
+}
+.routes a:hover { background: var(--surface-hover); }
+.routes span { margin-left: 5px; font-family: var(--mono); }
+article table { border-collapse: collapse; width: 100%; font-size: 15px; }
+article th, article td { text-align: left; padding: 12px; border: 1px solid var(--line); }
+article th { color: var(--text); background: var(--surface); }
+pre {
+  overflow-x: auto;
+  margin: 0 0 22px;
+  padding: 16px;
+  background: var(--code-bg);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+pre code { font-size: 14px; }
+.snippet {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font: 13px var(--mono);
+  background: var(--surface);
+  color: var(--text-muted);
+  padding: 7px 10px 7px 16px;
+}
+.snippet button {
+  cursor: pointer;
+  background: none;
+  color: var(--text);
+  border: 1px solid var(--selection);
+  border-radius: var(--radius);
+  font: inherit;
+  padding: 5px 10px;
+}
+.snippet button:hover { background: var(--line); }
+@media (max-width: 850px) {
+  .manual { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-top: 28px; }
+  aside { position: static; max-height: none; }
+  aside ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .banner { grid-template-columns: 1fr; }
+  .blueprint { display: none; }
+}
+@media (max-width: 600px) {
+  .routes a { grid-template-columns: 1fr; gap: 4px; }
+  aside a { padding: 6px; font-size: 13px; gap: 6px; }
+  article { font-size: 16px; }
+  article td, article th { padding: 8px; }
+  .banner h1 + p { font-size: 17px; }
+}

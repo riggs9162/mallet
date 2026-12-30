@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Host multiplayer maps · Mallet</title>
+  <meta name="description" content="Host a shared Source map in Mallet. Set up LAN, Pelican or a standalone Linux server, invite editors, and recover shared maps.">
+  <meta name="theme-color" content="#0e0e0e">
+  <link rel="canonical" href="https://riggs9162.github.io/mallet/wiki/multiplayer/">
+  <link rel="icon" href="../../assets/mallet.svg" type="image/svg+xml">
+  <link rel="icon" href="../../assets/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="../../assets/apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Mallet">
+  <meta property="og:title" content="Multiplayer hosting · Mallet">
+  <meta property="og:description" content="Host a shared Source map in Mallet. Set up LAN, Pelican or a standalone Linux server, invite editors, and recover shared maps.">
+  <meta property="og:url" content="https://riggs9162.github.io/mallet/wiki/multiplayer/">
+  <meta property="og:image" content="https://riggs9162.github.io/mallet/assets/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../style.css">
+  <link rel="stylesheet" href="guide.css">
+  <script src="guide.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="../../" aria-label="Mallet homepage">
+        <img src="../../assets/mallet.svg" alt="" width="28" height="28">
+        <span>Mallet</span>
+      </a>
+      <nav aria-label="Sections">
+        <ul class="nav-links">
+          <li><a href="../../#showcase">Showcase</a></li>
+          <li><a href="../../#features">Features</a></li>
+          <li><a href="../../#lighting">Lighting</a></li>
+          <li><a href="#main" aria-current="page">Multiplayer</a></li>
+          <li><a href="../../#roadmap">Roadmap</a></li>
+          <li><a href="../../#community">Discord</a></li>
+          <li><a href="https://developer.valvesoftware.com/wiki/Mallet">Wiki</a></li>
+          <li><a href="https://github.com/riggs9162/mallet">GitHub</a></li>
+        </ul>
+      </nav>
+      <a class="button button-small nav-download" href="../../#download">Download</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="guide-hero grid-bg">
+      <div class="wrap banner">
+        <div>
+          <p class="eyebrow"><a href="../../">Mallet</a> / hosting guide</p>
+          <h1>Multiplayer hosting</h1>
+          <p>Edit a Source map together, from the first shared brush to a server that stays online.</p>
+          <div class="actions">
+            <a class="button button-small" href="#choose">Set up a host</a>
+            <a class="button button-small button-ghost" href="#join">Join a map</a>
+          </div>
+        </div>
+        <div class="blueprint selection" aria-hidden="true">
+          <span class="handle" data-at="nw"></span><span class="handle" data-at="n"></span><span class="handle" data-at="ne"></span>
+          <span class="handle" data-at="w"></span><span class="handle" data-at="e"></span>
+          <span class="handle" data-at="sw"></span><span class="handle" data-at="s"></span><span class="handle" data-at="se"></span>
+
+          <svg viewBox="0 0 360 184" fill="none" stroke="currentColor" stroke-linejoin="round">
+            <path stroke="#777" stroke-dasharray="4 5" d="M37 121 180 92 320 60M180 16V168"/>
+            <g stroke-width="1.5">
+              <path fill="#161616" d="m180 37 62 32v54l-62 32-62-32V69z"/>
+              <path fill="#303030" d="m180 37 62 32-62 32-62-32z"/>
+              <path d="M180 101v54"/>
+              <path stroke="#aaa" d="m149 53 62 32v54m0-86-62 32v54m-31-43 62 32 62-32"/>
+              <path d="m37 121 39-34 14 46zM320 60l-41 36-13-48z"/>
+              <circle cx="37" cy="121" r="4" fill="white"/><circle cx="320" cy="60" r="4" fill="white"/>
+            </g>
+            <g fill="currentColor" stroke="none" font-size="12">
+              <text x="20" y="146">guest 01</text><text x="278" y="38">guest 02</text>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </div>
+    <div class="wrap manual">
+      <aside>
+        <nav aria-label="Guide chapters">
+          <p class="eyebrow">On this page</p>
+          <input type="search" aria-label="Search the hosting guide" placeholder="Search the guide" hidden>
+          <ol>
+            <li><a href="#choose"><span>01</span>Choose a host</a></li>
+<li><a href="#lan"><span>02</span>Host on a trusted LAN</a></li>
+<li><a href="#package"><span>03</span>Get the server files</a></li>
+<li><a href="#pelican"><span>04</span>Set up Pelican</a></li>
+<li><a href="#linux"><span>05</span>Run a standalone server</a></li>
+<li><a href="#https"><span>06</span>Put the server behind HTTPS</a></li>
+<li><a href="#join"><span>07</span>Join a shared map</a></li>
+<li><a href="#verify"><span>08</span>Test with two editors</a></li>
+<li><a href="#sync"><span>09</span>Handle overlapping edits</a></li>
+<li><a href="#backups"><span>10</span>Back up and restore</a></li>
+<li><a href="#troubleshooting"><span>11</span>Troubleshooting</a></li>
+          </ol>
+          <p role="status" hidden>No matching chapters</p>
+        </nav>
+      </aside>
+      <article>
+        <section id="choose">
+<h2><a href="#choose">Choose a host</a></h2>
+<p>Mallet lets several people edit a Source map together. Each person runs Mallet on Windows or Linux. The host keeps the shared VMF and passes edits between people. You can start with a map made in Hammer. Everyone joining needs Mallet.</p>
+<div class="routes">
+<a class="selectable" href="#lan"><strong>Host on LAN <span>↘</span></strong>For a session on the same trusted network. The room closes when the host quits.</a>
+<a class="selectable" href="#pelican"><strong>Use Pelican <span>↘</span></strong>For a team with a panel and a Linux node. Maps stay online between sessions.</a>
+<a class="selectable" href="#linux"><strong>Run on Linux <span>↘</span></strong>For a server you manage yourself. Run the same program without a panel.</a>
+</div>
+
+<p><strong>Already have an invitation?</strong> Go straight to <a href="#join">joining a map</a>. You need the server address and room key. You don’t need a panel login.</p>
+<h3>Before sharing a real map</h3>
+<ol>
+<li>Save a local copy. Give the first shared map a short name such as <code>main</code>.</li>
+<li>Agree on the game, mounted content, and versions of custom assets. The session transfers map data. Distribute materials, models, sounds and other dependencies separately.</li>
+<li>Pick one person to publish the first copy. Everyone else joins it. Sharing another copy creates an independent map.</li>
+</ol>
+<blockquote>
+<p><strong>One key grants access to every tab.</strong> Give it only to trusted collaborators. Use separate servers and keys for teams that need separate access. A nickname identifies a camera on screen. Anyone can choose that name.</p>
+</blockquote>
+</section>
+<section id="lan">
+<h2><a href="#lan">Host on a trusted LAN</a></h2>
+<p>Use this for two computers at home or on a private studio network. The host runs inside Mallet. There is no separate download.</p>
+<h3>On the host computer</h3>
+<ol>
+<li>Open the map you want to share. Select its tab, then open <strong>File → Multiplayer</strong>.</li>
+<li>Set your nickname. Under <strong>Host on LAN</strong>, leave TCP port <code>28470</code> selected unless another service uses it.</li>
+<li>Choose <strong>Host active map</strong>. Work in the new <strong>Shared</strong> tab named <code>main</code>. The original remains a separate local copy.</li>
+<li>Allow inbound TCP to the chosen port from the trusted local subnet only. Find the host’s LAN IPv4 address with <code>ipconfig</code> on Windows or <code>ip -4 addr</code> on Linux. Use the adapter connected to the other editors.</li>
+<li>Choose <strong>Copy room key</strong>. Send it privately with the address, for example <code>http://192.168.1.25:28470</code>. Replace the example IP with yours.</li>
+</ol>
+<h3>On the second computer</h3>
+<p>Follow <a href="#join">Join a shared map</a>. If the host can connect but the guest cannot, check the firewall profile, port, and whether guest Wi-Fi isolates devices. The address <code>127.0.0.1</code> points back to the computer that typed it.</p>
+<blockquote>
+<p><strong>LAN rooms are temporary.</strong> The key and map travel in clear text. Keep this port off the internet. Save the latest shared map locally before choosing <strong>Stop LAN server for everyone</strong> or closing Mallet. Hosting again generates a fresh key.</p>
+</blockquote>
+</section>
+<section id="package">
+<h2><a href="#package">Get the server files</a></h2>
+<p>For either permanent setup, open <a href="https://github.com/riggs9162/mallet/releases/latest">Mallet releases</a> and expand <strong>Assets</strong>. Choose <code>mallet-session-v…-linux-x64.tar.gz</code> and its matching <code>.sha256</code> file. The editor and the session server are separate downloads. Use matching versions when possible. If a release is still uploading, wait for the server archive and its checksum to appear or choose a <a href="https://github.com/riggs9162/mallet/releases">completed release</a>.</p>
+<p>In an empty directory containing just that pair, run these commands on Linux. Continue only if the checksum reports <code>OK</code>.</p>
+<pre><code class="language-sh">sha256sum -c mallet-session-*-linux-x64.tar.gz.sha256
+tar -xzf mallet-session-*-linux-x64.tar.gz
+</code></pre>
+<ul>
+<li><strong><code>mallet-session</code></strong> runs on x86-64 Linux. The working directory holds its saves.</li>
+<li><strong><code>egg-mallet.json</code></strong> tells Pelican how to start the server. You can also <a href="https://github.com/riggs9162/mallet/blob/main/tools/pelican/egg-mallet.json">view the egg in the repository</a>.</li>
+<li><strong><code>README.md</code></strong> contains an offline hosting reference.</li>
+</ul>
+<h3>Generate a room key</h3>
+<p>Run this once on a trusted machine. Save the result in your password manager. It produces 64 hexadecimal characters.</p>
+<pre><code class="language-sh">openssl rand -hex 32
+</code></pre>
+<p>Mallet accepts 20–128 ASCII letters, digits, hyphens and underscores. Use a unique random key for each server. Keep it out of URLs, shell history, screenshots and public configuration files. Never distribute a Pelican API key.</p>
+</section>
+<section id="pelican">
+<h2><a href="#pelican">Set up Pelican</a></h2>
+<p>You need permission to import an egg and create a server, an x86-64 Linux node, a persistent volume, and access to an HTTPS reverse proxy. If a provider manages the node, ask them for a private TCP allocation reachable from the proxy.</p>
+<h3>Create the server</h3>
+<ol>
+<li><a href="#package">Get the server files and key</a>. In Pelican’s administration area, import <code>egg-mallet.json</code> under <strong>Eggs</strong>. Choose <strong>Mallet shared map</strong> when creating the server.</li>
+<li>Select the owner and node. Assign a private TCP address and port. The example below uses <code>172.18.0.1:28470</code> with nginx on the same machine. Check your node’s actual bridge address before using it.</li>
+<li>Keep the egg’s Debian image and startup command. Set <strong>Room key</strong> to the generated value. The egg supplies <code>MALLET_KEY</code> and Pelican supplies <code>SERVER_PORT</code> from the allocation.</li>
+<li>Leave automatic startup off for the first install. Finish creating the server and wait for installation to complete.</li>
+<li>In <strong>Files</strong>, upload the extracted <code>mallet-session</code> executable to the server root. The path inside the container should be <code>/home/container/mallet-session</code>. Keep the exact lowercase filename.</li>
+<li>Start the server. Look for <code>Mallet session listening on port 28470</code> in <strong>Console</strong>, with your own port in place of the example. An empty map list is normal on first start.</li>
+</ol>
+<h3>Check the allocation</h3>
+<p>On the node, use <code>docker ps</code> to find the container, then run <code>docker port CONTAINER</code> with its name or ID. Check the host-side TCP binding. If it says <code>0.0.0.0</code> or <code>[::]</code>, <a href="https://docs.docker.com/engine/network/port-publishing/">review the published ports</a> and restrict access before inviting anyone. The public entry point should be HTTPS on the proxy.</p>
+<p>Keep the server root on the persistent Pelican volume. The server writes its first save when you publish a tab. Continue to <a href="#https">configure HTTPS</a>.</p>
+</section>
+<section id="linux">
+<h2><a href="#linux">Run a standalone server</a></h2>
+<p>Skip this chapter if Pelican runs the process. For a manually managed Linux host, <a href="#package">extract the same archive</a>. The example uses a dedicated account, a persistent data directory, and systemd. It assumes nginx runs on this host.</p>
+<p><strong>Restrict TCP 28470 first.</strong> The service listens on every IPv4 interface. Allow the local proxy to reach it and block external access at your host and provider firewalls. Using loopback in nginx alone does not restrict the listener.</p>
+<h3>Install the program</h3>
+<p>From the extracted directory, run the following on a system with <code>useradd</code>. Skip the first command if you already created the service account.</p>
+<pre><code class="language-sh">sudo useradd --system --home-dir /var/lib/mallet --shell /usr/sbin/nologin mallet
+sudo install -d -o mallet -g mallet -m 0750 /var/lib/mallet
+sudo install -m 0755 mallet-session /usr/local/bin/mallet-session
+</code></pre>
+<p>For a new installation, create a private environment file with the commands below. The first command refuses to overwrite an existing file. If it already exists, preserve the current key and review the file with <code>sudoedit /etc/mallet-session.env</code>.</p>
+<pre><code class="language-sh">sudo sh -ec 'umask 077; set -C; key=$(openssl rand -hex 32); printf &quot;SERVER_PORT=28470\nMALLET_KEY=%s\n&quot; &quot;$key&quot; &gt; /etc/mallet-session.env'
+</code></pre>
+<p>Read the generated key privately using <code>sudoedit /etc/mallet-session.env</code>. Store it securely. Use a different directory, port and key for each additional instance.</p>
+<h3>Start at boot</h3>
+<p>Create <code>/etc/systemd/system/mallet-session.service</code> with the following contents.</p>
+<pre><code class="language-ini">[Unit]
+Description=Mallet shared maps
+After=network.target
+
+[Service]
+User=mallet
+WorkingDirectory=/var/lib/mallet
+EnvironmentFile=/etc/mallet-session.env
+ExecStart=/usr/local/bin/mallet-session
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+</code></pre>
+<pre><code class="language-sh">sudo systemctl daemon-reload
+sudo systemctl enable --now mallet-session
+sudo systemctl status mallet-session
+</code></pre>
+<p>Check for the listening message. For startup errors, run <code>sudo journalctl -u mallet-session -n 50</code>. Use <code>127.0.0.1:28470</code> as the upstream in both locations in the next chapter.</p>
+<h3>Build from source instead</h3>
+<p>With Rust installed, run <code>cargo build --release --locked -p mallet-session</code> from the root of the <a href="https://github.com/riggs9162/mallet">Mallet repository</a> at your chosen release tag. Install <code>target/release/mallet-session</code> in place of the downloaded executable.</p>
+</section>
+<section id="https">
+<h2><a href="#https">Put the server behind HTTPS</a></h2>
+<p>Point a dedicated hostname such as <code>maps.example.org</code> at the reverse proxy. Allow public TCP 443 to reach it. Obtain a trusted certificate for that hostname and configure renewal through your hosting provider or ACME client. See <a href="https://nginx.org/en/docs/http/configuring_https_servers.html">nginx’s HTTPS setup</a> for the certificate chain and key requirements.</p>
+<h3>Configure nginx</h3>
+<p>The example is a complete virtual host for a machine with a certificate already installed. Replace the hostname, the two certificate paths and <strong>both</strong> upstream addresses. If your panel already manages an HTTPS virtual host, add only the two <code>location</code> blocks inside it.</p>
+<pre><code class="language-nginx">server {
+    listen 443 ssl;
+    server_name maps.example.org;
+    ssl_certificate /etc/letsencrypt/live/maps.example.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/maps.example.org/privkey.pem;
+
+    location = /mallet/v1/map {
+        limit_except GET PUT { deny all; }
+        client_max_body_size 16m;
+        proxy_request_buffering on;
+        proxy_cache off;
+        proxy_pass http://172.18.0.1:28470;
+    }
+
+    location = /mallet/v1/presence {
+        limit_except PUT { deny all; }
+        client_max_body_size 1k;
+        proxy_cache off;
+        proxy_pass http://172.18.0.1:28470;
+    }
+}
+</code></pre>
+<p>Save the configuration in an enabled site file. On a systemd host, validate before reloading.</p>
+<pre><code class="language-sh">sudo nginx -t &amp;&amp; sudo systemctl reload nginx
+</code></pre>
+<p>Both routes need the original path and query string. The <a href="https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass">nginx proxy documentation</a> explains why these upstream URLs have no trailing slash. Other proxies must preserve <code>Authorization</code>, <code>X-Mallet-Revision</code>, <code>X-Mallet-Tab</code> and <code>X-Mallet-Color</code>. Disable caching, login redirects and HTML challenges on these routes. Never log the authorization header.</p>
+<h3>Verify from outside the LAN</h3>
+<p>Run this read-only check on another network, replacing the hostname. Use <code>curl.exe</code> in Windows PowerShell.</p>
+<pre><code class="language-sh">curl -sS -o /dev/null -w '%{http_code}\n' 'https://maps.example.org/mallet/v1/map?tabs'
+</code></pre>
+<p>On Windows, replace <code>/dev/null</code> with <code>NUL</code>. Expect <strong>401</strong> because the request has no key. This checks the public route and authentication boundary. Complete the <a href="#verify">two-editor test</a> to verify authorized edits. A certificate error, redirect, or HTML response needs attention before you invite anyone.</p>
+</section>
+<section id="join">
+<h2><a href="#join">Join a shared map</a></h2>
+<ol>
+<li>Open <strong>File → Multiplayer</strong>. Enter a nickname and optionally choose <strong>Your color</strong>. <strong>Dock right</strong> keeps the panel beside the map.</li>
+<li>Enter the address exactly as the host supplied it. Use <code>https://maps.example.org</code> for an internet room or <code>http://192.168.1.25:28470</code> for LAN. Enter only the scheme, host and optional port. Leave off the API path, query string and credentials.</li>
+<li>Paste the room key into its own field. On a shared computer, clear <strong>Remember this session</strong> before connecting. Choose <strong>Connect</strong>.</li>
+<li>Choose <strong>Join</strong> beside the map name. If the host has just published it, use <strong>Refresh tabs</strong>. Look for the teal <strong>Shared</strong> tab before making edits.</li>
+</ol>
+<h3>Publish the first map</h3>
+<p>On a new dedicated server the list starts empty. Open your local map, select it, enter <code>main</code> under <strong>Share a copy of the active map</strong>, then choose <strong>Share as new tab</strong>. The resulting shared copy is the one everyone edits. A LAN host already has <code>main</code>.</p>
+<p>A server holds <strong>12 maps</strong>. Each name uses 1–32 letters from a to z, digits, hyphens or underscores. Mallet lowercases names. For example, keep <code>main</code>, <code>lighting_test</code> and <code>west-wing</code> on the same server. They have separate edits and cameras. Changes never merge between tabs.</p>
+<h3>Return to a room</h3>
+<p><strong>Recent sessions</strong> keeps up to eight connections. Choose <strong>Reconnect</strong>, then <strong>Reopen previous tabs</strong>. Addresses, nicknames and tab names live in the profile’s <code>multiplayer.json</code>. Keys use Windows Credential Manager or the Linux desktop keyring through <code>secret-tool</code> from libsecret. If the keyring is unavailable, enter the key manually.</p>
+<p><strong>Leave</strong> detaches one tab. <strong>Disconnect all tabs</strong> ends the connection. In either case the local copies stay open and a dedicated server keeps its saves. <strong>Forget</strong> removes the saved entry and key from this profile. It does not revoke a key another person already has.</p>
+</section>
+<section id="verify">
+<h2><a href="#verify">Test with two editors</a></h2>
+<p>Use a disposable map or a copy you can safely change. For an internet room, have the second person connect from a different network.</p>
+<ol>
+<li>Give the editors different nicknames. Join the same tab. Check <strong>Editors online</strong> on both machines.</li>
+<li>Move the first camera. The other editor should see the labeled camera move. Change <strong>Your color</strong> and verify that the label and camera update together. <strong>Auto</strong> restores the assigned color.</li>
+<li>Draw a small block in a clear spot. The other person should see an outline during the drag, then the finished block after you commit the edit. No manual save is needed for sync.</li>
+<li>After the block appears remotely, have the second editor move it. Confirm the new position on the first machine.</li>
+<li>On a dedicated host, wait for both copies to agree and save a local backup. Have everyone disconnect, restart the service, reconnect and join the same tab. The block should still be there. Remove it when finished.</li>
+</ol>
+<h3>What gets shared</h3>
+<p>The active shared tab publishes your camera. Background tabs continue syncing maps about every two seconds. Each tab can show up to <strong>16 cameras</strong>. A nickname accepts up to 24 letters, numbers, spaces, dots, underscores or hyphens. Blank names appear as Guest. The number beside each name distinguishes duplicate nicknames.</p>
+<p>With independent MCP views enabled, a connected tool can appear as another guest in its own shared tab. Under <strong>Options → Automation</strong>, set <strong>MCP nickname</strong> and <strong>MCP color</strong>, or turn off <strong>Show MCP as a multiplayer guest</strong>. All tools using one editor share that guest. It stops reporting after about a minute of inactivity. The server expires silent cameras after eight seconds.</p>
+</section>
+<section id="sync">
+<h2><a href="#sync">Handle overlapping edits</a></h2>
+<p>Mallet sends a complete UTF-8 VMF for each committed batch. The limit is <strong>16 MiB per map</strong> and <strong>256 faces per brush</strong>. Incoming changes can wait while you drag or type. A dot on a tab means local changes remain unsaved. It does not confirm whether the server received them.</p>
+<blockquote>
+<p><strong>When a tab turns amber, save your work first.</strong> A <strong>Paused</strong> tab still contains your local changes. Keep it open until you have recovered the edits.</p>
+</blockquote>
+<p>If two people start from the same revision, the server accepts the first upload. The other editor must reconcile the changes, even when the edits affected different rooms.</p>
+<ol>
+<li>Save the paused copy under a distinct filename. Ask the other editors to pause briefly.</li>
+<li>Choose <strong>Rejoin in new tab</strong>. Compare the latest shared map with the paused copy.</li>
+<li>Copy only the missing objects into the latest tab. Check positions, entity names and links. Confirm the result on a second machine before closing the old copy.</li>
+</ol>
+<p>Incoming map replacements reset local undo history. Coordinate large edits in turns and keep named local snapshots before major changes.</p>
+</section>
+<section id="backups">
+<h2><a href="#backups">Back up and restore</a></h2>
+<p>A dedicated server writes a temporary file and replaces the previous save before acknowledging the upload. A save contains the current revision, not a series of checkpoints. Changes still waiting on a client need a separate local save.</p>
+<table>
+<thead>
+<tr>
+<th>Shared tab</th>
+<th>File in the server’s working directory</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>main</code></td>
+<td><code>shared.vmf</code></td>
+</tr>
+<tr>
+<td><code>west-wing</code></td>
+<td><code>tab-west-wing.vmf</code></td>
+</tr>
+<tr>
+<td>Any other named tab</td>
+<td><code>tab-&lt;name&gt;.vmf</code></td>
+</tr>
+</tbody>
+</table>
+<h3>Create a backup</h3>
+<p>Wait for editors to confirm the same revision visually and disconnect. For a consistent snapshot of several tabs, stop the server. In Pelican <strong>Files</strong>, download <code>shared.vmf</code> and every <code>tab-*.vmf</code>. On standalone Linux, copy those files from <code>/var/lib/mallet</code>. Keep dated copies outside the live directory and schedule regular volume backups.</p>
+<h3>Restore or retire a tab</h3>
+<ol>
+<li>Stop the service and keep a copy of its current files, including any damaged save.</li>
+<li>Restore the complete backup under the original filename with read and write access for the service account. Preserve the first line containing the revision and checksum. To retire a tab, move its file out of the directory instead.</li>
+<li>Start the server, check the console, and have everyone rejoin from the server. Verify the restored map before resuming edits.</li>
+</ol>
+<p>An ordinary VMF from an editor lacks the server’s save header. To recover from a local map, move the damaged file aside while stopped, start the service, open the local copy in Mallet and share it as a new tab. Never edit the checksum by hand.</p>
+<h3>Upgrade or rotate a key</h3>
+<p>Back up all tabs first. Stop the server, replace only the executable with a verified release and keep the working directory. For a leaked key, generate a fresh one and change <strong>Room key</strong> in Pelican or <code>MALLET_KEY</code> in the environment file before restarting. Ask collaborators to <strong>Forget</strong> the old entry and reconnect with the new key.</p>
+</section>
+<section id="troubleshooting">
+<h2><a href="#troubleshooting">Troubleshooting</a></h2>
+<h3>Connection refused or timed out</h3>
+<p>Check the listening message and TCP allocation. Confirm the host is running, both computers can reach the same network, and the firewall permits the intended connection. Plain HTTP works only with private or loopback IPv4 addresses. For public access use HTTPS.</p>
+<h3>401 or incorrect room key</h3>
+<p>An unauthenticated probe should return 401. If <strong>Connect</strong> returns it too, check for a stale saved key, a different server address, or a proxy that removed the authorization header. Re-enter the current room key privately.</p>
+<h3>404, 405, 502 or a redirect</h3>
+<p>Check both exact nginx routes, the upstream port, and whether GET and PUT reach the service. A 502 often means the proxy cannot reach the allocation. A redirect to a panel login indicates the wrong hostname or virtual host. Use the editor’s bare server address.</p>
+<h3>Maps sync but cameras are missing</h3>
+<p>Join the same shared tab and make it active on both machines. Check the presence route accepts PUT, the camera preview setting, the 16-camera limit and the installed versions. If custom colors alone are missing, check <code>X-Mallet-Color</code> forwarding and update both the server and viewers.</p>
+<h3>409, 413, 429 or 507</h3>
+<ul>
+<li><strong>409</strong> means the requested tab already exists, the map is missing for a camera update, or another upload won. Refresh the list or <a href="#sync">recover paused edits</a>.</li>
+<li><strong>413</strong> means an upload exceeded a size limit. Check proxy limits and the serialized VMF size. Raising the proxy limit cannot raise Mallet’s 16 MiB maximum.</li>
+<li><strong>429</strong> can indicate 12 maps or 16 occupied camera slots. Retire an unused map or let disconnected cameras expire.</li>
+<li><strong>507</strong> means the server could not persist the change. Save locally, then check disk space, volume quotas and write permissions before rejoining.</li>
+</ul>
+<h3>Missing maps or startup failure</h3>
+<p>Check that the server uses the same working directory after a restart. Only one process can own its lock. Check the console for a damaged save, an invalid key, a port conflict or too many maps. <a href="#backups">Restore a known good backup</a> before resuming work.</p>
+<p>Still stuck? <a href="https://github.com/riggs9162/mallet/issues">Report a problem</a> with your editor and server versions, operating system, hosting method, and the exact error. Remove room keys, authorization headers and private map content.</p>
+</section>
+        <a href="#main">Back to the top ↑</a>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div class="brand">
+        <img src="../../assets/mallet.svg" alt="" width="24" height="24">
+        <span>Mallet</span>
+      </div>
+      <p>
+        Mallet is not made by or affiliated with Valve. Half-Life 2, Source and Hammer are Valve's.
+        Screenshots show maps from Valve's Half-Life 2, Episode One, Episode Two, Counter-Strike: Source
+        and Team Fortress 2, opened in Mallet.
+      </p>
+      <ul class="footer-links">
+        <li><a href="https://github.com/riggs9162/mallet">Source code</a></li>
+        <li><a href="https://github.com/riggs9162/mallet/releases">Releases</a></li>
+        <li><a href="#main">Multiplayer hosting</a></li>
+        <li><a href="https://developer.valvesoftware.com/wiki/Mallet">Wiki page</a></li>
+        <li><a href="https://github.com/riggs9162/mallet/issues">Report a problem</a></li>
+        <li><a href="https://github.com/riggs9162/mallet/tree/main/branding">Brand assets</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>
