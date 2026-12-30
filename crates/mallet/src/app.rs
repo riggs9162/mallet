@@ -58,6 +58,7 @@ mod sheet_ui;
 mod texture_tool;
 mod thumbnail_cache;
 mod transform_window;
+mod multiplayer;
 mod update_window;
 mod viewport_move;
 mod vertex_tool;
@@ -511,6 +512,7 @@ pub struct MalletApp {
     presence: Presence,
     /// Looking for, installing and restarting into a newer Mallet.
     updates: update_window::Updates,
+    multiplayer: multiplayer::Multiplayer,
     /// The autosaved copies an earlier Mallet left when it did not shut down correctly,
     /// until the user has said which to restore.
     recovery: Option<recovery::Recovery>,
@@ -627,6 +629,7 @@ impl MalletApp {
             particle_lines: Default::default(),
             presence: Presence::start(),
             updates: update_window::Updates::default(),
+            multiplayer: multiplayer::Multiplayer::default(),
             recovery: recovery::Recovery::find(),
             quit: quit::Quit::default(),
         };
@@ -807,6 +810,10 @@ impl MalletApp {
                     menu_item(ui, &self.keymap, "New", Action::NewFile, &mut chosen);
                     menu_item(ui, &self.keymap, "Open...", Action::OpenFile, &mut chosen);
                     recent_maps_menu(ui, &editor.config.recent_maps, &mut recent);
+                    if ui.button("Multiplayer...").clicked() {
+                        self.multiplayer.open = true;
+                        ui.close_menu();
+                    }
                     menu_item(ui, &self.keymap, "Save", Action::SaveFile, &mut chosen);
                     menu_item(ui, &self.keymap, "Close Tab", Action::CloseTab, &mut chosen);
                     if ui.button("Save As...").clicked() {
@@ -1184,6 +1191,7 @@ impl MalletApp {
                         menu_toggle(ui, keymap, text, on, action, &mut chosen);
                     }
                 });
+                self.multiplayer.indicator(ui);
                 ui.menu_button("Help", |ui| {
                     if ui
                         .button("Check for Updates...")
@@ -3128,6 +3136,7 @@ impl MalletApp {
         self.options_window(ctx, editor);
         self.about_window(ctx, editor);
         self.updates(ctx, editor);
+        self.multiplayer.show(ctx, editor);
         self.transform_window(ctx, editor);
         self.paste_special_window(ctx, editor);
         self.finish_docks(ctx, editor);

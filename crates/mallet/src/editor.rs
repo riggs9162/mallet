@@ -1294,6 +1294,15 @@ impl Editor {
         self.refit_on_layout = true;
     }
 
+    /// Starts a shared copy without exposing the source file to remote writes.
+    pub(crate) fn open_shared(&mut self, vmf: mallet_vmf::Vmf) {
+        self.new_tab();
+        let mut document = Document::untitled();
+        document.vmf = vmf;
+        document.dirty = true;
+        self.show_document(document);
+    }
+
     /// Replaces the open map with a new, empty, unsaved one, viewed from the origin.
     pub fn new_map(&mut self) {
         self.set_document(Document::untitled());
