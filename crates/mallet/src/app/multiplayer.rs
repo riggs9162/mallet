@@ -1,5 +1,6 @@
 //! Each shared tab owns a separate map revision, camera feed and transfer queue.
 mod cameras;
+mod recent;
 
 use std::io::Read;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -26,8 +27,8 @@ struct Reply {
 }
 
 impl Connection {
-    fn new(address: &str, key: &str) -> Result<Self, String> {
-        let mut url = Url::parse(address.trim()).map_err(|_| "Enter a full server URL")?;
+    fn address(address: &str) -> Result<Url, String> {
+        let url = Url::parse(address.trim()).map_err(|_| "Enter a full server URL")?;
         let local = matches!(url.host(), Some(UrlHost::Ipv4(ip)) if ip.is_private() || ip.is_loopback());
         if !(url.scheme() == "https" || url.scheme() == "http" && local)
             || url.host().is_none()
@@ -39,6 +40,11 @@ impl Connection {
         {
             return Err("Use an HTTPS server address or an HTTP private IPv4 address with port".into());
         }
+        Ok(url)
+    }
+
+    fn new(address: &str, key: &str) -> Result<Self, String> {
+        let mut url = Self::address(address)?;
         if !mallet_session::valid_key(key) {
             return Err("Use a 20–128 character key (letters, digits, - or _)".into());
         }
@@ -251,6 +257,15 @@ impl Session {
     }
 }
 
+enum ServerEvent {
+    Connected {
+        connection: Connection,
+        names: Vec<String>,
+        warning: Option<String>,
+    },
+    Forgotten,
+}
+
 #[derive(Default)]
 pub(super) struct Multiplayer {
     pub open: bool,
@@ -261,7 +276,10 @@ pub(super) struct Multiplayer {
     error: String,
     host: Option<Host>,
     server: Option<Connection>,
-    listing: Option<Receiver<Result<Vec<String>, String>>>,
+    listing: Option<Receiver<Result<ServerEvent, String>>>,
+    history: recent::History,
+    saved: bool,
+    previous_tabs: Vec<String>,
     names: Vec<String>,
     new_name: String,
     sessions: Vec<Session>,
@@ -277,17 +295,107 @@ impl Multiplayer {
             .map(|s| (s.connection.name.as_str(), !s.error.is_empty()))
     }
 
-    fn refresh(&mut self, ctx: &egui::Context) -> Result<(), String> {
-        let connection = Connection::new(&self.address, &self.key)?;
+    fn run(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Result<ServerEvent, String> + Send + 'static) {
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(connection.list());
+            let _ = sender.send(work());
             ctx.request_repaint();
         });
         self.listing = Some(receiver);
         self.error.clear();
+    }
+
+    fn refresh(&mut self, ctx: &egui::Context, reconnect: bool) -> Result<(), String> {
+        let address = Connection::address(&self.address)?.origin().ascii_serialization();
+        let key = self.key.clone();
+        let nickname = self.nickname.clone();
+        let remember = self.server.is_none() && self.history.remember;
+        self.run(ctx, move || {
+            let key = if reconnect { recent::recall(&address)? } else { key };
+            let connection = Connection::new(&address, &key)?;
+            let names = connection.list()?;
+            let warning = if remember {
+                recent::remember(&address, &nickname, &key).err()
+            } else {
+                None
+            };
+            Ok(ServerEvent::Connected {
+                connection,
+                names,
+                warning,
+            })
+        });
         Ok(())
+    }
+
+    fn recent_sessions(&mut self, ui: &mut egui::Ui) {
+        if self.history.entries.is_empty() {
+            return;
+        }
+        ui.strong("Recent sessions");
+        let mut action = None;
+        egui::ScrollArea::vertical()
+            .id_salt("recent_servers")
+            .max_height(172.)
+            .show(ui, |ui| {
+                for entry in &self.history.entries {
+                    ui.push_id(&entry.address, |ui| {
+                        ui.label(&entry.address);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Reconnect").clicked() {
+                                action = Some((entry.clone(), true));
+                            }
+                            if ui
+                                .small_button("Forget")
+                                .on_hover_text("Remove this server and its saved key from this device")
+                                .clicked()
+                            {
+                                action = Some((entry.clone(), false));
+                            }
+                            if !entry.nickname.is_empty() {
+                                ui.weak(&entry.nickname);
+                            }
+                        });
+                    });
+                }
+            });
+        if let Some((entry, connect)) = action {
+            self.key.clear();
+            if connect {
+                self.address = entry.address;
+                if !entry.nickname.is_empty() {
+                    self.nickname = entry.nickname;
+                }
+                self.history.remember = true;
+                if let Err(error) = self.refresh(ui.ctx(), true) {
+                    self.error = error;
+                }
+            } else {
+                if self.address == entry.address {
+                    self.address.clear();
+                }
+                self.run(ui.ctx(), move || {
+                    recent::forget(&entry.address).map(|_| ServerEvent::Forgotten)
+                });
+            }
+        }
+        ui.separator();
+    }
+
+    fn remember_tabs(&mut self) {
+        if !self.saved {
+            return;
+        }
+        let tabs = self
+            .sessions
+            .iter()
+            .filter(|s| s.document != 0)
+            .map(|s| s.connection.name.clone())
+            .collect();
+        if let Err(error) = self.history.update(&self.address, &self.nickname, tabs) {
+            self.error = error;
+        }
     }
 
     fn host_lan(&mut self, ctx: &egui::Context, editor: &Editor) -> Result<(), String> {
@@ -360,8 +468,31 @@ impl Multiplayer {
             if let Some(result) = result {
                 self.listing = None;
                 match result {
-                    Ok(names) => {
-                        self.server = Connection::new(&self.address, &self.key).ok();
+                    Ok(ServerEvent::Forgotten) => self.history = recent::History::default(),
+                    Ok(ServerEvent::Connected {
+                        connection,
+                        names,
+                        warning,
+                    }) => {
+                        if self.server.is_none() {
+                            self.address = connection.endpoint.trim_end_matches(ROUTE).to_owned();
+                            self.key = connection.key.clone();
+                            self.saved = self.history.remember && warning.is_none();
+                            if self.saved {
+                                self.history = recent::History::default();
+                                self.previous_tabs = self
+                                    .history
+                                    .entries
+                                    .iter()
+                                    .find(|e| e.address == self.address)
+                                    .map(|e| e.tabs.iter().filter(|n| names.contains(n)).cloned().collect())
+                                    .unwrap_or_default();
+                            }
+                            if let Some(warning) = warning {
+                                self.error = warning;
+                            }
+                        }
+                        self.server = Some(connection);
                         self.names = names;
                         if self.names.is_empty() && self.new_name.is_empty() {
                             self.new_name = MAIN.into();
@@ -371,8 +502,10 @@ impl Multiplayer {
                 }
             }
         }
+        let count = self.sessions.len();
         self.sessions
             .retain(|s| s.document == 0 || editor.tab_document(s.tab).is_some_and(|doc| doc.serial() == s.document));
+        let mut changed = self.sessions.len() != count;
         for session in &mut self.sessions {
             if !session.error.is_empty() {
                 continue;
@@ -384,6 +517,7 @@ impl Multiplayer {
                 session.error = error;
                 self.open = true;
             } else if joining && session.document != 0 {
+                changed = true;
                 let name = &session.connection.name;
                 if !self.names.contains(name) {
                     self.names.push(name.clone());
@@ -402,6 +536,9 @@ impl Multiplayer {
                 true
             }
         });
+        if changed {
+            self.remember_tabs();
+        }
     }
 
     fn browser(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
@@ -410,7 +547,7 @@ impl Multiplayer {
         } else {
             ui.label(&self.address);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Copy room key").clicked() {
                 ui.ctx().copy_text(self.key.clone());
             }
@@ -418,12 +555,25 @@ impl Multiplayer {
                 .add_enabled(self.listing.is_none(), egui::Button::new("Refresh tabs"))
                 .clicked()
             {
-                if let Err(error) = self.refresh(ui.ctx()) {
+                if let Err(error) = self.refresh(ui.ctx(), false) {
                     self.error = error;
                 }
             }
         });
         ui.separator();
+        if !self.previous_tabs.is_empty() && self.sessions.is_empty() {
+            if ui
+                .button(format!("Reopen previous tabs ({})", self.previous_tabs.len()))
+                .on_hover_text(self.previous_tabs.join(", "))
+                .clicked()
+            {
+                for name in std::mem::take(&mut self.previous_tabs) {
+                    if let Err(error) = self.start(ui.ctx(), editor, name, false) {
+                        self.error = error;
+                    }
+                }
+            }
+        }
         ui.strong("Shared tabs");
         let mut join = None;
         let mut leave = None;
@@ -440,7 +590,7 @@ impl Multiplayer {
             for name in names {
                 ui.push_id(&name, |ui| {
                     let Some(session) = self.sessions.iter_mut().find(|s| s.connection.name == name) else {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ui.button("Join").clicked() {
                                 join = Some(name.clone());
                             }
@@ -449,13 +599,13 @@ impl Multiplayer {
                         return;
                     };
                     if session.document == 0 {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.spinner();
                             ui.label(format!("Opening {name}…"));
                         });
                         return;
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui
                             .selectable_label(session.tab == editor.active_tab_id(), &name)
                             .clicked()
@@ -492,6 +642,7 @@ impl Multiplayer {
         });
         if let Some(name) = leave {
             self.sessions.retain(|s| s.connection.name != name);
+            self.remember_tabs();
         }
         if let Some(name) = join {
             if let Err(error) = self.start(ui.ctx(), editor, name, false) {
@@ -500,12 +651,12 @@ impl Multiplayer {
         }
         ui.separator();
         ui.label("Share a copy of the active map");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.new_name)
                     .hint_text("New tab name")
                     .char_limit(32)
-                    .desired_width(200.),
+                    .desired_width((ui.available_width() - 126.).max(95.)),
             );
             if ui.button("Share as new tab").clicked() {
                 let name = self.new_name.trim().to_ascii_lowercase();
@@ -528,6 +679,9 @@ impl Multiplayer {
             })
             .clicked()
         {
+            self.remember_tabs();
+            self.saved = false;
+            self.previous_tabs.clear();
             self.sessions.clear();
             self.names.clear();
             self.listing = None;
@@ -552,13 +706,18 @@ impl Multiplayer {
                 ui.set_width(410.);
                 ui.horizontal(|ui| {
                     ui.label("Nickname");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.nickname)
-                            .hint_text("Guest")
-                            .char_limit(mallet_session::presence::NAME_LIMIT),
-                    )
-                    .on_hover_text("Up to 24 letters, numbers, spaces, dots, underscores or hyphens");
+                    let nickname = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.nickname)
+                                .hint_text("Guest")
+                                .desired_width(ui.available_width())
+                                .char_limit(mallet_session::presence::NAME_LIMIT),
+                        )
+                        .on_hover_text("Up to 24 letters, numbers, spaces, dots, underscores or hyphens");
                     self.nickname.retain(|c| c.is_alphanumeric() || " _-.".contains(c));
+                    if nickname.lost_focus() {
+                        self.remember_tabs();
+                    }
                 });
                 if !self.error.is_empty() {
                     ui.colored_label(ui.visuals().warn_fg_color, &self.error);
@@ -570,6 +729,10 @@ impl Multiplayer {
                 if self.listing.is_some() {
                     ui.spinner();
                     ui.label("Connecting…");
+                    return;
+                }
+                self.recent_sessions(ui);
+                if self.listing.is_some() {
                     return;
                 }
                 ui.label("Anyone with the room key can read and edit all shared tabs.");
@@ -586,8 +749,10 @@ impl Multiplayer {
                         .hint_text("Room key")
                         .desired_width(f32::INFINITY),
                 );
+                ui.checkbox(&mut self.history.remember, "Remember this session")
+                    .on_hover_text("Save the room key in the system key store after a successful connection.");
                 if ui.button("Connect").clicked() {
-                    if let Err(error) = self.refresh(ctx) {
+                    if let Err(error) = self.refresh(ctx, false) {
                         self.error = error;
                     }
                 }
@@ -597,7 +762,7 @@ impl Multiplayer {
                 if self.port.is_empty() {
                     self.port = "28470".into();
                 }
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("TCP port");
                     ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(65.0));
                     if ui.button("Host active map").clicked() {
