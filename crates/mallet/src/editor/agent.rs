@@ -15,6 +15,7 @@
 use std::collections::BTreeSet;
 use std::mem::swap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use glam::DVec3;
 use mallet_vmf::geometry::Bounds;
@@ -71,6 +72,7 @@ pub struct AgentView {
     /// The tab the agent works in, by its id in [`Editor::tab_ids`].
     tab: u64,
     map: AgentMap,
+    last_used: Instant,
     tools: AgentTools,
 }
 
@@ -97,6 +99,18 @@ impl Editor {
             .unwrap_or(self.active_tab)
     }
 
+    /// Only the agent's own tab may publish its camera, even when the window changes tabs.
+    pub(crate) fn active_agent_camera(&self, tab: u64) -> Option<&Camera3D> {
+        let agent = self.agent.as_ref()?;
+        (self.config.agents.own_view
+            && self.config.agents.share_camera
+            && !self.in_agent_view()
+            && agent.tab == tab
+            && self.tab_index(tab).is_some()
+            && agent.last_used.elapsed() < Duration::from_secs(60))
+            .then_some(&agent.map.camera)
+    }
+
     /// Edges that show where the agent's camera is, for the window's views: only while
     /// agents work in their own view and the agent's tab is the one the window shows.
     pub fn agent_camera_marker(&self) -> Vec<[DVec3; 2]> {
@@ -106,7 +120,7 @@ impl Editor {
         let Some(agent) = &self.agent else {
             return Vec::new();
         };
-        if self.tab_index(agent.tab) != Some(self.active_tab) {
+        if self.agent_overlay_tab == Some(agent.tab) || self.tab_index(agent.tab) != Some(self.active_tab) {
             return Vec::new();
         }
         let camera = &agent.map.camera;
@@ -185,6 +199,7 @@ impl Editor {
         self.sync_selection();
 
         let result = run(self);
+        agent.last_used = Instant::now();
 
         agent.tab = self.tab_ids[self.active_tab];
         self.swap_agent_map(&mut agent.map);
@@ -206,6 +221,7 @@ impl Editor {
             return Err(format!("there is no tab {index}; {} are open", self.tabs.len()));
         }
         let mut agent = self.take_agent();
+        agent.last_used = Instant::now();
         if self.tab_index(agent.tab) != Some(index) {
             agent.tab = self.tab_ids[index];
             agent.map = self.agent_map(index);
@@ -275,6 +291,7 @@ impl Editor {
             previous => AgentView {
                 tab: self.tab_ids[self.active_tab],
                 map: self.agent_map(self.active_tab),
+                last_used: Instant::now(),
                 tools: previous.map_or_else(|| self.agent_tools(), |agent| agent.tools),
             },
         }

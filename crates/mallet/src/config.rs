@@ -1111,6 +1111,9 @@ pub struct AgentOptions {
     /// the tools that drive the window, so the user can keep working while an agent
     /// edits. Takes effect at once.
     pub own_view: bool,
+    /// Publish the independent MCP camera in shared tabs.
+    pub share_camera: bool,
+    pub nickname: String,
 }
 
 impl Default for AgentOptions {
@@ -1119,6 +1122,8 @@ impl Default for AgentOptions {
             enabled: true,
             port: crate::mcp::DEFAULT_PORT,
             own_view: true,
+            share_camera: true,
+            nickname: "Codex".into(),
         }
     }
 }

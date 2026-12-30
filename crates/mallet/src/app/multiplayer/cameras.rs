@@ -8,6 +8,7 @@ use mallet_session::presence::{Camera, Roster, Update, EXPIRY, ROUTE, SLOTS};
 
 use super::{Connection, Multiplayer};
 use crate::editor::Editor;
+use crate::view3d::Camera3D;
 
 const COLORS: [u32; SLOTS] = [
     0x4de1ff, 0xffaa48, 0x91ed62, 0xff78c9, 0xb69aff, 0xff6767, 0x3ee6ab, 0xffe259, 0x80aaff, 0xf3a58e, 0xc3ee45,
@@ -70,6 +71,16 @@ fn exchange(connection: &Connection, mut update: Update, legacy: &mut bool) -> O
     (roster.me < SLOTS && seen[roster.me]).then_some((revision, roster))
 }
 
+fn snapshot(view: &Camera3D, name: &str) -> Camera {
+    Camera {
+        preview: None,
+        name: name.trim().to_owned(),
+        position: view.position.to_array(),
+        forward: view.forward().to_array(),
+        lens: Some([view.fov.clamp(1.0, 179.0), view.aspect.clamp(0.1, 10.0)]),
+    }
+}
+
 pub(super) struct Cameras {
     send: SyncSender<Camera>,
     receive: Receiver<Option<(String, Roster)>>,
@@ -120,6 +131,39 @@ impl Cameras {
     }
 
     pub fn tick(&mut self, ctx: &egui::Context, editor: &Editor, name: &str, active: bool, moving: bool) {
+        self.poll(ctx, active, Duration::from_millis(125), || {
+            let mut camera = snapshot(&editor.camera, name);
+            if moving || editor.overlay.transform.is_some() || editor.overlay.block.is_some() {
+                camera.preview = editor.handle_box().map(|b| [b.min.to_array(), b.max.to_array()]);
+            }
+            camera
+        });
+    }
+
+    pub fn tick_agent(&mut self, ctx: &egui::Context, view: &Camera3D, name: &str) {
+        self.poll(ctx, true, Duration::from_millis(350), || {
+            let mut camera = snapshot(view, name);
+            camera.name.retain(|c| c.is_alphanumeric() || " _-.".contains(c));
+            camera.name = camera.name.chars().take(mallet_session::presence::NAME_LIMIT).collect();
+            if camera.name.trim().is_empty() {
+                camera.name = "Codex".into();
+            }
+            camera
+        });
+    }
+
+    pub fn expired(&self) -> bool {
+        self.last.elapsed() >= EXPIRY
+    }
+
+    pub fn sees(&self, other: &Self) -> bool {
+        self.roster
+            .as_ref()
+            .zip(other.roster.as_ref())
+            .is_some_and(|(mine, guest)| mine.cameras.iter().any(|(id, _)| *id == guest.me))
+    }
+
+    fn poll(&mut self, ctx: &egui::Context, active: bool, interval: Duration, camera: impl FnOnce() -> Camera) {
         let now = Instant::now();
         if let Ok(result) = self.receive.try_recv() {
             self.waiting = false;
@@ -132,30 +176,15 @@ impl Cameras {
                 self.next = now + Duration::from_secs(5);
             }
         }
-        if self.last.elapsed() >= EXPIRY {
+        if self.expired() {
             self.roster = None;
         }
         if !active {
             return;
         }
         if !self.waiting && now >= self.next {
-            let preview = if moving || editor.overlay.transform.is_some() || editor.overlay.block.is_some() {
-                editor.handle_box().map(|b| [b.min.to_array(), b.max.to_array()])
-            } else {
-                None
-            };
-            let camera = Camera {
-                preview,
-                name: name.trim().to_owned(),
-                position: editor.camera.position.to_array(),
-                forward: editor.camera.forward().to_array(),
-                lens: Some([
-                    editor.camera.fov.clamp(1.0, 179.0),
-                    editor.camera.aspect.clamp(0.1, 10.0),
-                ]),
-            };
-            self.waiting = self.send.try_send(camera).is_ok();
-            self.next = now + Duration::from_millis(125);
+            self.waiting = self.send.try_send(camera()).is_ok();
+            self.next = now + interval;
         }
         if !self.waiting {
             ctx.request_repaint_after(self.next.saturating_duration_since(now));

@@ -181,6 +181,7 @@ struct Pending {
 
 struct Session {
     cameras: cameras::Cameras,
+    agent: Option<cameras::Cameras>,
     connection: Connection,
     error: String,
     tab: u64,
@@ -192,6 +193,22 @@ struct Session {
 }
 
 impl Session {
+    /// Returns whether the guest overlay takes the place of the local MCP marker.
+    fn tick_agent(&mut self, ctx: &egui::Context, editor: &Editor) -> bool {
+        let Some(view) = editor.active_agent_camera(self.tab) else {
+            if self.agent.as_ref().is_some_and(cameras::Cameras::expired) {
+                self.agent = None;
+            }
+            return editor.config.agents.share_camera;
+        };
+        if self.agent.is_none() {
+            self.agent = cameras::Cameras::new(self.connection.clone(), ctx.clone()).ok();
+        }
+        let Some(agent) = &mut self.agent else { return false };
+        agent.tick_agent(ctx, view, &editor.config.agents.nickname);
+        self.cameras.sees(agent)
+    }
+
     fn request(&mut self, ctx: &egui::Context, upload: Option<Vmf>, changes: u64) {
         let (sender, result) = mpsc::channel();
         let connection = self.connection.clone();
@@ -424,6 +441,7 @@ impl Multiplayer {
         connection.name = name;
         let mut session = Session {
             cameras: cameras::Cameras::new(connection.clone(), ctx.clone())?,
+            agent: None,
             connection,
             error: String::new(),
             tab: editor.active_tab_id(),
@@ -507,12 +525,16 @@ impl Multiplayer {
         self.sessions
             .retain(|s| s.document == 0 || editor.tab_document(s.tab).is_some_and(|doc| doc.serial() == s.document));
         let mut changed = self.sessions.len() != count;
+        editor.agent_overlay_tab = None;
         for session in &mut self.sessions {
             if !session.error.is_empty() {
                 continue;
             }
             let active = session.document != 0 && session.tab == editor.active_tab_id();
             session.cameras.tick(ctx, editor, &self.nickname, active, moving);
+            if session.document != 0 && session.tick_agent(ctx, editor) && active {
+                editor.agent_overlay_tab = Some(session.tab);
+            }
             let joining = session.document == 0;
             if let Err(error) = session.tick(ctx, editor) {
                 session.error = error;

@@ -829,6 +829,8 @@ pub struct Editor {
     modes_tab: u64,
     /// The tab, camera, selection and tools of an MCP agent working in its own view.
     agent: Option<AgentView>,
+    /// The shared tab whose guest overlay replaces the local MCP marker.
+    pub(crate) agent_overlay_tab: Option<u64>,
     /// The tab the window shows, while a tool call runs in the agent's view.
     window_tab: Option<usize>,
 }
@@ -961,6 +963,7 @@ impl Default for Editor {
             tab_modes: HashMap::new(),
             modes_tab: 0,
             agent: None,
+            agent_overlay_tab: None,
             window_tab: None,
         }
     }
