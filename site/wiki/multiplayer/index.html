@@ -314,7 +314,8 @@ sudo systemctl status mallet-session
 </ol>
 <h3>What gets shared</h3>
 <p>The active shared tab publishes your camera. Background tabs continue syncing maps about every two seconds. Each tab can show up to <strong>16 cameras</strong>. A nickname accepts up to 24 letters, numbers, spaces, dots, underscores or hyphens. Blank names appear as Guest. The number beside each name distinguishes duplicate nicknames.</p>
-<p>With independent MCP views enabled, a connected tool can appear as another guest in its own shared tab. Under <strong>Options → Automation</strong>, set <strong>MCP nickname</strong> and <strong>MCP color</strong>, or turn off <strong>Show MCP as a multiplayer guest</strong>. All tools using one editor share that guest. It stops reporting after about a minute of inactivity. The server expires silent cameras after eight seconds.</p>
+<p>With independent MCP views enabled, Codex and Claude can appear together on the same shared tab. Each session has its own camera, selection and nickname. Ask an agent to run <code>get_status</code> to check <code>agent_name</code>. To rename just that guest, have it call <code>set_agent_name</code> with <code>{"name":"Claude"}</code>. Names accept up to 24 letters, numbers, spaces, dots, underscores or hyphens.</p>
+<p>Reconnect each client after upgrading. Clients that omit the MCP session ID may share a view. Under <strong>Options → Automation</strong>, choose a <strong>Fallback MCP nickname</strong> for unnamed clients and an <strong>MCP color</strong>, or turn off <strong>Show MCP as a multiplayer guest</strong>. Leave color on automatic for separate guest colors. Each camera stops reporting after about a minute of inactivity. The server expires silent cameras after eight seconds.</p>
 </section>
 <section id="sync">
 <h2><a href="#sync">Handle overlapping edits</a></h2>

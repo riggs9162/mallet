@@ -1847,6 +1847,11 @@ and the dialogs with `{"interface": {"docks": {...}}}`, where the docks include 
 dialogs are named in a group's `tabs`, and the bars with `{"interface": {"panels": {...}}}`,
 where `"toolbar_floating": true` or `"tool_palette_floating": true` lets one float.
 
+Each MCP session gets its own multiplayer guest. Mallet recognizes Codex and Claude from
+their client names. Check `agent_name` in `get_status` or call `set_agent_name` with
+`{"name":"Claude"}` to change only the current session’s label. Reconnect both clients
+after upgrading Mallet so each receives its own session ID.
+
 A connected program works in its own view by default: its own tab, camera, 2D views, grid,
 selection and tools. Its changes show in your viewports straight away and undo with Ctrl+Z,
 while your camera, selection and tab stay where you left them. When a map's file changes on disk,

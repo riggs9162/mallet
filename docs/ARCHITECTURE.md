@@ -2683,6 +2683,13 @@ Security:
   attacks from web pages.
 - There is no authentication, so any program on this machine can use it while Mallet runs.
 
+The HTTP server returns a random `Mcp-Session-Id` on initialization. Clients echo it on
+subsequent requests. Mallet keeps the 16 most recent transport sessions and returns HTTP
+404 for expired IDs. Calls without this header share a legacy view per recognized client
+family. The server selects the caller’s view once before dispatching a tool or batch.
+`get_status` reports `agent_name`. The `set_agent_name` tool changes only this session’s
+multiplayer nickname. Each active view publishes its camera under a separate guest token.
+
 Agents' own view: while Mallet Options > Automation > "Connected programs work in their own view" is on
 (the default), `tools::run` runs each call through `Editor::with_agent_view`
 (`editor/agent.rs`). It swaps an `AgentView` into the editor for the call: the agent's
