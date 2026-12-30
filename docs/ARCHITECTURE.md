@@ -1899,8 +1899,8 @@ changes, never for selection changes or camera moves:
   entry point of its own for these materials, so that every other face runs a shader and
   sets a bind group without any of this. A texture that does not load gets a blend range no
   weight reaches. The first texture is always `$basetexture`, even with a `%tooltexture`, as
-  the mix reads its brightness. In the lighting preview `lightmap_tilt` turns the mixed
-  normal into the one whose plain light equals the engine's mix of three bumped lightmaps.
+  the mix reads its brightness. All three camera views apply the mixed normal once,
+  after the layer weights have flattened or combined the two maps.
   `FourWayMix::mixed` is the same formula on the processor, for Propper's atlas; a change to
   one belongs in the other.
 - `$seamless_scale` is drawn by `render3d/seamless.wgsl`, also added to the end of both
@@ -2482,8 +2482,14 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   following `lightmappedgeneric_ps2_3_x.h`: the tint as written, the mask from the bump
   map's alpha, `$envmapmask` or the inverse of the base texture's alpha, and
   `$fresnelreflection` as the share that shows straight on. A face lit from baked luxels
-  has no light directions left, so its reflection takes the luxels' light as its
-  surroundings. Self-shadowing bump maps (`$ssbump`) hold no normals and tilt nothing.
+  takes the luxels' light as its surroundings.
+- `render3d/bump.wgsl` builds an orthonormal tangent frame from position and UV
+  derivatives. Textured adds the difference between the flat and perturbed lighting
+  to full brightness. Shaded applies that difference to the usual face shading.
+  Lighting uses the mapped normal for direct light and keeps the geometric normal
+  for shadow offsets. Ordinary `$ssbump` maps encode three directional weights.
+  Their weighted basis gives the normal for live lighting and the outward component
+  gives the visibility.
 - Glows, spotlight beams and light helpers (reach spheres, cones, frusta and sun arrows)
   are built each frame around the camera. Sprites are drawn as in the textured view,
   fogged, exposed and scaled by `HDRColorScale`.
@@ -2492,7 +2498,12 @@ cached chunks and props as the textured view with its own shaders (`lit.wgsl`):
   and the point each luxel lights, moved inside the face when it falls outside. A worker
   thread lays every lightmapped face's grid out in one atlas (coarser everywhere past four
   million luxels) with each luxel's point, and the shader finds a face's luxels from its
-  face number, which every face vertex carries. Bakes render into a second light texture
+  face number, which every face vertex carries. Each `LuxelAtlas` holds the flat result
+  and three directional lightmaps as layers of one texture. The bake shares a shadow
+  lookup across all four outputs and scales the directional contributions so their
+  average matches the flat result. Bumped surfaces mix the three directions by squared
+  positive cosines, or linear weights for self-shadowing maps.
+  Bakes render into a second light texture
   while the first is shown: sky light and sunlight over the whole atlas first, then the
   lights in groups of up to 48 (`group_end`: as many as have their small shadow maps
   fit in the tiles kept free in the atlas), each group added over the faces any of its
