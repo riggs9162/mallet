@@ -768,7 +768,7 @@ default and draws nothing while no entity with logic is selected.
 2. Choose **Tools > Instances > Create Instance from Selection...** or right-click the selection and open **Instances**.
 3. Pick a **new** file, for example `instances/stairwell.vmf`. Mallet puts the selection pivot at the child map's origin, using the rounded selection center if there is no pivot. A single `func_instance` replaces the selection in place. Undo restores the original objects and leaves the new file on disk.
 4. Copy the instance to reuse it. New instances made from a selection preserve existing names. For independent copies of logic, give each wrapper a unique targetname and choose Prefix or Postfix for name fix-up.
-5. Select one copy and choose **Instances > Edit Instance**. Save the child tab to update every linked copy. In multiplayer, share the linked VMFs separately with the same relative paths on each machine.
+5. Select one copy and choose **Instances > Edit Instance**. Save the child tab to update every linked copy. When publishing a saved map in multiplayer, Mallet includes a snapshot of its linked VMFs under the parent folder. For an existing room, use [Share linked VMFs](https://riggs9162.github.io/mallet/wiki/multiplayer/#instances) to refresh the snapshot without replacing the parent.
 
 Select one or more instances and choose **Instances > Collapse Selected Instances**. The placed brushes and entities become editable and selected, including the contents of nested instances. Other copies stay linked. Undo restores all selected links in one step.
 

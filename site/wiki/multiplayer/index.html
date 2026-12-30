@@ -276,6 +276,18 @@ sudo systemctl status mallet-session
 <h3>Return to a room</h3>
 <p><strong>Recent sessions</strong> keeps up to eight connections. Choose <strong>Reconnect</strong>, then <strong>Reopen previous tabs</strong>. Addresses, nicknames and tab names live in the profile’s <code>multiplayer.json</code>. Keys use Windows Credential Manager or the Linux desktop keyring through <code>secret-tool</code> from libsecret. If the keyring is unavailable, enter the key manually.</p>
 <p><strong>Leave</strong> detaches one tab. <strong>Disconnect all tabs</strong> ends the connection. In either case the local copies stay open and a dedicated server keeps its saves. <strong>Forget</strong> removes the saved entry and key from this profile. It does not revoke a key another person already has.</p>
+<h3 id="instances">Share linked VMFs and repair missing instances</h3>
+<p>When a room shows the parent map but entire buildings are missing, check for <code>func_instance</code> links. For example, <code>instances/stairs.vmf</code> points to a file beside the parent under <code>instances/</code>. A guest opening the parent alone has no copy of that file.</p>
+<p><strong>New maps.</strong> Save the parent and all child VMFs first. Keep the children inside the parent folder or a subfolder. Share the saved parent as usual. Mallet follows nested links, compresses each distinct file once and stores the snapshot with the server revision. Everyone viewing the instances needs an editor build that supports snapshots. The existing named-tab server can store them.</p>
+<p><strong>Existing shared tabs.</strong> One mapper who has the original files can update the room without replacing its parent map.</p>
+<ol>
+<li>Join the existing tab. Wait for edits to sync and ask other editors to pause briefly.</li>
+<li>In <strong>File → Multiplayer</strong>, under <strong>Shared instances</strong>, click <strong>Share linked VMFs...</strong>.</li>
+<li>Select the matching local <strong>parent map</strong> that contains the instance links. Mallet reads the referenced files from its folder. Only choose a trusted project you intend to share.</li>
+<li>Check the linked file count and inspect a known instance. Other connected editors receive the revision automatically. If the tab changed during the upload, wait for the newer revision before trying again.</li>
+</ol>
+<p>Child VMFs are snapshots. Repeat these steps after saving changes to them. To add a new link, ensure the local parent also references it. A local Save As writes the parent map with its original file references. Keep the matching child files alongside it for offline use and compiling. Models, materials and other mounted game content still need to be installed separately.</p>
+<p>The 16 MiB transfer limit includes the parent and encoded snapshot on every edit. A snapshot holds up to 1,024 VMFs, 16 MiB each and 128 MiB total before compression. Relative links can go up a directory inside the project. Move external files under the parent folder and update their links before publishing.</p>
 <h3 id="replace">Replace a shared map under its existing name</h3>
 <p>Use this when the room needs a different starting map, for example to restore a known good build. For an ordinary edit, join the existing tab and keep working. Replacement changes the whole map for everyone on that tab.</p>
 <ol>
