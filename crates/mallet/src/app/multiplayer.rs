@@ -152,15 +152,16 @@ impl Session {
             }
             return Ok(());
         }
-        if ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input() || editor.camera.mouse_look() {
-            return Ok(());
-        }
+        let dragging = ctx.input(|i| i.pointer.any_down()) && !editor.camera.mouse_look();
         let doc = editor.document.as_ref().ok_or("No active map")?;
         if self.document != 0 && doc.serial() != self.document {
             return Err("Shared document was replaced".into());
         }
         let changes = doc.history.changes();
         if let Some(pending) = &self.pending {
+            if dragging || ctx.wants_keyboard_input() {
+                return Ok(());
+            }
             let reply = match pending.result.try_recv() {
                 Ok(reply) => reply?,
                 Err(TryRecvError::Empty) => return Ok(()),
@@ -182,12 +183,17 @@ impl Session {
             }
             self.revision = reply.revision;
             self.pending = None;
-            self.next = Instant::now() + Duration::from_secs(2);
-        } else if Instant::now() >= self.next {
-            let upload = (changes != self.changes).then(|| doc.vmf.clone());
-            self.request(ctx, upload, changes);
+            self.next = Instant::now() + Duration::from_millis(750);
+            ctx.request_repaint();
+        } else if !dragging && changes != self.changes {
+            self.request(ctx, Some(doc.vmf.clone()), changes);
+        } else if !dragging
+            && !ctx.wants_keyboard_input()
+            && (self.cameras.changed_since(&self.revision) || Instant::now() >= self.next)
+        {
+            self.request(ctx, None, changes);
         }
-        if self.pending.is_none() {
+        if self.pending.is_none() && !dragging && !ctx.wants_keyboard_input() {
             ctx.request_repaint_after(self.next.saturating_duration_since(Instant::now()));
         }
         Ok(())
@@ -255,7 +261,16 @@ impl Multiplayer {
         }
     }
 
-    pub(super) fn show(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+    pub(super) fn show(&mut self, ctx: &egui::Context, editor: &mut Editor, moving: bool) {
+        if let Some(session) = &mut self.session {
+            let active = self.error.is_empty()
+                && session.tab == editor.active_tab_id()
+                && editor
+                    .document
+                    .as_ref()
+                    .is_some_and(|doc| doc.serial() == session.document);
+            session.cameras.tick(ctx, editor, &self.nickname, active, moving);
+        }
         if let Some(session) = &mut self.session {
             if self.error.is_empty() {
                 if let Err(error) = session.tick(ctx, editor) {
@@ -266,15 +281,6 @@ impl Multiplayer {
                     }
                 }
             }
-        }
-        if let Some(session) = &mut self.session {
-            let active = self.error.is_empty()
-                && session.tab == editor.active_tab_id()
-                && editor
-                    .document
-                    .as_ref()
-                    .is_some_and(|doc| doc.serial() == session.document);
-            session.cameras.tick(ctx, editor, &self.nickname, active);
         }
         if !self.open {
             return;

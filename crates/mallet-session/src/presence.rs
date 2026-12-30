@@ -14,6 +14,8 @@ pub struct Camera {
     pub name: String,
     pub position: [f64; 3],
     pub forward: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<[[f64; 3]; 2]>,
 }
 
 impl Camera {
@@ -23,6 +25,9 @@ impl Camera {
             && self.name.chars().all(|c| c.is_alphanumeric() || " _-.".contains(c))
             && self.position.iter().all(|n| n.abs() <= 1_000_000.0)
             && (0.99..=1.01).contains(&length)
+            && self.preview.is_none_or(|[min, max]| {
+                (0..3).all(|i| min[i] >= -1_000_000.0 && max[i] <= 1_000_000.0 && min[i] <= max[i])
+            })
     }
 }
 

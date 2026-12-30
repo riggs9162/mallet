@@ -3141,7 +3141,7 @@ impl MalletApp {
         self.options_window(ctx, editor);
         self.about_window(ctx, editor);
         self.updates(ctx, editor);
-        self.multiplayer.show(ctx, editor);
+        self.multiplayer.show(ctx, editor, self.live_move.is_some());
         self.transform_window(ctx, editor);
         self.paste_special_window(ctx, editor);
         self.finish_docks(ctx, editor);

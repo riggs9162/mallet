@@ -24,7 +24,7 @@ fn label(id: usize, camera: &Camera) -> String {
     format!("{} · {}", if name.is_empty() { "Guest" } else { name }, id + 1)
 }
 
-fn exchange(connection: &Connection, update: &Update) -> Option<Roster> {
+fn exchange(connection: &Connection, update: &Update) -> Option<(String, Roster)> {
     let endpoint = connection.endpoint.strip_suffix(mallet_session::ROUTE)?;
     let result = connection
         .agent
@@ -35,6 +35,10 @@ fn exchange(connection: &Connection, update: &Update) -> Option<Roster> {
         .send_bytes(&serde_json::to_vec(update).ok()?)
         .ok()?;
     if result.status() != 200 {
+        return None;
+    }
+    let revision = result.header("X-Mallet-Revision")?.to_owned();
+    if revision.len() != 32 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut bytes = Vec::new();
@@ -50,12 +54,13 @@ fn exchange(connection: &Connection, update: &Update) -> Option<Roster> {
         }
         seen[*id] = true;
     }
-    (roster.me < SLOTS && seen[roster.me]).then_some(roster)
+    (roster.me < SLOTS && seen[roster.me]).then_some((revision, roster))
 }
 
 pub(super) struct Cameras {
     send: SyncSender<Camera>,
-    receive: Receiver<Option<Roster>>,
+    receive: Receiver<Option<(String, Roster)>>,
+    revision: Option<String>,
     roster: Option<Roster>,
     next: Instant,
     last: Instant,
@@ -87,6 +92,7 @@ impl Cameras {
         Ok(Self {
             send,
             receive,
+            revision: None,
             roster: None,
             next: now,
             last: now,
@@ -95,13 +101,18 @@ impl Cameras {
         })
     }
 
-    pub fn tick(&mut self, ctx: &egui::Context, editor: &Editor, name: &str, active: bool) {
+    pub fn changed_since(&mut self, revision: &str) -> bool {
+        self.revision.take().is_some_and(|latest| latest != revision)
+    }
+
+    pub fn tick(&mut self, ctx: &egui::Context, editor: &Editor, name: &str, active: bool, moving: bool) {
         let now = Instant::now();
         if let Ok(result) = self.receive.try_recv() {
             self.waiting = false;
             self.unavailable = result.is_none();
-            if result.is_some() {
-                self.roster = result;
+            if let Some((revision, roster)) = result {
+                self.revision = Some(revision);
+                self.roster = Some(roster);
                 self.last = now;
             } else {
                 self.next = now + Duration::from_secs(5);
@@ -114,13 +125,19 @@ impl Cameras {
             return;
         }
         if !self.waiting && now >= self.next {
+            let preview = if moving || editor.overlay.transform.is_some() || editor.overlay.block.is_some() {
+                editor.handle_box().map(|b| [b.min.to_array(), b.max.to_array()])
+            } else {
+                None
+            };
             let camera = Camera {
+                preview,
                 name: name.trim().to_owned(),
                 position: editor.camera.position.to_array(),
                 forward: editor.camera.forward().to_array(),
             };
             self.waiting = self.send.try_send(camera).is_ok();
-            self.next = now + Duration::from_millis(300);
+            self.next = now + Duration::from_millis(125);
         }
         if !self.waiting {
             ctx.request_repaint_after(self.next.saturating_duration_since(now));
@@ -171,11 +188,22 @@ impl Multiplayer {
             if *id == roster.me {
                 continue;
             }
+            let tint = color(*id);
+            if let Some([min, max]) = camera.preview {
+                let bounds = mallet_vmf::geometry::Bounds {
+                    min: min.into(),
+                    max: max.into(),
+                };
+                for [a, b] in crate::scene::box_edges(&bounds) {
+                    if let (Some(a), Some(b)) = (project(a), project(b)) {
+                        painter.line_segment([a, b], Stroke::new(1.5_f32, tint));
+                    }
+                }
+            }
             let world = DVec3::from_array(camera.position);
             let Some(eye) = project(world).filter(|p| rect.contains(*p)) else {
                 continue;
             };
-            let tint = color(*id);
             let dark = Color32::from_black_alpha(220);
             if let Some(aim) = project(world + DVec3::from_array(camera.forward) * 32.) {
                 let delta = aim - eye;

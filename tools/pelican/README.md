@@ -90,8 +90,11 @@ port off the public internet. Stopping the LAN host ends the room.
 
 ## Sync and recovery
 
-Mallet checks for changes about every two seconds while the shared tab is active
-and input is idle. Switching tabs pauses sync. Each edit batch uploads a complete
+Mallet sends completed edits from the active shared tab without waiting for Save.
+While you move or resize a selection or draw a block, other editors see a colored
+outline. Camera updates check for new revisions about every 125 ms, with a separate
+750 ms check if camera updates are delayed. Incoming edits wait while you drag or
+type. Switching tabs pauses sync. Each edit batch uploads a complete
 UTF-8 VMF, limited to 16 MiB and 256 faces per brush. The remote version replaces
 local undo history. Save locally to keep an independent copy.
 
