@@ -151,3 +151,16 @@ turn off **Show MCP as a multiplayer guest** to keep the camera local. Both
 camera sharing and **Connected programs work in their own view** must be on
 to publish it. The guest stops sending updates after a minute without independent
 view activity. The server removes inactive cameras after eight seconds.
+
+## Guest colors
+
+In **Multiplayer**, click the swatch next to **Your color**. Use **Options >
+Automation > MCP color** for the independent MCP guest. Changes appear live on
+camera outlines, name labels, the guest list and edit previews. **Auto** restores
+the color assigned to your guest slot. Each Mallet profile remembers both choices
+across sessions. Two guests may choose the same color, so labels include a slot
+number.
+
+Custom colors require an updated server and updated viewers. Older clients
+continue to see the automatic palette. If you run a reverse proxy, forward
+the X-Mallet-Color request header on the presence route.
