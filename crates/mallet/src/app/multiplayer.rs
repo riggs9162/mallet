@@ -127,7 +127,7 @@ impl Connection {
             Ok(r) if r.status() == 200 || (r.status() == 204 && upload.is_none()) => r,
             Err(ureq::Error::Status(401, _)) => return Err("Incorrect room key".into()),
             Err(ureq::Error::Status(409, _)) if base == "0" => {
-                return Err("That tab already exists. Refresh and join it.".into())
+                return Err("That name was just taken. Share again to review the replacement.".into())
             }
             Err(ureq::Error::Status(409, _)) => return Err("Another edit arrived first. Your copy is safe.".into()),
             Err(ureq::Error::Status(429, _)) => return Err("The server has reached its shared tab limit".into()),
@@ -275,7 +275,29 @@ impl Session {
     }
 }
 
+/// Pins confirmation to both the local source and the exact revision seen on the server.
+struct ShareTarget {
+    name: String,
+    source: String,
+    document: u64,
+    changes: u64,
+    revision: String,
+}
+
+impl ShareTarget {
+    fn source_map<'a>(&self, editor: &'a Editor) -> Result<&'a Vmf, String> {
+        editor
+            .document
+            .as_ref()
+            .filter(|doc| doc.serial() == self.document && doc.history.changes() == self.changes)
+            .map(|doc| &doc.vmf)
+            .ok_or_else(|| "The active map changed. Share it again to review the new copy.".into())
+    }
+}
+
 enum ServerEvent {
+    Checked(ShareTarget),
+    Replaced(String),
     Connected {
         connection: Connection,
         names: Vec<String>,
@@ -301,6 +323,7 @@ pub(super) struct Multiplayer {
     previous_tabs: Vec<String>,
     names: Vec<String>,
     new_name: String,
+    replacement: Option<ShareTarget>,
     sessions: Vec<Session>,
 }
 
@@ -428,6 +451,79 @@ impl Multiplayer {
         self.start(ctx, editor, MAIN.to_owned(), true)
     }
 
+    /// Rechecks the room even if the cached tab list predates another guest's upload.
+    fn share(&mut self, ctx: &egui::Context, editor: &Editor, name: String) -> Result<(), String> {
+        if !valid_tab(&name) {
+            return Err("Use 1–32 letters, digits, hyphens or underscores".into());
+        }
+        let doc = editor.document.as_ref().ok_or("Open a map first")?;
+        let mut target = ShareTarget {
+            name: name.clone(),
+            source: doc.file_name(),
+            document: doc.serial(),
+            changes: doc.history.changes(),
+            revision: "0".into(),
+        };
+        let mut connection = self.server.clone().ok_or("Connect to a server first")?;
+        connection.name = name;
+        self.run(ctx, move || {
+            if connection.list()?.contains(&connection.name) {
+                target.revision = connection.exchange("0", None)?.revision;
+            }
+            Ok(ServerEvent::Checked(target))
+        });
+        Ok(())
+    }
+
+    /// The normal revision check refuses an overwrite if another guest edits during confirmation.
+    fn replace(&mut self, ctx: &egui::Context, editor: &Editor, target: ShareTarget) -> Result<(), String> {
+        let map = target.source_map(editor)?.clone();
+        let mut connection = self.server.clone().ok_or("Disconnected")?;
+        connection.name = target.name;
+        self.run(ctx, move || {
+            connection.exchange(&target.revision, Some(map))?;
+            Ok(ServerEvent::Replaced(connection.name))
+        });
+        Ok(())
+    }
+
+    fn confirm_replacement(&mut self, ctx: &egui::Context, editor: &Editor) {
+        let Some(target) = &self.replacement else { return };
+        let modal = egui::Modal::new(egui::Id::new("replace_shared_tab")).show(ctx, |ui| {
+            ui.set_width(360.);
+            ui.heading(format!("Replace shared tab “{}”?", target.name));
+            ui.label(format!(
+                "Replace the server copy with {} for everyone in this room?",
+                target.source
+            ));
+            ui.label(format!("Server: {}", self.address));
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "This cannot be undone. Save a local copy of the old map first if you need it.",
+            );
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    Some(false)
+                } else if ui.button("Replace shared tab").clicked() {
+                    Some(true)
+                } else {
+                    None
+                }
+            })
+            .inner
+        });
+        if modal.should_close() || modal.inner == Some(false) {
+            self.replacement = None;
+        } else if modal.inner == Some(true) {
+            if let Some(target) = self.replacement.take() {
+                if let Err(error) = self.replace(ctx, editor, target) {
+                    self.error = error;
+                }
+            }
+        }
+    }
+
     fn start(&mut self, ctx: &egui::Context, editor: &Editor, name: String, share: bool) -> Result<(), String> {
         if !valid_tab(&name) {
             return Err("Use 1–32 letters, digits, hyphens or underscores".into());
@@ -488,6 +584,27 @@ impl Multiplayer {
             if let Some(result) = result {
                 self.listing = None;
                 match result {
+                    Ok(ServerEvent::Checked(target)) => {
+                        if let Err(error) = target.source_map(editor) {
+                            self.error = error;
+                        } else if target.revision == "0" {
+                            if let Err(error) = self.start(ctx, editor, target.name, true) {
+                                self.error = error;
+                            }
+                        } else {
+                            self.open = true;
+                            self.replacement = Some(target);
+                        }
+                    }
+                    Ok(ServerEvent::Replaced(name)) => {
+                        self.new_name.clear();
+                        editor.message = format!("Replaced shared tab {name}");
+                        if let Some(session) = self.sessions.iter_mut().find(|s| s.connection.name == name) {
+                            session.next = Instant::now();
+                        } else if let Err(error) = self.start(ctx, editor, name, false) {
+                            self.error = format!("Replaced the map. {error}");
+                        }
+                    }
                     Ok(ServerEvent::Forgotten) => self.history = recent::History::default(),
                     Ok(ServerEvent::Connected {
                         connection,
@@ -601,6 +718,16 @@ impl Multiplayer {
         ui.strong("Shared tabs");
         let mut join = None;
         let mut leave = None;
+        let mut replace = None;
+        let can_share = self.listing.is_none() && editor.document.is_some();
+        let mut replace_button = |ui: &mut egui::Ui, name: &String| {
+            if ui.add_enabled(can_share, egui::Button::new("Replace...").small())
+                .on_hover_text("Replace this shared map with a copy of the active map")
+                .clicked()
+            {
+                replace = Some(name.clone());
+            }
+        };
         let mut names = self.names.clone();
         for session in &self.sessions {
             if !names.contains(&session.connection.name) {
@@ -619,6 +746,7 @@ impl Multiplayer {
                                 join = Some(name.clone());
                             }
                             ui.label(&name);
+                            replace_button(ui, &name);
                         });
                         return;
                     };
@@ -649,6 +777,9 @@ impl Multiplayer {
                             session.document = 0;
                             session.revision = "0".into();
                             session.request(ui.ctx(), None, 0);
+                        }
+                        if session.tab != editor.active_tab_id() {
+                            replace_button(ui, &name);
                         }
                         if ui
                             .small_button("Leave")
@@ -682,13 +813,23 @@ impl Multiplayer {
                     .char_limit(32)
                     .desired_width((ui.available_width() - 126.).max(95.)),
             );
-            if ui.button("Share as new tab").clicked() {
-                let name = self.new_name.trim().to_ascii_lowercase();
-                if let Err(error) = self.start(ui.ctx(), editor, name, true) {
-                    self.error = error;
-                }
+            let taken = self
+                .names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(self.new_name.trim()));
+            let label = if taken { "Replace tab..." } else { "Share as new tab" };
+            if ui
+                .add_enabled(self.listing.is_none(), egui::Button::new(label))
+                .clicked()
+            {
+                replace = Some(self.new_name.trim().to_ascii_lowercase());
             }
         });
+        if let Some(name) = replace {
+            if let Err(error) = self.share(ui.ctx(), editor, name) {
+                self.error = error;
+            }
+        }
         ui.weak("1–32 letters, digits, hyphens or underscores. Names are lowercase.");
         if let Some(session) = self.for_tab(editor.active_tab_id()) {
             ui.separator();
@@ -709,6 +850,7 @@ impl Multiplayer {
             self.sessions.clear();
             self.names.clear();
             self.listing = None;
+            self.replacement = None;
             self.server = None;
             self.host = None;
             self.key.clear();
@@ -723,7 +865,7 @@ impl Multiplayer {
             self.color_dirty = false;
             editor.save_config();
         }
-        if !self.open {
+        if !self.open && self.replacement.is_none() {
             return;
         }
         let mut open = true;
@@ -822,6 +964,7 @@ impl Multiplayer {
             },
         );
         self.open = open;
+        self.confirm_replacement(ctx, editor);
     }
 }
 
