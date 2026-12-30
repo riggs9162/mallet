@@ -24,6 +24,7 @@ struct Connection {
 }
 
 struct Reply {
+    published: bool,
     revision: String,
     map: Option<SharedMap>,
 }
@@ -110,15 +111,26 @@ impl Connection {
     fn exchange(
         &self,
         base: &str,
+        upload: Option<SharedMap>,
+        previous: Option<&Arc<Bundle>>,
+    ) -> Result<Reply, String> {
+        self.transfer(base, upload, previous, false)
+    }
+
+    /// Only ongoing edits may rebase. Explicit replacements still require confirmation.
+    fn transfer(
+        &self,
+        base: &str,
         mut upload: Option<SharedMap>,
         previous: Option<&Arc<Bundle>>,
+        refresh: bool,
     ) -> Result<Reply, String> {
         let request = self
             .agent
             .request(if upload.is_some() { "PUT" } else { "GET" }, &self.url(ROUTE))
             .set("Authorization", &format!("Bearer {}", self.key))
             .set("X-Mallet-Revision", base);
-        let children = upload.as_ref().is_some_and(|map| !map.edits.is_empty());
+        let published = upload.is_some();
         let response = if let Some(map) = &mut upload {
             let text = map.encode()?;
             request
@@ -132,6 +144,9 @@ impl Connection {
             Err(ureq::Error::Status(401, _)) => return Err("Incorrect room key".into()),
             Err(ureq::Error::Status(409, _)) if base == "0" => {
                 return Err("That name was just taken. Share again to review the replacement.".into())
+            }
+            Err(ureq::Error::Status(409, _)) if refresh && published => {
+                return self.exchange(base, None, previous);
             }
             Err(ureq::Error::Status(409, _)) => return Err("Another edit arrived first. Your copy is safe.".into()),
             Err(ureq::Error::Status(429, _)) => return Err("The server has reached its shared tab limit".into()),
@@ -157,12 +172,8 @@ impl Connection {
         if revision.len() != 32 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("Invalid server revision".into());
         }
-        let map = if upload.is_some() {
-            if base == "0" || children {
-                upload
-            } else {
-                None
-            }
+        let map = if published {
+            upload
         } else if response.status() == 204 && revision == base {
             None
         } else {
@@ -174,7 +185,7 @@ impl Connection {
                 .map_err(|_| "Map download failed")?;
             Some(SharedMap::decode(&bytes, previous)?)
         };
-        Ok(Reply { revision, map })
+        Ok(Reply { revision, map, published })
     }
 }
 
@@ -195,6 +206,8 @@ struct Session {
     revision: String,
     next: Instant,
     pending: Option<Pending>,
+    retry: bool,
+    baseline: Option<mallet_vmf::Vmf>,
     bundle: Option<Arc<Bundle>>,
 }
 
@@ -227,7 +240,7 @@ impl Session {
         let bundle = self.bundle.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(connection.exchange(&base, upload, bundle.as_ref()));
+            let _ = sender.send(connection.transfer(&base, upload, bundle.as_ref(), true));
             ctx.request_repaint();
         });
         self.pending = Some(Pending { result, changes, sent });
@@ -263,30 +276,40 @@ impl Session {
                 Err(TryRecvError::Empty) => return Ok(()),
                 Err(_) => return Err("Transfer interrupted".into()),
             };
-            self.changes = pending.changes;
             if let Some(map) = reply.map {
                 self.bundle = map.bundle.clone();
-                if self.document == 0 {
+                if joining {
+                    self.retry = false;
+                    self.baseline = Some(map.vmf.clone());
                     editor.open_shared(map);
                     self.tab = editor.active_tab_id();
-                } else if !pending.sent.is_empty() {
-                    editor.receive_shared(self.document, map, &pending.sent)?;
-                } else if changes == self.changes && editor.edited_children(self.document).next().is_none() {
-                    editor.receive_shared(self.document, map, &[])?;
-                } else {
-                    return Err("Edits overlapped. Your local copy is safe.".into());
-                }
-                let doc = editor.tab_document(self.tab).ok_or("Shared tab closed")?;
-                self.document = doc.serial();
-                if pending.sent.is_empty() {
+                    let doc = editor.tab_document(self.tab).ok_or("Shared tab closed")?;
+                    self.document = doc.serial();
                     self.changes = doc.history.changes();
+                } else {
+                    if reply.published {
+                        if !pending.sent.is_empty() {
+                            editor.receive_shared(self.document, &map, None, &pending.sent)?;
+                        }
+                        self.retry = false;
+                        self.changes = pending.changes;
+                    } else {
+                        let base = self.baseline.as_ref().filter(|_| self.retry || changes != self.changes);
+                        let retry = editor.receive_shared(self.document, &map, base, &[])?;
+                        let doc = editor.tab_document(self.tab).ok_or("Shared tab closed")?;
+                        self.retry = retry;
+                        self.changes = doc.history.changes();
+                    }
+                    self.baseline = Some(map.vmf);
                 }
             }
             self.revision = reply.revision;
             self.pending = None;
             self.next = Instant::now() + Duration::from_millis(if active { 750 } else { 2000 });
             ctx.request_repaint();
-        } else if !dragging && (changes != self.changes || editor.edited_children(self.document).next().is_some()) {
+        } else if !dragging
+            && (self.retry || changes != self.changes || editor.edited_children(self.document).next().is_some())
+        {
             let mut map = SharedMap::from_document(doc, false);
             let mut sent = Vec::new();
             for child in editor.edited_children(self.document) {
@@ -548,6 +571,7 @@ impl Multiplayer {
             .ok_or("Join the shared tab first")?;
         let doc = editor.document.as_ref().ok_or("Open a map first")?;
         if !session.error.is_empty()
+            || session.retry
             || session.changes != doc.history.changes()
             || editor.edited_children(session.document).next().is_some()
         {
@@ -631,6 +655,8 @@ impl Multiplayer {
             revision: "0".into(),
             next: Instant::now(),
             pending: None,
+            retry: false,
+            baseline: None,
             bundle: None,
         };
         let upload = if share {

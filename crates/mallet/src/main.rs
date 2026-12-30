@@ -39,6 +39,7 @@ mod handoff;
 mod input;
 mod instances;
 mod shared_instances;
+mod shared_merge;
 mod keymap;
 mod leak;
 mod lighting;

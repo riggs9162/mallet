@@ -163,6 +163,8 @@ static NEXT_SERIAL: AtomicU64 = AtomicU64::new(1);
 pub struct Document {
     /// Where the map is saved; `None` for a new map that has never been saved.
     pub path: Option<PathBuf>,
+    /// A suggested name for an unsaved multiplayer conflict copy.
+    pub recovery_name: Option<String>,
     /// The parsed map.
     pub vmf: Vmf,
     /// The shared parent and relative file when editing a linked instance.
@@ -214,6 +216,7 @@ impl Document {
             backup: None,
             file,
             encoding,
+            recovery_name: None,
             shared_child: None,
             bundle: None,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
@@ -230,6 +233,7 @@ impl Document {
             backup: None,
             file: FileNotes::default(),
             encoding: TextEncoding::Utf8,
+            recovery_name: None,
             shared_child: None,
             bundle: None,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
@@ -342,8 +346,12 @@ impl Document {
                 || path.display().to_string(),
                 |name| name.to_string_lossy().into_owned(),
             ),
-            None => self.shared_child.as_ref().map_or_else(|| "untitled".to_owned(), |link| {
-                link.name.rsplit('/').next().unwrap_or(&link.name).to_owned()
+            None => self.recovery_name.clone().unwrap_or_else(|| {
+                self.shared_child
+                    .as_ref()
+                    .and_then(|link| link.name.rsplit('/').next())
+                    .unwrap_or("untitled")
+                    .to_owned()
             }),
         }
     }

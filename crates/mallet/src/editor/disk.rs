@@ -249,22 +249,45 @@ impl Editor {
         })
     }
 
-    /// Install a room revision. An upload acknowledges only the history counters sent.
+    /// Keep a private copy of edits that could not safely enter the shared map.
+    fn recovery_copy(doc: &Document) -> Document {
+        let mut copy = Document::untitled();
+        copy.vmf = doc.vmf.clone();
+        copy.bundle = doc.bundle.clone();
+        copy.shared_child = doc.shared_child.as_ref().map(|link| crate::shared_instances::ChildLink {
+            parent: 0,
+            name: link.name.clone(),
+            synced: 0,
+        });
+        copy.recovery_name = Some(format!("Recovered-{}", doc.file_name()));
+        copy.dirty = true;
+        copy
+    }
+
+    /// Install the server state plus any independent local edits still awaiting upload.
     pub(crate) fn receive_shared(
         &mut self,
         serial: u64,
-        map: crate::shared_instances::SharedMap,
+        map: &crate::shared_instances::SharedMap,
+        base: Option<&mallet_vmf::Vmf>,
         sent: &[(u64, u64)],
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let parent = self.document_of(serial).ok_or("Shared tab closed")?;
+        let mut copies = Vec::new();
         let changed = match (&parent.bundle, &map.bundle) {
             (Some(old), Some(new)) => !std::sync::Arc::ptr_eq(old, new),
             (None, None) => false,
             _ => true,
         };
-        let replace = sent.is_empty() && parent.vmf != map.vmf;
+        let merged = base.map(|base| crate::shared_merge::merge(base, &parent.vmf, &map.vmf));
+        if merged.as_ref().is_some_and(|m| m.recover) {
+            copies.push(Self::recovery_copy(parent));
+        }
+        let target = merged.as_ref().map_or(&map.vmf, |m| &m.map);
+        let retry = target != &map.vmf;
+        let replace = sent.is_empty() && parent.vmf != *target;
         if replace {
-            parent.vmf = map.vmf;
+            parent.vmf = merged.map_or_else(|| map.vmf.clone(), |m| m.map);
             parent.dirty = true;
             parent.history = History::after(parent.history.changes());
         }
@@ -273,28 +296,47 @@ impl Editor {
         if changed {
             for doc in self.documents_mut() {
                 let id = doc.serial();
-                let Some(link) = doc.shared_child.as_mut().filter(|link| link.parent == serial) else {
+                let Some(link) = doc.shared_child.as_ref().filter(|link| link.parent == serial) else {
                     continue;
                 };
                 let Some(bundle) = map.bundle.as_ref().filter(|b| b.entry(&link.name).is_some()) else {
-                    link.parent = 0;
+                    doc.recovery_name = Some(format!("Recovered-{}", doc.file_name()));
+                    if let Some(link) = &mut doc.shared_child {
+                        link.parent = 0;
+                    }
                     doc.dirty = true;
                     continue;
                 };
                 let different = doc.bundle.as_ref().and_then(|b| b.entry(&link.name)) != bundle.entry(&link.name);
                 let mut replaced = false;
+                let mut synced = link.synced;
                 if let Some((_, stamp)) = sent.iter().find(|(child, _)| *child == id) {
-                    link.synced = *stamp;
+                    synced = *stamp;
                 } else if different {
                     let child = bundle.child(&link.name)?;
-                    if link.synced != doc.history.changes() {
-                        return Err("Instance reopened with overlapping edits. Your local copy is safe.".into());
+                    let mut target = child;
+                    let mut pending = false;
+                    if synced != doc.history.changes() {
+                        let old = doc.bundle.as_ref().ok_or("Missing instance baseline")?.child(&link.name)?;
+                        let merged = crate::shared_merge::merge(&old, &doc.vmf, &target);
+                        if merged.recover {
+                            copies.push(Self::recovery_copy(doc));
+                        }
+                        pending = merged.map != target;
+                        target = merged.map;
                     }
-                    doc.vmf = child;
-                    doc.history = History::after(doc.history.changes());
-                    link.synced = doc.history.changes();
-                    doc.dirty = true;
-                    replaced = true;
+                    if target != doc.vmf {
+                        doc.vmf = target;
+                        doc.history = History::after(doc.history.changes());
+                        doc.dirty = true;
+                        replaced = true;
+                    }
+                    if !pending {
+                        synced = doc.history.changes();
+                    }
+                }
+                if let Some(link) = &mut doc.shared_child {
+                    link.synced = synced;
                 }
                 doc.bundle = Some(bundle.clone());
                 if replaced || doc.vmf.entities().any(mallet_vmf::instance::is_instance) {
@@ -314,7 +356,14 @@ impl Editor {
                 map.stale = true;
             }
         }
-        Ok(())
+        for copy in copies {
+            let active = self.active_tab;
+            self.new_tab();
+            self.show_document(copy);
+            self.switch_tab(active)?;
+            self.message = "Shared edits conflicted. Your local version is in a Recovered tab.".into();
+        }
+        Ok(retry)
     }
 
     fn refresh_replaced_tab(&mut self, index: usize, changes: u64) {
