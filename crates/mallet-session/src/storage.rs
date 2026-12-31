@@ -22,8 +22,7 @@ pub(super) struct Storage {
 }
 
 impl Storage {
-    pub fn open() -> io::Result<Self> {
-        let directory = std::env::current_dir()?;
+    pub fn open(directory: PathBuf) -> io::Result<Self> {
         let lock = File::options()
             .create(true)
             .truncate(false)

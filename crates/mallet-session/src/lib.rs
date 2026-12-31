@@ -78,17 +78,23 @@ fn header<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
 }
 
 impl Room {
-    fn handle(&mut self, mut request: Request) {
-        let reply = |request: Request, status, body: Vec<u8>| {
-            let _ = request.respond(
-                Response::from_data(body)
-                    .with_status_code(status)
-                    .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()),
-            );
-        };
-        if header(&request, "Authorization") != Some(self.auth.as_str()) {
-            return reply(request, 401u16, Vec::new());
+    fn new(key: &str, storage: Option<storage::Storage>) -> Result<Self, String> {
+        if !valid_key(key) {
+            return Err("Use a 20-128 character key (letters, digits, - or _)".into());
         }
+        let tabs = storage
+            .as_ref()
+            .map(storage::Storage::load)
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Self {
+            tabs,
+            auth: format!("Bearer {key}"),
+            storage,
+        })
+    }
+
+    fn handle(&mut self, mut request: Request) {
         let (path, query) = request.url().split_once('?').unwrap_or((request.url(), ""));
         if path == ROUTE && query == "tabs" && request.method() == &Method::Get {
             let names: Vec<_> = self.tabs.keys().collect();
@@ -199,37 +205,59 @@ pub struct Host {
 }
 
 pub fn host(port: u16, key: &str) -> Result<Host, String> {
-    listen(port, key, None)
+    listen(port, vec![Room::new(key, None)?])
 }
 
 /// Runs a standalone server backed by the current server directory.
 pub fn host_persistent(port: u16, key: &str) -> Result<Host, String> {
-    let storage = storage::Storage::open().map_err(|e| format!("Cannot open the shared map: {e}"))?;
-    listen(port, key, Some(storage))
+    host_rooms(port, key, None)
 }
 
-fn listen(port: u16, key: &str, storage: Option<storage::Storage>) -> Result<Host, String> {
-    if !valid_key(key) || port == 0 {
-        return Err("Use a nonzero port and a 20–128 character key (letters, digits, - or _)".into());
+/// The original key retains the server root. The optional second key selects shared/.
+pub fn host_rooms(port: u16, key: &str, shared_key: Option<&str>) -> Result<Host, String> {
+    let root = std::env::current_dir().map_err(|e| e.to_string())?;
+    let storage = storage::Storage::open(root.clone()).map_err(|e| format!("Cannot open the original room: {e}"))?;
+    let mut rooms = vec![Room::new(key, Some(storage))?];
+    if let Some(shared) = shared_key {
+        if shared == key || !valid_key(shared) {
+            return Err("MALLET_SHARED_KEY must be a valid room key different from MALLET_KEY".into());
+        }
+        let directory = root.join("shared");
+        std::fs::create_dir_all(&directory).map_err(|e| format!("Cannot create shared room: {e}"))?;
+        let storage = storage::Storage::open(directory).map_err(|e| format!("Cannot open shared room: {e}"))?;
+        rooms.push(Room::new(shared, Some(storage))?);
     }
-    let tabs = storage
-        .as_ref()
-        .map(storage::Storage::load)
-        .transpose()?
-        .unwrap_or_default();
+    listen(port, rooms)
+}
+
+fn reply(request: Request, status: u16, body: Vec<u8>) {
+    let _ = request.respond(
+        Response::from_data(body)
+            .with_status_code(status)
+            .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()),
+    );
+}
+
+fn dispatch(rooms: &mut [Room], request: Request) {
+    let auth = header(&request, "Authorization");
+    match rooms.iter_mut().find(|room| Some(room.auth.as_str()) == auth) {
+        Some(room) => room.handle(request),
+        None => reply(request, 401, Vec::new()),
+    }
+}
+
+fn listen(port: u16, mut rooms: Vec<Room>) -> Result<Host, String> {
+    if port == 0 {
+        return Err("Use a nonzero port".into());
+    }
     let server = Server::http(("0.0.0.0", port)).map_err(|e| e.to_string())?;
-    let mut room = Room {
-        tabs,
-        auth: format!("Bearer {key}"),
-        storage,
-    };
     let (stop, running) = mpsc::channel();
     std::thread::Builder::new()
         .name("Mallet room".into())
         .spawn(move || {
             while matches!(running.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 match server.recv_timeout(Duration::from_millis(100)) {
-                    Ok(Some(request)) => room.handle(request),
+                    Ok(Some(request)) => dispatch(&mut rooms, request),
                     Ok(None) => (),
                     Err(_) => break,
                 }
