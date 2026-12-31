@@ -2,7 +2,7 @@
     "meta": { "version": "PTDL_v2", "update_url": null },
     "name": "Mallet shared map",
     "author": "riggs9162@users.noreply.github.com",
-    "description": "Up to 12 shared maps with separate automatic saves to shared.vmf and tab-<name>.vmf. Upload the Linux x64 mallet-session executable before starting. Use an HTTPS reverse proxy.",
+    "description": "Host a private room and an optional shared room with up to 12 maps each. Upload the Linux x64 mallet-session executable before starting. Use an HTTPS reverse proxy.",
     "features": null,
     "docker_images": { "Debian": "ghcr.io/pelican-eggs/yolks:debian" },
     "file_denylist": [],
@@ -23,12 +23,22 @@
     "variables": [
         {
             "name": "Room key",
-            "description": "Everyone with this key may read and edit the map. Generate a random key with openssl rand -hex 32.",
+            "description": "Private room with all existing maps. Rotate this key if others already know it. Generate a random key with openssl rand -hex 32.",
             "env_variable": "MALLET_KEY",
             "default_value": "",
             "user_viewable": false,
             "user_editable": false,
             "rules": "required|string|min:20|max:128|regex:/^[A-Za-z0-9_-]+$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Shared room key",
+            "description": "Optional second room saved in shared/. Generate a different key with openssl rand -hex 32. Leave blank to disable.",
+            "env_variable": "MALLET_SHARED_KEY",
+            "default_value": "",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "nullable|string|min:20|max:128|regex:/^[A-Za-z0-9_-]+$/",
             "field_type": "text"
         }
     ]
