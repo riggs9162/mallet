@@ -1,14 +1,32 @@
 # Editing a map together
 
 Open **File → Multiplayer**, enter the server address and room key, and choose
-**Connect**. Everyone with the key can list, read and edit all the server’s maps.
+**Connect**. Everyone with the key can list, read and edit all maps in that room.
 Use the same game content on each machine.
+
+## Private and shared rooms
+
+A dedicated server can host two rooms at the same address. The key selects the
+room. Each has independent tabs, revisions, cameras and saves.
+
+- **Room key** (`MALLET_KEY`) opens the original room. All existing maps stay
+  in the server root. Rotate this key before making the room private if anyone
+  else knows it.
+- **Shared room key** (`MALLET_SHARED_KEY`) opens the second room. Generate
+  a different key with `openssl rand -hex 32` and give collaborators only this
+  key. Saves use the same filenames under `shared/`. Include it in backups.
+  Leaving the key blank disables access without deleting those saves.
+
+Upgrade the executable and update the Pelican egg or add its optional variable,
+then restart. Standalone hosts can set both environment variables directly.
+To switch rooms, disconnect all tabs and enter the other key. Mallet remembers
+one key per address. Clear **Remember this session** for a temporary visit.
 
 ## Working with shared tabs
 
 - Choose **Join** beside a map, or type a unique name and choose **Share as new tab**
   to publish a copy of the active map. Names use 1–32 letters, digits, hyphens or
-  underscores. Mallet converts letters to lowercase. The server holds up to 12 maps.
+  underscores. Mallet converts letters to lowercase. Each room holds up to 12 maps.
 - Choose **Refresh tabs** to see maps added by other editors. Click an open map’s
   name in Multiplayer to switch to it. Each map has independent sync and cameras.
 - Teal tabs with the group icon and **Shared** are connected. Amber **Paused** tabs
@@ -64,7 +82,7 @@ that reach the server are persisted. Keep separate backups for version history.
    `docker port <container>` and use that address below. Leave automatic startup off.
 2. Generate a fresh room key with `openssl rand -hex 32`. Set it in the server's
    **Room key** variable. Share it privately with trusted collaborators only.
-   This key grants full map access. Use a separate key for each server.
+   This key grants full access to the original room. Set **Shared room key** for a second room.
 3. Upload `mallet-session` from the Linux server package to the server root.
    Start the server and look for “Mallet session listening on port” in the console.
 4. Point a dedicated DNS name at the reverse proxy. Serve HTTPS with a publicly

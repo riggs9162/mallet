@@ -129,7 +129,7 @@
 <li>Pick one person to publish the first copy. Everyone else joins it. Sharing another copy creates an independent map.</li>
 </ol>
 <blockquote>
-<p><strong>One key grants access to every tab.</strong> Give it only to trusted collaborators. Use separate servers and keys for teams that need separate access. A nickname identifies a camera on screen. Anyone can choose that name.</p>
+<p><strong>One key grants access to every tab in its room.</strong> Give it only to trusted collaborators. A dedicated server can host two rooms with different keys. A nickname identifies a camera on screen. Anyone can choose that name.</p>
 </blockquote>
 </section>
 <section id="lan">
@@ -161,11 +161,14 @@ tar -xzf mallet-session-*-linux-x64.tar.gz
 <li><strong><code>egg-mallet.json</code></strong> tells Pelican how to start the server. You can also <a href="https://github.com/riggs9162/mallet/blob/main/tools/pelican/egg-mallet.json">view the egg in the repository</a>.</li>
 <li><strong><code>README.md</code></strong> contains an offline hosting reference.</li>
 </ul>
+<h3>Private and shared rooms</h3>
+<p>The key selects the room at the same server address. <strong>Room key</strong> (<code>MALLET_KEY</code>) keeps all existing maps in the server root. Rotate it before making those maps private if anyone else knows it.</p>
+<p>For a second room, update the server executable and Pelican egg, set <strong>Shared room key</strong> (<code>MALLET_SHARED_KEY</code>) to a different random key and restart. Standalone hosts can add this variable to the environment file. Give collaborators only this second key. Its tabs, revisions and cameras are separate. Blank or unset disables the second room without removing its saves.</p>
 <h3>Generate a room key</h3>
-<p>Run this once on a trusted machine. Save the result in your password manager. It produces 64 hexadecimal characters.</p>
+<p>Run this once per room on a trusted machine. Save the result in your password manager. It produces 64 hexadecimal characters.</p>
 <pre><code class="language-sh">openssl rand -hex 32
 </code></pre>
-<p>Mallet accepts 20–128 ASCII letters, digits, hyphens and underscores. Use a unique random key for each server. Keep it out of URLs, shell history, screenshots and public configuration files. Never distribute a Pelican API key.</p>
+<p>Mallet accepts 20–128 ASCII letters, digits, hyphens and underscores. Use a unique random key for each room. Keep it out of URLs, shell history, screenshots and public configuration files. Never distribute a Pelican API key.</p>
 </section>
 <section id="pelican">
 <h2><a href="#pelican">Set up Pelican</a></h2>
@@ -271,8 +274,8 @@ sudo systemctl status mallet-session
 </ol>
 <figure class="demo"><a href="../media/connect.webp"><img src="../media/connect.webp" width="422" height="466" loading="lazy" alt="The floating Multiplayer panel with separate server address and room key fields"></a><figcaption>Use the top fields to join a room. Host on LAN starts a separate server.</figcaption></figure>
 <h3>Publish the first map</h3>
-<p>On a new dedicated server the list starts empty. Open your local map, select it, enter <code>main</code> under <strong>Share a copy of the active map</strong>, then choose <strong>Share as new tab</strong>. The resulting shared copy is the one everyone edits. A LAN host already has <code>main</code>.</p>
-<p>A server holds <strong>12 maps</strong>. Each name uses 1–32 letters from a to z, digits, hyphens or underscores. Mallet lowercases names. For example, keep <code>main</code>, <code>lighting_test</code> and <code>west-wing</code> on the same server. They have separate edits and cameras. Changes never merge between tabs.</p>
+<p>To switch rooms, disconnect all tabs and enter the other key. Mallet remembers one key per address. Clear <strong>Remember this session</strong> for a temporary visit. A new room starts empty. Open your local map, select it, enter <code>main</code> under <strong>Share a copy of the active map</strong>, then choose <strong>Share as new tab</strong>. The resulting shared copy is the one everyone edits. A LAN host already has <code>main</code>.</p>
+<p>Each room holds <strong>12 maps</strong>. Each name uses 1–32 letters from a to z, digits, hyphens or underscores. Mallet lowercases names. For example, keep <code>main</code>, <code>lighting_test</code> and <code>west-wing</code> on the same server. They have separate edits and cameras. Changes never merge between tabs.</p>
 <h3>Return to a room</h3>
 <p><strong>Recent sessions</strong> keeps up to eight connections. Choose <strong>Reconnect</strong>, then <strong>Reopen previous tabs</strong>. Addresses, nicknames and tab names live in the profile’s <code>multiplayer.json</code>. Keys use Windows Credential Manager or the Linux desktop keyring through <code>secret-tool</code> from libsecret. If the keyring is unavailable, enter the key manually.</p>
 <p><strong>Leave</strong> detaches one tab. <strong>Disconnect all tabs</strong> ends the connection. In either case the local copies stay open and a dedicated server keeps its saves. <strong>Forget</strong> removes the saved entry and key from this profile. It does not revoke a key another person already has.</p>
@@ -360,7 +363,7 @@ sudo systemctl status mallet-session
 </tbody>
 </table>
 <h3>Create a backup</h3>
-<p>Wait for editors to confirm the same revision visually and disconnect. For a consistent snapshot of several tabs, stop the server. In Pelican <strong>Files</strong>, download <code>shared.vmf</code> and every <code>tab-*.vmf</code>. On standalone Linux, copy those files from <code>/var/lib/mallet</code>. Keep dated copies outside the live directory and schedule regular volume backups.</p>
+<p>Wait for editors to confirm the same revision visually and disconnect. For a consistent snapshot of several tabs, stop the server. In Pelican <strong>Files</strong>, download <code>shared.vmf</code> and every <code>tab-*.vmf</code>. On standalone Linux, copy those files from <code>/var/lib/mallet</code>. Include the <code>shared/</code> subdirectory for the second room. Restore each file to its original directory. Keep dated copies outside the live directory and schedule regular volume backups.</p>
 <h3>Restore or retire a tab</h3>
 <ol>
 <li>Stop the service and keep a copy of its current files, including any damaged save.</li>
@@ -369,7 +372,7 @@ sudo systemctl status mallet-session
 </ol>
 <p>An ordinary VMF from an editor lacks the server’s save header. To recover from a local map, move the damaged file aside while stopped, start the service, open the local copy in Mallet and share it as a new tab. Never edit the checksum by hand.</p>
 <h3>Upgrade or rotate a key</h3>
-<p>Back up all tabs first. Stop the server, replace only the executable with a verified release and keep the working directory. For a leaked key, generate a fresh one and change <strong>Room key</strong> in Pelican or <code>MALLET_KEY</code> in the environment file before restarting. Ask collaborators to <strong>Forget</strong> the old entry and reconnect with the new key.</p>
+<p>Back up all tabs first. Stop the server, replace only the executable with a verified release and keep the working directory. For a leaked key, generate a fresh one and change the affected room’s key in Pelican or the environment file before restarting. Ask collaborators to <strong>Forget</strong> the old entry and reconnect with the new key.</p>
 </section>
 <section id="troubleshooting">
 <h2><a href="#troubleshooting">Troubleshooting</a></h2>
